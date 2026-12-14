@@ -5991,4 +5991,45 @@ describe("Settings AB-3 unified search, filters, and scope switcher", () => {
     });
     expect(backendMock.setSettledRetentionDays).toHaveBeenCalledWith(45);
   });
+
+  it("shows wait.watchdog in Safety → Runtime and search when published, and omits it when absent (#1753)", async () => {
+    const withWatchdog: OmpSettingsSnapshot = {
+      ...emptyOmpSettings,
+      entries: [
+        {
+          key: "wait.watchdog",
+          type: "boolean",
+          description: "Interrupt stalled waits",
+          value: false,
+          globalValue: false,
+          options: null,
+          layer: "default",
+        },
+      ],
+    };
+    const itemsWith = buildSearchIndex("global", {
+      state: backendState(),
+      snapshot: withWatchdog,
+      project: null,
+      isRemote: false,
+      councilEnabled: false,
+      swarmEnabled: false,
+      transcriptScale: 1,
+    });
+    expect(itemsWith.find((i) => i.ompKey === "wait.watchdog")).toMatchObject({
+      domain: "safety",
+      subTab: "runtime",
+    });
+
+    const itemsWithout = buildSearchIndex("global", {
+      state: backendState(),
+      snapshot: emptyOmpSettings,
+      project: null,
+      isRemote: false,
+      councilEnabled: false,
+      swarmEnabled: false,
+      transcriptScale: 1,
+    });
+    expect(itemsWithout.find((i) => i.ompKey === "wait.watchdog")).toBeUndefined();
+  });
 });

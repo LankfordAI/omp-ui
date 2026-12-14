@@ -223,6 +223,7 @@ export { outRepliesOverlayPath, writeOutRepliesOverlay } from "./out-replies-ove
 export { intentTracingOverlayPath, writeIntentTracingOverlay } from "./intent-overlay";
 export {
   OUT_REPLIES_MIN_OMP,
+  OUT_REPLIES_RETIRED_OMP,
   isReplyWrite,
   replyWriteContent,
   supportsOutReplies,
@@ -342,6 +343,7 @@ export { SessionSpendDiskCache, readSessionSpendFromDisk } from "./session-spend
 export { mcpStatusExtensionPath, writeMcpStatusExtension } from "./mcp-status-extension";
 export { capabilitiesExtensionPath, writeCapabilitiesExtension } from "./capabilities-extension";
 export { vibeExtensionPath, writeVibeExtension } from "./vibe-extension";
+export { preciseExtensionPath, writePreciseExtension } from "./precise-extension";
 export { treeExtensionPath, writeTreeExtension } from "./tree-extension";
 export { sideCommandsExtensionPath, writeSideCommandsExtension } from "./side-commands-extension";
 export {
@@ -402,6 +404,7 @@ export * from "./device-tool";
 export * from "./goal";
 export * from "./goal-overlay";
 export * from "./vibe";
+export * from "./precise";
 export * from "./collab";
 export * from "./autoresearch";
 export * from "./async-jobs";

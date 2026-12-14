@@ -2795,14 +2795,31 @@ describe("out:// mid-turn replies (issue #969)", () => {
     act(() => root.unmount());
   });
 
-  it("keeps the write card on an older or unknown omp", () => {
-    for (const ompVersion of ["18.13.3", null]) {
+  it("keeps the write card on an older, retired (>= 19.6.1), or unknown omp", () => {
+    for (const ompVersion of ["18.13.3", "19.6.1", "19.7.0", null]) {
       seedVersion(ompVersion);
       const { el, root } = render([replyWrite], TAB);
       expect(el.textContent).toContain("out://");
       expect(el.querySelector(".speaker-label-left")).toBeNull();
       act(() => root.unmount());
     }
+  });
+
+  it("renders a failed write to out:// on omp 19.6.1 as a normal tool card surfacing the error", () => {
+    seedVersion("19.6.1");
+    const failedWrite: RenderItem = {
+      kind: "tool",
+      id: "w-err",
+      toolCallId: "w-err",
+      name: "write",
+      args: { path: "out://reply.md", content: "Mid-turn text" },
+      status: "error",
+      resultText: "Unknown scheme: out://",
+    };
+    const { el, root } = render([failedWrite], TAB);
+    expect(el.textContent).toContain("out://reply.md");
+    expect(el.querySelector(".speaker-label-left")).toBeNull();
+    act(() => root.unmount());
   });
 
   it("renders a bash run's out:// replies as prose after its card", () => {

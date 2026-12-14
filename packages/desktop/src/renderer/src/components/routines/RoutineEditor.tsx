@@ -32,6 +32,11 @@ import { backend, displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/format";
 import { thinkingLevelColor } from "../../lib/thinking-colors";
+import {
+  defaultAutoPreviewIndex,
+  defaultManualEffort,
+  thinkingDisplayLabel,
+} from "../../lib/thinking-labels";
 import { findInstance, findRecord, useStore } from "../../store";
 import { ModelPalette } from "../ModelSelector";
 import { FIELD } from "../settings/rows";
@@ -722,7 +727,7 @@ export function RoutineEditor({
       : "No pinned model on this project";
 
   const thinkingAuto = draft.thinkingLevel === "auto";
-  const thinkingPreviewIndex = Math.max(0, efforts.length - 2);
+  const thinkingPreviewIndex = defaultAutoPreviewIndex(efforts);
   const thinkingActiveIndex = thinkingAuto
     ? thinkingPreviewIndex
     : draft.thinkingLevel === null
@@ -1277,7 +1282,9 @@ export function RoutineEditor({
                         >
                           {thinkingAuto
                             ? "auto"
-                            : (draft.thinkingLevel ?? "Project default")}
+                            : draft.thinkingLevel !== null
+                              ? thinkingDisplayLabel(draft.thinkingLevel)
+                              : "Project default"}
                         </span>
                         {draft.thinkingLevel !== null && !readOnly && (
                           <button
@@ -1297,7 +1304,10 @@ export function RoutineEditor({
                           disabled={readOnly || busy === "save"}
                           onChange={(next) =>
                             set({
-                              thinkingLevel: next ? "auto" : efforts[Math.max(0, efforts.length - 2)]!,
+                              thinkingLevel: next
+                                ? "auto"
+                                : (defaultManualEffort(efforts) ??
+                                  efforts[Math.max(0, efforts.length - 2)]!),
                             })
                           }
                         />

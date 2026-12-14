@@ -11,6 +11,7 @@ import {
 } from "@omp-ui/core/swarm";
 import { branchNameFromPlanPath } from "../lib/branch-name";
 import { cn } from "../lib/cn";
+import { thinkingDisplayLabel, thinkingLevelTitle } from "../lib/thinking-labels";
 import { useAndroidBack } from "../lib/android-back";
 import { copyFallback } from "../lib/clipboard";
 import { normalizeAnnotationQuote } from "../lib/annotations";
@@ -699,7 +700,11 @@ export function PlanReview({
   // `auto` is not a suffix — it keeps omp's default.
   const mainThinkingOptions: ThinkingMenuOption[] = [
     { value: "auto", label: "auto" },
-    ...mainEfforts.map((effort) => ({ value: effort, label: effort })),
+    ...mainEfforts.map((effort) => ({
+      value: effort,
+      label: thinkingDisplayLabel(effort),
+      title: thinkingLevelTitle(effort),
+    })),
   ];
   const advisorThinkingOptions: ThinkingMenuOption[] = [
     {
@@ -707,7 +712,11 @@ export function PlanReview({
       label: "Default",
       title: "Return to omp's default thinking level for this model",
     },
-    ...advisorEfforts.map((effort) => ({ value: effort, label: effort })),
+    ...advisorEfforts.map((effort) => ({
+      value: effort,
+      label: thinkingDisplayLabel(effort),
+      title: thinkingLevelTitle(effort),
+    })),
   ];
   const pickSwarmRoleModel = (role: SwarmRole, selector: string | null): void => {
     if (selector === null) {
@@ -1300,7 +1309,7 @@ export function PlanReview({
                 setPickingModel(true);
               }}
               showThinking={mainEfforts.length > 0}
-              thinkingLabel={stagedThinking ?? "Default"}
+              thinkingLabel={stagedThinking !== null ? thinkingDisplayLabel(stagedThinking) : "Default"}
               thinkingDim={stagedThinking === null}
               thinkingAriaLabel="Implementation thinking level"
               thinkingTitle="The session's thinking level for the implementation"
@@ -1379,7 +1388,11 @@ export function PlanReview({
                     ? advisorSplit?.level !== undefined
                     : advisorSplit !== null && advisorEfforts.length > 0
                 }
-                thinkingLabel={advisorSplit?.level ?? "Default"}
+                thinkingLabel={
+                  advisorSplit?.level !== undefined
+                    ? thinkingDisplayLabel(advisorSplit.level)
+                    : "Default"
+                }
                 thinkingDim={!gatedAdvisor && advisorSplit?.level === undefined}
                 thinkingAriaLabel="Advisor thinking level"
                 thinkingTitle={

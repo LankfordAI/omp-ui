@@ -155,6 +155,8 @@ function runtime(patch: Partial<RpcTabState> = {}): RpcTabState {
     activeTurnKeywords: [],
     goal: null,
     vibe: null,
+    precise: null,
+    preciseCorrections: null,
     sideQuestions: null,
     sideCommands: null,
     live: null,

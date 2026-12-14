@@ -2039,3 +2039,36 @@ describe("linked execute verdict (PLAN_EXECUTE_LINKED, issue #1690)", () => {
     expect(text).toContain("Plan mode stays ON (read-only)");
   });
 });
+
+describe("precise mode exclusivity (#1747)", () => {
+  it("refuses Plan entry while precise mode is active", async () => {
+    const factory = await loadExtension();
+    const notices: string[] = [];
+    const commands = new Map<string, (args: string, ctx: { ui: PlanUi }) => Promise<void>>();
+    class PreciseSession {
+      sessionManager = { appendModeChange: () => {}, getSessionId: () => "sess-p" };
+      async prompt(): Promise<void> {}
+      getPlanModeState() { return undefined; }
+      setPlanModeState() {}
+      getPlanReferencePath() { return ""; }
+      setPlanReferencePath() {}
+      setPlanProposalHandler() {}
+      async preparePlanForReview() { return { content: [] }; }
+      getEnabledToolNames() { return ["read", "write"]; }
+      getAllTools() { return [{ name: "read" }, { name: "write" }]; }
+      async setActiveToolsByName() {}
+      getPreciseModeState() { return { enabled: true }; }
+    }
+    factory({
+      pi: { AgentSession: PreciseSession as unknown as { prototype: Record<string, unknown> } },
+      registerCommand: (name, opts) => { commands.set(name, opts.handler); },
+    });
+    const session = new PreciseSession();
+    await session.prompt();
+    const handler = commands.get(PLAN_COMMAND)!;
+    await handler("on md", {
+      ui: { setStatus: () => {}, select: async () => undefined, notify: (m) => notices.push(m) },
+    });
+    expect(notices).toContain("Exit precise mode before entering plan mode.");
+  });
+});

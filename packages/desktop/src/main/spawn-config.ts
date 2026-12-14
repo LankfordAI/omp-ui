@@ -46,6 +46,7 @@ import {
   writeGitGuardOverlay,
   writeIntentTracingOverlay,
   writeVibeExtension,
+  writePreciseExtension,
   writeLimitsExtension,
   writeContextBreakdownExtension,
   writeAsyncJobsExtension,
@@ -538,10 +539,12 @@ export async function writeRpcOverlays(
   } catch (err) {
     console.warn("[goal] could not write the continuation overlay:", err);
   }
-  // #969: omp resolves `out.enabled` on only in its own TUI, so an rpc-ui
-  // session has out:// refused by tool policy. Pin it on for omp >= 18.14
-  // unless the user's config layers name the key — an explicit value either
-  // way is theirs. Terminal tabs never reach here: the TUI defaults it on.
+  // #969 / #1751: omp resolves `out.enabled` on only in its own TUI, so an
+  // rpc-ui session has out:// refused by tool policy. Pin it on for
+  // 18.14 <= omp < 19.6.1 unless the user's config layers name the key — an
+  // explicit value either way is theirs. omp 19.6.1 retired out://, so above
+  // the gate we pass null and remove any stale omp-ui-out.yml. Terminal tabs
+  // never reach here: the TUI defaults it on.
   const outPin =
     supportsOutReplies(ompVersion) &&
     readLayeredConfigScalar(record.projectCwd, "out", "enabled") === undefined;
@@ -610,6 +613,7 @@ export const RPC_BRIDGE_IDS = [
   "mcpStatus",
   "capabilities",
   "vibe",
+  "precise",
   "standingGuidance",
   "autoresearch",
   "limits",
@@ -638,6 +642,7 @@ const DEFAULT_RPC_BRIDGE_WRITERS: RpcBridgeWriters = {
   mcpStatus: writeMcpStatusExtension,
   capabilities: (dir, flags) => writeCapabilitiesExtension(dir, flags.capabilityOverrideMcpServers ?? []),
   vibe: writeVibeExtension,
+  precise: writePreciseExtension,
   standingGuidance: writeStandingGuidanceExtension,
   autoresearch: writeAutoresearchExtension,
   limits: writeLimitsExtension,
@@ -674,6 +679,7 @@ const RPC_BRIDGES: ReadonlyArray<{
   { id: "mcpStatus", logId: "mcp", warning: "MCP-status", enabled: () => true },
   { id: "capabilities", logId: "capabilities", warning: "capabilities", enabled: () => true },
   { id: "vibe", logId: "vibe", warning: "vibe", enabled: () => true },
+  { id: "precise", logId: "precise", warning: "precise", enabled: () => true },
   { id: "standingGuidance", logId: "standing-guidance", warning: "standing-guidance", enabled: () => true },
   { id: "autoresearch", logId: "autoresearch", warning: "autoresearch", enabled: (f) => f.autoresearchEnabled },
   { id: "limits", logId: "limits", warning: "limits", enabled: () => true },

@@ -12,10 +12,15 @@ import { compareVersions } from "./semver";
  * card — nothing is promised there that the harness cannot honour.
  */
 export const OUT_REPLIES_MIN_OMP = "18.14.0";
+export const OUT_REPLIES_RETIRED_OMP = "19.6.1";
 
-/** Unknown version is unsupported: an older omp has no `out://` scheme at all. */
+/** True only on omp versions that ship `out://` — the half-open window [18.14.0, 19.6.1). */
 export function supportsOutReplies(ompVersion: string | null): boolean {
-  return ompVersion !== null && compareVersions(ompVersion, OUT_REPLIES_MIN_OMP) >= 0;
+  return (
+    ompVersion !== null &&
+    compareVersions(ompVersion, OUT_REPLIES_MIN_OMP) >= 0 &&
+    compareVersions(ompVersion, OUT_REPLIES_RETIRED_OMP) < 0
+  );
 }
 
 /** omp's internal-URL scheme parser (`packages/tui/src/chat/reply-write.ts` uses the same). */

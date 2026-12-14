@@ -79,6 +79,7 @@ describe("reduceAgentEvent", () => {
     capabilitiesGeneration: 0,
     planReadSequence: 0,
     vibeRequests: new Map(),
+    preciseRequests: new Map(),
     sideCommandRequests: new Map(),
   });
 

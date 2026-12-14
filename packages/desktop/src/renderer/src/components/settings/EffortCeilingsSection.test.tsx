@@ -159,4 +159,20 @@ describe("EffortCeilingsSection (issue #1576)", () => {
     expect(host.textContent).toContain("task.maxEffortByModel");
     expect(removeButtons()).toHaveLength(0);
   });
+
+  it("supports persistent as both a stored ceiling and a selectable new-entry level (#1748)", async () => {
+    const commit = vi.fn();
+    mount(ceilingsEntry({ codex: "persistent" }), commit);
+    const existing = effortSelect(`${TASK_MAX_EFFORT_BY_MODEL_KEY} codex`);
+    expect(existing.value).toBe("persistent");
+
+    await selectValue(effortSelect(`${TASK_MAX_EFFORT_BY_MODEL_KEY} new entry effort`), "persistent");
+    const field = patternField();
+    await typeInto(field, "astra");
+    await pressEnter(field);
+    expect(commit).toHaveBeenCalledWith(TASK_MAX_EFFORT_BY_MODEL_KEY, {
+      codex: "persistent",
+      astra: "persistent",
+    });
+  });
 });

@@ -13,6 +13,8 @@ import {
   COMPOSER_PREDICTIONS_KEY,
   DISPLAY_SHOW_TOKEN_USAGE_KEY,
   DISPLAY_STEP_SUMMARIES_KEY,
+  DISPLAY_USAGE_ENABLED_KEY,
+  DISPLAY_USAGE_ITEMS_KEY,
   CONTEXT_FILES_EXTRA_KEY,
   EVAL_ENV_PASSTHROUGH_NAMES_KEY,
   EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
@@ -52,6 +54,7 @@ import { LiveVoiceSection } from "./LiveVoiceSection";
 import { StatusLineSection } from "./StatusLineSection";
 import { ComposerPredictionSection } from "./ComposerPredictionSection";
 import { StepSummariesSection } from "./StepSummariesSection";
+import { UsageDisplaySection } from "./UsageDisplaySection";
 import { UnpausedProvidersSection } from "./UnpausedProvidersSection";
 import { AgentPrewalkAutoSection } from "./AgentPrewalkAutoSection";
 import { AuthEncryptSection } from "./AuthEncryptSection";
@@ -129,6 +132,9 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // key names, and nothing in omp-ui runs browser-relay install/chill.
   "browser.relayBrowser":
     "Which browser `omp browser-relay install` registers the browse extension in and `omp browser-relay chill` restarts: auto (the default) picks Google Chrome when installed, else the first supported browser found; a named browser that is not installed is reported, never replaced by another. This names the browser-relay CLI's target — omp-ui's own browser pane is an embedded view with its own bridge and is unaffected. Changes apply to sessions started afterwards.",
+  // omp 19.6.1 (issue #1753): opt-in watchdog for stalled waits.
+  "wait.watchdog":
+    "Interrupts long main-agent waits when a background job or subagent goes quiet, no update reaches you, or completed results are waiting to be processed (omp 19.6.1+). Off by default. Changes apply to sessions started afterwards.",
 };
 
 export function OmpPage({
@@ -336,12 +342,20 @@ export function OmpPage({
         commit={commit}
       />
 
-      {/* omp 19.4.11's step captions (issue #1689): listed only while
-          display.showTokenUsage reads true, mirroring upstream's
-          tokenUsageShown listing rule — the generic loop would show it
-          unconditionally. */}
+      <UsageDisplaySection
+        enabledEntry={byKey.get(DISPLAY_USAGE_ENABLED_KEY)}
+        itemsEntry={byKey.get(DISPLAY_USAGE_ITEMS_KEY)}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
+
+      {/* omp 19.4.11's step captions (issue #1689): on omp 19.6.0+, PTY tabs
+          also need display.usage.enabled on with at least one request.* item
+          (upstream's requestUsageShown condition). */}
       <StepSummariesSection
         tokenUsageEntry={byKey.get(DISPLAY_SHOW_TOKEN_USAGE_KEY)}
+        usageEnabledEntry={byKey.get(DISPLAY_USAGE_ENABLED_KEY)}
+        usageItemsEntry={byKey.get(DISPLAY_USAGE_ITEMS_KEY)}
         stepSummariesEntry={byKey.get(DISPLAY_STEP_SUMMARIES_KEY)}
         pendingKey={pendingKey}
         commit={commit}

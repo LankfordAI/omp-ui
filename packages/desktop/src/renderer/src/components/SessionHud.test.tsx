@@ -3288,3 +3288,39 @@ describe("SessionHud ephemeral workspace chip & pull-back menu", () => {
     expect(hintRow.disabled).toBe(true);
   });
 });
+
+describe("SessionHud precise mode chip (#1747)", () => {
+  it("renders precise chip with correction counter when precise mode is enabled", () => {
+    wideMedia();
+    useStore.setState({
+      state,
+      tabs: [tabInfo({ tabId: TAB, mode: "rpc-ui", projectCwd: "/p" })],
+      activeTabId: TAB,
+      rpc: {
+        [TAB]: rpcTabState({
+          status: "ready",
+          precise: {
+            version: 1,
+            processKey: "p1",
+            sessionId: "s1",
+            revision: 1,
+            available: true,
+            unavailable: null,
+            enabled: true,
+            result: null,
+          },
+          preciseCorrections: { count: 1, max: 3, lastPrediction: "Verify edge case" },
+        }),
+      },
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+
+    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Precise mode 1/3"]');
+    expect(chip).not.toBeNull();
+    expect(chip!.textContent).toContain("precise");
+    expect(chip!.textContent).toContain("1/3");
+  });
+});

@@ -129,6 +129,11 @@ export interface TabRuntime {
    */
   vibeRequests: Map<string, string>;
   /**
+   * Precise-mode commands awaiting their correlated result: requestId → transcript
+   * command-row id (issue #1747).
+   */
+  preciseRequests: Map<string, string>;
+  /**
    * Side-command render requests this client sent, request id → typed
    * command title (issue #955). The result rides a published snapshot; a
    * request id not in here belongs to another client or a re-arm republish.
@@ -749,6 +754,7 @@ function freshTabRuntime(): TabRuntime {
     slashCommandItems: new Map(),
     capabilitiesGeneration: 0,
     vibeRequests: new Map(),
+    preciseRequests: new Map(),
     sideCommandRequests: new Map(),
     planReadSequence: 0,
     liveRecap: [],

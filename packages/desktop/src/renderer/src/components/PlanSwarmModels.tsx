@@ -2,6 +2,7 @@ import { useState } from "react";
 import { SWARM_ROLES, type ResolvedSwarmRoleModel, type SwarmRole } from "@omp-ui/core/swarm";
 import { shortModelLabel } from "../lib/format";
 import type { ModelInfo } from "../lib/rpc-types";
+import { thinkingDisplayLabel, thinkingLevelTitle } from "../lib/thinking-labels";
 import { ModelThinkingCapsule, type ThinkingMenuOption } from "./ModelThinkingCapsule";
 import { Chip, type Tone } from "./ui";
 
@@ -96,7 +97,11 @@ function SwarmRoleRow({
   const thinkingOptions: ThinkingMenuOption[] = [
     { value: null, label: "Default" },
     { value: "auto", label: "auto" },
-    ...efforts.map((effort) => ({ value: effort, label: effort })),
+    ...efforts.map((effort) => ({
+      value: effort,
+      label: thinkingDisplayLabel(effort),
+      title: thinkingLevelTitle(effort),
+    })),
   ];
   return (
     <div className="min-w-0 space-y-1">
@@ -125,7 +130,9 @@ function SwarmRoleRow({
         modelDisabled={availableModels.length === 0}
         onOpenModelPicker={() => onOpenPicker(role)}
         showThinking={showThinking}
-        thinkingLabel={display.thinkingLevel ?? "Default"}
+        thinkingLabel={
+          display.thinkingLevel !== null ? thinkingDisplayLabel(display.thinkingLevel) : "Default"
+        }
         thinkingDim={display.thinkingLevel === null}
         thinkingAriaLabel={`${roleLabel} thinking level`}
         thinkingTitle={`${roleLabel} thinking level`}

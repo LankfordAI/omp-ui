@@ -42,6 +42,8 @@ import {
   RESTRICTED_FOLDERS_KEY,
   COMPOSER_PREDICTION_TIMEOUT_MS_KEY,
   DISPLAY_STEP_SUMMARIES_KEY,
+  DISPLAY_USAGE_ENABLED_KEY,
+  DISPLAY_USAGE_ITEMS_KEY,
   HINDSIGHT_CONVERSATION_TAGS_KEY,
   TASK_AGENT_CACHE_RETENTION_KEY,
   TASK_AGENT_MCP_KEY,
@@ -2571,6 +2573,80 @@ describe("readWebSearchProviders", () => {
       fakeRunner({ global: {}, pristine: {} }, null),
     );
     expect(older.entries.find((e) => e.key === "mnemopi.denseMinCosine")).toBeUndefined();
+  });
+
+  it("reads and writes wait.watchdog (#1753) and display.usage.* (#1749), skipping absent keys", async () => {
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "wait.watchdog": entry(true, "boolean", "Interrupt stalled waits"),
+            [DISPLAY_USAGE_ENABLED_KEY]: entry(true, "boolean", "Show usage lines"),
+            [DISPLAY_USAGE_ITEMS_KEY]: entry(
+              ["turn.time", "turn.tokens", "turn.cost", "request.cost"],
+              "array",
+              "Usage items",
+            ),
+          },
+          pristine: {
+            "wait.watchdog": entry(false, "boolean", "Interrupt stalled waits"),
+            [DISPLAY_USAGE_ENABLED_KEY]: entry(true, "boolean", "Show usage lines"),
+            [DISPLAY_USAGE_ITEMS_KEY]: entry(
+              ["turn.time", "turn.tokens", "turn.cost"],
+              "array",
+              "Usage items",
+            ),
+          },
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "wait.watchdog")).toMatchObject({
+      type: "boolean",
+      value: true,
+      globalValue: true,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === DISPLAY_USAGE_ENABLED_KEY)).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "default",
+    });
+    expect(snapshot.entries.find((e) => e.key === DISPLAY_USAGE_ITEMS_KEY)).toMatchObject({
+      type: "array",
+      value: ["turn.time", "turn.tokens", "turn.cost", "request.cost"],
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting({ ompPath: OMP, key: "wait.watchdog", value: true }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: DISPLAY_USAGE_ENABLED_KEY, value: false },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: DISPLAY_USAGE_ITEMS_KEY, value: ["turn.time", "request.cost"] },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", "wait.watchdog", "true", "--json"],
+      ["config", "set", DISPLAY_USAGE_ENABLED_KEY, "false", "--json"],
+      ["config", "set", DISPLAY_USAGE_ITEMS_KEY, '["turn.time","request.cost"]', "--json"],
+    ]);
+
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    expect(older.entries.find((e) => e.key === "wait.watchdog")).toBeUndefined();
+    expect(older.entries.find((e) => e.key === DISPLAY_USAGE_ENABLED_KEY)).toBeUndefined();
+    expect(older.entries.find((e) => e.key === DISPLAY_USAGE_ITEMS_KEY)).toBeUndefined();
   });
 
   it("parity with the live omp binary — skipped when there is none", async () => {

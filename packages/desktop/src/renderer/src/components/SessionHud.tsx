@@ -6,6 +6,7 @@ import { formatAdvisorCatchupLabel } from "@omp-ui/core/advisor-catchup";
 import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
+import { PRECISE_MAX_CORRECTIONS } from "@omp-ui/core/precise";
 import type { LimitsView, QuotaLimitedSummary } from "@omp-ui/core/limits";
 import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
 import { ContextBreakdownSection } from "./ContextBreakdown";
@@ -273,6 +274,47 @@ function StreamStallChip({
  * copper like the agent roster does. Clicking opens the Agents pane, which
  * carries the full roster — the chip never duplicates it.
  */
+/**
+ * Precise mode chip (omp 19.6.0, issue #1747): shows active precise mode and
+ * the current turn's auto-correction count (`precise 0/3` .. `precise 3/3`).
+ * Clicking toggles precise mode off.
+ */
+function PreciseChip({
+  tabId,
+  corrections,
+  running,
+  className,
+}: {
+  tabId: string;
+  corrections: { count: number; max: number; lastPrediction: string | null } | null;
+  running: boolean;
+  className?: string;
+}) {
+  const setPreciseMode = useStore((s) => s.setPreciseMode);
+  const count = corrections?.count ?? 0;
+  const max = corrections?.max ?? PRECISE_MAX_CORRECTIONS;
+  const title = corrections?.lastPrediction
+    ? `Precise mode (${count}/${max}): ${corrections.lastPrediction}. Click to turn off.`
+    : `Precise mode (${count}/${max}) — auto-continues when cut corners are detected. Click to turn off.`;
+  return (
+    <button
+      type="button"
+      onClick={() => void setPreciseMode(tabId, false)}
+      title={title}
+      aria-label={`Precise mode ${count}/${max}`}
+      className={cn("shrink-0 rounded border border-transparent", className)}
+    >
+      <Chip tone="iris" mono>
+        {running && count > 0 && <Dot tone="iris" />}
+        precise
+        <span className="opacity-70">
+          {count}/{max}
+        </span>
+      </Chip>
+    </button>
+  );
+}
+
 function VibeChip({
   vibe,
   tabId,
@@ -2094,6 +2136,8 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const mcpFailureCount = useStore((s) => s.rpc[tabId]?.mcpStatus?.failedServers.length ?? 0);
   const goal = useStore((s) => s.rpc[tabId]?.goal);
   const vibe = useStore((s) => s.rpc[tabId]?.vibe);
+  const precise = useStore((s) => s.rpc[tabId]?.precise);
+  const preciseCorrections = useStore((s) => s.rpc[tabId]?.preciseCorrections ?? null);
   const autoresearch = useStore((s) => s.rpc[tabId]?.autoresearch);
   const limits = useStore((s) => s.rpc[tabId]?.limits);
   const contextBreakdown = useStore((s) => s.rpc[tabId]?.contextBreakdown);
@@ -2284,6 +2328,14 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
       className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
     />
   );
+  const preciseChip = precise?.enabled === true && (
+    <PreciseChip
+      tabId={tabId}
+      corrections={preciseCorrections}
+      running={status === "running"}
+      className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
+    />
+  );
   // The jobs chip rides the same row while any background job runs (#835).
   const jobsChip = jobsCount > 0 && (
     <JobsChip count={jobsCount} glance={jobsGlance} tabId={tabId} className={compact ? undefined : "shrink-0 [app-region:no-drag]"} />
@@ -2437,6 +2489,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {secretsChip}
           {goalChip}
           {vibeChip}
+          {preciseChip}
           {jobsChip}
           {autoresearchChip}
           {fastChip}
@@ -2552,6 +2605,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   }
   if (goalChip && goalSteady) steady.push({ key: "goal", label: "Goal", node: goalChip });
   if (vibeChip) steady.push({ key: "vibe", label: "Vibe", node: vibeChip });
+  if (preciseChip) steady.push({ key: "precise", label: "Precise", node: preciseChip });
   if (jobsChip) steady.push({ key: "jobs", label: "Jobs", node: jobsChip });
   if (autoresearchChip) steady.push({ key: "autoresearch", label: "Autoresearch", node: autoresearchChip });
   if (fastChip) steady.push({ key: "fast", label: "Fast mode", node: fastChip });

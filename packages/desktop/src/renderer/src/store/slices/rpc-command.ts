@@ -5,6 +5,7 @@ import { sessionCommandIsOffChain, type SessionCommand } from "@omp-ui/core/sess
 import type { BackendState, SessionSummary } from "@omp-ui/core/types";
 import type { PlanStatus } from "@omp-ui/core/plan";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
+import type { PreciseSnapshot } from "@omp-ui/core/precise";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import type {
   CapabilitySnapshot,
@@ -203,6 +204,42 @@ export function acceptCapabilitySnapshot(
  * requestId the result carries; a result addressed to another client or an
  * older generation matches no entry in this tab's map.
  */
+/**
+ * Acceptance rule for a precise-mode snapshot (issue #1747): monotonic revision
+ * per processKey, settles pending command row correlated by requestId, and
+ * clears per-turn correction counters when precise mode turns off.
+ */
+export function acceptPreciseSnapshot(
+  tabId: string,
+  snapshot: PreciseSnapshot,
+  get: GetState,
+  m: StoreMachinery,
+): boolean {
+  const retained = get().rpc[tabId]?.precise ?? null;
+  if (!isNewerSnapshot(retained, snapshot)) return false;
+  m.patchRpc(tabId, {
+    precise: snapshot,
+    ...(snapshot.enabled ? {} : { preciseCorrections: null }),
+  });
+  const result = snapshot.result;
+  if (result === null) return true;
+  const requests = m.runtime(tabId).preciseRequests;
+  const itemId = requests.get(result.requestId);
+  if (itemId === undefined) return true;
+  requests.delete(result.requestId);
+  m.patchItems(tabId, (item) =>
+    item.kind === "command" && item.id === itemId && item.status === "running"
+      ? {
+          ...item,
+          status: result.ok ? "done" : "failed",
+          output: result.text,
+          ...(result.ok ? {} : { error: result.text }),
+        }
+      : item,
+  );
+  return true;
+}
+
 export function acceptVibeSnapshot(
   tabId: string,
   snapshot: VibeSnapshot,
@@ -630,6 +667,8 @@ export function disposeTabRuntime(
     // The vibe roster is the dying process's director state: omp's worker
     // scopes died with it, and the successor republishes its own (#683).
     vibe: null,
+    precise: null,
+    preciseCorrections: null,
     // Likewise the side-question topics: the next process republishes its own.
     sideQuestions: null,
     // The successor's bridge republishes its own side set.
@@ -725,6 +764,8 @@ function freshRpcTabState(
     mcpStatus: null,
     goal: null,
     vibe: null,
+    precise: null,
+    preciseCorrections: null,
     sideQuestions: null,
     sideCommands: null,
     live: null,

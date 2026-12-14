@@ -32,6 +32,11 @@ import {
   type VibeCommandRequest,
   type VibeSubcommand,
 } from "@omp-ui/core/vibe";
+import {
+  preciseMessage,
+  type PreciseCommandRequest,
+  type PreciseSubcommand,
+} from "@omp-ui/core/precise";
 import { backend, backendFor, displayMessage } from "../../backend";
 import { withAnnotationContext, type Annotation } from "../../lib/annotations";
 import { withSessionReferenceContext, type DraftSessionReference } from "../../lib/session-references";
@@ -232,6 +237,8 @@ export type SessionParamsSlice = Pick<
   | "runGuidedRoutineCommand"
   | "runCouncilCommand"
   | "runVibeCommand"
+  | "setPreciseMode"
+  | "runPreciseCommand"
   | "runHiddenCommand"
   | "setTodos"
   | "refreshState"
@@ -400,6 +407,17 @@ const localCommands: readonly LocalCommand[] = [
       const tab = get().tabs.find((candidate) => candidate.tabId === tabId);
       if (tab?.mode !== "rpc-ui") return false;
       return get().runVibeCommand(tabId, line);
+    },
+  },
+  {
+    // omp 19.6.0's /precise is TUI-only: over rpc the line would reach the model
+    // as literal prompt text (issue #1747). A native tab drives the root precise
+    // bridge instead; a terminal tab's TUI keeps omp's own implementation.
+    match: /^\/precise(?:\s[\s\S]*)?$/i,
+    run(tabId, get, line) {
+      const tab = get().tabs.find((candidate) => candidate.tabId === tabId);
+      if (tab?.mode !== "rpc-ui") return false;
+      return get().runPreciseCommand(tabId, line);
     },
   },
   {
@@ -2827,6 +2845,11 @@ export function createSessionParamsSlice(
     ) {
       return;
     }
+    // Entering Plan while Precise is active exits Precise cleanly first so the
+    // user doesn't have to make two clicks to switch modes (issue #1747).
+    if (enabled && get().rpc[tabId]?.precise?.enabled === true) {
+      await setPreciseMode(tabId, false);
+    }
     // The extension owns the state; the UI never assumes the toggle took —
     // it re-renders when the extension publishes its status frame.
     // The format rides the `on` command, so the extension — not a later
@@ -3064,6 +3087,10 @@ export function createSessionParamsSlice(
       intent.kind === "create" || intent.kind === "resume" || intent.kind === "guided";
     if (startsWork && get().rpc[tabId]?.vibe?.enabled === true) {
       fail("Exit vibe mode before starting a goal.");
+      return;
+    }
+    if (startsWork && get().rpc[tabId]?.precise?.enabled === true) {
+      fail("Exit precise mode before starting a goal.");
       return;
     }
     const before = get().rpc[tabId]?.goal ?? null;
@@ -3403,6 +3430,102 @@ export function createSessionParamsSlice(
   };
 
   /**
+   * UI toggle for precise mode (issue #1747). Enabling while Plan mode is on
+   * exits Plan cleanly first; disabling sends `off` directly to the bridge.
+   */
+  const setPreciseMode = async (tabId: string, enabled: boolean): Promise<void> => {
+    if (!m.acceptsCommands(tabId)) return;
+    const snapshot = get().rpc[tabId]?.precise ?? null;
+    if (snapshot === null || !snapshot.available) return;
+    if (enabled && effectivePlanEnabled(get(), tabId)) {
+      await setPlanMode(tabId, false);
+    }
+    const latest = get().rpc[tabId]?.precise ?? snapshot;
+    const request: PreciseCommandRequest = {
+      requestId: randomId(),
+      sessionId: latest.sessionId,
+      processKey: latest.processKey,
+      command: enabled ? "on" : "off",
+    };
+    await m.runCommand(
+      tabId,
+      { type: "prompt", message: preciseMessage(request) },
+      { quiet: true },
+    );
+  };
+
+  /**
+   * One `/precise` line against the session's root precise bridge (issue #1747):
+   * supports `/precise` (toggle), `/precise on`, `/precise off`, and
+   * `/precise <initial prompt>` (enables precise mode, then submits the prompt).
+   */
+  const runPreciseCommand = async (tabId: string, line: string): Promise<void> => {
+    const message = line.startsWith("/") ? line : `/${line}`;
+    const body = message.slice(1).trim();
+    const spaceAt = body.search(/\s/);
+    const afterHead = spaceAt === -1 ? "" : body.slice(spaceAt + 1).trim();
+    const lower = afterHead.toLowerCase();
+    const item = commandItem("precise", afterHead);
+    m.appendItem(tabId, item);
+    const settle = (patch: Partial<CommandItem>): void => {
+      m.patchItems(tabId, (i) =>
+        i.kind === "command" && i.id === item.id && i.status === "running"
+          ? { ...i, ...patch }
+          : i,
+      );
+    };
+    const snapshot = get().rpc[tabId]?.precise ?? null;
+    if (snapshot === null) {
+      settle({
+        status: "failed",
+        error: "Precise mode requires restarting this live session with the updated app.",
+      });
+      return;
+    }
+    if (!snapshot.available) {
+      settle({
+        status: "failed",
+        error: `Precise mode is unavailable: ${snapshot.unavailable ?? "requires omp 19.6.0+"}`,
+      });
+      return;
+    }
+    let command: PreciseSubcommand;
+    let initialPrompt: string | null = null;
+    if (afterHead === "") {
+      command = "toggle";
+    } else if (lower === "on") {
+      command = "on";
+    } else if (lower === "off") {
+      command = "off";
+    } else {
+      command = "on";
+      initialPrompt = afterHead;
+    }
+    const request: PreciseCommandRequest = {
+      requestId: randomId(),
+      sessionId: snapshot.sessionId,
+      processKey: snapshot.processKey,
+      command,
+    };
+    m.runtime(tabId).preciseRequests.set(request.requestId, item.id);
+    const resp = await m.runCommand(tabId, {
+      type: "prompt",
+      message: preciseMessage(request),
+    });
+    if (resp === null) {
+      m.runtime(tabId).preciseRequests.delete(request.requestId);
+      settle({
+        status: "failed",
+        error: get().rpc[tabId]?.failure?.message ?? "command failed",
+      });
+      return;
+    }
+    if (initialPrompt !== null && get().rpc[tabId]?.precise?.enabled === true) {
+      await get().sendPrompt(tabId, initialPrompt, "prompt");
+    }
+  };
+
+  /**
    * One hidden bridge command as a quiet prompt (the `refreshLimits` shape,
    * issue #680): the bridge's published snapshot — not the ack — answers for
    * it, so the transcript gets no row and the busy sweep no strobe. Sent only
@@ -3641,6 +3764,8 @@ export function createSessionParamsSlice(
     runGuidedRoutineCommand,
     runCouncilCommand,
     runVibeCommand,
+    setPreciseMode,
+    runPreciseCommand,
     runHiddenCommand,
     setTodos,
     refreshState,

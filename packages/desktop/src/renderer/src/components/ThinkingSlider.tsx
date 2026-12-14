@@ -1,6 +1,11 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { cn } from "../lib/cn";
 import { thinkingFillGradient, thinkingLevelColor } from "../lib/thinking-colors";
+import {
+  defaultAutoPreviewIndex,
+  thinkingLevelTitle,
+  thinkingTickLabel,
+} from "../lib/thinking-labels";
 import { useStore } from "../store";
 
 /** Stable empty so the per-field selector doesn't fire on every store tick. */
@@ -48,7 +53,7 @@ export function ThinkingSliderControl({
   const baseIndex = auto
     ? committed >= 0
       ? committed
-      : (autoPreviewIndex ?? Math.max(0, n - 2))
+      : (autoPreviewIndex ?? defaultAutoPreviewIndex(efforts))
     : committed;
   const index = preview ?? baseIndex;
   const position = (i: number): string => (n > 1 ? `${(i / (n - 1)) * 100}%` : "0%");
@@ -194,6 +199,8 @@ export function ThinkingSliderControl({
             }}
             type="button"
             disabled={disabled}
+            aria-label={effort}
+            title={thinkingLevelTitle(effort)}
             aria-pressed={!auto && i === committed}
             tabIndex={i === tabStop ? 0 : -1}
             onClick={() => commit(i)}
@@ -204,7 +211,7 @@ export function ThinkingSliderControl({
               ...(i === index && !auto ? { color: thinkingLevelColor(i, n) } : undefined),
             }}
           >
-            {effort}
+            {thinkingTickLabel(effort)}
           </button>
         ))}
       </div>

@@ -5799,3 +5799,165 @@ describe("Composer integration mentions (#1720)", () => {
     expect(box.querySelector('[data-mention-kind="integration"]')).toBeNull();
   });
 });
+
+describe("persistent thinking level (#1748)", () => {
+  it("renders ∞ tick for persistent, selects it, labels pill, and avoids auto-picking it on Auto-off", async () => {
+    seed("ready");
+    const setThinkingLevel = vi.fn(async () => {});
+    useStore.setState((s) => ({
+      setThinkingLevel,
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          model: {
+            id: "gpt-6.3-astra",
+            name: "GPT-6.3 Astra",
+            provider: "openai-codex",
+            thinking: {
+              mode: "reasoning",
+              efforts: ["low", "medium", "high", "xhigh", "persistent"],
+            },
+          },
+          session: {
+            ...s.rpc[TAB]!.session,
+            thinkingLevel: null,
+            thinkingConfigured: "auto",
+          },
+        },
+      },
+    }));
+    renderComposer();
+
+    act(() =>
+      document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click(),
+    );
+
+    const persistentTick = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="persistent"]',
+    );
+    expect(persistentTick).not.toBeNull();
+    expect(persistentTick!.textContent).toBe("∞");
+
+    // Turning Auto off without a resolved level falls back to highest standard effort (xhigh), never persistent.
+    const autoSwitch = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Auto"]',
+    )!;
+    await act(async () => autoSwitch.click());
+    expect(setThinkingLevel).toHaveBeenCalledWith(TAB, "xhigh");
+
+    // Clicking the ∞ tick selects persistent explicitly.
+    setThinkingLevel.mockClear();
+    await act(async () => persistentTick!.click());
+    expect(setThinkingLevel).toHaveBeenCalledWith(TAB, "persistent");
+
+    // Once active, the pill shows "Thinking: ∞ persistent".
+    act(() =>
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            session: {
+              ...s.rpc[TAB]!.session,
+              thinkingLevel: "persistent",
+              thinkingConfigured: "persistent",
+            },
+          },
+        },
+      })),
+    );
+    const pill = document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!;
+    expect(pill.textContent).toContain("Thinking: ∞ persistent");
+  });
+
+  it("never shows persistent when the active model does not advertise it", () => {
+    seed("ready");
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          model: {
+            id: "claude-opus-5",
+            name: "Claude Opus",
+            provider: "anthropic",
+            thinking: {
+              mode: "reasoning",
+              efforts: ["low", "medium", "high", "max"],
+            },
+          },
+        },
+      },
+    }));
+    renderComposer();
+    act(() =>
+      document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click(),
+    );
+    expect(document.body.querySelector('button[aria-label="persistent"]')).toBeNull();
+  });
+});
+
+describe("precise mode toggle and status chip (#1747)", () => {
+  it("hides toggle when unavailable and shows active chip + Precise mode pill when enabled", () => {
+    seed("ready");
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          precise: {
+            version: 1,
+            processKey: "p1",
+            sessionId: "s1",
+            revision: 1,
+            available: false,
+            unavailable: "requires omp 19.6.0+",
+            enabled: false,
+            result: null,
+          },
+        },
+      },
+    }));
+    renderComposer();
+    act(() =>
+      document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click(),
+    );
+    expect(document.body.querySelector('button[role="switch"][aria-label="Precise mode"]')).toBeNull();
+
+    // Enable precise mode with 2/3 corrections
+    act(() =>
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            precise: {
+              version: 1,
+              processKey: "p1",
+              sessionId: "s1",
+              revision: 2,
+              available: true,
+              unavailable: null,
+              enabled: true,
+              result: null,
+            },
+            preciseCorrections: { count: 2, max: 3, lastPrediction: "Run tests" },
+          },
+        },
+      })),
+    );
+    expect(
+      document.body.querySelector('button[role="switch"][aria-label="Precise mode"]'),
+    ).not.toBeNull();
+    const chip = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Precise mode 2/3"]',
+    );
+    expect(chip).not.toBeNull();
+    expect(chip!.textContent).toContain("precise");
+    expect(chip!.textContent).toContain("2/3");
+
+    const modeSegment = document.body.querySelector('[data-pill-segment="mode"]');
+    expect(modeSegment?.textContent).toBe("Precise");
+  });
+});

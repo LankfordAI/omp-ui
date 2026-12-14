@@ -7,6 +7,8 @@ import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
 import {
   DISPLAY_SHOW_TOKEN_USAGE_KEY,
   DISPLAY_STEP_SUMMARIES_KEY,
+  DISPLAY_USAGE_ENABLED_KEY,
+  DISPLAY_USAGE_ITEMS_KEY,
 } from "@omp-ui/core/omp-settings-keys";
 import { backendState } from "../../test/fixtures";
 
@@ -20,10 +22,11 @@ const { StepSummariesSection } = await import("./StepSummariesSection");
 function settingEntry(
   key: string,
   value: OmpSettingValue,
+  type: OmpSettingEntry["type"] = "boolean",
 ): OmpSettingEntry {
   return {
     key,
-    type: "boolean",
+    type,
     description: "",
     value,
     globalValue: value,
@@ -38,6 +41,8 @@ function mount(
   tokenUsageEntry: OmpSettingEntry | undefined,
   stepSummariesEntry: OmpSettingEntry | undefined,
   commit = vi.fn(),
+  usageEnabledEntry?: OmpSettingEntry,
+  usageItemsEntry?: OmpSettingEntry,
 ): HTMLDivElement {
   const host = document.createElement("div");
   document.body.append(host);
@@ -46,6 +51,8 @@ function mount(
     root!.render(
       <StepSummariesSection
         tokenUsageEntry={tokenUsageEntry}
+        usageEnabledEntry={usageEnabledEntry}
+        usageItemsEntry={usageItemsEntry}
         stepSummariesEntry={stepSummariesEntry}
         pendingKey={null}
         commit={commit}
@@ -114,5 +121,41 @@ describe("StepSummariesSection (#1689)", () => {
     const text = document.body.textContent ?? "";
     expect(text).toContain("native transcript");
     expect(text).toContain("interactive TUI");
+  });
+
+  it("checks display.usage.enabled + request.* items on omp 19.6.0+ (#1749)", () => {
+    const h1 = mount(
+      undefined,
+      settingEntry(DISPLAY_STEP_SUMMARIES_KEY, true),
+      vi.fn(),
+      settingEntry(DISPLAY_USAGE_ENABLED_KEY, false),
+      settingEntry(DISPLAY_USAGE_ITEMS_KEY, ["turn.time", "request.cost"], "array"),
+    );
+    expect(h1.textContent).toContain("display.usage.enabled");
+    expect(h1.textContent).toContain("request.*");
+    act(() => root!.unmount());
+    root = null;
+    document.body.replaceChildren();
+
+    const h2 = mount(
+      undefined,
+      settingEntry(DISPLAY_STEP_SUMMARIES_KEY, true),
+      vi.fn(),
+      settingEntry(DISPLAY_USAGE_ENABLED_KEY, true),
+      settingEntry(DISPLAY_USAGE_ITEMS_KEY, ["turn.time", "turn.tokens"], "array"),
+    );
+    expect(h2.textContent).toContain("request.*");
+    act(() => root!.unmount());
+    root = null;
+    document.body.replaceChildren();
+
+    const h3 = mount(
+      undefined,
+      settingEntry(DISPLAY_STEP_SUMMARIES_KEY, true),
+      vi.fn(),
+      settingEntry(DISPLAY_USAGE_ENABLED_KEY, true),
+      settingEntry(DISPLAY_USAGE_ITEMS_KEY, ["turn.time", "request.cost"], "array"),
+    );
+    expect(h3.textContent).not.toContain("also need display.usage.enabled");
   });
 });

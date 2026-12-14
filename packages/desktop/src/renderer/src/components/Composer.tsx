@@ -12,6 +12,7 @@ import { PLAN_COMMAND } from "@omp-ui/core/plan";
 import { CAPABILITIES_COMMAND } from "@omp-ui/core/capabilities";
 import { AUTORESEARCH_COMMAND } from "@omp-ui/core/autoresearch";
 import { VIBE_COMMAND } from "@omp-ui/core/vibe";
+import { PRECISE_COMMAND, PRECISE_MAX_CORRECTIONS } from "@omp-ui/core/precise";
 import { ASYNC_JOBS_COMMAND } from "@omp-ui/core/async-jobs";
 import { SESSION_SPEND_COMMAND } from "@omp-ui/core/session-spend";
 import { SIDE_COMMANDS_COMMAND } from "@omp-ui/core/side-commands";
@@ -92,7 +93,7 @@ import { SlashPalette, type SlashPaletteHandle } from "./SlashPalette";
 import type { WorkspaceSelection } from "./WorktreeBranchFields";
 import { QueuedMessageList } from "./QueuedMessageList";
 import { HostRunControls } from "./HostRunControls";
-import { AttachmentButton, Button, Chevron, Chip, IconButton, IconClose, Label, PerimeterGlow, PerimeterSweep } from "./ui";
+import { AttachmentButton, Button, Chevron, Chip, Dot, IconButton, IconClose, Label, PerimeterGlow, PerimeterSweep } from "./ui";
 import { DictationControl, DictationStrip } from "./ComposerDictation";
 import { useDictation } from "../lib/use-dictation";
 import { useDictationHotkey } from "../lib/use-dictation-hotkey";
@@ -191,6 +192,9 @@ export const Composer = memo(function Composer({
   });
   // A chat has no plan mode and no project for autoresearch to key on (#894).
   const chat = useStore((s) => isChatTab(s.state, tabId));
+  const precise = useStore((s) => s.rpc[tabId]?.precise ?? null);
+  const preciseCorrections = useStore((s) => s.rpc[tabId]?.preciseCorrections ?? null);
+  const setPreciseMode = useStore((s) => s.setPreciseMode);
   // UI_PLAN_COMMAND is the palette's one canonical plan entry: omp's own
   // `plan` is TUI-only (ADR-0007) and the extension's `omp-ui-plan` is the
   // driver the intercept rewrites to, so both are filtered out.
@@ -223,6 +227,14 @@ export const Composer = memo(function Composer({
           description: sub.description,
         })),
       },
+      ...(precise?.available === true
+        ? [
+            {
+              ...UI_PRECISE_COMMAND,
+              subcommands: UI_PRECISE_SUBCOMMANDS,
+            },
+          ]
+        : []),
       ...(experimentsEnabled && !chat
         ? [
             {
@@ -264,6 +276,8 @@ export const Composer = memo(function Composer({
           c.name !== PLAN_COMMAND &&
           c.name !== CAPABILITIES_COMMAND &&
           c.name !== VIBE_COMMAND &&
+          c.name !== PRECISE_COMMAND &&
+          c.name !== "precise" &&
           c.name !== AUTORESEARCH_COMMAND &&
           c.name !== ASYNC_JOBS_COMMAND &&
           c.name !== SESSION_SPEND_COMMAND &&
@@ -273,7 +287,7 @@ export const Composer = memo(function Composer({
           !owned.has(c.name),
       ),
     ];
-  }, [chat, commands, councilEnabled, experimentsEnabled, isRoutine, isSwarmWorker, routinesCommandAllowed, swarmEnabled]);
+  }, [chat, commands, councilEnabled, experimentsEnabled, isRoutine, isSwarmWorker, precise?.available, routinesCommandAllowed, swarmEnabled]);
   const queued = useStore((s) => {
     const session = s.rpc[tabId]?.session;
     return session ? queueChipCount(session) : 0;
@@ -2099,6 +2113,28 @@ export const Composer = memo(function Composer({
               onStash={() => void stashOrPick()}
             />
             {optionsControl}
+            {precise?.enabled === true && (
+              <button
+                type="button"
+                disabled={unavailable}
+                onClick={() => void setPreciseMode(tabId, false)}
+                title={
+                  preciseCorrections?.lastPrediction
+                    ? `Precise mode (${preciseCorrections.count}/${preciseCorrections.max}): ${preciseCorrections.lastPrediction}. Click to turn off.`
+                    : `Precise mode (${preciseCorrections?.count ?? 0}/${preciseCorrections?.max ?? PRECISE_MAX_CORRECTIONS}) — auto-continues when cut corners are detected. Click to turn off.`
+                }
+                aria-label={`Precise mode ${preciseCorrections?.count ?? 0}/${preciseCorrections?.max ?? PRECISE_MAX_CORRECTIONS}`}
+                className="inline-flex shrink-0 rounded"
+              >
+                <Chip mono tone="iris">
+                  {running && (preciseCorrections?.count ?? 0) > 0 && <Dot tone="iris" />}
+                  precise{" "}
+                  <span className="opacity-75">
+                    {preciseCorrections?.count ?? 0}/{preciseCorrections?.max ?? PRECISE_MAX_CORRECTIONS}
+                  </span>
+                </Chip>
+              </button>
+            )}
             {/* The `?` draft's face (issue #1233): what Enter does with it. */}
             {btwDraft && (
               <Chip mono tone="signal" title="Enter asks this as a side question — no turn, nothing in the transcript (/btw)">
@@ -2224,6 +2260,28 @@ export const Composer = memo(function Composer({
                 </span>
               )}
               {optionsControl}
+              {precise?.enabled === true && (
+                <button
+                  type="button"
+                  disabled={unavailable}
+                  onClick={() => void setPreciseMode(tabId, false)}
+                  title={
+                    preciseCorrections?.lastPrediction
+                      ? `Precise mode (${preciseCorrections.count}/${preciseCorrections.max}): ${preciseCorrections.lastPrediction}. Click to turn off.`
+                      : `Precise mode (${preciseCorrections?.count ?? 0}/${preciseCorrections?.max ?? PRECISE_MAX_CORRECTIONS}) — auto-continues when cut corners are detected. Click to turn off.`
+                  }
+                  aria-label={`Precise mode ${preciseCorrections?.count ?? 0}/${preciseCorrections?.max ?? PRECISE_MAX_CORRECTIONS}`}
+                  className="inline-flex shrink-0 rounded"
+                >
+                  <Chip mono tone="iris">
+                    {running && (preciseCorrections?.count ?? 0) > 0 && <Dot tone="iris" />}
+                    precise{" "}
+                    <span className="opacity-75">
+                      {preciseCorrections?.count ?? 0}/{preciseCorrections?.max ?? PRECISE_MAX_CORRECTIONS}
+                    </span>
+                  </Chip>
+                </button>
+              )}
               {/* The `?` draft's face (issue #1233), same chip as the desktop row. */}
               {btwDraft && (
                 <Chip mono tone="signal" title="Enter asks this as a side question — no turn, nothing in the transcript (/btw)">
@@ -2470,6 +2528,19 @@ const UI_VIBE_SUBCOMMANDS: { name: string; usage?: string; description: string }
   { name: "wait", description: "Wait for workers to finish their queued turns" },
   { name: "kill", usage: "WORKER", description: "Kill one worker: WORKER" },
   { name: "list", description: "Show the worker roster" },
+];
+
+const UI_PRECISE_COMMAND: SlashCommandInfo = {
+  name: "precise",
+  description: "Precise mode — auto-continues when cut corners are detected (up to 3 corrections)",
+  source: "omp-ui",
+  input: { hint: "[on | off | prompt]" },
+  subcommands: [],
+};
+
+const UI_PRECISE_SUBCOMMANDS: { name: string; usage?: string; description: string }[] = [
+  { name: "on", description: "Enable precise mode (bare /precise also toggles)" },
+  { name: "off", description: "Disable precise mode" },
 ];
 
 /**

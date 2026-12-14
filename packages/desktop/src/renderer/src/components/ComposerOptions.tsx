@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "../lib/cn";
+import { thinkingDisplayLabel } from "../lib/thinking-labels";
 import { projectKey } from "../lib/project-key";
 import { useDismissal } from "../lib/use-dismissal";
 import { checkoutOccupant, useStore } from "../store";
@@ -43,7 +44,7 @@ export function ComposerOptions({
   const commits = (count: number): string =>
     `${count} ${count === 1 ? "commit" : "commits"}`;
   const {
-    planEnabled, defaultAgentMode, model, held, thinkingLevel, auto,
+    planEnabled, preciseEnabled, defaultAgentMode, model, held, thinkingLevel, auto,
     levelColour, branchVisible, info,
   } = useComposerOptionsState({ tabId, chat, projectCwd, instanceId, offerMachine });
   const key = projectCwd === undefined ? undefined : projectKey(instanceId, projectCwd);
@@ -164,7 +165,7 @@ export function ComposerOptions({
   };
   const mode = planEnabled ? "plan" : "build";
   const autoTitle = `Auto — omp classifies each prompt; this turn: ${thinkingLevel ?? "—"}`;
-  const levelText = thinkingLevel ?? "Thinking —";
+  const levelText = thinkingLevel !== null ? thinkingDisplayLabel(thinkingLevel) : "Thinking —";
   // Round-7 judge, Clarity 1: a bare `low` beside the model read as priority,
   // budget, or quota. The pill spells out what the word answers for.
   const pillThinking =
@@ -203,13 +204,16 @@ export function ComposerOptions({
           compact !== undefined && "h-auto min-h-11 flex-1 flex-wrap justify-start gap-x-1 gap-y-0 py-1",
         )}
       >
-        {!chat && (
+        {(!chat || preciseEnabled) && (
           <>
             <span
               data-pill-segment="mode"
-              className={cn("shrink-0", mode !== defaultAgentMode ? "text-iris" : "text-ink")}
+              className={cn(
+                "shrink-0",
+                preciseEnabled || mode !== defaultAgentMode ? "text-iris" : "text-ink",
+              )}
             >
-              {MODE_LABEL[mode]}
+              {preciseEnabled ? "Precise" : MODE_LABEL[mode]}
             </span>
             {dot}
           </>

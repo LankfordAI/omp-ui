@@ -136,6 +136,7 @@ import type {
 import type { CredentialFallback } from "@omp-ui/core/credential-fallback";
 import type { GoalState } from "@omp-ui/core/goal";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
+import type { PreciseSnapshot } from "@omp-ui/core/precise";
 import type { WebhookInput, WebhookPatch, WebhookSecretReveal, WebhooksState } from "@omp-ui/core/webhook";
 import type { McpClientInput, McpClientPatch, McpEndpointState, McpTokenReveal } from "@omp-ui/core/mcp-endpoint";
 import type { BtwSnapshot } from "@omp-ui/core/side-questions";
@@ -429,6 +430,18 @@ export interface RpcTabState {
    * last good snapshot standing.
    */
   vibe: VibeSnapshot | null;
+  /**
+   * The session's precise-mode snapshot as the root precise bridge published it
+   * (omp 19.6.0, issue #1747). Display state only — the child process owns
+   * AgentSession's precise mode state.
+   */
+  precise: PreciseSnapshot | null;
+  /**
+   * Current turn's precise-mode auto-correction count (0..PRECISE_MAX_CORRECTIONS);
+   * updated on `notice` frames with source "precise", cleared on a new user
+   * prompt, abort, or precise mode exit.
+   */
+  preciseCorrections: { count: number; max: number; lastPrediction: string | null } | null;
   /**
    * The session's side questions (`/btw`) as the bridge published them (issue
    * #682). Display state only: the child process owns the history files. A
@@ -2318,6 +2331,17 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    * (`/vibe spawn|send|wait|kill`) rides the bridge's hidden command channel,
    * not the prompt path. */
   runVibeCommand(tabId: string, line: string): Promise<void>;
+  /**
+   * Toggle precise mode via the UI control (issue #1747). Coordinates cleanly
+   * with Plan mode: enabling Precise while Plan is on exits Plan first.
+   */
+  setPreciseMode(tabId: string, enabled: boolean): Promise<void>;
+  /**
+   * One `/precise` line as a command against the session's own precise bridge
+   * (issue #1747). Supports `/precise`, `/precise on`, `/precise off`, and
+   * `/precise <initial prompt>`.
+   */
+  runPreciseCommand(tabId: string, line: string): Promise<void>;
   /** Dispatches one hidden bridge command quietly (issue #680). */
   runHiddenCommand(tabId: string, command: string, args: string): Promise<void>;
   /**
