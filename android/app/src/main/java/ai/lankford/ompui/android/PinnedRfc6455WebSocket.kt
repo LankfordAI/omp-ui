@@ -51,12 +51,14 @@ internal class PinnedRfc6455WebSocket private constructor(
     private val listener: WebSocketListener,
     private val maxMessageBytes: Long = MAX_MESSAGE_BYTES,
     private val maxQueuedBytes: Long = MAX_QUEUED_BYTES,
+    private val maxQueuedEntries: Int = MAX_QUEUED_ENTRIES,
     private val fragmentSizeBytes: Int = FRAGMENT_SIZE_BYTES,
     private val closeDrainTimeoutMs: Long = CLOSE_DRAIN_TIMEOUT_MS,
 ) : WebSocket {
 
     private sealed interface OutboundFrame {
         val queuedBytes: Long
+        val queuedEntries: Int
 
         class Data(
             val opcode: Int,
@@ -64,14 +66,15 @@ internal class PinnedRfc6455WebSocket private constructor(
             val offset: Int,
             val length: Int,
             override val queuedBytes: Long,
+            override val queuedEntries: Int,
         ) : OutboundFrame
 
         class Control(
             val opcode: Int,
             val payload: ByteArray,
-        ) : OutboundFrame {
-            override val queuedBytes: Long get() = 0L
-        }
+            override val queuedBytes: Long = 0L,
+            override val queuedEntries: Int = 0,
+        ) : OutboundFrame
     }
 
     private class DirectByteArrayOutputStream(initialCapacity: Int) : ByteArrayOutputStream(initialCapacity) {
@@ -89,17 +92,27 @@ internal class PinnedRfc6455WebSocket private constructor(
     private var sink: BufferedSink? = null
     private var source: BufferedSource? = null
     private var connectThread: Thread? = null
+    private var writerThread: Thread? = null
 
     private var opened = false
     private var queuedBytes = 0L
+    private var queuedEntries = 0
+    private var pendingPong: ByteArray? = null
+    private var pendingClose: ByteArray? = null
     private var enqueuedClose = false
     private var sentClose = false
     private var receivedClose = false
     private var receivedCloseCode = 1005
     private var receivedCloseReason = ""
+    private var closed = false
     private var failed = false
     private var canceled = false
     private var drainTimer: ScheduledExecutorService? = null
+    private var readerDone = false
+    private var writerStarted = false
+    private var writerDone = false
+    private var onTerminateCallback: (() -> Unit)? = null
+    private var terminated = false
 
     override fun request(): Request = request
 
@@ -118,10 +131,11 @@ internal class PinnedRfc6455WebSocket private constructor(
         val size = bytes.size.toLong()
         if (size > maxMessageBytes) return false
         synchronized(lock) {
-            if (failed || canceled || enqueuedClose) return false
+            if (failed || canceled || closed || enqueuedClose) return false
+            if (queuedEntries >= maxQueuedEntries) return false
             if (queuedBytes + size > maxQueuedBytes) return false
             if (bytes.size <= fragmentSizeBytes) {
-                queue.addLast(OutboundFrame.Data(opcode, bytes, 0, bytes.size, size))
+                queue.addLast(OutboundFrame.Data(opcode, bytes, 0, bytes.size, size, 1))
             } else {
                 var offset = 0
                 var first = true
@@ -130,12 +144,14 @@ internal class PinnedRfc6455WebSocket private constructor(
                     val frameOpcode = if (first) opcode else OPCODE_CONTINUATION
                     val isLast = offset + chunkLen >= bytes.size
                     val charge = if (isLast) size else 0L
-                    queue.addLast(OutboundFrame.Data(frameOpcode, bytes, offset, chunkLen, charge))
+                    val entryCharge = if (isLast) 1 else 0
+                    queue.addLast(OutboundFrame.Data(frameOpcode, bytes, offset, chunkLen, charge, entryCharge))
                     offset += chunkLen
                     first = false
                 }
             }
             queuedBytes += size
+            queuedEntries += 1
             (lock as Object).notifyAll()
             return true
         }
@@ -153,11 +169,11 @@ internal class PinnedRfc6455WebSocket private constructor(
         reasonBytes.copyInto(payload, 2)
         val upgradeNotYetOpen: Boolean
         synchronized(lock) {
-            if (failed || canceled || enqueuedClose) return false
+            if (failed || canceled || closed || enqueuedClose) return false
             enqueuedClose = true
             upgradeNotYetOpen = !opened
             if (!upgradeNotYetOpen) {
-                queue.addLast(OutboundFrame.Control(OPCODE_CLOSE, payload))
+                pendingClose = payload
                 (lock as Object).notifyAll()
                 scheduleCloseDrainLocked()
             }
@@ -172,19 +188,21 @@ internal class PinnedRfc6455WebSocket private constructor(
     override fun cancel() {
         val activeSocket: Socket?
         val pendingConnect: Thread?
+        val pendingWriter: Thread?
         synchronized(lock) {
             if (canceled) return
             canceled = true
             failed = true
-            queue.clear()
-            queuedBytes = 0L
+            clearQueueLocked()
             activeSocket = socket
             pendingConnect = connectThread
+            pendingWriter = writerThread
             drainTimer?.shutdownNow()
             drainTimer = null
             (lock as Object).notifyAll()
         }
         pendingConnect?.interrupt()
+        pendingWriter?.interrupt()
         if (activeSocket != null) {
             Thread({ runCatching { activeSocket.close() } }, "pinned-ws-cancel-${request.url.encodedPath}")
                 .apply { isDaemon = true }.start()
@@ -192,6 +210,7 @@ internal class PinnedRfc6455WebSocket private constructor(
         if (closedOrFailed.compareAndSet(false, true)) {
             listener.onFailure(this, IOException("canceled"), null)
         }
+        maybeCompleteTermination()
     }
 
     private fun startConnect(
@@ -202,10 +221,15 @@ internal class PinnedRfc6455WebSocket private constructor(
         onTerminate: () -> Unit,
     ) {
         val worker = Thread({
-            connectAndRead(sslContext, hostnameVerifier, connectTimeoutMs, readTimeoutMs, onTerminate)
+            connectAndRead(sslContext, hostnameVerifier, connectTimeoutMs, readTimeoutMs)
         }, "pinned-ws-reader-${request.url.encodedPath}").apply { isDaemon = true }
         synchronized(lock) {
-            if (canceled || failed) return
+            onTerminateCallback = onTerminate
+            if (canceled || failed) {
+                readerDone = true
+                maybeCompleteTerminationLocked()?.invoke()
+                return
+            }
             connectThread = worker
         }
         worker.start()
@@ -216,7 +240,6 @@ internal class PinnedRfc6455WebSocket private constructor(
         hostnameVerifier: HostnameVerifier,
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
-        onTerminate: () -> Unit,
     ) {
         var upgradeResponse: Response? = null
         try {
@@ -268,7 +291,7 @@ internal class PinnedRfc6455WebSocket private constructor(
             random.nextBytes(keyBytes)
             val secKey = Base64.getEncoder().encodeToString(keyBytes)
             val pathAndQuery = buildPathAndQuery(url)
-            val hostHeader = if (url.port == 443) url.host else "${url.host}:${url.port}"
+            val hostHeader = formatHostAuthority(url)
 
             wsSink.writeUtf8("GET $pathAndQuery HTTP/1.1\r\n")
             wsSink.writeUtf8("Host: $hostHeader\r\n")
@@ -331,6 +354,14 @@ internal class PinnedRfc6455WebSocket private constructor(
             }
 
             val writer = Thread({ runWriter() }, "pinned-ws-writer-${url.encodedPath}").apply { isDaemon = true }
+            synchronized(lock) {
+                if (canceled || failed || closed || enqueuedClose) {
+                    runCatching { tlsSocket.close() }
+                    return
+                }
+                writerStarted = true
+                writerThread = writer
+            }
             writer.start()
 
             listener.onOpen(this, response)
@@ -338,7 +369,11 @@ internal class PinnedRfc6455WebSocket private constructor(
         } catch (t: Throwable) {
             failWebSocket(t, upgradeResponse)
         } finally {
-            onTerminate()
+            synchronized(lock) {
+                readerDone = true
+                connectThread = null
+            }
+            maybeCompleteTermination()
         }
     }
 
@@ -381,6 +416,11 @@ internal class PinnedRfc6455WebSocket private constructor(
         return if (query == null) path else "$path?$query"
     }
 
+    private fun formatHostAuthority(url: HttpUrl): String {
+        val host = if (url.host.contains(':') && !url.host.startsWith("[")) "[${url.host}]" else url.host
+        return if (url.port == 443) host else "$host:${url.port}"
+    }
+
     private fun computeAccept(secKey: String): String {
         val sha1 = MessageDigest.getInstance("SHA-1")
             .digest((secKey + WS_GUID).toByteArray(Charsets.ISO_8859_1))
@@ -388,27 +428,24 @@ internal class PinnedRfc6455WebSocket private constructor(
     }
 
     private fun scheduleCloseDrainLocked() {
-        if (drainTimer != null || (receivedClose && sentClose) || failed || canceled) return
+        if (drainTimer != null || closed || (receivedClose && sentClose) || failed || canceled) return
         val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "pinned-ws-close-drain").apply { isDaemon = true }
         }
         drainTimer = scheduler
         scheduler.schedule({
-            val shouldCancel = synchronized(lock) { !(receivedClose && sentClose) && !failed && !canceled }
+            val shouldCancel = synchronized(lock) { !closed && !(receivedClose && sentClose) && !failed && !canceled }
             if (shouldCancel) {
                 failWebSocket(IOException("Timed out waiting for WebSocket close handshake"), null)
             }
         }, closeDrainTimeoutMs, TimeUnit.MILLISECONDS)
     }
 
-    private fun enqueueControl(opcode: Int, payload: ByteArray) {
+    private fun enqueuePong(payload: ByteArray) {
         synchronized(lock) {
-            if (failed || canceled || sentClose) return
-            if (opcode == OPCODE_PONG) {
-                queue.addFirst(OutboundFrame.Control(opcode, payload))
-            } else {
-                queue.addLast(OutboundFrame.Control(opcode, payload))
-            }
+            if (failed || canceled || closed || sentClose) return
+            // Coalesce pending PONGs to at most one latest payload so pings cannot grow the queue.
+            pendingPong = payload
             (lock as Object).notifyAll()
         }
     }
@@ -421,17 +458,40 @@ internal class PinnedRfc6455WebSocket private constructor(
                 val fin: Boolean
                 val activeSink: BufferedSink
                 synchronized(lock) {
-                    while (queue.isEmpty() && !failed && !canceled) {
+                    while (pendingPong == null && queue.isEmpty() && pendingClose == null && !failed && !canceled && !closed) {
                         (lock as Object).wait()
                     }
-                    if (failed || canceled) return
-                    frame = queue.removeFirst()
-                    fin = when (frame) {
-                        is OutboundFrame.Control -> true
-                        is OutboundFrame.Data -> {
-                            val next = queue.peekFirst()
-                            !(next is OutboundFrame.Data && next.opcode == OPCODE_CONTINUATION)
+                    if (failed || canceled || closed) return
+                    val pong = pendingPong
+                    if (pong != null) {
+                        pendingPong = null
+                        frame = OutboundFrame.Control(OPCODE_PONG, pong)
+                        fin = true
+                    } else if (pendingClose != null && (receivedClose || queue.isEmpty())) {
+                        val closePayload = pendingClose ?: return
+                        pendingClose = null
+                        // RFC6455 allows CLOSE between fragments; once peer closed, discard unsent data.
+                        if (receivedClose) {
+                            queue.clear()
+                            queuedBytes = 0L
+                            queuedEntries = 0
                         }
+                        frame = OutboundFrame.Control(OPCODE_CLOSE, closePayload)
+                        fin = true
+                    } else if (queue.isNotEmpty()) {
+                        frame = queue.removeFirst()
+                        fin = when (frame) {
+                            is OutboundFrame.Control -> true
+                            is OutboundFrame.Data -> {
+                                val next = queue.peekFirst()
+                                !(next is OutboundFrame.Data && next.opcode == OPCODE_CONTINUATION)
+                            }
+                        }
+                    } else {
+                        val closePayload = pendingClose ?: return
+                        pendingClose = null
+                        frame = OutboundFrame.Control(OPCODE_CLOSE, closePayload)
+                        fin = true
                     }
                     activeSink = sink ?: return
                 }
@@ -446,8 +506,7 @@ internal class PinnedRfc6455WebSocket private constructor(
                                 sentClose = true
                                 bothClosed = receivedClose
                                 if (bothClosed) {
-                                    drainTimer?.shutdownNow()
-                                    drainTimer = null
+                                    markCleanClosedLocked()
                                 }
                             }
                             if (bothClosed) {
@@ -455,6 +514,8 @@ internal class PinnedRfc6455WebSocket private constructor(
                                 notifyClosedOnce(receivedCloseCode, receivedCloseReason)
                                 return
                             }
+                            // After sending CLOSE, RFC6455 forbids sending further frames; writer can finish.
+                            return
                         }
                     }
                     is OutboundFrame.Data -> {
@@ -462,12 +523,19 @@ internal class PinnedRfc6455WebSocket private constructor(
                         activeSink.flush()
                         synchronized(lock) {
                             queuedBytes -= frame.queuedBytes
+                            queuedEntries -= frame.queuedEntries
                         }
                     }
                 }
             }
         } catch (t: Throwable) {
             failWebSocket(t, null)
+        } finally {
+            synchronized(lock) {
+                writerDone = true
+                writerThread = null
+            }
+            maybeCompleteTermination()
         }
     }
 
@@ -500,7 +568,7 @@ internal class PinnedRfc6455WebSocket private constructor(
                 if (payloadLength > 125L) throw IOException("Control frame payload exceeds 125 bytes")
                 val controlPayload = activeSource.readByteArray(payloadLength)
                 when (opcode) {
-                    OPCODE_PING -> enqueueControl(OPCODE_PONG, controlPayload)
+                    OPCODE_PING -> enqueuePong(controlPayload)
                     OPCODE_PONG -> Unit
                     OPCODE_CLOSE -> {
                         val closeCode: Int
@@ -524,8 +592,13 @@ internal class PinnedRfc6455WebSocket private constructor(
                             receivedCloseCode = closeCode
                             receivedCloseReason = closeReason
                             alreadySentClose = sentClose
-                            drainTimer?.shutdownNow()
-                            drainTimer = null
+                            if (alreadySentClose) {
+                                markCleanClosedLocked()
+                            } else {
+                                drainTimer?.shutdownNow()
+                                drainTimer = null
+                                (lock as Object).notifyAll()
+                            }
                         }
                         listener.onClosing(this, closeCode, closeReason)
                         if (alreadySentClose) {
@@ -533,7 +606,7 @@ internal class PinnedRfc6455WebSocket private constructor(
                             notifyClosedOnce(closeCode, closeReason)
                         } else {
                             synchronized(lock) {
-                                scheduleCloseDrainLocked()
+                                if (!closed) scheduleCloseDrainLocked()
                             }
                         }
                         return
@@ -654,12 +727,31 @@ internal class PinnedRfc6455WebSocket private constructor(
         }
     }
 
+    private fun clearQueueLocked() {
+        queue.clear()
+        queuedBytes = 0L
+        queuedEntries = 0
+        pendingPong = null
+        pendingClose = null
+    }
+
+    private fun markCleanClosedLocked() {
+        closed = true
+        clearQueueLocked()
+        drainTimer?.shutdownNow()
+        drainTimer = null
+        (lock as Object).notifyAll()
+    }
+
     private fun closeQuietly() {
         val activeSocket: Socket?
         synchronized(lock) {
             drainTimer?.shutdownNow()
             drainTimer = null
             activeSocket = socket
+            socket = null
+            sink = null
+            source = null
             (lock as Object).notifyAll()
         }
         runCatching { activeSocket?.close() }
@@ -674,19 +766,43 @@ internal class PinnedRfc6455WebSocket private constructor(
     private fun failWebSocket(t: Throwable, response: Response?) {
         val activeSocket: Socket?
         synchronized(lock) {
+            if (closed) return
             if (failed && closedOrFailed.get()) return
             failed = true
-            queue.clear()
-            queuedBytes = 0L
+            clearQueueLocked()
             drainTimer?.shutdownNow()
             drainTimer = null
             activeSocket = socket
+            socket = null
+            sink = null
+            source = null
             (lock as Object).notifyAll()
         }
         runCatching { activeSocket?.close() }
         if (closedOrFailed.compareAndSet(false, true)) {
             listener.onFailure(this, t, response)
         }
+    }
+
+    private fun maybeCompleteTermination() {
+        val callback = synchronized(lock) { maybeCompleteTerminationLocked() }
+        callback?.invoke()
+    }
+
+    private fun maybeCompleteTerminationLocked(): (() -> Unit)? {
+        if (terminated) return null
+        val workersFinished = readerDone && (!writerStarted || writerDone)
+        if (!workersFinished) return null
+        terminated = true
+        clearQueueLocked()
+        drainTimer?.shutdownNow()
+        drainTimer = null
+        socket = null
+        sink = null
+        source = null
+        val cb = onTerminateCallback
+        onTerminateCallback = null
+        return cb
     }
 
     companion object {
@@ -700,6 +816,7 @@ internal class PinnedRfc6455WebSocket private constructor(
         private const val FRAGMENT_SIZE_BYTES = 1024 * 1024 // 1 MiB fragments
         private const val MAX_MESSAGE_BYTES = 64L * 1024 * 1024
         private const val MAX_QUEUED_BYTES = 64L * 1024 * 1024
+        private const val MAX_QUEUED_ENTRIES = 1024
         private const val CLOSE_DRAIN_TIMEOUT_MS = 10_000L
         private const val MAX_HEADER_LINE_BYTES = 16L * 1024L
         private val EMPTY_BYTES = ByteArray(0)
@@ -714,6 +831,7 @@ internal class PinnedRfc6455WebSocket private constructor(
             readTimeoutMs: Int = 30_000,
             maxMessageBytes: Long = MAX_MESSAGE_BYTES,
             maxQueuedBytes: Long = MAX_QUEUED_BYTES,
+            maxQueuedEntries: Int = MAX_QUEUED_ENTRIES,
             fragmentSizeBytes: Int = FRAGMENT_SIZE_BYTES,
             closeDrainTimeoutMs: Long = CLOSE_DRAIN_TIMEOUT_MS,
             onTerminate: () -> Unit = {},
@@ -723,6 +841,7 @@ internal class PinnedRfc6455WebSocket private constructor(
                 listener = listener,
                 maxMessageBytes = maxMessageBytes,
                 maxQueuedBytes = maxQueuedBytes,
+                maxQueuedEntries = maxQueuedEntries,
                 fragmentSizeBytes = fragmentSizeBytes,
                 closeDrainTimeoutMs = closeDrainTimeoutMs,
             )

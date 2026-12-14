@@ -903,6 +903,314 @@ class PinnedHostTransportTest {
         assertEquals(1005, closedCode.get())
     }
 
+    @Test
+    fun cleanCloseTerminatesBothWorkersInBothCloseOrderings() {
+        val cert = heldCert()
+
+        // 1. Client-initiated close -> server echoes close -> both reader & writer must terminate.
+        val clientTerminated = CountDownLatch(1)
+        val clientClosed = CountDownLatch(1)
+        val clientOpened = CountDownLatch(1)
+        val clientServer = tlsServer(
+            cert,
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                            webSocket.close(if (code == 1005) 1000 else code, reason)
+                        }
+                    })
+            },
+        )
+        val clientWs = PinnedRfc6455WebSocket.connect(
+            request = okhttp3.Request.Builder().url("https://localhost:${clientServer.port}/ws").build(),
+            sslContext = pinnedSslContext(cert.certificate),
+            hostnameVerifier = HostnameVerifier { host, _ -> host.equals("localhost", ignoreCase = true) },
+            listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    clientOpened.countDown()
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    clientClosed.countDown()
+                }
+            },
+            onTerminate = { clientTerminated.countDown() },
+        )
+        track(AutoCloseable { clientWs.cancel() })
+        assertTrue(clientOpened.await(5, TimeUnit.SECONDS))
+        assertTrue(clientWs.close(1000, "client-first"))
+        assertTrue(clientClosed.await(5, TimeUnit.SECONDS))
+        assertTrue("Client-initiated clean close leaked writer or reader worker", clientTerminated.await(5, TimeUnit.SECONDS))
+
+        // 2. Server-initiated close -> client replies -> both reader & writer must terminate.
+        val serverTerminated = CountDownLatch(1)
+        val serverClosed = CountDownLatch(1)
+        val serverOpened = CountDownLatch(1)
+        val serverInitiated = tlsServer(
+            cert,
+            object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                        override fun onOpen(webSocket: WebSocket, response: Response) {
+                            webSocket.close(1000, "server-first")
+                        }
+                    })
+            },
+        )
+        val serverWs = PinnedRfc6455WebSocket.connect(
+            request = okhttp3.Request.Builder().url("https://localhost:${serverInitiated.port}/ws").build(),
+            sslContext = pinnedSslContext(cert.certificate),
+            hostnameVerifier = HostnameVerifier { host, _ -> host.equals("localhost", ignoreCase = true) },
+            listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    serverOpened.countDown()
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(if (code == 1005) 1000 else code, reason)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    serverClosed.countDown()
+                }
+            },
+            onTerminate = { serverTerminated.countDown() },
+        )
+        track(AutoCloseable { serverWs.cancel() })
+        assertTrue(serverOpened.await(5, TimeUnit.SECONDS))
+        assertTrue(serverClosed.await(5, TimeUnit.SECONDS))
+        assertTrue("Server-initiated clean close leaked writer or reader worker", serverTerminated.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun writerQueueBoundsEntriesBytesEmptyMessagesAndCoalescesPongsWithoutBlockingClose() {
+        val cert = heldCert()
+        val serverSocket = java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        track(serverSocket)
+        val certificates = HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val serverTlsFactory = certificates.sslSocketFactory()
+        val pauseReading = CountDownLatch(1)
+        val serverThread = Thread({
+            serverSocket.accept().use { raw ->
+                (serverTlsFactory.createSocket(raw, "localhost", serverSocket.localPort, true) as javax.net.ssl.SSLSocket).use { tls ->
+                    tls.useClientMode = false
+                    tls.startHandshake()
+                    val inp = tls.inputStream.bufferedReader()
+                    var secKey: String? = null
+                    while (true) {
+                        val line = inp.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
+                            secKey = line.substringAfter(':').trim()
+                        }
+                    }
+                    val accept = Base64.getEncoder().encodeToString(
+                        MessageDigest.getInstance("SHA-1")
+                            .digest((secKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.ISO_8859_1)),
+                    )
+                    val out = tls.outputStream
+                    out.write(
+                        ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+                            .toByteArray(Charsets.ISO_8859_1),
+                    )
+                    // Flood PING control frames while never reading client output so socket send buffer fills.
+                    repeat(64) { idx ->
+                        out.write(byteArrayOf(0x89.toByte(), 1, idx.toByte()))
+                    }
+                    out.flush()
+                    pauseReading.await(10, TimeUnit.SECONDS)
+                }
+            }
+        }, "backpressure-ws-server").apply { isDaemon = true; start() }
+        track(AutoCloseable {
+            pauseReading.countDown()
+            serverThread.interrupt()
+        })
+
+        val opened = CountDownLatch(1)
+        val terminated = CountDownLatch(1)
+        val failed = CountDownLatch(1)
+        val ws = PinnedRfc6455WebSocket.connect(
+            request = okhttp3.Request.Builder().url("https://localhost:${serverSocket.localPort}/ws").build(),
+            sslContext = pinnedSslContext(cert.certificate),
+            hostnameVerifier = HostnameVerifier { host, _ -> host.equals("localhost", ignoreCase = true) },
+            maxMessageBytes = 64 * 1024L,
+            maxQueuedBytes = 128 * 1024L,
+            maxQueuedEntries = 8,
+            fragmentSizeBytes = 16 * 1024,
+            closeDrainTimeoutMs = 500L,
+            listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    opened.countDown()
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    failed.countDown()
+                }
+            },
+            onTerminate = { terminated.countDown() },
+        )
+        track(AutoCloseable { ws.cancel() })
+        assertTrue(opened.await(5, TimeUnit.SECONDS))
+
+        // First fill the kernel socket buffer using individually valid messages until enqueue rejects on bytes/entries.
+        var rejectedValid = false
+        val chunk = "q".repeat(32 * 1024)
+        for (i in 0 until 200) {
+            if (!ws.send(chunk)) {
+                rejectedValid = true
+                break
+            }
+        }
+        assertTrue("Expected individually valid messages to hit byte/entry queue bound", rejectedValid)
+
+        // Close must still make bounded progress and terminate workers even with a blocked writer.
+        ws.close(1000, "overflow")
+        assertTrue("Blocked writer close did not time out / fail promptly", failed.await(5, TimeUnit.SECONDS))
+        assertTrue("Blocked writer workers did not terminate", terminated.await(5, TimeUnit.SECONDS))
+
+        // Separate check: zero-byte messages must hit maxQueuedEntries before unbounded growth.
+        val entryServerSocket = java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        track(entryServerSocket)
+        val entryPause = CountDownLatch(1)
+        val entryServerThread = Thread({
+            entryServerSocket.accept().use { raw ->
+                (serverTlsFactory.createSocket(raw, "localhost", entryServerSocket.localPort, true) as javax.net.ssl.SSLSocket).use { tls ->
+                    tls.useClientMode = false
+                    tls.startHandshake()
+                    val inp = tls.inputStream.bufferedReader()
+                    var secKey: String? = null
+                    while (true) {
+                        val line = inp.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
+                            secKey = line.substringAfter(':').trim()
+                        }
+                    }
+                    val accept = Base64.getEncoder().encodeToString(
+                        MessageDigest.getInstance("SHA-1")
+                            .digest((secKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.ISO_8859_1)),
+                    )
+                    tls.outputStream.write(
+                        ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+                            .toByteArray(Charsets.ISO_8859_1),
+                    )
+                    tls.outputStream.flush()
+                    entryPause.await(10, TimeUnit.SECONDS)
+                }
+            }
+        }, "empty-entry-bound-server").apply { isDaemon = true; start() }
+        track(AutoCloseable {
+            entryPause.countDown()
+            entryServerThread.interrupt()
+        })
+
+        val emptyOpened = CountDownLatch(1)
+        val emptyWs = PinnedRfc6455WebSocket.connect(
+            request = okhttp3.Request.Builder().url("https://localhost:${entryServerSocket.localPort}/ws").build(),
+            sslContext = pinnedSslContext(cert.certificate),
+            hostnameVerifier = HostnameVerifier { host, _ -> host.equals("localhost", ignoreCase = true) },
+            maxMessageBytes = 1024L,
+            maxQueuedBytes = 1024 * 1024L,
+            maxQueuedEntries = 4,
+            closeDrainTimeoutMs = 500L,
+            listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    emptyOpened.countDown()
+                }
+            },
+        )
+        track(AutoCloseable { emptyWs.cancel() })
+        assertTrue(emptyOpened.await(5, TimeUnit.SECONDS))
+        var rejectedEmpty = false
+        for (i in 0 until 20_000) {
+            if (!emptyWs.send("")) {
+                rejectedEmpty = true
+                break
+            }
+        }
+        assertTrue("Zero-byte messages bypassed maxQueuedEntries bound", rejectedEmpty)
+        emptyWs.cancel()
+    }
+
+    @Test
+    fun ipv6UpgradeSendsBracketedHostAuthorityWithNonDefaultPort() {
+        val ipv6Loopback = InetAddress.getByName("::1")
+        val cert = HeldCertificate.Builder()
+            .commonName("::1")
+            .addSubjectAlternativeName("::1")
+            .keyPair(java.security.KeyPairGenerator.getInstance("EC").apply {
+                initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+            }.generateKeyPair())
+            .build()
+        val fp = spkiFingerprint(cert.certificate)
+        val observedHostHeader = AtomicReference<String?>(null)
+        val certificates = HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val serverSocket = java.net.ServerSocket(0, 1, ipv6Loopback)
+        track(serverSocket)
+        val serverPort = serverSocket.localPort
+        val serverThread = Thread({
+            serverSocket.accept().use { raw ->
+                (certificates.sslSocketFactory().createSocket(raw, "::1", serverPort, true) as javax.net.ssl.SSLSocket).use { tls ->
+                    tls.useClientMode = false
+                    tls.startHandshake()
+                    val inp = tls.inputStream.bufferedReader()
+                    var secKey: String? = null
+                    while (true) {
+                        val line = inp.readLine() ?: break
+                        if (line.isEmpty()) break
+                        if (line.startsWith("Host:", ignoreCase = true)) {
+                            observedHostHeader.set(line.substringAfter(':').trim())
+                        }
+                        if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
+                            secKey = line.substringAfter(':').trim()
+                        }
+                    }
+                    val accept = Base64.getEncoder().encodeToString(
+                        MessageDigest.getInstance("SHA-1")
+                            .digest((secKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.ISO_8859_1)),
+                    )
+                    val out = tls.outputStream
+                    out.write(
+                        ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+                            .toByteArray(Charsets.ISO_8859_1),
+                    )
+                    out.flush()
+                    // Wait for client close and echo it.
+                    val b0 = tls.inputStream.read()
+                    if (b0 != -1) {
+                        out.write(byteArrayOf(0x88.toByte(), 2, 0x03, 0xE8.toByte()))
+                        out.flush()
+                    }
+                }
+            }
+        }, "ipv6-ws-server").apply { isDaemon = true; start() }
+        track(AutoCloseable { serverThread.interrupt() })
+
+        val transport = track(PinnedHostTransport("https://[::1]:$serverPort", fp))
+        val opened = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val ws = transport.openSocket(
+            SocketLane.RELIABLE,
+            null,
+            "ipv6-cred",
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    opened.countDown()
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    closed.countDown()
+                }
+            },
+        )
+        assertTrue(opened.await(5, TimeUnit.SECONDS))
+        assertEquals("[::1]:$serverPort", observedHostHeader.get())
+        ws.close(1000, "done")
+        assertTrue(closed.await(5, TimeUnit.SECONDS))
+    }
+
     private fun pinnedSslContext(leaf: X509Certificate): SSLContext {
         val tm = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit

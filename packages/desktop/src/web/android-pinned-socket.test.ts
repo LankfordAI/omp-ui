@@ -17,15 +17,26 @@ const PINNED_ORIGIN = `https://omp-${"a1".repeat(24)}.invalid/`;
 
 type Sent = { op: string; id: number; lane?: string; key?: string; text?: string };
 
+const textDecoder = new TextDecoder("utf-8", { fatal: true });
+
 /** Stands in for the androidx WebMessageListener injected object. */
 class Bridge {
   readonly sent: Sent[] = [];
+  readonly rawSent: Array<string | ArrayBuffer> = [];
   private readonly listeners: Array<(ev: MessageEvent) => void> = [];
   full = false;
 
-  postMessage(message: string): void {
+  postMessage(message: string | ArrayBuffer): void {
     if (this.full) throw new Error("native send queue full");
-    this.sent.push(JSON.parse(message) as Sent);
+    this.rawSent.push(message);
+    if (message instanceof ArrayBuffer) {
+      const view = new DataView(message);
+      const id = view.getUint32(0, false);
+      const text = textDecoder.decode(new Uint8Array(message, 4));
+      this.sent.push({ op: "send", id, text });
+    } else {
+      this.sent.push(JSON.parse(message) as Sent);
+    }
   }
 
   addEventListener(_type: "message", listener: (ev: MessageEvent) => void): void {
@@ -123,7 +134,31 @@ describe("pinned Android transport", () => {
     bridge.event({ event: "text", id, text: "{\"t\":\"ev\"}" });
     expect(seen.messages).toEqual(["{\"t\":\"ev\"}"]);
     socket.send("hello");
+    expect(bridge.rawSent.at(-1)).toBeInstanceOf(ArrayBuffer);
     expect(bridge.sent.at(-1)).toEqual({ op: "send", id, text: "hello" });
+  });
+
+  it("frames outbound text with 4-byte id plus raw UTF-8 without double JSON escaping and fails explicitly above 64 MiB", async () => {
+    const socket = openRemoteSocket("reliable");
+    const seen = record(socket);
+    const { id } = bridge.opened("reliable");
+    bridge.event({ event: "open", id });
+
+    const quoted = "\"\\".repeat(1024);
+    socket.send(quoted);
+    const raw = bridge.rawSent.at(-1);
+    expect(raw).toBeInstanceOf(ArrayBuffer);
+    expect((raw as ArrayBuffer).byteLength).toBe(4 + quoted.length);
+    expect(bridge.sent.at(-1)).toEqual({ op: "send", id, text: quoted });
+
+    // Oversized send (> 64 MiB UTF-8 bytes) fails explicitly with error + abnormal close.
+    const oversized = "x".repeat(64 * 1024 * 1024 + 1);
+    socket.send(oversized);
+    await Promise.resolve();
+    expect(socket.readyState).toBe(WebSocket.CLOSED);
+    expect(seen.errors).toBe(1);
+    expect(seen.closes).toEqual([1006]);
+    expect(bridge.sent.at(-1)).toEqual({ op: "close", id });
   });
 
   it("strips the id prefix and preserves the binary payload byte for byte", () => {

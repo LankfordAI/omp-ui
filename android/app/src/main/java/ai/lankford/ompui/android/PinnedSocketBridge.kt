@@ -123,11 +123,55 @@ internal class PinnedSocketBridge(
         proxy: JavaScriptReplyProxy,
     ) {
         if (closed || view !== webView || !ownsView() || !isMainFrame ||
-            message.type != WebMessageCompat.TYPE_STRING ||
             !HostPolicy.isTrusted(sourceOrigin.toString(), viewOrigin) ||
             !HostPolicy.isTrusted(view.url, viewOrigin)) return
-        val value = message.data ?: return
-        if (value.length > MAX_CONTROL_CHARS) return
+        when (message.type) {
+            WebMessageCompat.TYPE_ARRAY_BUFFER -> {
+                receiveBinarySend(message.arrayBuffer, proxy)
+                return
+            }
+            WebMessageCompat.TYPE_STRING -> {
+                val value = message.data ?: return
+                receiveControl(value, proxy)
+            }
+            else -> return
+        }
+    }
+
+    private fun receiveBinarySend(frame: ByteArray, proxy: JavaScriptReplyProxy) {
+        if (frame.size < 4) return
+        val id = ((frame[0].toInt() and 0xff) shl 24) or
+            ((frame[1].toInt() and 0xff) shl 16) or
+            ((frame[2].toInt() and 0xff) shl 8) or
+            (frame[3].toInt() and 0xff)
+        if (id <= 0) return
+        val record = find(id) ?: return
+        if (record.proxy !== proxy || record.closed) return
+        val payloadSize = (frame.size - 4).toLong()
+        if (payloadSize > MAX_MESSAGE_BYTES) {
+            failLaneAndResync(record)
+            return
+        }
+        val text = decodeStrictUtf8(frame, 4, frame.size - 4)
+        if (text == null) {
+            failLaneAndResync(record)
+            return
+        }
+        sendText(record, text, payloadSize)
+    }
+
+    private fun receiveControl(value: String, proxy: JavaScriptReplyProxy) {
+        if (value.length > MAX_JSON_ENVELOPE_CHARS) {
+            // Try to extract the socket id from the prefix so an oversized JSON send fails
+            // explicitly rather than silently stranding its caller.
+            extractIdPrefix(value)?.let { id ->
+                val record = find(id)
+                if (record != null && record.proxy === proxy && !record.closed) {
+                    failLaneAndResync(record)
+                }
+            }
+            return
+        }
         val request = runCatching { JSONObject(value) }.getOrNull() ?: return
         val rawId = request.opt("id")
         val id = when (rawId) {
@@ -203,16 +247,27 @@ internal class PinnedSocketBridge(
     }
 
     private fun send(request: JSONObject, id: Int, proxy: JavaScriptReplyProxy) {
-        if (request.keys().asSequence().toSet() != setOf("op", "id", "text") ||
-            request.optString("op") != "send") return
         val record = find(id) ?: return
         if (record.proxy !== proxy || record.closed) return
-        val text = request.opt("text") as? String ?: return
+        if (request.keys().asSequence().toSet() != setOf("op", "id", "text") ||
+            request.optString("op") != "send") {
+            failLaneAndResync(record)
+            return
+        }
+        val text = request.opt("text") as? String
+        if (text == null) {
+            failLaneAndResync(record)
+            return
+        }
         val size = utf8ByteLength(text).toLong()
         if (size > MAX_MESSAGE_BYTES) {
             failLaneAndResync(record)
             return
         }
+        sendText(record, text, size)
+    }
+
+    private fun sendText(record: LaneSocket, text: String, size: Long) {
         val socket = record.socket
         if (socket == null || !record.open) {
             failLaneAndResync(record)
@@ -431,6 +486,33 @@ internal class PinnedSocketBridge(
         frames = null
     }
 
+    /**
+     * Revokes live lanes while keeping the WebView alive (for example when a 401 arrives while
+     * a newer foreground pairing candidate owns the screen). Posts abnormal close to the page
+     * before shutting down both native lanes and disabling further bridge use.
+     */
+    fun revoke() {
+        if (closed) return
+        val liveReliable = reliable
+        val liveFrames = frames
+        val currentProxy = replyProxy
+        if (currentProxy != null) {
+            if (liveFrames != null && !liveFrames.closed && liveFrames.proxy === currentProxy) {
+                postImmediate(
+                    currentProxy,
+                    JSONObject().put("event", "close").put("id", liveFrames.id).put("code", 1006).toString(),
+                )
+            }
+            if (liveReliable != null && !liveReliable.closed && liveReliable.proxy === currentProxy) {
+                postImmediate(
+                    currentProxy,
+                    JSONObject().put("event", "close").put("id", liveReliable.id).put("code", 1006).toString(),
+                )
+            }
+        }
+        close(removeListener = true)
+    }
+
     fun close(removeListener: Boolean = true) {
         if (closed) return
         closed = true
@@ -548,6 +630,24 @@ internal class PinnedSocketBridge(
         }
     }
 
+    private fun decodeStrictUtf8(bytes: ByteArray, offset: Int, length: Int): String? {
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        return try {
+            decoder.decode(java.nio.ByteBuffer.wrap(bytes, offset, length)).toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            null
+        }
+    }
+
+    private fun extractIdPrefix(raw: String): Int? {
+        val window = raw.substring(0, minOf(raw.length, 256))
+        val match = ID_PREFIX_REGEX.find(window) ?: return null
+        val parsed = match.groupValues[1].toLongOrNull() ?: return null
+        return if (parsed in 1L..Int.MAX_VALUE.toLong()) parsed.toInt() else null
+    }
+
     private fun utf8ByteLength(text: String): Int {
         var count = 0
         var i = 0
@@ -581,7 +681,9 @@ internal class PinnedSocketBridge(
     companion object {
         const val NAME = "__ompAndroidPinnedSockets"
         private val FRAME_KEY = Regex("[0-9a-f]{64}")
-        private const val MAX_CONTROL_CHARS = 64 * 1024 * 1024
+        private val ID_PREFIX_REGEX = Regex(""""id"\s*:\s*(\d+)""")
+        // Allow JSON-escaped send envelopes for valid 64 MiB UTF-8 payloads (up to 6x for \uXXXX escapes + envelope).
+        private const val MAX_JSON_ENVELOPE_CHARS = 128 * 1024 * 1024 + 4096
         private const val MAX_MESSAGE_BYTES = 64L * 1024 * 1024
         private const val MAX_OUTBOUND_QUEUE_BYTES = 64L * 1024 * 1024
         private const val MAX_BACKLOG_BYTES = 64L * 1024 * 1024

@@ -22,10 +22,12 @@ const FRAME_KEY = /^[0-9a-f]{64}$/;
 const MAX_SOCKET_ID = 0x7fff_ffff;
 const ABNORMAL_CLOSE = 1006;
 const NO_STATUS_CLOSE = 1005;
+const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+const textEncoder = new TextEncoder();
 
 /** The androidx WebMessageListener injected object's documented EventTarget-compatible surface. */
 interface PinnedBridge {
-  postMessage(message: string): void;
+  postMessage(message: string | ArrayBuffer): void;
   addEventListener(type: "message", listener: (ev: MessageEvent) => void): void;
 }
 
@@ -122,7 +124,7 @@ class PinnedSocket extends EventTarget {
     if (typeof data !== "string") {
       throw new TypeError("the pinned transport carries text frames only");
     }
-    this.mux.post(this, { op: "send", id: this.id, text: data });
+    this.mux.postSend(this, data);
   }
 
   close(code?: number): void {
@@ -192,6 +194,24 @@ class PinnedMux {
     } catch {
       // The bridge refused the message (torn down, or native rejected it): this socket cannot
       // continue. Close locally rather than queue anything on this side.
+      socket.finish(ABNORMAL_CLOSE, false);
+    }
+  }
+
+  postSend(socket: PinnedSocket, text: string): void {
+    // Prefix with 4-byte unsigned socket id + raw UTF-8 bytes so the payload is never JSON-escaped
+    // a second time and the 64 MiB limit applies strictly to original wire text bytes.
+    const encoded = textEncoder.encode(text);
+    if (encoded.byteLength > MAX_MESSAGE_BYTES) {
+      socket.failed();
+      return;
+    }
+    const frame = new Uint8Array(4 + encoded.byteLength);
+    new DataView(frame.buffer).setUint32(0, socket.id, false);
+    frame.set(encoded, 4);
+    try {
+      this.bridge.postMessage(frame.buffer);
+    } catch {
       socket.finish(ABNORMAL_CLOSE, false);
     }
   }

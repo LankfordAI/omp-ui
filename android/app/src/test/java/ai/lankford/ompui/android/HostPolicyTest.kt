@@ -72,15 +72,16 @@ class HostPolicyTest {
     }
 
     @Test fun validatesPinnedAssetAndDownloadTargets() {
-        assertEquals("/assets/app.js", HostPolicy.pinnedTarget("/assets/app.js", null, download = false))
-        assertEquals("/api/download?id=a%20b&name=x", HostPolicy.pinnedTarget(
-            "/api/download", "id=a%20b&name=x", download = true))
-        assertNull(HostPolicy.pinnedTarget("/assets/app.js", "v=1", download = false))
-        assertNull(HostPolicy.pinnedTarget("/api/%2e%2e/secret", null, download = true))
-        assertNull(HostPolicy.pinnedTarget("/api/../secret", null, download = true))
-        assertNull(HostPolicy.pinnedTarget("//evil.example/x", null, download = true))
-        assertNull(HostPolicy.pinnedTarget("/api/download", "x=#fragment", download = true))
-        assertNull(HostPolicy.pinnedTarget("/api/download", "x=has space", download = true))
+        assertEquals("/assets/app.js", HostPolicy.pinnedTarget("/assets/app.js", null))
+        assertEquals("/assets/download.txt", HostPolicy.pinnedTarget("/assets/download.txt", null))
+        assertNull(HostPolicy.pinnedTarget("/assets/app.js", "v=1"))
+        assertNull(HostPolicy.pinnedTarget("/api/download", "id=a%20b&name=x"))
+        assertNull(HostPolicy.pinnedTarget("/api/download", null))
+        assertNull(HostPolicy.pinnedTarget("/api/%2e%2e/secret", null))
+        assertNull(HostPolicy.pinnedTarget("/api/../secret", null))
+        assertNull(HostPolicy.pinnedTarget("//evil.example/x", null))
+        assertNull(HostPolicy.pinnedTarget("/assets/download.txt", "x=#fragment"))
+        assertNull(HostPolicy.pinnedTarget("/assets/download.txt", "x=has space"))
     }
 
     @Test fun locksNavigationToExactSchemeHostAndEffectivePort() {

@@ -338,7 +338,7 @@ internal class TestPinnedTlsHost(
                 when {
                     text == "ping-binary" -> webSocket.send(RELIABLE_BINARY_PAYLOAD.toByteString())
                     text == "close-normal" -> webSocket.close(1000, "done")
-                    else -> webSocket.send("""{"t":"echo","lane":"reliable","data":${org.json.JSONObject.quote(text)}}""")
+                    text.length <= 1024 -> webSocket.send("""{"t":"echo","lane":"reliable","data":${org.json.JSONObject.quote(text)}}""")
                 }
             }
 
@@ -533,6 +533,13 @@ internal class TestPinnedTlsHost(
                           return id;
                         },
                         send(id, text) {
+                          const encoded = new TextEncoder().encode(text);
+                          const frame = new Uint8Array(4 + encoded.byteLength);
+                          new DataView(frame.buffer).setUint32(0, id, false);
+                          frame.set(encoded, 4);
+                          window.__ompAndroidPinnedSockets.postMessage(frame.buffer);
+                        },
+                        sendJson(id, text) {
                           window.__ompAndroidPinnedSockets.postMessage(JSON.stringify({ op: 'send', id, text }));
                         },
                         close(id) {

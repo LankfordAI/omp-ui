@@ -230,7 +230,7 @@ internal class WebDownloads(
         try {
             val uri = Uri.parse(current.url)
             val path = uri.encodedPath ?: error("Missing download path")
-            val target = HostPolicy.pinnedTarget(path, uri.encodedQuery, download = true)
+            val target = HostPolicy.pinnedTarget(path, uri.encodedQuery)
                 ?: error("Invalid pinned download path")
             val owner = current.owner ?: error("Pinned transport or credential expired")
             val response = owner.transport.get(target, owner.credential) { call ->

@@ -130,6 +130,32 @@ class ShellPinnedConnectionTest {
         }
     }
 
+    @Test fun escapedJsonEnvelopeDoesNotDropValidLargeSend() {
+        TestPinnedTlsHost(host = "localhost", mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { host ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                requireArrayBufferSupport(scenario)
+                pairWithPassword(scenario, host, TestPinnedTlsHost.expectedVirtualOrigin(host.origin, host.fingerprint))
+                val reliableId = js(scenario, "String(window.pinnedTest.open('reliable'))").trim('"').toInt()
+                await("Reliable lane did not open for envelope boundary") { hasBridgeEvent(scenario, reliableId, "open") }
+                val size = 33 * 1024 * 1024
+                js(scenario, "window.pinnedTest.send($reliableId, '\"'.repeat($size))")
+                await("Binary UTF-8 send above 32 MiB did not reach the server") {
+                    host.reliableMessages.any { it.length == size && it.all { char -> char == '\"' } }
+                }
+                val jsonSize = 20 * 1024 * 1024
+                js(scenario, "window.pinnedTest.sendJson($reliableId, '\\\\'.repeat($jsonSize))")
+                await("Escaped JSON send did not reach the server") {
+                    host.reliableMessages.any { it.length == jsonSize && it.all { char -> char == '\\' } }
+                }
+                val oversized = 64 * 1024 * 1024 + 1
+                js(scenario, "window.pinnedTest.send($reliableId, 'x'.repeat($oversized))")
+                await("Oversized send did not fail explicitly") { hasBridgeEvent(scenario, reliableId, "error") }
+                await("Oversized send did not close for resync") { hasBridgeEvent(scenario, reliableId, "close") }
+                assertFalse("Oversized send reached the server", host.reliableMessages.any { it.length == oversized })
+            }
+        }
+    }
+
     @Test fun tokenPairingSavesEncryptedSessionWithoutPlaintextLeak() {
         TestPinnedTlsHost(mode = TestPinnedTlsHost.AuthMode.TOKEN).use { host ->
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -577,6 +603,11 @@ class ShellPinnedConnectionTest {
                     val activeViewOrigin = TestPinnedTlsHost.expectedVirtualOrigin(activeHost.origin, activeHost.fingerprint)
                     val candidateViewOrigin = TestPinnedTlsHost.expectedVirtualOrigin(candidateHost.origin, candidateHost.fingerprint)
                     pairWithPassword(scenario, activeHost, activeViewOrigin)
+                    val reliableId = js(scenario, "String(window.pinnedTest.open('reliable'))").trim('"').toInt()
+                    await("Old reliable lane did not open") { hasBridgeEvent(scenario, reliableId, "open") }
+                    val framesId = js(scenario, "String(window.pinnedTest.open('frames', ${JSONObject.quote(TestPinnedTlsHost.DEFAULT_FRAME_KEY)}))")
+                        .trim('"').toInt()
+                    await("Old frames lane did not open") { hasBridgeEvent(scenario, framesId, "open") }
 
                     candidateHost.responseDelayMs.set(1000)
                     openAddress(scenario, candidateHost.pairingLink)
@@ -589,6 +620,10 @@ class ShellPinnedConnectionTest {
                     assertEquals("\"401\"", status)
                     assertNull("Confirmed 401 kept the revoked stored credential",
                         SavedSignIns(context).readPinnedSession(activeHost.origin, activeHost.fingerprint))
+                    await("Revoked reliable lane was not closed") { hasBridgeEvent(scenario, reliableId, "close") }
+                    await("Revoked frames lane was not closed") { hasBridgeEvent(scenario, framesId, "close") }
+                    js(scenario, "window.pinnedTest.send($reliableId, 'revoked-must-not-send')")
+                    assertFalse("Revoked lane reached the host", activeHost.reliableMessages.contains("revoked-must-not-send"))
 
                     submitPasswordDialog(candidateHost.password.get())
                     waitForPinnedPage(scenario, candidateViewOrigin)

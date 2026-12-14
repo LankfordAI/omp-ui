@@ -613,8 +613,12 @@ class MainActivity : ComponentActivity() {
             host.session = null
         }
         if (pinnedAttempts.isNotEmpty()) {
-            // A newer explicit pairing choice owns the foreground. The stale 401 must not restart
-            // this host or invalidate that candidate; a later bare reconnect will reauthenticate.
+            // The newer candidate owns the foreground, but the revoked host must stop immediately.
+            // Keep only its retained view for possible display after the candidate resolves.
+            host.socketBridge?.revoke()
+            host.socketBridge = null
+            host.transport?.close()
+            host.transport = null
             host.needsReauthentication = true
             return
         }
@@ -945,7 +949,7 @@ class MainActivity : ComponentActivity() {
         val uri = request.url
         val path = uri.encodedPath ?: return blocked()
         if (uri.encodedFragment != null) return blocked()
-        val target = HostPolicy.pinnedTarget(path, uri.encodedQuery, download = false) ?: return blocked()
+        val target = HostPolicy.pinnedTarget(path, uri.encodedQuery) ?: return blocked()
         if (path == "/") {
             val html = host.bootstrapHtml
             if (html != null) {
