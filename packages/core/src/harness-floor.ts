@@ -9,9 +9,9 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.5.0 is adopted with the omp v19.5.0 triage (issue #1717) ports —
- * `providers.anthropic.dumpRefusals` and `providers.webSearchProviderChoice`
- * settings rows (#1719), composer integration mentions (#1720), and retired
- * `relocateForeignReasoning` (#1721) — so every supported harness has them.
+ * 19.6.1 is adopted with the omp v19.6.x ports already in-tree — precise
+ * mode (#1747), `display.usage.*` usage lines (#1749), and the stall
+ * watchdog key (#1753) — and retires `out://`: its support window ends at
+ * 19.6.1 (#1751), so no supported harness pins `out.enabled` anymore.
  */
-export const MIN_SUPPORTED_OMP = "19.5.0";
+export const MIN_SUPPORTED_OMP = "19.6.1";
