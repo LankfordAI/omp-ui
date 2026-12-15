@@ -106,6 +106,31 @@ describe("runSecretExec (ADR-0105)", () => {
     });
   });
 
+  it("scrubs an echoed short secret from stdin before returning stdout", async () => {
+    const secret = "abc12";
+    const res = await runSecretExec(
+      {
+        name: "short-pin",
+        reason: null,
+        argv: [
+          NODE,
+          "-e",
+          "const data = require('fs').readFileSync(0, 'utf8'); process.stdout.write('echo=' + data);",
+        ],
+        cwd: null,
+        deliver: { kind: "stdin", appendNewline: false },
+        timeoutMs: 10_000,
+      },
+      Buffer.from(secret, "utf8"),
+      { sessionCwd: os.tmpdir() },
+    );
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toBe("echo=[REDACTED]");
+    expect(res.stdout).not.toContain(secret);
+  });
+
   it("kills the process tree on timeout and on AbortSignal", async () => {
     const timedOut = await runSecretExec(
       {

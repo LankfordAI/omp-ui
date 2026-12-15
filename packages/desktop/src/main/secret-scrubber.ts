@@ -1,22 +1,21 @@
-import { SECRET_MIN_SCRUB_BYTES } from "@omp-ui/core";
-
 const REDACTED = "[REDACTED]";
 
 /**
- * Replaces every literal occurrence of a secret (raw UTF-8, base64, base64url,
- * URI-encoded, and JSON-escaped forms) with `[REDACTED]`.
+ * Replaces every literal occurrence of any non-empty secret (raw UTF-8, base64,
+ * base64url, URI-encoded, and JSON-escaped forms) with `[REDACTED]`.
  *
  * Must always run on the full collected output BEFORE byte truncation so a
  * secret straddling the truncation boundary cannot leak partially.
- * Secrets shorter than `SECRET_MIN_SCRUB_BYTES` are skipped to avoid corrupting
- * arbitrary output or creating a short-string oracle.
+ * Secrets of every non-empty length are included; very short values therefore
+ * can redact broad spans of ordinary output. Replacement runs in one pass so
+ * an inserted marker is never rescanned as a candidate.
  */
 export function scrubSecretOutput(text: string, secretBuf: Buffer): string {
-  if (text.length === 0 || secretBuf.length < SECRET_MIN_SCRUB_BYTES) return text;
+  if (text.length === 0 || secretBuf.length === 0) return text;
   const raw = secretBuf.toString("utf8");
   const candidates = new Set<string>();
   const add = (needle: string): void => {
-    if (Buffer.byteLength(needle, "utf8") >= SECRET_MIN_SCRUB_BYTES) candidates.add(needle);
+    if (needle.length > 0) candidates.add(needle);
   };
   add(raw);
   add(secretBuf.toString("base64"));
@@ -30,13 +29,29 @@ export function scrubSecretOutput(text: string, secretBuf: Buffer): string {
   add(jsonInner);
 
   const ordered = Array.from(candidates).sort((a, b) => b.length - a.length);
-  let result = text;
-  for (const needle of ordered) {
-    if (result.includes(needle)) {
-      result = result.split(needle).join(REDACTED);
+  const chunks: string[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    let matchIndex = -1;
+    let matchNeedle = "";
+    for (const needle of ordered) {
+      const index = text.indexOf(needle, cursor);
+      if (index === -1) continue;
+      if (
+        matchIndex === -1 ||
+        index < matchIndex ||
+        (index === matchIndex && needle.length > matchNeedle.length)
+      ) {
+        matchIndex = index;
+        matchNeedle = needle;
+      }
     }
+    if (matchIndex === -1) break;
+    chunks.push(text.slice(cursor, matchIndex), REDACTED);
+    cursor = matchIndex + matchNeedle.length;
   }
-  return result;
+  chunks.push(text.slice(cursor));
+  return chunks.join("");
 }
 
 /**
