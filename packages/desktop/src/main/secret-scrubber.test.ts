@@ -42,12 +42,26 @@ describe("scrubSecretOutput (ADR-0105)", () => {
     expect(truncated.text).toContain("[REDACTED]");
   });
 
-  it("leaves output unchanged for secrets shorter than 6 bytes", () => {
-    const shortBuf = Buffer.from("12345", "utf8");
-    expect(scrubSecretOutput("count=12345 ok", shortBuf)).toBe("count=12345 ok");
+  it("scrubs secrets of every non-empty length, including raw and encoded forms", () => {
+    const shortBuf = Buffer.from("abc12", "utf8");
+    expect(scrubSecretOutput("token=abc12 accepted", shortBuf)).toBe("token=[REDACTED] accepted");
+
+    const payload = `raw=abc12 | b64=${shortBuf.toString("base64")} | b64url=${shortBuf.toString("base64url")}`;
+    expect(scrubSecretOutput(payload, shortBuf)).toBe(
+      "raw=[REDACTED] | b64=[REDACTED] | b64url=[REDACTED]",
+    );
+
+    const oneByte = Buffer.from("T", "utf8");
+    expect(scrubSecretOutput(`raw=T b64=${oneByte.toString("base64")}`, oneByte)).toBe(
+      "raw=[REDACTED] b64=[REDACTED]",
+    );
   });
 
-  it("scrubs multibyte secrets whose UTF-8 byte length is >= 6 even when UTF-16 length is < 6", () => {
+  it("leaves output unchanged for an empty secret buffer", () => {
+    expect(scrubSecretOutput("hello", Buffer.alloc(0))).toBe("hello");
+  });
+
+  it("scrubs multibyte secrets whose UTF-8 byte length is longer than their UTF-16 length", () => {
     const raw = "ééé"; // 3 UTF-16 code units, 6 UTF-8 bytes
     const buf = Buffer.from(raw, "utf8");
     expect(buf.length).toBe(6);

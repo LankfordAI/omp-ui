@@ -33,7 +33,7 @@ Expose two opt-in, action-first host tools registered conditionally behind a Set
   - `deleteSession`
   - explicit user Revoke / Revoke all from the Session HUD `SecretsChip` (which also cancels any open held-reuse card targeting the revoked secret)
   - application exit (`killAll` → `disposeAll`)
-- Output scrubbing (`scrubSecretOutput`) redacts raw, base64, base64url, URI-encoded, and JSON-escaped forms of secrets ≥ 6 bytes across the entire collected buffer **before** 64 KiB byte truncation.
+- Output scrubbing (`scrubSecretOutput`) replaces raw, base64, base64url, URI-encoded, and JSON-escaped forms of every non-empty secret, regardless of length, across the entire collected buffer **before** 64 KiB byte truncation. Very short secrets can redact broad spans of ordinary output because every literal occurrence is removed.
 
 ## Threat Model & Honesty Contract
 
