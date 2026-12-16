@@ -62,12 +62,16 @@ const CONFIG = JSON.stringify({
   telemetry: { otlpExportEnabled: false },
 });
 
+/** Persistent agents require owner-only storage; Windows' emulated mode bits cannot establish an owner-only ACL. */
+export function supportsIsolatedAgentStorage(): boolean {
+  return process.platform !== "win32" && !!process.getuid && !!fs.constants.O_NOFOLLOW;
+}
+
 function owner(): bigint {
-  // Windows' emulated mode bits cannot establish an owner-only ACL.
-  if (process.platform === "win32" || !process.getuid || !fs.constants.O_NOFOLLOW) {
+  if (!supportsIsolatedAgentStorage()) {
     throw new Error("Cannot enforce isolated agent storage permissions on this platform");
   }
-  return BigInt(process.getuid());
+  return BigInt(process.getuid!());
 }
 
 function checkRegistry(registryDir: string, uid: bigint): void {

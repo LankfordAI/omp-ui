@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { supportsIsolatedAgentStorage } from "@omp-ui/core/agents/launch";
 import type { AgentIntent, AgentRef } from "@omp-ui/core/agents/types";
 import { AgentService, type AgentServiceOptions } from "./service";
 import { AgentPeers } from "./peer";
@@ -12,6 +13,7 @@ import { AgentPeerTransport } from "@omp-ui/server/agent-peer";
 import type { NativeTurn } from "./native";
 
 const actor = { kind: "operator", id: "operator" } as const;
+const isolated = supportsIsolatedAgentStorage();
 const start = Date.UTC(2030, 0, 7, 8, 59, 50);
 let dir: string;
 let host: AgentService;
@@ -68,7 +70,7 @@ async function recurring(quote: string) {
   await vi.advanceTimersByTimeAsync(10_001);
 }
 
-it("creates a weekday briefing through Home and revises its only clock on a trusted turn", async () => {
+it.runIf(isolated)("creates a weekday briefing through Home and revises its only clock on a trusted turn", async () => {
   await boot("observe");
   const first = await send({ kind: "send", text: "Brief me every weekday at 09:00 UTC" }, 2);
   const before = host.query(actor, { page: "agent", ref });
@@ -85,7 +87,7 @@ it("creates a weekday briefing through Home and revises its only clock on a trus
   expect(turn).toHaveBeenCalledOnce();
 });
 
-it("keeps the aborted execution pending across unrelated stops until its handle settles", async () => {
+it.runIf(isolated)("keeps the aborted execution pending across unrelated stops until its handle settles", async () => {
   await boot("observe");
   const published: number[] = [];
   options.onStatus = () => published.push(host.features().pendingStops);
@@ -111,7 +113,7 @@ it("keeps the aborted execution pending across unrelated stops until its handle 
   expect(host.query(actor, { page: "thread", ref }).messages.map(m => m.text)).toEqual(["Hold this turn"]);
 });
 
-it("broadcasts the final peer acknowledgment after the local turn has drained", async () => {
+it.runIf(isolated)("broadcasts the final peer acknowledgment after the local turn has drained", async () => {
   const peer = { agentId: randomUUID(), hostId: randomUUID() };
   const inbound = new FleetPeerStore(join(dir, "peers.json"));
   const { peerId } = inbound.createPeer({ instanceId: peer.hostId, label: "Remote" }).peer;
@@ -207,7 +209,7 @@ it.runIf(process.platform === "linux").each(["approval", "scheduled"])("executes
   expect(turn).toHaveBeenCalledTimes(2);
 });
 
-it.each(["exact", "unassigned", "partial"])("limits Observe briefing status to an %s peer grant", async scenario => {
+it.runIf(isolated).each(["exact", "unassigned", "partial"])("limits Observe briefing status to an %s peer grant", async scenario => {
   const id = randomUUID();
   const peer = { hostId: randomUUID(), agentId: randomUUID() };
   vi.spyOn(AgentPeers.prototype, "list").mockReturnValue([{ id, peer, verb: "status", label: "Fixture", source: "peer", fields: ["pending"] }]);

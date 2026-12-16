@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RpcClient } from "../rpc/client";
 import type { RpcFrame } from "../rpc/codec";
-import { buildAgentLaunch } from "./launch";
+import { buildAgentLaunch, supportsIsolatedAgentStorage } from "./launch";
 import { AgentRail } from "./rail";
 import { agentTools } from "./tools";
+
+const isolated = supportsIsolatedAgentStorage();
 
 let root: string;
 beforeEach(() => {
@@ -40,7 +42,7 @@ function harness() {
   return { launch, sent, fail, rail, ack, state, registered: { toolNames: roster.map((tool) => tool.name) } };
 }
 
-it("rejects unsafe launch options before spawning, including stale native resumes", () => {
+it.runIf(isolated)("rejects unsafe launch options before spawning, including stale native resumes", () => {
   const { launch } = harness();
   for (const conflict of [{ bare: true }, { advisor: true }, { childEnv: {} }, { providerEnv: {} }, { deferArm: true },
     { extensions: ["evil"] }, { model: "wrong" }, { configOverlays: ["bad"] }, { resumeSessionId: "../escape" },
@@ -50,7 +52,7 @@ it("rejects unsafe launch options before spawning, including stale native resume
   }
 });
 
-it("does not accept a queued write, an uncorrelated reply or silence as negotiation", () => {
+it.runIf(isolated)("does not accept a queued write, an uncorrelated reply or silence as negotiation", () => {
   const { rail, sent, fail } = harness();
   expect(rail.send({ type: "prompt", message: "not yet" })).toBe(false);
   expect(rail.receive({ type: "response", id: "wrong", command: "negotiate_protocol", success: true,
@@ -64,7 +66,7 @@ it("does not accept a queued write, an uncorrelated reply or silence as negotiat
   expect(silent.rail.ready).toBe(false);
 });
 
-it("blocks even acknowledged rosters with a hidden extra capability, wrong model or borrowed history", () => {
+it.runIf(isolated)("blocks even acknowledged rosters with a hidden extra capability, wrong model or borrowed history", () => {
   for (const override of [{ dumpTools: [...agentTools(), { name: "bash" }] }, { model: { id: "other" } },
     { messageCount: 1 }, { sessionFile: join(root, "outside") }]) {
     const { rail, ack, state, registered, fail } = harness();
@@ -76,7 +78,7 @@ it("blocks even acknowledged rosters with a hidden extra capability, wrong model
   }
 });
 
-it("rejects control inputs, runtime refresh and unregistered tool responses", () => {
+it.runIf(isolated)("rejects control inputs, runtime refresh and unregistered tool responses", () => {
   const { rail, ack, state, registered, fail, sent } = harness();
   ack({ protocolVersion: 2 });
   ack(registered);

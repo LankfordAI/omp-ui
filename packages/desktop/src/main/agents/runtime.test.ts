@@ -3,12 +3,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { supportsIsolatedAgentStorage } from "@omp-ui/core/agents/launch";
 import { AgentStore } from "@omp-ui/core/agents/store";
 import type { AgentIntent } from "@omp-ui/core/agents/types";
 import { AgentRuntime, scopedInput } from "./runtime";
 import { Commitments } from "./commitments";
 import { ModelCatalog } from "./catalog";
 import { AgentSources } from "./sources";
+
+const isolated = supportsIsolatedAgentStorage();
 
 function fixture() {
   const registryDir = mkdtempSync(join(tmpdir(), "agent-runtime-"));
@@ -82,7 +85,7 @@ it("redeems a direct operator read once, without a second inference or autonomou
   expect(store.db.prepare("SELECT count(*) AS n FROM effects WHERE decisionId=?").get(decision.id)?.n).toBe(1);
 });
 
-it.each(["stable", "changed", "removed"])("publishes proposals only after a %s source is rechecked", async (outcome) => {
+it.runIf(isolated).each(["stable", "changed", "removed"])("publishes proposals only after a %s source is rechecked", async (outcome) => {
   const { options, store, apply } = fixture();
   const root = join(options.registryDir, "notes");
   mkdirSync(root);

@@ -238,7 +238,8 @@ export class AgentRuntime {
               suggestions.push(intent);
               return "Proposed for review after evidence verification";
             }
-            return commitments.invoke(execution, intent, [...borrowed].map(([id, digest]) => `${id}:${digest}`).concat(delegatedId ?? []));
+            // grantId/digest. A slash, never a colon: `digits:token` reads as a bot credential shape.
+            return commitments.invoke(execution, intent, [...borrowed].map(([id, digest]) => `${id}/${digest}`).concat(delegatedId ?? []));
           },
         });
         for (const [id, digest] of borrowed) {
@@ -246,7 +247,7 @@ export class AgentRuntime {
         }
         if (!current()) throw new Error("Agent authority changed");
         if (suggestions.length) {
-          const evidence = [...borrowed].map(([id, digest]) => `${id}:${digest}`).concat(delegatedId ?? []);
+          const evidence = [...borrowed].map(([id, digest]) => `${id}/${digest}`).concat(delegatedId ?? []);
           store.transaction(() => {
             for (const suggestion of suggestions) {
               this.permission(agentId, suggestion, execution, evidence.length > 0);

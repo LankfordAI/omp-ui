@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
+import { supportsIsolatedAgentStorage } from "./launch";
 import { stageAgentRestore } from "./recovery";
 import { AgentStore } from "./store";
 import { BACKUP } from "./store-schema";
 
-it("stages an offline same-owner backup without reviving work or changing the source", () => {
+const isolated = supportsIsolatedAgentStorage();
+
+it.runIf(isolated)("stages an offline same-owner backup without reviving work or changing the source", () => {
   const root = mkdtempSync(join(tmpdir(), "agent-restore-"));
   const hostId = randomUUID();
   const actor = { kind: "operator", id: "op" } as const;
@@ -41,5 +44,17 @@ it("stages an offline same-owner backup without reviving work or changing the so
     } finally { restored.close(); }
     const copy = new DatabaseSync(backupFile, { readOnly: true });
     try { expect(copy.prepare("SELECT state FROM agents").get()?.state).toBe("active"); } finally { copy.close(); }
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+it.runIf(!isolated)("refuses to stage a restore where owner-only storage cannot be established", () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-restore-refusal-"));
+  try {
+    const backupFile = join(root, "state.bak");
+    writeFileSync(backupFile, "");
+    const stagingDir = join(root, "staging");
+    mkdirSync(stagingDir);
+    expect(() => stageAgentRestore({ backupFile, stagingDir, hostId: randomUUID(), now: 1, enabled: false }))
+      .toThrow(/Unsafe|Cannot enforce/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
