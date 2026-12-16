@@ -83,10 +83,10 @@ export class AgentRail {
       if (!isObject(data)) return this.#reject("missing registration data");
       if (frame.command === "negotiate_protocol") {
         if (data.protocolVersion !== 2) return this.#reject("protocol mismatch");
-        return this.#request("set_host_tools", { tools: agentTools() });
+        return this.#request("set_host_tools", { tools: agentTools(this.launch.worker) });
       }
       if (frame.command === "set_host_tools") {
-        if (!isDeepStrictEqual(data.toolNames, agentTools().map((tool) => tool.name))) {
+        if (!isDeepStrictEqual(data.toolNames, agentTools(this.launch.worker).map((tool) => tool.name))) {
           return this.#reject("host tool mismatch");
         }
         return this.#request("get_state", {});
@@ -97,7 +97,7 @@ export class AgentRail {
           model.api !== "openai-completions" || model.baseUrl !== binding.baseUrl || model.maxTokens !== binding.maxTokens) {
         return this.#reject("unexpected model binding");
       }
-      if (!isDeepStrictEqual(data.dumpTools, agentTools())) return this.#reject("unexpected effective tools");
+      if (!isDeepStrictEqual(data.dumpTools, agentTools(this.launch.worker))) return this.#reject("unexpected effective tools");
       if (typeof data.sessionFile !== "string" || dirname(data.sessionFile) !== this.launch.lineageDir ||
           data.messageCount !== 0 || data.queuedMessageCount !== 0 || data.hasPendingAsyncWork !== false) {
         return this.#reject("unexpected native lineage");
@@ -107,7 +107,7 @@ export class AgentRail {
     }
     if (frame.type === "host_tool_call") {
       const call = parseHostToolCall(frame);
-      if (!this.#verified || !this.#prompted || this.#expected || !call || !parseAgentTool(call.toolName, call.args) ||
+      if (!this.#verified || !this.#prompted || this.#expected || !call || !parseAgentTool(call.toolName, call.args, this.launch.worker) ||
           this.#pending.has(call.id) || ++this.#calls > 8) return this.#reject("unexpected host operation");
       this.#pending.add(call.id);
     }

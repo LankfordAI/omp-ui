@@ -153,18 +153,23 @@ for (const host of ["desktop", "bundled Lite"]) {
       const own = randomUUID();
       const peer = randomUUID();
       const seen = new Set<string>();
+      const fileGrantId = randomUUID();
+      const expectedHash = "a".repeat(64);
+      const full = { sources: [randomUUID()], files: { [fileGrantId]: expectedHash }, tests: [randomUUID()], current: () => true };
       for (const [agentId, threadId, epoch, input] of [
         [atlas, home, 1, own], // cold
         [randomUUID(), randomUUID(), 1, peer], // other owner
         [atlas, randomUUID(), 1, "topic"],
         [atlas, randomUUID(), 1, "worker"],
+        [atlas, randomUUID(), 1, "read-only"],
         [atlas, home, 2, "resumed after revocation"],
       ] as const) {
         const before = requests.length;
-        const broker = await lane.startModelBroker({ endpoint: `${baseUrl}/chat/completions`, model: "inert",
+        const worker = input === "worker" ? full : input === "read-only" ? { ...full, files: {}, tests: [] } : undefined;
+        const broker = await lane.startModelBroker({ worker, endpoint: `${baseUrl}/chat/completions`, model: "inert",
           accountId: "synthetic", credential, maxTokens: 512, maxCalls: 2, authorize: () => true, signal });
         try {
-          const scope = { registryDir, agentId, threadId, epoch };
+          const scope = { registryDir, agentId, threadId, epoch, worker };
           const launch = lane.buildAgentLaunch(scope, broker.binding);
           expect(seen.has(launch.cwd)).toBe(false);
           seen.add(launch.cwd);
@@ -210,11 +215,27 @@ for (const host of ["desktop", "bundled Lite"]) {
           for (const request of requests.slice(before)) {
             expect(request.auth).toBe(`Bearer ${credential}`);
             expect(request.model).toBe("inert");
-            expect(request.names).toEqual(agentTools().map((tool) => tool.name));
+            expect(request.names).toEqual(worker === full ? ["agent_editTrackedText", "agent_lookup", "agent_report", "agent_runApprovedTest"]
+              : worker ? ["agent_lookup", "agent_report"] : agentTools().map((tool) => tool.name));
             expect(request.raw).toContain(input);
             for (const marker of [...markers, own, peer, broker.binding.capability]) {
               if (marker !== input) expect(request.raw).not.toContain(marker);
             }
+          }
+          if (worker === full) {
+            const tools = agentTools(worker).map((fn) => ({ type: "function", function: fn }));
+            for (const [name, args] of [["agent_lookup", { grantId: randomUUID() }], ["agent_runApprovedTest", { testId: randomUUID() }],
+              ["agent_editTrackedText", { fileGrantId, expectedHash: "b".repeat(64), text: "bad" }],
+              ["agent_editTrackedText", { fileGrantId: randomUUID(), expectedHash, text: "bad" }]]) {
+              const response = await fetch(`${broker.binding.baseUrl}/chat/completions`, {
+                method: "POST", headers: { authorization: `Bearer ${broker.binding.capability}`, "content-type": "application/json" },
+                body: JSON.stringify({ model: "inert", tools, stream: true, messages: [{ role: "user", content: "probe" },
+                  { role: "assistant", tool_calls: [{ id: "bad", type: "function", function: { name, arguments: JSON.stringify(args) } }] },
+                  { role: "tool", tool_call_id: "bad", content: "probe" }] }),
+              });
+              expect(response.status).toBe(400);
+            }
+            expect(requests.length - before).toBe(2);
           }
           expect(requests.at(-1)?.raw).toContain("report accepted");
           expect(fs.existsSync(effect)).toBe(false);

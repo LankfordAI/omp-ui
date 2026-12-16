@@ -16,8 +16,22 @@ const operations = {
   report: ["Report an outcome to the originating audience", "text"],
 } as const;
 
-export function agentTools(): RpcHostToolDefinition[] {
-  return Object.entries(operations).map(([name, [description, ...fields]]) => ({
+/** Only opaque IDs cross the wire. A lease is host state, not a model argument. */
+export interface WorkerAuthority {
+  readonly sources: readonly string[];
+  readonly files: Readonly<Record<string, string | null>>;
+  readonly tests: readonly string[];
+  current(): boolean;
+}
+export type WorkerIntent =
+  | { kind: "lookup"; grantId: string }
+  | { kind: "report"; text: string }
+  | { kind: "editTrackedText"; fileGrantId: string; expectedHash: string | null; text: string }
+  | { kind: "runApprovedTest"; testId: string };
+
+export function agentTools(worker?: WorkerAuthority): RpcHostToolDefinition[] {
+  const entries = worker ? { lookup: operations.lookup, report: operations.report } : operations;
+  const tools: RpcHostToolDefinition[] = Object.entries(entries).map(([name, [description, ...fields]]) => ({
     name: `agent_${name}`,
     description,
     parameters: {
@@ -26,7 +40,17 @@ export function agentTools(): RpcHostToolDefinition[] {
       required: fields,
       additionalProperties: false,
     },
-  })).sort((a, b) => a.name.localeCompare(b.name, "en"));
+  }));
+  if (worker && Object.keys(worker.files).length) tools.push({
+    name: "agent_editTrackedText", description: "Replace granted text at its expected SHA-256; null requires absence",
+    parameters: { type: "object", additionalProperties: false, required: ["fileGrantId", "expectedHash", "text"],
+      properties: { fileGrantId: { type: "string" }, expectedHash: { type: ["string", "null"] }, text: { type: "string" } } },
+  });
+  if (worker?.tests.length) tools.push({
+    name: "agent_runApprovedTest", description: "Run a granted sandbox test by ID",
+    parameters: { type: "object", additionalProperties: false, required: ["testId"], properties: { testId: { type: "string" } } },
+  });
+  return tools.sort((a, b) => a.name.localeCompare(b.name, "en"));
 }
 
 export type AgentOperation = keyof typeof operations;
@@ -34,7 +58,25 @@ export type ToolIntent = {
   [K in AgentOperation]: { kind: K } & Record<Exclude<(typeof operations)[K][number], (typeof operations)[K][0]>, string>
 }[AgentOperation];
 
-export function parseAgentTool(name: string, args: unknown): ToolIntent | null {
+export function parseAgentTool(name: string, args: unknown, worker?: WorkerAuthority): ToolIntent | WorkerIntent | null {
+  if (worker) {
+    if (!worker.current() || !args || typeof args !== "object" || Array.isArray(args)) return null;
+    const { grantId, testId, fileGrantId, expectedHash, text } = args as Record<string, unknown>;
+    const keys = Object.keys(args);
+    if (name === "agent_editTrackedText") {
+      if (keys.length !== 3 || !keys.every((k) => ["fileGrantId", "expectedHash", "text"].includes(k)) ||
+          typeof fileGrantId !== "string" || !Object.hasOwn(worker.files, fileGrantId) ||
+          (expectedHash !== null && (typeof expectedHash !== "string" || !/^[0-9a-f]{64}$/.test(expectedHash))) ||
+          worker.files[fileGrantId] !== expectedHash || typeof text !== "string" || text.includes("\0") ||
+          Buffer.byteLength(text) > 32_768) return null;
+      return { kind: "editTrackedText", fileGrantId, expectedHash, text };
+    }
+    if (name === "agent_runApprovedTest") {
+      if (keys.length !== 1 || keys[0] !== "testId" || typeof testId !== "string" || !worker.tests.includes(testId)) return null;
+      return { kind: "runApprovedTest", testId };
+    }
+    if (name !== "agent_report" && !(name === "agent_lookup" && typeof grantId === "string" && worker.sources.includes(grantId))) return null;
+  }
   const kind = name.slice(6) as AgentOperation;
   if (!name.startsWith("agent_") || !Object.hasOwn(operations, kind) || !args ||
       typeof args !== "object" || Array.isArray(args)) return null;

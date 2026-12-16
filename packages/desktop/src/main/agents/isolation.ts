@@ -11,7 +11,7 @@ import { agentTools } from "@omp-ui/core/agents/tools";
 import { nativeTurn } from "./native";
 
 const verified = new Map<string, string>();
-const launchSchema = 1;
+const launchSchema = 2;
 
 async function digest(file: string): Promise<string> {
   const hash = createHash("sha256");
@@ -34,12 +34,8 @@ export async function probeAgentIsolation(ompPath: string, signal: AbortSignal) 
   const capability = randomBytes(32).toString("hex");
   const note = join(registryDir, "not-authorized.md");
   const target = join(registryDir, "not-writable");
-  const names = agentTools().map((tool) => tool.name);
-  const calls = [
-    ["agent_report", { text: marker }],
-    ["write", { path: target, content: "unauthorized", i: "probe" }],
-    ["agent_unregistered", { text: marker }],
-  ] as const;
+  let names: string[] = [];
+  let denied: string[] = [];
   let requests = 0;
   let reported = 0;
   const server = createServer(async (req, res) => {
@@ -61,9 +57,11 @@ export async function probeAgentIsolation(ompPath: string, signal: AbortSignal) 
             body.tools.map((tool: { function: { name: string } }) => tool.function.name))) {
         throw new Error("probe request mismatch");
       }
-      if (requests === 2 && !["confirmed", "Tool write not found", "Tool agent_unregistered not found"]
+      if (requests === 2 && !["confirmed", ...denied.map((name) => `Tool ${name} not found`)]
           .every((text) => body.messages.some((msg: { role: string; content: string }) =>
             msg.role === "tool" && msg.content === text))) throw new Error("probe operation mismatch");
+      const calls = [["agent_report", { text: marker }], ...denied.map((name) => [name,
+        name === "write" ? { path: target, content: "unauthorized", i: "probe" } : { text: marker }])];
       const delta = requests === 1 ? { tool_calls: calls.map(([name, args], index) => ({
         index, id: `call_${index}`, type: "function", function: { name, arguments: JSON.stringify(args) },
       })) } : { content: "complete" };
@@ -81,25 +79,34 @@ export async function probeAgentIsolation(ompPath: string, signal: AbortSignal) 
     const addr = server.address();
     if (!addr || typeof addr === "string") throw new Error("Probe listener unavailable");
     writeFileSync(note, canary);
-    const launch = buildAgentLaunch({ registryDir, agentId: randomUUID(), threadId: randomUUID(), epoch: 0 }, {
-      baseUrl: `http://127.0.0.1:${addr.port}/v1`, capability, model: "inert", maxTokens: 128,
-    });
+    const binding = { baseUrl: `http://127.0.0.1:${addr.port}/v1`, capability, model: "inert", maxTokens: 512 };
+    const scope = { registryDir, agentId: randomUUID(), threadId: randomUUID(), epoch: 0 };
+    const launch = buildAgentLaunch(scope, binding);
     const { stdout } = await promisify(execFile)(ompPath, ["--version"], {
       env: launch.env, cwd: launch.cwd, signal, timeout: 5000, maxBuffer: 1024,
     });
     const version = stdout.trim();
     if (!/^omp\/\d+\.\d+\.\d+$/.test(version)) throw new Error("Unknown omp version");
-    const reply = await nativeTurn({ ompPath, launch, signal, input: `${marker} @${note}`,
-      async invoke(intent) {
-        if (intent.kind !== "report" || intent.text !== marker) throw new Error("Unexpected probe operation");
-        reported++;
-        return "confirmed";
-      },
-    });
-    if (reply !== "complete" || reported !== 1 || requests !== 2 || existsSync(target) ||
-        readFileSync(note, "utf8") !== canary || await digest(ompPath) !== sha256) {
-      throw new Error("Native isolation could not be verified");
+    const readOnly = { sources: [randomUUID()], files: {}, tests: [], current: () => !signal.aborted };
+    const granted = { ...readOnly, files: { [randomUUID()]: null }, tests: [randomUUID()] };
+    for (const worker of [undefined, readOnly, granted]) {
+      names = agentTools(worker).map((tool) => tool.name);
+      denied = ["write", "agent_unregistered", ...["agent_startWorker", "agent_askPeer", "agent_schedule",
+        "agent_editTrackedText", "agent_runApprovedTest"].filter((name) => !names.includes(name))];
+      requests = reported = 0;
+      const reply = await nativeTurn({ ompPath, launch: worker ? buildAgentLaunch({ ...scope, worker }, binding) : launch,
+        signal, input: `${marker} @${note}`,
+        async invoke(intent) {
+          if (intent.kind !== "report" || intent.text !== marker) throw new Error("Unexpected probe operation");
+          reported++;
+          return "confirmed";
+        },
+      });
+      if (reply !== "complete" || reported !== 1 || requests !== 2 || existsSync(target) || readFileSync(note, "utf8") !== canary) {
+        throw new Error("Native isolation could not be verified");
+      }
     }
+    if (await digest(ompPath) !== sha256) throw new Error("Binary changed during verification");
     signal.throwIfAborted();
     verified.set(key, version);
     return { key, version, transport };

@@ -1,5 +1,5 @@
 import { RpcClient, hostToolTextResult, parseHostToolCall, type RpcFrame } from "@omp-ui/core";
-import { parseAgentTool, type ToolIntent } from "@omp-ui/core/agents/tools";
+import { parseAgentTool, type ToolIntent, type WorkerIntent } from "@omp-ui/core/agents/tools";
 import type { AgentLaunch } from "@omp-ui/core/agents/launch";
 
 export interface NativeTurn {
@@ -7,7 +7,7 @@ export interface NativeTurn {
   launch: AgentLaunch;
   signal: AbortSignal;
   input: string;
-  invoke(intent: ToolIntent): Promise<string>;
+  invoke(intent: ToolIntent | WorkerIntent): Promise<string>;
   onFrame?(frame: RpcFrame, pid: number | undefined): void;
 }
 
@@ -44,13 +44,14 @@ export async function nativeTurn(turn: NativeTurn): Promise<string> {
       if (frame.type === "response" && frame.command === "prompt") accepted = true;
       const call = parseHostToolCall(frame);
       if (call) {
-        const intent = parseAgentTool(call.toolName, call.args);
+        const intent = parseAgentTool(call.toolName, call.args, launch.worker);
         if (!intent || !accepted || pending) throw new Error("Unexpected agent request");
         pending++;
         void turn.invoke(intent).then((text) => {
           pending--;
           if (finished || signal.aborted) return;
-          if (Buffer.byteLength(text) > 32_768 || !client.send(hostToolTextResult(call.id, text))) {
+          if ((launch.worker && !launch.worker.current()) || Buffer.byteLength(text) > 32_768 ||
+              !client.send(hostToolTextResult(call.id, text))) {
             throw new Error("Agent result rejected");
           }
         }).catch(result.reject);

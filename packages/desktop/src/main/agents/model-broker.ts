@@ -4,11 +4,12 @@ import * as http from "node:http";
 import * as https from "node:https";
 import { isDeepStrictEqual } from "node:util";
 import type { AgentModelBinding } from "@omp-ui/core/agents/launch";
-import { agentTools, parseAgentTool } from "@omp-ui/core/agents/tools";
+import { agentTools, parseAgentTool, type WorkerAuthority } from "@omp-ui/core/agents/tools";
 import { z } from "zod";
 
 type Usage = { callId: string; input: number; output: number };
 interface BrokerOptions {
+  worker?: WorkerAuthority;
   endpoint: string;
   model: string;
   accountId: string;
@@ -59,12 +60,12 @@ const completion = z.strictObject({
   max_tokens: z.int().positive().optional(),
 });
 
-function validateCall(fn: z.infer<typeof toolFunction>, credential: string): void {
-  const intent = parseAgentTool(fn.name, JSON.parse(fn.arguments));
-  check(intent && !Object.values(intent).some((value) => value.includes(credential)));
+function validateCall(fn: z.infer<typeof toolFunction>, credential: string, worker?: WorkerAuthority): void {
+  const intent = parseAgentTool(fn.name, JSON.parse(fn.arguments), worker);
+  check(intent && !Object.values(intent).some((value) => value?.includes(credential)));
 }
 
-async function readCompletion(req: http.IncomingMessage, model: string, maxTokens: number, credential: string) {
+async function readCompletion(req: http.IncomingMessage, model: string, maxTokens: number, credential: string, worker?: WorkerAuthority) {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -75,7 +76,7 @@ async function readCompletion(req: http.IncomingMessage, model: string, maxToken
   const data = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size));
   const body = completion.parse(JSON.parse(data));
   check(body.model === model && !(body.max_tokens && body.max_completion_tokens));
-  const tools = agentTools().map(({ name, description, parameters }) => ({
+  const tools = agentTools(worker).map(({ name, description, parameters }) => ({
     type: "function", function: { name, description, parameters },
   }));
   check(body.tools.length === tools.length && tools.every((tool) => body.tools.some((t) => isDeepStrictEqual(t, tool))));
@@ -92,7 +93,7 @@ async function readCompletion(req: http.IncomingMessage, model: string, maxToken
     if (msg.role === "assistant") {
       check(user && (msg.content || msg.tool_calls));
       for (const call of msg.tool_calls ?? []) {
-        validateCall(call.function, credential);
+        validateCall(call.function, credential, worker);
         check(!pending.has(call.id));
         pending.add(call.id);
       }
@@ -173,7 +174,7 @@ const chunkSchema = z.object({
 });
 
 async function relay(response: http.IncomingMessage, res: http.ServerResponse, model: string, limit: number,
-  credential: string, authorized: () => boolean, signal: AbortSignal) {
+  credential: string, authorized: () => boolean, signal: AbortSignal, worker?: WorkerAuthority) {
   const callId = randomUUID();
   const meta = { id: `chatcmpl-${callId}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model };
   const event = (value: object) => `data: ${JSON.stringify({ ...meta, ...value })}\n\n`;
@@ -198,7 +199,7 @@ async function relay(response: http.IncomingMessage, res: http.ServerResponse, m
     if (data === "[DONE]") {
       check(finish && usage && (finish === "tool_calls") === (calls.length > 0));
       for (const call of calls) {
-        validateCall(call.function, credential);
+        validateCall(call.function, credential, worker);
         check(!call.id.includes(credential) && !call.function.arguments.includes(credential));
       }
       // Tools are actionable. Withhold even the first fragment until the complete
@@ -248,7 +249,7 @@ async function relay(response: http.IncomingMessage, res: http.ServerResponse, m
   throw new Error("Incomplete agent inference");
 }
 
-export async function startModelBroker({ endpoint, model, credential, accountId, maxTokens, maxCalls, signal, authorize, onUsage }: BrokerOptions):
+export async function startModelBroker({ endpoint, model, credential, accountId, maxTokens, maxCalls, signal, authorize, onUsage, worker }: BrokerOptions):
 Promise<{ binding: AgentModelBinding; close(): Promise<void> }> {
   const url = providerUrl(endpoint);
   check(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(model) && accountId.trim());
@@ -295,7 +296,7 @@ Promise<{ binding: AgentModelBinding; close(): Promise<void> }> {
   }
   function authorized(): boolean {
     try {
-      if (!signal.aborted && !closed && authorize() === true) return true;
+      if (!signal.aborted && !closed && authorize() === true && (!worker || worker.current())) return true;
     } catch { /* an unavailable authority revokes this run */ }
     stop();
     return false;
@@ -317,7 +318,7 @@ Promise<{ binding: AgentModelBinding; close(): Promise<void> }> {
       check(Number(req.headers["content-length"] ?? 0) <= INPUT_BYTES);
       status = 400;
       check(/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers["content-type"] ?? "") && !req.headers["content-encoding"]);
-      const { payload, limit } = await readCompletion(req, model, maxTokens, credential);
+      const { payload, limit } = await readCompletion(req, model, maxTokens, credential, worker);
       check(!payload.includes(capability) && !payload.includes(credential));
       cancel.throwIfAborted();
       check(authorized());
@@ -328,7 +329,7 @@ Promise<{ binding: AgentModelBinding; close(): Promise<void> }> {
       status = 502;
       unsettled = true;
       const upstream = await submit(url, credential, payload, cancel);
-      const result = await relay(upstream, res, model, limit, credential, authorized, cancel);
+      const result = await relay(upstream, res, model, limit, credential, authorized, cancel, worker);
       unsettled = false;
       try { onUsage?.(result.usage); } catch { stop(); return; }
       check(authorized());

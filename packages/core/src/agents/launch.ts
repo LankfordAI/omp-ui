@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { WorkerAuthority } from "./tools";
 
 export interface AgentScope {
+  worker?: WorkerAuthority;
   registryDir: string;
   agentId: string;
   threadId: string;
@@ -18,6 +20,7 @@ export interface AgentModelBinding {
 }
 
 export interface AgentLaunch {
+  readonly worker?: WorkerAuthority;
   readonly kind: "isolatedAgent";
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
@@ -180,6 +183,14 @@ export function buildAgentLaunch(scope: AgentScope, model: AgentModelBinding): A
       typeof agentId !== "string" || !UUID.test(agentId) || typeof threadId !== "string" || !UUID.test(threadId) ||
       !Number.isSafeInteger(epoch) || epoch < 0) throw new Error("Invalid isolated agent scope");
   const binding = checkedBinding(model);
+  const grants = scope.worker;
+  if (grants && (!grants.current() || ![...grants.sources, ...Object.keys(grants.files), ...grants.tests].every((id) => UUID.test(id)))) {
+    throw new Error("Invalid worker authority");
+  }
+  const worker = grants && Object.freeze({
+    sources: Object.freeze([...grants.sources]), files: Object.freeze({ ...grants.files }),
+    tests: Object.freeze([...grants.tests]), current: grants.current.bind(grants),
+  });
   const storage = new LaunchStorage(registryDir);
   const agents = storage.directory(registryDir, "agents");
   const root = storage.directory(agents, agentId.toLowerCase());
@@ -234,7 +245,7 @@ export function buildAgentLaunch(scope: AgentScope, model: AgentModelBinding): A
   // Deep freeze all issued fields, including the copied binding. Only this
   // exact object (never a clone, wire record or caller proxy) is redeemable.
   const launch: AgentLaunch = Object.freeze({
-    kind: "isolatedAgent", env, cwd, lineageDir, model: `isolated/${binding.model}`,
+    kind: "isolatedAgent", worker, env, cwd, lineageDir, model: `isolated/${binding.model}`,
     configOverlays: Object.freeze([config]), binding, runDir,
   });
   issued.set(launch, storage);
