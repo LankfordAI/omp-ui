@@ -139,9 +139,9 @@ function renderMathHtml(text: string, display: boolean): string {
 function MathExpression({ text, display }: { text: string; display: boolean }): ReactNode {
   const html = useMemo(() => renderMathHtml(text, display), [text, display]);
   if (display) {
-    return <div className="w-full" dangerouslySetInnerHTML={{ __html: html }} />;
+    return <div className="w-full" data-md-math={text} data-md-math-display="" dangerouslySetInnerHTML={{ __html: html }} />;
   }
-  return <span className="md-math-inline" dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span className="md-math-inline" data-md-math={text} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 /**
@@ -153,7 +153,15 @@ function MathExpression({ text, display }: { text: string; display: boolean }): 
  * would load a different page (or nothing); the link says where the URL
  * lives and the click explains instead of silently mis-opening.
  */
-export function OpenExternalLink({ href, children }: { href: string; children: ReactNode }) {
+export function OpenExternalLink({
+  href,
+  mdImage = false,
+  children,
+}: {
+  href: string;
+  mdImage?: boolean;
+  children: ReactNode;
+}) {
   const machine = useTabMachine();
   const ownerLoopback = machine !== null && isLoopbackHost(safeHostname(href));
   const [explained, setExplained] = useState(false);
@@ -186,6 +194,8 @@ export function OpenExternalLink({ href, children }: { href: string; children: R
         <a
           role="link"
           tabIndex={0}
+          data-md-href={href}
+          data-md-image={mdImage ? "" : undefined}
           title={`Lives on ${machine}: this loopback address only resolves there, not on this computer`}
           onClick={() => setExplained(true)}
           onContextMenu={openMenu}
@@ -198,11 +208,12 @@ export function OpenExternalLink({ href, children }: { href: string; children: R
           className="cursor-pointer text-iris underline decoration-iris-dim underline-offset-2 hover:decoration-iris"
         >
           {children}
-          <span className="ml-1 font-mono text-[0.75em] text-ink-faint">↗ {machine}</span>
+          <span data-md-skip="" className="ml-1 font-mono text-[0.75em] text-ink-faint">↗ {machine}</span>
         </a>
         {explained && (
           <span
             role="status"
+            data-md-skip=""
             className="ml-2 rounded border border-line bg-overlay px-1.5 py-0.5 text-[0.8em] text-ink-mid"
           >
             {`This address only resolves on ${machine} — open it there, or use the session’s browser pane`}
@@ -217,6 +228,8 @@ export function OpenExternalLink({ href, children }: { href: string; children: R
       <a
         role="link"
         tabIndex={0}
+        data-md-href={href}
+        data-md-image={mdImage ? "" : undefined}
         title={href}
         onClick={() => window.open(href, "_blank", "noopener,noreferrer")}
         onContextMenu={openMenu}
@@ -253,11 +266,13 @@ function safeHostname(href: string): string {
  */
 function OpenRoutineLink({ id, children }: { id: string; children: ReactNode }) {
   const focus = useRoutineFocus();
-  if (focus === null) return <span>{children}</span>;
+  const href = `omp-ui://routine/${id}`;
+  if (focus === null) return <span data-md-href={href}>{children}</span>;
   return (
     <a
       role="link"
       tabIndex={0}
+      data-md-href={href}
       title="Open this routine in Routines for review"
       onClick={() => focus(id)}
       onKeyDown={(e) => {
@@ -269,7 +284,7 @@ function OpenRoutineLink({ id, children }: { id: string; children: ReactNode }) 
       className="cursor-pointer text-iris underline decoration-iris-dim underline-offset-2 hover:decoration-iris"
     >
       {children}
-      <span className="ml-1 font-mono text-[0.75em] text-ink-faint">↗</span>
+      <span data-md-skip="" className="ml-1 font-mono text-[0.75em] text-ink-faint">↗</span>
     </a>
   );
 }
@@ -344,11 +359,15 @@ export function OpenFileLink({
   target,
   onOpen,
   mono = true,
+  mdCode = false,
+  mdHref,
   children,
 }: {
   target: FileLinkTarget;
   onOpen: (target: FileLinkTarget) => void;
   mono?: boolean;
+  mdCode?: boolean;
+  mdHref?: string;
   children: ReactNode;
 }) {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -374,6 +393,8 @@ export function OpenFileLink({
         role="link"
         tabIndex={0}
         data-file-link={target.path}
+        data-md-code={mdCode ? "" : undefined}
+        data-md-href={mdHref}
         title={`Open ${fullTarget} in editor`}
         onClick={(e) => {
           e.preventDefault();
@@ -442,6 +463,7 @@ function Spans({
             return (
               <span
                 key={i}
+                data-md-raw="[INFERENCE]"
                 title="Model-flagged inference: not verified against sources"
                 className={cn(
                   "inline-block select-none align-[0.12em] rounded border border-copper-dim/40 bg-copper-wash px-1 font-mono text-[0.62em] tracking-[0.08em] text-copper",
@@ -499,7 +521,7 @@ function Spans({
               );
               if (resolved !== null) {
                 return (
-                  <OpenFileLink key={i} target={resolved} onOpen={fileLinkCtx.openFile}>
+                  <OpenFileLink key={i} target={resolved} onOpen={fileLinkCtx.openFile} mdCode>
                     {codeContent}
                   </OpenFileLink>
                 );
@@ -562,7 +584,7 @@ function Spans({
             );
             if (isSafeHref(span.href)) {
               return (
-                <OpenExternalLink key={i} href={span.href}>
+                <OpenExternalLink key={i} href={span.href} mdImage={span.isImage}>
                   {span.isImage ? (
                     <>
                       <ImageLinkGlyph />
@@ -576,7 +598,11 @@ function Spans({
             }
             const target = parseObsidianNoteUri(span.href);
             if (target !== null && renderObsidianLink !== null) {
-              return <Fragment key={i}>{renderObsidianLink(target, inner)}</Fragment>;
+              return (
+                <span key={i} data-md-href={span.href}>
+                  {renderObsidianLink(target, inner)}
+                </span>
+              );
             }
             const routineId = parseRoutineFocusUri(span.href);
             if (routineId !== null) {
@@ -599,6 +625,7 @@ function Spans({
                     target={fileTarget}
                     onOpen={fileLinkCtx.openFile}
                     mono={isFilePathLabel(span.spans)}
+                    mdHref={span.href}
                   >
                     {inner}
                   </OpenFileLink>
@@ -606,7 +633,11 @@ function Spans({
               }
             }
             // Rejected and unscoped destinations stay plain, without a tooltip.
-            return <span key={i}>{inner}</span>;
+            return (
+              <span key={i} data-md-href={span.href} data-md-image={span.isImage ? "" : undefined}>
+                {inner}
+              </span>
+            );
           }
           default:
             return keepStream ? (
@@ -694,15 +725,19 @@ function ListBlock({
 }) {
   const [initialItemCount] = useState(() => (fresh ? 0 : list.items.length));
   return (
-    <ul className={cn("space-y-1", !compact && MEASURE)}>
+    <ul
+      data-md-list={list.ordered ? "ordered" : "unordered"}
+      className={cn("space-y-1", !compact && MEASURE)}
+    >
       {list.items.map((item, i) => {
         const last = i === list.items.length - 1;
         const hasChildren = item.children.length > 0;
         const freshItem = (streaming || fresh) && i >= initialItemCount;
         const activeItem = streaming && last;
         return (
-          <li key={i} className={cn("flex", list.ordered ? "gap-2" : "gap-1.5")}>
+          <li key={i} data-md-item-index={i + 1} className={cn("flex", list.ordered ? "gap-2" : "gap-1.5")}>
             <span
+              data-md-skip=""
               className={cn(
                 "shrink-0 select-none text-ink-dim",
                 list.ordered ? "min-w-[1.4em] text-right tabular-nums" : "w-3 text-center",
@@ -765,7 +800,7 @@ function CodeHeader({
   toggle?: { label: string; onClick: () => void };
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-line-soft px-2 py-0.5">
+    <div data-md-skip="" className="flex items-center justify-between border-b border-line-soft px-2 py-0.5">
       <span className="font-mono text-xs lowercase text-ink-dim">{label}</span>
       <span className="flex items-center gap-1">
         {toggle !== undefined && (
@@ -886,7 +921,11 @@ const CodeBlock = memo(function CodeBlock({
     // One right edge (round-2 judge, Spacing 2): the slab runs to the column
     // edge like tool cards and tables (issue #1059), so its right rule never
     // ends short of theirs; prose keeps the shorter measure inside.
-    <div className={cn("overflow-hidden rounded-md border border-line bg-sunken", COLUMN)}>
+    <div
+      data-md-code-block=""
+      data-md-code-lang={lang ?? ""}
+      className={cn("overflow-hidden rounded-md border border-line bg-sunken", COLUMN)}
+    >
       <CodeHeader
         label={lang ?? "text"}
         text={text}
@@ -909,7 +948,7 @@ const CodeBlock = memo(function CodeBlock({
         // class (no script, no fetch, no handler), so #285's posture holds.
         // `draggable={false}` keeps a diagram from being dragged into a
         // data-URI navigation (#101's intent). Centers/scrolls per .md-svg.
-        <div className="md-svg">
+        <div className="md-svg" data-md-code-source={text}>
           <img src={imgSrc} alt="SVG image" draggable={false} />
         </div>
       ) : asDiagram ? (
@@ -918,6 +957,7 @@ const CodeBlock = memo(function CodeBlock({
         // source text. Scrolls/centers per .md-diagram in style.css.
         <div
           className="md-diagram"
+          data-md-code-source={text}
           role="img"
           aria-label="Mermaid diagram"
           dangerouslySetInnerHTML={{ __html: svg }}
@@ -931,6 +971,7 @@ const CodeBlock = memo(function CodeBlock({
             // transcript parity with the plan surface's callout. `truncate`
             // keeps it one line; the title carries the full detail.
             <p
+              data-md-skip=""
               className="flex items-baseline gap-1.5 border-b border-line-soft px-2 py-0.5 text-xs leading-snug text-copper"
               title={`Diagram failed to render — ${diagramError}`}
             >
@@ -965,7 +1006,11 @@ function HtmlPlanBlock({ text }: { text: string }) {
   const painting = useTabPainting();
   const tokens = useHighlightTokens(text, "html", showSource && painting && text.length < HIGHLIGHT_CHAR_CAP);
   return (
-    <div className="md-plan overflow-hidden rounded-md border border-line bg-sunken">
+    <div
+      data-md-code-block=""
+      data-md-code-lang="html"
+      className="md-plan overflow-hidden rounded-md border border-line bg-sunken"
+    >
       <CodeHeader
         label="html"
         text={text}
@@ -974,7 +1019,7 @@ function HtmlPlanBlock({ text }: { text: string }) {
           onClick: () => setShowSource((s) => !s),
         }}
       />
-      <div className={cn("p-1.5", showSource && "hidden")}>
+      <div data-md-code-source={text} className={cn("p-1.5", showSource && "hidden")}>
         <PlanDocument html={text} title="Html plan" className="h-[28rem]" />
       </div>
       {showSource && <CodePre text={text} tokens={tokens} />}
@@ -1018,6 +1063,7 @@ function TableGrid({
             {table.headers.map((cell, i) => (
               <th
                 key={i}
+                data-md-align={table.alignments?.[i] ?? ""}
                 className="border-b-2 border-line-strong px-2 py-1.5 text-left font-semibold text-ink"
                 style={alignStyle(table, i)}
               >
@@ -1314,7 +1360,7 @@ export const Markdown = memo(function Markdown({
   }, [requestVerify, candidatePaths]);
   if (planDocument) {
     return (
-      <div className={cn("space-y-2.5 text-base", className)} data-selectable>
+      <div className={cn("space-y-2.5 text-base", className)} data-markdown-root="" data-selectable>
         <HtmlPlanBlock text={text} />
       </div>
     );
@@ -1322,7 +1368,7 @@ export const Markdown = memo(function Markdown({
   if (blocks.length === 0) return trailing ? <div className={className}>{trailing}</div> : null;
   return (
     <StreamWaveContext.Provider value={everStreamed ? waveCursorRef : null}>
-      <div className={cn(compact ? "space-y-2 text-xs leading-relaxed" : "space-y-2.5 text-base", className)} data-selectable>
+      <div className={cn(compact ? "space-y-2 text-xs leading-relaxed" : "space-y-2.5 text-base", className)} data-markdown-root="" data-selectable>
         {blocks.map((block, i) => {
           const isLast = i === blocks.length - 1;
           return (

@@ -31,7 +31,7 @@ export function SelectionContextMenu({
 }: {
   x: number;
   y: number;
-  /** Raw turn markdown when the selection maps onto an assistant render item's source. */
+  /** Markdown serialized from the active selection range, or null when the selection is not Markdown prose. */
   markdown: string | null;
   onCopy: () => void;
   onCopyMarkdown: (() => void) | null;
