@@ -459,10 +459,13 @@ export function claimShare(
     return { ok: false, receipt: conflict(exchangeId, Number(row.revision), "Reply digest changed") };
   }
   const existingShare = db.prepare("SELECT state FROM agent_shares WHERE exchangeId=?").get(exchangeId);
-  if (existingShare) {
+  if (existingShare && existingShare.state !== "failed") {
     return { ok: false, receipt: blocked(exchangeId, Number(row.revision), `Share already ${String(existingShare.state)}`) };
   }
-  db.prepare(`INSERT INTO agent_shares(exchangeId,wakeId,sessionId,replyDigest,state,at) VALUES(?,?,?,?,'pending',?)`)
+  // Allow retrying a transiently failed share (never pending, delivered, or unknown).
+  db.prepare(`INSERT INTO agent_shares(exchangeId,wakeId,sessionId,replyDigest,state,at) VALUES(?,?,?,?,'pending',?)
+    ON CONFLICT(exchangeId) DO UPDATE SET wakeId=excluded.wakeId,replyDigest=excluded.replyDigest,state='pending',at=excluded.at
+    WHERE agent_shares.state='failed'`)
     .run(exchangeId, wakeId, String(row.sessionId), replyDigest, now);
   return { ok: true, sessionId: String(row.sessionId), reply, revision: Number(row.revision) };
 }
