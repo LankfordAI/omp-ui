@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { supportsIsolatedAgentStorage } from "@omp-ui/core/agents/launch";
 import { activity, AgentStore } from "@omp-ui/core/agents/store";
 import type { AgentBinding, AgentIntent } from "@omp-ui/core/agents/types";
 import { ModelCatalog } from "./catalog";
@@ -12,6 +13,7 @@ import { AgentSources, eventResourceId } from "./sources";
 import type { NativeTurn } from "./native";
 
 const operator = { kind: "operator", id: "operator" } as const;
+const isolated = supportsIsolatedAgentStorage();
 const mcp = `ompa_mcp_${"a".repeat(43)}`;
 const second = `ompa_mcp_${"b".repeat(43)}`;
 
@@ -113,7 +115,7 @@ it("pins a webhook to one accepted item, tolerates duplicate delivery after reso
   expect(intake.eventSecret(b.id)).toBeNull();
 });
 
-it("requires budget, isolates caller status and history, and never runs ordinary tools or sends to Home", async () => {
+it.runIf(isolated)("requires budget, isolates caller status and history, and never runs ordinary tools or sends to Home", async () => {
   const f = fixture();
   const a = f.connect("mcp");
   const b = f.connect("mcp", "fixture", "other");
@@ -153,7 +155,7 @@ it("requires budget, isolates caller status and history, and never runs ordinary
   expect(f.store.db.prepare("SELECT DISTINCT authorizationId FROM allocations").all()).toEqual([{ authorizationId: f.ref.agentId }]);
 });
 
-it("recovers queued work without retrying interrupted inference or reviving a rotated client", async () => {
+it.runIf(isolated)("recovers queued work without retrying interrupted inference or reviving a rotated client", async () => {
   const f = fixture();
   f.fund();
   const b = f.connect("mcp");
@@ -326,7 +328,7 @@ it("retires a conflicting Telegram poller and permits only one explicit same-own
   expect(attempts).toBe(2);
 });
 
-it("commits Telegram offsets before inference and never retries a send with a lost acknowledgement", async () => {
+it.runIf(isolated)("commits Telegram offsets before inference and never retries a send with a lost acknowledgement", async () => {
   const f = fixture();
   f.fund();
   const b = f.connect("telegram", "12345678", "42.42.0");

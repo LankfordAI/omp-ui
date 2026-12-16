@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  assertAgentLaunch, buildAgentLaunch,
+  assertAgentLaunch, buildAgentLaunch, supportsIsolatedAgentStorage,
   type AgentLaunch, type AgentModelBinding, type AgentScope,
 } from "./launch";
 
@@ -15,7 +15,7 @@ const scope: AgentScope = {
   registryDir: "", agentId: "da572ed2-9b5b-476c-ab25-fdb643a6b728",
   threadId: "d008c376-7ffd-4882-bf46-c23608f62783", epoch: 1,
 };
-const unsupported = process.platform === "win32" || !process.getuid || !fs.constants.O_NOFOLLOW;
+const unsupported = !supportsIsolatedAgentStorage();
 let root: string;
 
 beforeEach(() => {

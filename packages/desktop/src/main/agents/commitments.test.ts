@@ -143,7 +143,7 @@ it("keeps private text, versions and rollback, stops queued learning and forgets
 it("suppresses dismissed proposals until subject, action or evidence changes; only an operator accepts", () => {
   const run = direct("Look for ideas");
   const grant = randomUUID();
-  const suggest = (text: string, digest: string) => work.invoke(run, { kind: "suggest", text }, [`${grant}:${digest}`]);
+  const suggest = (text: string, digest: string) => work.invoke(run, { kind: "suggest", text }, [`${grant}/${digest}`]);
   suggest("Review P1 2031-02-01T10:30Z", "abc");
   const first = page().items[0]!;
   work.submit(operator, command({ kind: "manageItem", action: "dismiss", itemId: first.id }, 1));
@@ -160,6 +160,15 @@ it("suppresses dismissed proposals until subject, action or evidence changes; on
   expect(() => work.invoke(run, { kind: "schedule", itemId: second.id, schedule: "0 8 * * *" }, [])).toThrow(/disabled/);
   expect(page().schedules).toEqual([]);
   expect(page().items[0]).toMatchObject({ id: second.id, state: "active", nextCheck: value.dueAt });
+});
+
+it("accepts grantId/digest evidence references yet still refuses bot-token shaped credentials", () => {
+  const run = direct("Look for ideas");
+  // A grant whose final group is all decimal digits once read as a bot token when joined by ':'.
+  const allDigitsGrant = "00000000-0000-4000-8000-000000000000";
+  work.invoke(run, { kind: "suggest", text: "Digest the note" }, [`${allDigitsGrant}/${"f".repeat(64)}`]);
+  expect(page().items).toMatchObject([{ state: "suggested", summary: "Digest the note" }]);
+  expect(() => work.invoke(run, { kind: "suggest", text: "Leaked token" }, [`1234567:${"A".repeat(35)}`])).toThrow(/credential/i);
 });
 
 it("links a single private child under the original root without recursive topics or duplicate reports", () => {

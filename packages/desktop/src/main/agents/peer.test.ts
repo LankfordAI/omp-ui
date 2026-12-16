@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FleetPeerStore } from "@omp-ui/core";
+import { supportsIsolatedAgentStorage } from "@omp-ui/core/agents/launch";
 import { advanceSchedules } from "@omp-ui/core/agents/schedule";
 import { AgentStore } from "@omp-ui/core/agents/store";
 import type { AgentIntent, AgentRef, Execution, GrantInput } from "@omp-ui/core/agents/types";
@@ -13,6 +14,7 @@ import { AgentPeers } from "./peer";
 import type { PeerRuntime } from "./peer-work";
 
 const operator = { kind: "operator", id: "operator" } as const;
+const isolated = supportsIsolatedAgentStorage();
 const now = () => Date.now();
 const owners: Owner[] = [];
 class Owner {
@@ -257,7 +259,7 @@ it.each(["report", "decision"])("claims a %s once, reconciles the original ID an
   expect(b.store.db.prepare("SELECT * FROM decisions").all()).toEqual([]);
 });
 
-it("runs task-only work with one reservation at each owner, no delegated tools, and a request-bound reply", async () => {
+it.runIf(isolated)("runs task-only work with one reservation at each owner, no delegated tools, and a request-bound reply", async () => {
   const { a, b } = paired();
   const grant = a.grant("To", "delegate");
   b.grant("From", "delegate");
@@ -306,7 +308,7 @@ it("revalidates source authority online after target preparation, before inferen
   expect(b.store.db.prepare("SELECT * FROM allocations").all()).toEqual([]);
 });
 
-it("renews at 20 seconds, aborts after a missed lease and keeps a disconnected stop pending through restart", async () => {
+it.runIf(isolated)("renews at 20 seconds, aborts after a missed lease and keeps a disconnected stop pending through restart", async () => {
   const { a, b } = paired();
   const grant = a.grant("To", "question");
   b.grant("From", "question");
