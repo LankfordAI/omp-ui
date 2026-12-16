@@ -265,12 +265,12 @@ it("pages a deferred backlog at the opening of an overnight notification window"
   const { intake } = f.owner;
   const pair = intake.pairAlerts(f.owner.pair(binding.id))!;
   f.advance(6 * 3_600_000);
-  const ids = Array.from({ length: 101 }, () => {
+  const ids = f.store.transaction(() => Array.from({ length: 101 }, () => {
     const id = f.apply({ kind: "manageItem", action: "assign", value: { summary: "Task", quote: "Review",
       urgent: false, condition: null, dueAt: null } }, 0);
     activity(f.store.db, binding.agentId, f.now(), "delivery:delivered", id);
     return id;
-  });
+  }));
   const held = intake.pollAlerts(pair.token, pair.seq)!;
   expect(held.items).toEqual([]);
   f.advance(16 * 3_600_000);

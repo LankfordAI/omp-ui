@@ -9,6 +9,7 @@ import { parsePriceQuote } from "./templates";
 import { applyConsult } from "./store-participation";
 import { AgentStore } from "./store";
 import { BACKUP, baseSchema, VERSION } from "./store-schema";
+import { supportsIsolatedAgentStorage } from "./launch";
 import { stageAgentRestore } from "./recovery";
 import { applyActivateJob, applyDiscardOrRemoveJob, applyPrepareJob, escapeCsvCell, templateDigest, validateAgentPng } from "./store-studio";
 import { BUNDLED_TEMPLATES } from "./template-catalog";
@@ -17,6 +18,7 @@ import { parseAgentCommand, parseAgentQuery } from "./parse";
 import type { Actor, AgentRef } from "./types";
 
 const operator: Actor = { kind: "operator", id: "operator" };
+const isolated = supportsIsolatedAgentStorage();
 const tempDirs: string[] = [];
 
 function mkDir(prefix: string): string {
@@ -127,6 +129,12 @@ describe("schema v1 -> v2 migration, studio writes, and session prose", () => {
     dummy.close();
     rmSync(join(stagingDir, "state.sqlite"));
 
+    if (!isolated) {
+      expect(() => stageAgentRestore({ backupFile, stagingDir, hostId, now: 50, enabled: false }))
+        .toThrow(/Unsafe|Cannot enforce/);
+      return;
+    }
+
     stageAgentRestore({ backupFile, stagingDir, hostId, now: 50, enabled: false });
     const restored = new AgentStore({ registryDir: restoredRoot, hostId });
     try {
@@ -136,6 +144,7 @@ describe("schema v1 -> v2 migration, studio writes, and session prose", () => {
       restored.close();
     }
   });
+
 
   it("validates strict wire schemas for studio & participation commands and rejects malformed PNGs", () => {
     const hostId = randomUUID();

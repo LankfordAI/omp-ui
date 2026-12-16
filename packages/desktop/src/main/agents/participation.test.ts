@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import {
   agentAdviceWakeId,
   parseAgentAdviceCard,
 } from "@omp-ui/core/fleet-wake";
+import { supportsIsolatedAgentStorage } from "@omp-ui/core/agents/launch";
 import { hash } from "@omp-ui/core/agents/store";
 import { templateDigest } from "@omp-ui/core/agents/store-studio";
 import { BUNDLED_TEMPLATES } from "@omp-ui/core/agents/template-catalog";
@@ -18,10 +19,11 @@ import { AgentService } from "./service";
 import type { LiveAgentOrigin } from "./session-context";
 
 const operator = { kind: "operator", id: "operator" } as const;
+const isolated = supportsIsolatedAgentStorage();
 const tempDirs: string[] = [];
 
 function mkDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
   tempDirs.push(dir);
   return dir;
 }
@@ -33,7 +35,7 @@ afterEach(() => {
 });
 
 describe("AgentService workspace jobs, connections, and manual session participation", () => {
-  it("runs a one-time trial without creating grants, activates a reviewed job, and revokes exclusive grants on remove", async () => {
+  it.runIf(isolated)("runs a one-time trial without creating grants, activates a reviewed job, and revokes exclusive grants on remove", async () => {
     const dir = mkDir("agent-jobs-");
     const hostId = randomUUID();
     const now = Date.UTC(2026, 11, 16, 10, 0, 0);
@@ -168,7 +170,8 @@ describe("AgentService workspace jobs, connections, and manual session participa
     }
   });
 
-  it("enforces reviewed session context, keeps consultations unshared until Share, and shares attributed advice", async () => {
+  it.runIf(isolated)("enforces reviewed session context, keeps consultations unshared until Share, and shares attributed advice", async () => {
+
     const dir = mkDir("agent-part-");
     const sessionsRoot = mkDir("agent-part-sessions-");
     const turnDone = Promise.withResolvers<void>();
