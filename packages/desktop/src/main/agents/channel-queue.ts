@@ -83,7 +83,7 @@ export class ChannelQueue {
         kind: "turn" as const,
         run,
         timeout,
-        modelId: String(row.modelId),
+        modelId: typeof row.modelId === "string" ? row.modelId : null,
         thinkingLevel: typeof row.thinkingLevel === "string" ? row.thinkingLevel : null,
       };
     });

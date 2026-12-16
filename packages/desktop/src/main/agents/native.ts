@@ -60,6 +60,7 @@ export async function nativeTurn(turn: NativeTurn): Promise<string> {
   let callCount = 0;
   let denial: BudgetDenied | null = null;
   let pending = 0;
+  let promptSent = false;
   let accepted = false;
   let finished = false;
 
@@ -104,7 +105,8 @@ export async function nativeTurn(turn: NativeTurn): Promise<string> {
     if (finished || signal.aborted) return;
     try {
       turn.onFrame?.(frame, client.agentPid);
-      if (client.agentReady) {
+      if (client.agentReady && !promptSent) {
+        promptSent = true;
         reserveOmpCall();
         if (!client.send({ type: "prompt", message: turn.input })) {
           throw new Error("Agent rejected input");
