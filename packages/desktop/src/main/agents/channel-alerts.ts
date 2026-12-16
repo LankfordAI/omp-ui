@@ -2,12 +2,13 @@ import { randomBytes } from "node:crypto";
 import { activity, hash, type AgentStore } from "@omp-ui/core/agents/store";
 
 type Alert = { id: string; category: "decision" | "urgent" | "outcome"; seq: number };
-interface Window { agentId: string; vacation: number; startHour: number; endHour: number; timeZone: string }
+interface Window { agentId: string; vacation: number; startHour: number; endHour: number; timeZone: string; quietUntil?: number | null }
 
 // Weekdays constrain discovery, not notifications. Compare civil hours so
 // both sides of a DST change and windows spanning midnight work locally.
 function quiet(window: Window, now: number): boolean {
   if (window.vacation) return true;
+  if (window.quietUntil !== null && window.quietUntil !== undefined && Number(window.quietUntil) > now) return true;
   const { timeZone, startHour, endHour } = window;
   const hour = Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", hourCycle: "h23" }).format(now));
   return startHour <= endHour ? hour < startHour || hour >= endHour : hour < startHour && hour >= endHour;
@@ -101,9 +102,10 @@ export class ChannelAlerts {
       db.prepare("DELETE FROM channel_deferred WHERE reader=? AND released<=?").run(reader, after);
       db.prepare("UPDATE channel_deferred SET released=NULL WHERE reader=? AND released IS NOT NULL").run(reader);
     }
-    const rows = db.prepare(`SELECT i.id,x.seq,i.agentId,a.vacation,a.startHour,a.endHour,a.timeZone,
+    const rows = db.prepare(`SELECT i.id,x.seq,i.agentId,a.vacation,a.startHour,a.endHour,a.timeZone,p.quietUntil,
       CASE WHEN x.event='decision:waiting' THEN 'decision' WHEN i.urgent THEN 'urgent' ELSE 'outcome' END AS category
       FROM activity x JOIN items i ON i.id=x.itemId AND i.agentId=x.agentId JOIN agents a ON a.id=i.agentId
+      LEFT JOIN agent_profiles p ON p.agentId=a.id
       WHERE x.seq>? ${agentId ? "AND x.agentId=?" : ""} AND a.state!='archived'
         AND x.event IN ('decision:waiting','delivery:delivered','delivery:unknown',
           'delivery:failed','execution:blocked','execution:unknown','decision:expired') ORDER BY x.seq`)
@@ -125,8 +127,9 @@ export class ChannelAlerts {
     }
 
     if (hasPending && unique.size < 100 && seq >= after) {
-      const pending = db.prepare(`SELECT i.id,i.agentId,i.urgent,a.vacation,a.startHour,a.endHour,a.timeZone
+      const pending = db.prepare(`SELECT i.id,i.agentId,i.urgent,a.vacation,a.startHour,a.endHour,a.timeZone,p.quietUntil
         FROM channel_deferred d JOIN items i ON i.id=d.itemId JOIN agents a ON a.id=i.agentId
+        LEFT JOIN agent_profiles p ON p.agentId=a.id
         WHERE d.reader=? ${agentId ? "AND i.agentId=?" : ""} AND a.state!='archived' ORDER BY d.rowid`)
         .iterate(reader, ...(agentId ? [agentId] : []));
       for (const entry of pending) {

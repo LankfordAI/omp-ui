@@ -140,6 +140,8 @@ import {
 } from "@omp-ui/core";
 import type { AgentQuery, Command } from "@omp-ui/core/agents/types";
 import { AgentService, type AgentServiceOptions } from "../../../desktop/src/main/agents/service";
+import { buildSealedProviderResolver } from "../../../desktop/src/main/agents/connections";
+import { readCurrentSessionBranch } from "../../../desktop/src/main/agents/session-context";
 import { HeadWatcherHub } from "../../../desktop/src/main/git-head-watchers";
 import { readConfinedPlanFile } from "../../../desktop/src/main/plan-file";
 import { PullRequestPoller } from "../../../desktop/src/main/pull-request-poller";
@@ -416,6 +418,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     input.hasConfiguredModelsFileProvider ?? (() => readModelsFileModelProviders().length > 0);
 
   let managerRef: SessionManager | null = null;
+  let agentsRef: AgentService | null = null;
   let routinesRef: RoutineService | null = null;
   let routineLifecycle: RoutineLifecycleManager | null = null;
   let pullRequestsRef: PullRequestPoller | null = null;
@@ -469,6 +472,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       toolCatalog: (projectCwd) => routinesRef!.toolCatalog(projectCwd),
       testScript: (req) => routinesRef!.testScript(req),
     },
+    agents: () => agentsRef ?? undefined,
     routineLifecycle: (access) => {
       routineLifecycle = new RoutineLifecycleManager({
         ...access,
@@ -607,6 +611,57 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       }
       return !found;
     },
+    ...buildSealedProviderResolver(
+      (envName) => input.providerKeys.storedValue(envName),
+      () => input.providerKeys.storedEnvNames(),
+    ),
+    // Remote LAN clients on Host Lite are never local operators for credential binding writes.
+    isLocalOperator: () => false,
+    workspace: {
+      readSessionsByIds: (ids) => {
+        const wanted = new Set(ids);
+        const out: Array<{ id: string; label: string; updatedAt: number; text: string }> = [];
+        for (const s of input.registry.sessions) {
+          if (s.private || !s.sessionId || s.mode !== "rpc-ui" || !wanted.has(s.sessionId)) continue;
+          try {
+            const branch = readCurrentSessionBranch(sessionsRoot, s.lineageDir, s.sessionId, null);
+            const excerpt = branch.entries.slice(-6).map((e) => `${e.role === "user" ? "User" : "Assistant"}: ${e.text}`).join("\n");
+            if (!excerpt) continue;
+            out.push({
+              id: s.sessionId,
+              label: s.cachedTitle ?? s.sessionId.slice(0, 8),
+              updatedAt: Date.parse(s.cachedModified ?? s.launchedAt) || Date.now(),
+              text: excerpt.slice(0, 8192),
+            });
+          } catch { /* skip unreadable */ }
+        }
+        return out;
+      },
+      listProjectActivity: (projectCwd, lookbackDays) => {
+        if (!input.registry.projects.some((p) => p.path === projectCwd)) return null;
+        const bounded = Math.min(7, Math.max(1, lookbackDays));
+        const cutoff = Date.now() - bounded * 86_400_000;
+        const rows = input.registry.sessions
+          .filter((s) => !s.private && s.projectCwd === projectCwd)
+          .filter((s) => Date.parse(s.cachedModified ?? s.launchedAt) >= cutoff)
+          .slice(0, 20)
+          .map((s) => `- ${s.cachedTitle ?? "Session"} (${s.settledAtMs ? "settled" : "active"})`);
+        return rows.length > 0 ? { text: rows.join("\n"), at: Date.now() } : null;
+      },
+      listRoutineStatus: () => {
+        if (!input.registry.getSetting("routinesEnabled")) return null;
+        const rs = routines.state();
+        const lines = rs.routines.slice(0, 30).map((r) => `- ${r.name}: ${r.enabled ? "enabled" : "disabled"}`);
+        return { text: lines.join("\n") || "No routines configured", at: Date.now() };
+      },
+      listFleetStatus: () => null,
+      readArtifactText: () => null,
+    },
+    sessions: {
+      resolve: (sessionId) => manager.resolveLiveAgentOrigin(sessionId),
+      resolveByTab: (tabId) => manager.resolveLiveAgentOriginByTab(tabId),
+      share: (origin, card, text) => manager.shareAgentAdvice(origin, card, text),
+    },
     onChange: (hostId, seq) => emit(CH.onAgentsChanged, hostId, seq),
     onStatus: () => {
       if (agentShutdown) return;
@@ -615,6 +670,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       });
     },
   });
+  agentsRef = agents;
   const disposeAgents = (): Promise<void> => (agentShutdown ??= agents.dispose().finally(() => agentBroadcast));
   const agentStatus = (): LiteAgentsStatus => ({
     enabled: input.registry.getSetting("persistentAgentsEnabled"),
@@ -630,6 +686,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       await agents.setEnabled(true);
     } else {
       // setEnabled fences admission and aborts a pending probe synchronously.
+      manager.clearAgentTracking();
       const draining = agents.setEnabled(false);
       try {
         input.registry.setSetting("persistentAgentsEnabled", false);
@@ -1522,6 +1579,8 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.swarmWorkerPark]: (tabId: string) => manager.parkSwarmWorker(tabId),
     [CH.swarmWorkerResume]: (tabId: string, initialCommands: RpcFrame[]) =>
       manager.resumeSwarmWorker(tabId, initialCommands),
+    [CH.swarmWorkerSend]: (tabId: string, cmd: RpcFrame) =>
+      manager.sendSwarmWorkerRpc(tabId, cmd),
     [CH.swarmWorkerToolReply]: (reply: SwarmWorkerToolReplyPayload) => {
       swarmWorkerRelay.deliverReply(reply);
     },
@@ -1534,8 +1593,9 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.shellResize]: (tabId: string, cols: number, rows: number) => manager.shellResize(tabId, cols, rows),
     // The rpc command rail: prompt / steer / abort(interrupt) / follow_up and
     // every other omp control frame ride this single channel, exactly as the
-    // desktop maps them.
-    [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => manager.rpcSend(tabId, cmd),
+    // desktop maps them. Use clientRpcSend so untrusted client commands cannot
+    // forge internal wake commands and admitted human prompts notify agents.
+    [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => manager.clientRpcSend(tabId, cmd),
     [CH.tabViewed]: (clientId: string, tabId: string | null) => manager.setViewedTab(clientId, tabId),
   } satisfies Partial<SessionBundleNotifyHandlers>;
 

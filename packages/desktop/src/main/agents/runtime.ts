@@ -12,9 +12,11 @@ import type { Commitments, DecisionEffect } from "./commitments";
 import { probeAgentIsolation } from "./isolation";
 import { startModelBroker } from "./model-broker";
 import { nativeTurn } from "./native";
+import { deriveProfile, parseInstallInputs, resolveTemplate } from "@omp-ui/core/agents/store-studio";
+import { buildRestrictedInput, loadRestrictedScope } from "./restricted-input";
 import type { AgentSources } from "./sources";
 
-export interface AgentResult { reply: string; sources: string[] }
+export interface AgentResult { reply: string; sources: string[]; verifiedTexts?: string[] }
 export interface RuntimeOptions {
   store: AgentStore;
   registryDir: string;
@@ -85,13 +87,16 @@ export class AgentRuntime {
 
   private current(run: Execution, signal: AbortSignal): boolean {
     if (!this.options.enabled() || signal.aborted) return false;
+    const scope = loadRestrictedScope(this.options.store.db, run.id);
+    if (scope && scope.expiresAt !== null && scope.expiresAt <= this.options.now()) return false;
     const row = this.options.store.db.prepare(`SELECT a.state,t.audience,e.leaseUntil,
       EXISTS(SELECT 1 FROM schedules s WHERE s.itemId=e.itemId) AS scheduled
       FROM executions e JOIN agents a ON a.id=e.agentId JOIN threads t ON t.id=e.threadId AND t.agentId=e.agentId
       WHERE e.id=? AND e.status='running' AND a.id=? AND t.id=? AND e.epoch=? AND t.epoch=e.epoch AND a.epoch=e.epoch`)
       .get(run.id, run.agentId, run.threadId, run.epoch);
+    const activeRequired = run.kind !== "direct" || scope?.kind === "consult";
     return !!row && row.audience === "operator" && Number(row.leaseUntil) > this.options.now() &&
-      (row.state === "active" || (run.kind === "direct" && row.state === "paused")) &&
+      (row.state === "active" || (!activeRequired && row.state === "paused")) &&
       (!row.scheduled || this.options.routinesEnabled()) && (!run.itemId || this.options.permits(run.itemId));
   }
 
@@ -192,21 +197,113 @@ export class AgentRuntime {
       }
     }
     const borrowed = new Map<string, string>();
+    const verifiedTexts = new Map<string, string>();
     const suggestions: Array<Extract<ToolIntent, { kind: "suggest" }>> = [];
     const child = new AbortController();
     let delegated: Promise<string> | undefined;
     let delegatedId: string | undefined;
+    const restricted = loadRestrictedScope(store.db, execution.id);
+    const trialSourcesStillValid = (): boolean => {
+      if (restricted?.kind !== "trial" || !Array.isArray(restricted.payload.snapshots)) return true;
+      const liveIds = new Set(this.options.sources.list().map((r) => r.id));
+      for (const snap of restricted.payload.snapshots as Array<{ resourceId?: string }>) {
+        if (typeof snap.resourceId !== "string" || !liveIds.has(snap.resourceId)) return false;
+        const denied = store.db.prepare(`SELECT 1 FROM grants WHERE agentId=? AND resourceId=? AND verb='read'
+          AND effect='deny' AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt>?) LIMIT 1`)
+          .get(agentId, snap.resourceId, this.options.now());
+        if (denied) return false;
+      }
+      return true;
+    };
+    const participationStillValid = (): boolean => {
+      if (!restricted || (restricted.kind !== "participation" && restricted.kind !== "consult")) return true;
+      const at = this.options.now();
+      // Recheck participant membership, revision, mode, lease, and expiry for both automatic reviews and participant-bound consults/Ask.
+      const pid = typeof restricted.payload.participantId === "string" ? restricted.payload.participantId : null;
+      if (pid) {
+        const p = store.db.prepare("SELECT endedAt,mode,followNew,expiresAt,heartbeatAt,revision FROM agent_participants WHERE id=?").get(pid);
+        if (!p || p.endedAt !== null || Number(p.expiresAt) <= at) return false;
+        const expectedRev = typeof restricted.payload.participantRevision === "number" ? restricted.payload.participantRevision : null;
+        if (expectedRev !== null && Number(p.revision) !== expectedRev) return false;
+        if (restricted.kind === "participation") {
+          if (p.mode === "requested" || p.followNew !== 1) return false;
+          if (p.heartbeatAt !== null && Number(p.heartbeatAt) + 60_000 <= at) return false;
+        }
+      }
+      // Recheck every execution-bound knowledge item is still enabled and unchanged at broker dispatch time.
+      if (Array.isArray(restricted.payload.knowledge)) {
+        for (const k of restricted.payload.knowledge as Array<{ id?: string; text?: string }>) {
+          if (typeof k.id !== "string" || typeof k.text !== "string") continue;
+          const row = store.db.prepare("SELECT text,enabled FROM knowledge WHERE id=? AND agentId=?").get(k.id, agentId);
+          if (!row || row.enabled !== 1 || String(row.text) !== k.text) return false;
+        }
+      }
+      return true;
+    };
     const current = () => this.current(execution, signal) && this.options.ompPath() === ompPath &&
-      catalog.resolve(owner.modelId)?.credential === binding.credential && [...borrowed.keys()].every((id) =>
+      catalog.resolve(owner.modelId)?.credential === binding.credential &&
+      trialSourcesStillValid() &&
+      participationStillValid() &&
+      [...borrowed.keys()].every((id) =>
         store.db.prepare(`SELECT 1 FROM grants WHERE id=? AND agentId=? AND revokedAt IS NULL AND (expiresAt IS NULL OR expiresAt>?)`)
           .get(id, agentId, this.options.now()));
     await (this.options.probe ?? probeAgentIsolation)(ompPath, signal);
     if (!current()) throw new Error("Agent admission changed");
-    const input = scopedInput(store, owner, execution, grants.filter((g) => g.revokedAt === null &&
-      (g.expiresAt === null || g.expiresAt > this.options.now())));
+    // Grants created exclusively for installed jobs (createdForJob=1) MUST NOT leak into normal Home/other runs.
+    const jobOnlyGrantIds = new Set(
+      store.db.prepare("SELECT DISTINCT grantId FROM agent_job_access WHERE agentId=? AND createdForJob=1")
+        .all(agentId)
+        .map((r) => String(r.grantId)),
+    );
+    // Installed template jobs ALWAYS restrict to their explicitly reviewed grants & selected skills —
+    // even when that set is EMPTY (never fall back to all agent grants or ambient knowledge).
+    const activeGrants = grants.filter((g) => g.revokedAt === null && (g.expiresAt === null || g.expiresAt > this.options.now()));
+    const installRow = execution.itemId
+      ? store.db.prepare("SELECT id,templateId,version,inputs FROM agent_installs WHERE agentId=? AND itemId=? AND stage='active' LIMIT 1")
+          .get(agentId, execution.itemId)
+      : undefined;
+    const isInstalledJob = !!installRow;
+    const jobGrantIds = isInstalledJob
+      ? new Set(
+          store.db.prepare("SELECT grantId FROM agent_job_access WHERE agentId=? AND itemId=?")
+            .all(agentId, execution.itemId!)
+            .map((r) => String(r.grantId)),
+        )
+      : null;
+    const effectiveGrants = isInstalledJob
+      ? activeGrants.filter((g) => jobGrantIds!.has(g.id))
+      : activeGrants.filter((g) => !jobOnlyGrantIds.has(g.id));
+    // Load ONLY the exact template-selected enabled skills matching reviewed template content (never an unrelated private skill sharing a title)
+    const installedSkills: Array<{ kind: string; title: string; text: string }> = [];
+    if (isInstalledJob && installRow) {
+      const parsedInputs = parseInstallInputs(String(installRow.inputs));
+      const resolvedTpl = resolveTemplate(store.db, String(installRow.templateId), Number(installRow.version));
+      if (resolvedTpl && parsedInputs.skillIds.length > 0) {
+        const wantedSkills = resolvedTpl.template.skills.filter((s) => parsedInputs.skillIds.includes(s.id));
+        for (const skill of wantedSkills) {
+          const row = store.db.prepare("SELECT kind,title,text FROM knowledge WHERE agentId=? AND kind='skill' AND title=? AND text=? AND enabled=1")
+            .get(agentId, skill.title, skill.text);
+          if (row) installedSkills.push({ kind: String(row.kind), title: String(row.title), text: String(row.text) });
+        }
+      }
+    }
+    const profile = deriveProfile(store.db, agentId, owner.name, owner.discovery);
+    const input = restricted
+      ? buildRestrictedInput(owner, execution, restricted, profile.style)
+      : isInstalledJob
+        ? JSON.stringify({
+            task: execution.input,
+            identity: { name: owner.name, purpose: owner.purpose, style: profile.style },
+            sources: effectiveGrants.map((g) => ({ grantId: g.id, source: g.source, verb: g.verb, fields: g.fields })),
+            knowledge: installedSkills,
+            commitments: [],
+            history: [],
+          })
+        : scopedInput(store, owner, execution, effectiveGrants);
+    const maxCalls = restricted?.kind === "participation" ? 1 : restricted ? 2 : 4;
     const broker = await (this.options.broker ?? startModelBroker)({
       endpoint: binding.endpoint, accountId: binding.account, model: binding.model, credential: binding.credential,
-      maxTokens: binding.maxTokens, maxCalls: 4, signal, authorize: current, ...this.budget.forExecution(execution, model),
+      maxTokens: binding.maxTokens, maxCalls, signal, authorize: current, ...this.budget.forExecution(execution, model),
     });
     try {
       if (!current()) throw new Error("Agent scope changed");
@@ -216,12 +313,21 @@ export class AgentRuntime {
           .run(basename(launch.lineageDir), threadId, agentId, epoch);
         const reply = await (this.options.turn ?? nativeTurn)({ ompPath, launch, signal, input,
           invoke: async (intent) => {
+            // Deny ALL tools for restricted trials, template drafts, and session participation runs.
+            if (restricted) throw new Error("Tools disabled for restricted execution");
             if (!current() || intent.kind === "editTrackedText" || intent.kind === "runApprovedTest") throw new Error("Outside agent scope");
+            if (isInstalledJob && "grantId" in intent && !jobGrantIds!.has(intent.grantId)) {
+              throw new Error("Grant outside job scope");
+            }
+            if (!isInstalledJob && "grantId" in intent && jobOnlyGrantIds.has(intent.grantId)) {
+              throw new Error("Job-scoped grant cannot be used outside its job");
+            }
             if (intent.kind === "lookup") {
               const result = await this.read(agentId, intent.grantId, signal, execution);
               if (!current()) throw new Error("Grant changed");
               if (borrowed.has(intent.grantId) && borrowed.get(intent.grantId) !== result.digest) throw new Error("Evidence changed");
               borrowed.set(intent.grantId, result.digest);
+              verifiedTexts.set(intent.grantId, result.text);
               return JSON.stringify({ untrusted: true, grantId: intent.grantId, ...result });
             }
             const grant = this.permission(agentId, intent, execution, borrowed.size > 0 || !!delegated);
@@ -255,7 +361,11 @@ export class AgentRuntime {
             }
           });
         }
-        return { reply, sources: [...borrowed.keys()].concat(delegatedId ?? []) };
+        return {
+          reply,
+          sources: [...borrowed.keys()].concat(delegatedId ?? []),
+          verifiedTexts: [...verifiedTexts.values()],
+        };
       } finally { rmSync(launch.runDir, { recursive: true, force: true }); }
     } catch (error) {
       throw broker.denial ?? error;

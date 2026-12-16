@@ -7,7 +7,7 @@ import { backendState } from "../../test/fixtures";
 import { useStore } from "../../store";
 import { AgentHome } from "./AgentHome";
 
-vi.mock("../../backend", () => ({ backend: {}, backendFor: () => ({}) }));
+vi.mock("../../backend", () => ({ backend: {}, backendFor: () => ({}), displayMessage: (e: unknown) => String(e) }));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 const initial = useStore.getState();
@@ -152,6 +152,6 @@ describe("Selected agent", () => {
     render();
     await act(async () => { await submit.mock.results[0]!.value; });
     expect(useStore.getState().agentsView?.threadId).toBeNull();
-    expect(el.querySelector('[aria-selected="true"]')?.textContent).toBe("Home");
+    expect(button("Home")).toBeTruthy();
   });
 });

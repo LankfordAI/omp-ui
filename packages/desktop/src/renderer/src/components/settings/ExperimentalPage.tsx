@@ -97,7 +97,7 @@ export function ExperimentalPage() {
       </Row>
       <Row
         title="Persistent Agents"
-        hint="Agents can remember context and run scheduled work in the background with your permissions. Turning this off stops local work and hides agents without deleting their data."
+        hint="Exposes personal assistance, reviewed jobs, and manual session invitations with your permissions. Your home host keeps approved background work running while this client is disconnected. Turning this off stops this owner and hides agents here without stopping other joined owners or deleting data."
       >
         <Switch
           label="Persistent Agents"

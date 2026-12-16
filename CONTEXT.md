@@ -2367,6 +2367,22 @@ registered Project; Chats stay separate. Archive-only transcripts never indexed
 by OMP are excluded. Recorded cost is not invoice or subscription spend.
 _Avoid_: stats tab, usage dashboard, analytics page
 
+**Persistent agent**:
+An opt-in, owner-hosted personal assistant or specialist gated by
+**Settings → Experimental → Persistent Agents** (default off). Each identity
+lives in the owning host's owner-only SQLite database (`agents/state.sqlite`,
+schema v2), carries a deterministic geometric **AgentMark** (with optional
+128px PNG), private Home conversation, private memory/skills, private Files
+outputs, and explicit read/action grants. A **Try once** trial consumes a
+single execution-bound read consent without creating reusable grants or
+schedules. **Manual session participation** lets an operator explicitly
+consult once or invite up to three same-host active agents into a live,
+non-private native session with reviewed visible prose only; unshared replies
+stay operator-only until explicitly shared via attributed `omp-ui:agent-advice`
+custom messages, and models/tools can never initiate invitations or widen
+access.
+_Avoid_: bot, global copilot, ambient assistant, auto-invited agent
+
 **Session secret**:
 An ephemeral, RAM-only credential entered by the user on a confirmation card
 for one interactive native session via `omp-ui_secret_exec` or

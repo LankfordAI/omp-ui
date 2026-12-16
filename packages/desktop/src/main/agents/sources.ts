@@ -2,6 +2,7 @@ import { canonical, hash, scanSecrets, type AgentStore } from "@omp-ui/core/agen
 import type { AgentGrant, AgentResource } from "@omp-ui/core/agents/types";
 import { check, MAX_TEXT, selections, type Selection } from "./sources-config";
 import { readFile, readMemory, tracked } from "./sources-local";
+import type { AgentConnectionHost } from "./connections";
 import { readMcp } from "./sources-mcp";
 export { eventResourceId } from "./sources-config";
 
@@ -9,6 +10,7 @@ interface Options {
   projects: () => readonly string[];
   env: NodeJS.ProcessEnv;
   store: AgentStore;
+  connections?: AgentConnectionHost;
 }
 
 type EventSelection = Extract<Selection, { source: "event" }>;
@@ -29,10 +31,19 @@ export class AgentSources {
 
   list(): AgentResource[] {
     const resources: AgentResource[] = [];
+    const seen = new Set<string>();
     for (const [id, s] of selections(this.options.env)) {
       if ("project" in s && !this.options.projects().includes(s.project)) continue;
       if (s.source === "event" && !this.eventOwner(s)) continue;
       resources.push({ id, label: s.label, source: s.source, fields: ["text"] });
+      seen.add(id);
+    }
+    if (this.options.connections) {
+      for (const res of this.options.connections.listResources()) {
+        if (seen.has(res.id)) continue; // Reject ambiguous duplicate IDs
+        resources.push(res);
+        seen.add(res.id);
+      }
     }
     return resources;
   }
@@ -102,14 +113,19 @@ export class AgentSources {
       signal.throwIfAborted();
       const config = env.OMP_UI_AGENT_SOURCES;
       const s = selections(env).get(g.resourceId);
-      check(s && s.source === g.source);
-      const credential = s.source === "mcp" ? env[s.tokenEnv] : undefined;
+      const connRes = !s && this.options.connections
+        ? this.options.connections.listResources().find((r) => r.id === g.resourceId && r.source === g.source)
+        : undefined;
+      check((s && s.source === g.source) || connRes);
+      const credential = s?.source === "mcp" ? env[s.tokenEnv] : undefined;
       let epoch: number | undefined;
       const revalidate = () => {
         signal.throwIfAborted();
-        check(config === env.OMP_UI_AGENT_SOURCES && (s.source !== "mcp" || credential === env[s.tokenEnv]));
-        if ("project" in s) check(projects().includes(s.project));
-        if (s.source === "event") check(this.eventOwner(s) === g.agentId);
+        if (s) {
+          check(config === env.OMP_UI_AGENT_SOURCES && (s.source !== "mcp" || credential === env[s.tokenEnv]));
+          if ("project" in s) check(projects().includes(s.project));
+          if (s.source === "event") check(this.eventOwner(s) === g.agentId);
+        }
         const now = Date.now();
         const current = this.authority(g, now);
         check(epoch === undefined || epoch === current);
@@ -122,16 +138,20 @@ export class AgentSources {
       if (g.effect === "prompt") store.transaction(revalidate);
       else revalidate();
       let result: { text: string; at: number };
-      switch (s.source) {
-        case "project":
-          await tracked(s.project, s.path, signal);
-          revalidate();
-          result = readFile(s.project, s.path);
-          break;
-        case "vault": result = readFile(s.root, s.path); break;
-        case "globalMemory": case "projectMemory": result = readMemory(s); break;
-        case "event": result = this.event(g.resourceId); break;
-        case "mcp": result = await readMcp(s, credential!, signal, revalidate); break;
+      if (connRes) {
+        result = await this.options.connections!.readResource(g.resourceId, signal);
+      } else {
+        switch (s!.source) {
+          case "project":
+            await tracked(s!.project, s!.path, signal);
+            revalidate();
+            result = readFile(s!.project, s!.path);
+            break;
+          case "vault": result = readFile(s!.root, s!.path); break;
+          case "globalMemory": case "projectMemory": result = readMemory(s!); break;
+          case "event": result = this.event(g.resourceId); break;
+          case "mcp": result = await readMcp(s!, credential!, signal, revalidate); break;
+        }
       }
       const { text, at } = result;
       check(Number.isSafeInteger(at) && at >= 0 && Buffer.byteLength(text) <= MAX_TEXT &&
@@ -144,5 +164,74 @@ export class AgentSources {
       // Never leak paths, tool errors, credentials, URLs or raw SQL diagnostics.
       throw new Error("Source unavailable");
     }
+  }
+
+  /**
+   * Execution-bound one-time read consent for a reviewed job trial.
+   * Never creates a reusable grant. Rechecks explicit deny rules, agent state,
+   * epoch, and host lifetime before and after I/O, and enforces the 32 KiB + secret bounds.
+   */
+  async readForTrial(
+    agentId: string,
+    resourceId: string,
+    source: AgentResource["source"],
+    signal: AbortSignal,
+    isEnabled: () => boolean,
+  ): Promise<{ text: string; digest: string; at: number }> {
+    const { store, env, projects } = this.options;
+    signal.throwIfAborted();
+    check(isEnabled());
+    const config = env.OMP_UI_AGENT_SOURCES;
+    const s = selections(env).get(resourceId);
+    const connRes = !s && this.options.connections
+      ? this.options.connections.listResources().find((r) => r.id === resourceId && r.source === source)
+      : undefined;
+    check((s && s.source === source) || connRes);
+    const credential = s?.source === "mcp" ? env[s.tokenEnv] : undefined;
+
+    let epoch: number | undefined;
+    const revalidate = () => {
+      signal.throwIfAborted();
+      check(isEnabled());
+      if (s) {
+        check(config === env.OMP_UI_AGENT_SOURCES && (s.source !== "mcp" || credential === env[s.tokenEnv]));
+        if ("project" in s) check(projects().includes(s.project));
+        if (s.source === "event") check(this.eventOwner(s) === agentId);
+      }
+      const now = Date.now();
+      const agentRow = store.db.prepare("SELECT epoch,state FROM agents WHERE id=? AND hostId=?").get(agentId, store.hostId);
+      check(agentRow && agentRow.state !== "archived");
+      const curEpoch = Number(agentRow.epoch);
+      check(epoch === undefined || epoch === curEpoch);
+      const denied = store.db.prepare(`SELECT 1 FROM grants d WHERE d.agentId=? AND d.source=? AND d.resourceId=?
+        AND d.verb='read' AND d.effect='deny' AND d.revokedAt IS NULL AND (d.expiresAt IS NULL OR d.expiresAt>?) LIMIT 1`)
+        .get(agentId, source, resourceId, now);
+      check(!denied);
+      epoch = curEpoch;
+    };
+    revalidate();
+    let result: { text: string; at: number };
+    if (connRes) {
+      result = await this.options.connections!.readResource(resourceId, signal);
+    } else {
+      switch (s!.source) {
+        case "project":
+          await tracked(s!.project, s!.path, signal);
+          revalidate();
+          result = readFile(s!.project, s!.path);
+          break;
+        case "vault": result = readFile(s!.root, s!.path); break;
+        case "globalMemory": case "projectMemory": result = readMemory(s!); break;
+        case "event": result = this.event(resourceId); break;
+        case "mcp": result = await readMcp(s!, credential!, signal, revalidate); break;
+      }
+    }
+    const { text, at } = result;
+    check(Number.isSafeInteger(at) && at >= 0 && Buffer.byteLength(text) <= MAX_TEXT &&
+      // eslint-disable-next-line no-control-regex
+      !/[\u0000-\u0008\u000b\u000e-\u001f\u007f\uD800-\uDFFF]/u.test(text) && !scanSecrets(text) &&
+      !/\b\d{7,12}:[A-Za-z0-9_-]{32,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text));
+    revalidate();
+    return { text, digest: hash(text), at };
   }
 }

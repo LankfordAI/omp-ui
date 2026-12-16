@@ -3009,6 +3009,10 @@ export const BACKEND_CHANNELS = {
     channel: "swarm:workerResume",
     ...request<[tabId: string, initialCommands: RpcFrame[]], void>([str(), arrayOf(rpcFrameCodec)]),
   },
+  swarmWorkerSend: {
+    channel: "swarm:workerSend",
+    ...request<[tabId: string, cmd: RpcFrame], boolean>([str(), rpcFrameCodec]),
+  },
   swarmWorkerToolReply: {
     channel: "swarm:workerToolReply",
     ...request<[reply: SwarmWorkerToolReplyPayload], void>([swarmWorkerToolReplyCodec]),

@@ -355,6 +355,8 @@ import { RoutineLifecycleManager } from "./routine-lifecycle";
 import { runRoutineScript } from "./routine-scripts";
 import { RoutineService } from "./routine-service";
 import { AgentService } from "./agents/service";
+import { buildSealedProviderResolver } from "./agents/connections";
+import { readCurrentSessionBranch } from "./agents/session-context";
 import { SwarmManager } from "./swarm-manager";
 import { RemoteSwarmWorkerRelay } from "./swarm-worker-relay";
 import { PlanReviewManager } from "./plan-review-manager";
@@ -821,6 +823,7 @@ export class MainBackend {
         onLineageVanished: (tabId) => this.invalidateDiskMemo(tabId),
         onTurnEnded: (tabId) => this.pullRequests?.onTurnEnded(tabId),
         planReviews: () => this.planReviews,
+      agents: () => this.agents,
         attention: this.notifier,
         breadcrumb: this.breadcrumbs,
         spawnGate: this.spawnGate,
@@ -1168,6 +1171,8 @@ export class MainBackend {
         electronKeyCipher(),
       ),
       localInstanceId: () => this.registry.getSetting("instanceId"),
+      persistentAgentsEnabled: () => this.registry.getSetting("persistentAgentsEnabled"),
+      localHostId: () => this.registry.getSetting("instanceId"),
       localLabel: () => os.hostname(),
       createReturnInvite: (): FleetReturnInviteOffer | null => {
         const remoteState = this.remote.state;
@@ -1365,6 +1370,90 @@ export class MainBackend {
         }
         return !found;
       },
+      ...buildSealedProviderResolver(
+        (envName) => this.providerKeys.storedValue(envName),
+        () => this.providerKeys.storedEnvNames(),
+      ),
+      isLocalOperator: () => currentRemoteAuth() === null,
+      workspace: {
+        readSessionsByIds: (ids) => {
+          const wanted = new Set(ids);
+          const out: Array<{ id: string; label: string; updatedAt: number; text: string }> = [];
+          for (const s of this.registry.sessions) {
+            if (s.private || !s.sessionId || s.mode !== "rpc-ui" || !wanted.has(s.sessionId)) continue;
+            try {
+              const branch = readCurrentSessionBranch(this.sessionsRoot, s.lineageDir, s.sessionId, null);
+              const excerpt = branch.entries.slice(-6).map((e) => `${e.role === "user" ? "User" : "Assistant"}: ${e.text}`).join("\n");
+              if (!excerpt) continue;
+              out.push({
+                id: s.sessionId,
+                label: s.cachedTitle ?? s.sessionId.slice(0, 8),
+                updatedAt: Date.parse(s.cachedModified ?? s.launchedAt) || Date.now(),
+                text: excerpt.slice(0, 8192),
+              });
+            } catch { /* skip unreadable or oversized session */ }
+          }
+          return out;
+        },
+        listProjectActivity: (projectCwd, lookbackDays) => {
+          if (!this.registry.projects.some((p) => p.path === projectCwd)) return null;
+          const bounded = Math.min(7, Math.max(1, lookbackDays));
+          const cutoff = Date.now() - bounded * 86_400_000;
+          const rows = this.registry.sessions
+            .filter((s) => !s.private && s.projectCwd === projectCwd)
+            .filter((s) => Date.parse(s.cachedModified ?? s.launchedAt) >= cutoff)
+            .slice(0, 20)
+            .map((s) => `- ${s.cachedTitle ?? "Session"} (${s.settledAtMs ? "settled" : "active"})`);
+          return rows.length > 0 ? { text: rows.join("\n"), at: Date.now() } : null;
+        },
+        listRoutineStatus: () => {
+          if (!this.registry.getSetting("routinesEnabled")) return null;
+          const rs = this.routines.state();
+          const lines = rs.routines.slice(0, 30).map((r) => `- ${r.name}: ${r.enabled ? "enabled" : "disabled"}`);
+          return { text: lines.join("\n") || "No routines configured", at: Date.now() };
+        },
+        listFleetStatus: () => {
+          const list = this.remoteInstances.summaries().map((m) => `- ${m.nickname}: ${m.status}`);
+          return { text: list.join("\n") || "No joined fleet machines", at: Date.now() };
+        },
+        readArtifactText: (artifactId) => {
+          if (!this.registry.getSetting("artifactLibraryEnabled")) return null;
+          try {
+            const desc = this.artifacts.describe({ artifactId });
+            const codeRevisionId = desc.code.codeRevisionId;
+            const dataSnapshotId = desc.snapshot.dataSnapshotId;
+            const datasets = desc.snapshot.datasets.slice(0, 4).map((d) => {
+              try {
+                const part = this.artifacts.readPart({
+                  artifactId,
+                  codeRevisionId,
+                  dataSnapshotId,
+                  part: "dataset",
+                  datasetId: d.id,
+                  limit: 2048,
+                });
+                return `${d.title} (${d.id}): ${part.text.slice(0, 2048)}`;
+              } catch {
+                return `${d.title} (${d.id})`;
+              }
+            });
+            const summary = [
+              `Title: ${desc.artifact.title}`,
+              `Datasets: ${desc.snapshot.datasets.map((d) => `${d.title} (${d.id})`).join(", ") || "none"}`,
+              ...datasets,
+            ].join("\n");
+            const parsedAt = Date.parse(desc.artifact.updatedAt);
+            return { text: summary.slice(0, 16384), at: Number.isFinite(parsedAt) ? parsedAt : Date.now() };
+          } catch {
+            return null;
+          }
+        },
+      },
+      sessions: {
+        resolve: (sessionId) => this.sessions.resolveLiveAgentOrigin(sessionId),
+        resolveByTab: (tabId) => this.sessions.resolveLiveAgentOriginByTab(tabId),
+        share: (origin, card, text) => this.sessions.shareAgentAdvice(origin, card, text),
+      },
       onChange: (hostId, seq) => this.send(CH.onAgentsChanged, hostId, seq),
       onStatus: () => void this.broadcast(),
     });
@@ -1501,7 +1590,9 @@ export class MainBackend {
         await this.remoteInstances.request(machineKey, CH.setSessionModel, [tabId, model, thinkingLevel]);
       },
       sendRemoteRpc: (machineKey, tabId, cmd) => {
-        this.remoteInstances.notify(machineKey, CH.rpcSend, [tabId, cmd]);
+        // Route remote /swarm worker wakes through dedicated authenticated CH.swarmWorkerSend
+        // (never client CH.rpcSend, which structurally refuses /omp-ui-fleet-wake).
+        void this.remoteInstances.request(machineKey, CH.swarmWorkerSend, [tabId, cmd]).catch(() => {});
       },
       pullRemoteWorkerBranch: async (tabId) => {
         const pulled = await this.sessionScheduler.pullBranch(tabId);
@@ -2186,6 +2277,7 @@ export class MainBackend {
             if (this.agentDrain) throw new Error("Agent owner closed");
             return this.agents;
           },
+          onAgentsDisabled: () => this.sessions.clearAgentTracking(),
           onSwarmEnabledChanged: (enabled) => this.swarms.onEnabledChanged(enabled),
           onRoutineSpendDefaultsChanged: () => this.routines.publish(),
           onMcpPreferencesChanged: () => this.routines.clearCatalogCache(),
@@ -2949,6 +3041,8 @@ export class MainBackend {
         [CH.swarmWorkerPark]: (tabId: string) => this.sessions.parkSwarmWorker(tabId),
         [CH.swarmWorkerResume]: (tabId: string, initialCommands: RpcFrame[]) =>
           this.sessions.resumeSwarmWorker(tabId, initialCommands),
+        [CH.swarmWorkerSend]: (tabId: string, cmd: RpcFrame) =>
+          this.sessions.sendSwarmWorkerRpc(tabId, cmd),
         [CH.swarmWorkerToolReply]: (reply: SwarmWorkerToolReplyPayload) => {
           this.swarmWorkerRelay.deliverReply(reply);
         },
@@ -2993,7 +3087,12 @@ export class MainBackend {
         [CH.refreshRemoteInstanceState]: (id: string) => this.remoteInstances.refresh(id),
         [CH.probeRemoteInstanceTls]: (url: string) => this.remoteInstances.probeTls(url),
         [CH.remoteInstanceRequest]: (instanceId: string, channel: string, args: unknown[]) => {
-          if (channel === CH.getAgents || channel === CH.commandAgent) agentOperator();
+          if (channel === CH.getAgents || channel === CH.commandAgent) {
+            agentOperator();
+            if (!this.registry.getSetting("persistentAgentsEnabled")) {
+              throw new Error("Persistent Agents is disabled on this controller");
+            }
+          }
           return this.remoteInstances.request(instanceId, channel, args);
         },
         // Fleet dispatch (issue #899, ADR-0061): only hostReport and
@@ -3301,7 +3400,7 @@ export class MainBackend {
           this.sessions.devicePaneInput(tabId, event),
         [CH.devicePaneSetOpen]: (tabId: string, open: boolean) =>
           this.sessions.devicePaneSetOpen(tabId, open),
-        [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => this.sessions.rpcSend(tabId, cmd),
+        [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => this.sessions.clientRpcSend(tabId, cmd),
         [CH.tabViewed]: (clientId: string, tabId: string | null) =>
           this.sessions.setViewedTab(clientId, tabId),
         [CH.reportStallCap]: (tabId: string, paused: boolean) =>

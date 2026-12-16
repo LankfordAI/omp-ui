@@ -51,6 +51,27 @@ export function reconcileStore(db: DatabaseSync, now: number): void {
         AND state NOT IN ('dismissed','resolved')`).run(now, itemId);
     }
   }
+  // On restart: cancel any still-prepared consult/participation/expired-scope executions so they
+  // cannot be claimed after restart, mark uncertain in-flight ones unknown, end active memberships,
+  // and purge temporary execution scope payloads.
+  db.exec(`UPDATE executions SET status='cancelled',leaseUntil=NULL
+    WHERE status='prepared' AND (kind='participation' OR id IN (
+      SELECT executionId FROM agent_execution_scope WHERE kind IN ('consult','participation')
+    ))`);
+  db.prepare(`UPDATE executions SET status='cancelled',leaseUntil=NULL
+    WHERE status='prepared' AND id IN (
+      SELECT executionId FROM agent_execution_scope WHERE expiresAt IS NOT NULL AND expiresAt<=?
+    )`).run(now);
+  db.exec(`UPDATE agent_exchanges SET state='cancelled',revision=revision+1
+    WHERE state='pending' AND executionId IN (SELECT id FROM executions WHERE status='cancelled')`);
+  db.exec(`UPDATE agent_exchanges SET state='unknown',revision=revision+1
+    WHERE state='pending' AND executionId IN (SELECT id FROM executions WHERE status='unknown')`);
+  db.exec(`UPDATE agent_shares SET state='unknown' WHERE state='pending'`);
+  db.prepare(`UPDATE agent_participants SET endedAt=?,reason='restart',followNew=0,autoShare=0,revision=revision+1
+    WHERE endedAt IS NULL`).run(now);
+  db.prepare(`DELETE FROM agent_execution_scope WHERE executionId IN
+    (SELECT id FROM executions WHERE status IN ('delivered','cancelled','blocked','unknown'))
+    OR (expiresAt IS NOT NULL AND expiresAt<=?)`).run(now);
   const expired = db.prepare(`UPDATE decisions SET verdict='expired',revision=revision+1 WHERE verdict IS NULL AND expiresAt<=?
     RETURNING agentId,itemId`).all(now);
   for (const { agentId, itemId } of expired) {
@@ -76,13 +97,17 @@ export function claim(db: DatabaseSync, now: number, limit: number): Execution[]
       AND e.dueAt<=? AND e.epoch=a.epoch AND t.epoch=a.epoch AND a.state!='archived'
       AND NOT EXISTS (SELECT 1 FROM executions x WHERE x.threadId=e.threadId AND x.status='running')
       AND (e.itemId IS NULL OR i.state='active')
-      AND (e.kind='direct' OR (a.state='active' AND (a.dailyMicroUsd>0 OR (a.dailyCalls>0 AND a.dailyTokens>0))
-        AND NOT EXISTS (SELECT 1 FROM executions x WHERE x.agentId=e.agentId AND x.status='running' AND x.kind!='direct')
-        AND (SELECT count(*) FROM executions x WHERE x.status='running' AND x.kind!='direct')<2))
+      AND (
+        (e.kind='direct' AND (NOT EXISTS (SELECT 1 FROM agent_execution_scope sc WHERE sc.executionId=e.id AND sc.kind='consult') OR a.state='active'))
+        OR (a.state='active' AND (a.dailyMicroUsd>0 OR (a.dailyCalls>0 AND a.dailyTokens>0))
+          AND NOT EXISTS (SELECT 1 FROM executions x WHERE x.agentId=e.agentId AND x.status='running' AND x.kind!='direct')
+          AND (SELECT count(*) FROM executions x WHERE x.status='running' AND x.kind!='direct')<2)
+      )
+      AND NOT EXISTS (SELECT 1 FROM agent_execution_scope sc WHERE sc.executionId=e.id AND sc.expiresAt IS NOT NULL AND sc.expiresAt<=?)
     ORDER BY e.kind='direct' DESC,i.urgent DESC,e.dueAt,e.rowid LIMIT 1`);
   const update = db.prepare("UPDATE executions SET status='running',attempts=attempts+1,leaseUntil=? WHERE id=?");
   while (claimed.length < Math.min(100, limit)) {
-    const row = next.get(now);
+    const row = next.get(now, now);
     if (!row) break;
     const { timeoutSeconds, ...data } = row;
     const execution = { ...data, actor: JSON.parse(String(row.actor)), status: "running" } as Execution;

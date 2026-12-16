@@ -79,6 +79,10 @@ export interface RemoteInstanceManagerDeps {
   onInstanceStatusChanged?: (instanceId: string, status: RemoteInstanceStatus) => void;
   /** Optional return invite factory used when pairing with `mutualJoin: true`. */
   createReturnInvite?: () => FleetReturnInviteOffer | null;
+  /** Returns whether local controller has Persistent Agents enabled (blocks remote forwarding when false). */
+  persistentAgentsEnabled?: () => boolean;
+  /** This controller's own agent hostId (to reject ambiguous remote routes claiming the same ID). */
+  localHostId?: () => string;
   /** Test seams. */
   connect?: typeof connectInstanceClient;
   signIn?: typeof signInForCredential;
@@ -97,6 +101,7 @@ const agentFeatures = z.object({
   reason: z.string().max(1024).nullable(),
   override: z.boolean().nullable(),
   pendingStops: z.int().nonnegative(),
+  workspaceVersion: z.literal(1).optional(),
 });
 
 /** A joined socket that has not answered state:get this long is a zombie: refresh settles it as lost. */
@@ -166,7 +171,15 @@ function adoptAgents(entry: Entry, state: Partial<BackendState>, full: boolean):
   const next: AgentAvailability = {};
   if (typeof enabled === "boolean") next.persistentAgentsEnabled = enabled;
   if (features?.hostId === entry.operatorHostId) {
-    next.agentFeatures = features;
+    const clean: AgentAvailability["agentFeatures"] = {
+      hostId: features.hostId,
+      isolation: features.isolation,
+      reason: features.reason,
+      override: features.override,
+      pendingStops: features.pendingStops,
+      ...(enabled === true && protocol === 1 && features.workspaceVersion === 1 ? { workspaceVersion: 1 as const } : {}),
+    };
+    next.agentFeatures = clean;
     if (enabled === true && protocol === 1 && features.isolation !== "checking") next.agentsProtocol = 1;
   }
   if (before.agentsProtocol && !next.agentsProtocol) entry.agentEpoch++;
@@ -504,16 +517,40 @@ export class RemoteInstanceManager {
   async #agentRequest(entry: Entry, client: InstanceClient, channel: string, args: unknown[]): Promise<unknown> {
     const hostId = agentOwner(entry);
     if (currentRemoteAuth()?.kind === "peer") throw new Error("Authenticated operator required");
+    if (this.deps.persistentAgentsEnabled && !this.deps.persistentAgentsEnabled()) {
+      throw new Error("Persistent Agents is disabled on this controller");
+    }
     if (!hostId) throw new Error("Agent owner unavailable on this instance");
+    // Enforce unique route: reject if local host or another joined instance claims the same hostId.
+    if (this.deps.localHostId?.() === hostId) throw new Error("Ambiguous agent owner route");
+    let matchingEntries = 0;
+    for (const other of this.#entries.values()) {
+      if (agentOwner(other) === hostId) matchingEntries++;
+    }
+    if (matchingEntries !== 1) throw new Error("Ambiguous agent owner route");
     if (args.length !== 1) throw new Error("Invalid agent request");
     // The outer remote-instance:request codec only knows that the payload is an array.
     const payload = channel === CH.getAgents ? parseAgentQuery(args[0]) : parseAgentCommand(args[0]);
-    const ref = "target" in payload ? payload.target : payload.ref;
+    // Enforce negotiated workspaceVersion === 1 capability for v1 Studio/Participation pages & intents.
+    const needsWorkspaceV1 = "page" in payload
+      ? ["catalog", "connections", "outputs", "installs", "image", "participants", "exchanges", "context", "jobReview"].includes(payload.page)
+      : ["profile", "landing", "saveTemplate", "removeTemplate", "configureConnection", "prepareJob", "job", "draftTemplate",
+          "saveOutput", "deleteOutput", "suppressSuggestion", "restoreSuggestions", "recordHandoff",
+          "consult", "invite", "participant", "exchange", "humanTurn"].includes(payload.intent.kind);
+    if (needsWorkspaceV1 && entry.agents.agentFeatures?.workspaceVersion !== 1) {
+      throw new Error("Remote agent owner does not support workspace v1 actions");
+    }
+    const ref = "target" in payload ? payload.target : "ref" in payload ? payload.ref : undefined;
     if (ref && ref.hostId !== hostId) throw new Error("Wrong agent owner");
     const epoch = entry.agentEpoch;
     const result = await client.request(channel, [payload]);
-    if (entry.client !== client || epoch !== entry.agentEpoch || agentOwner(entry) !== hostId) {
-      throw new Error("Agent owner disconnected");
+    if (
+      (this.deps.persistentAgentsEnabled && !this.deps.persistentAgentsEnabled()) ||
+      entry.client !== client ||
+      epoch !== entry.agentEpoch ||
+      agentOwner(entry) !== hostId
+    ) {
+      throw new Error("Agent owner disconnected or disabled");
     }
     if (channel === CH.getAgents && (!isObject(result) || result.hostId !== hostId ||
         !Array.isArray(result.agents) || result.agents.some((row) => !isObject(row) || row.hostId !== hostId))) {

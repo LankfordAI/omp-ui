@@ -13,7 +13,7 @@ vi.mock("../../backend", () => ({ backend: {}, backendFor: () => ({}) }));
 const initial = useStore.getState();
 const local = crypto.randomUUID();
 const remote = crypto.randomUUID();
-const features = { hostId: local, isolation: "verified" as const, reason: null, override: null, pendingStops: 0 };
+const features = { hostId: local, isolation: "verified" as const, reason: null, override: null, pendingStops: 0, workspaceVersion: 1 as const };
 const submit = vi.fn<(command: Command, hostId?: string) => Promise<Receipt>>();
 let root: Root;
 let container: HTMLDivElement;
@@ -169,7 +169,8 @@ describe("Agents workspace", () => {
     act(() => button("Urgent: Monitor rollout").click());
     expect(container.querySelector('[aria-label="Work details"]')?.textContent).toContain("Worker offline");
     act(() => button("Open Logan").click());
-    expect(container.querySelector('[role="tablist"]')?.textContent).toContain("Responsibilities");
+    expect(container.querySelector('[role="tablist"]')?.textContent).toContain("Overview");
+    expect(container.textContent).toContain("Responsibilities");
     act(() => button("Back to Work queue").click());
     expect(container.querySelector('[aria-label="Work details"]')?.textContent).toContain("Worker offline");
     expect(submit).not.toHaveBeenCalled();
@@ -292,11 +293,13 @@ describe("Agents workspace", () => {
     expect(container.textContent).not.toContain("Stop confirmed");
   });
 
-  it("offers creation, promotion and import for an empty roster", () => {
+  it("offers welcome experience, creation, templates, and import for an empty roster", () => {
     mount({ ...snapshot(), agents: [], items: [], decisions: [] });
-    expect(button("Create").getAttribute("aria-pressed")).toBe("true");
-    act(() => button("Promote").click());
-    expect(container.textContent).toContain("non-Private session");
-    expect(button("Import").disabled).toBe(false);
+    expect(container.textContent).toContain("Meet Atlas");
+    expect(button("Start from scratch")).toBeTruthy();
+    expect(button("Browse templates")).toBeTruthy();
+    act(() => button("Import").click());
+    expect(container.textContent).toContain("Snapshot format");
+    expect(container.textContent).toContain("Hermes");
   });
 });

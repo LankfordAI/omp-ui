@@ -30,6 +30,9 @@ import {
   type ProviderRetryEntry,
 } from "@omp-ui/core/request-telemetry";
 import { OpenUiCard } from "./OpenUiCard";
+import { AgentExchangeRow } from "./agents/AgentExchangeRow";
+import { AgentMark } from "./agents/AgentMark";
+import type { Accent, Mark } from "@omp-ui/core/agents/types";
 import { useTranscriptScale } from "../lib/text-scale";
 import { columnCapFor, useTranscriptWidth } from "../lib/transcript-width";
 import { useTranscriptStyle } from "../lib/transcript-style";
@@ -43,6 +46,7 @@ import {
   type TranscriptRun,
 } from "../lib/clean-exchange";
 import type {
+  AgentAdviceItem,
   AssistantItem,
   AsyncNotifyItem,
   CommandItem,
@@ -1795,6 +1799,127 @@ function NestedToolSection({ nodes, tabId }: { nodes: readonly NestedNode[]; tab
   );
 }
 
+function AgentAdviceCard({ item }: { item: AgentAdviceItem }) {
+  const { card, text } = item;
+  return (
+    <div
+      data-agent-advice={card.wakeId}
+      className={cn(
+        "animate-rise my-2 rounded-lg border border-iris-dim/70 bg-surface p-3 text-sm text-ink",
+        PROSE_MEASURE,
+      )}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <AgentMark
+          profile={{ mark: card.mark as Mark, accent: card.accent as Accent, imageDigest: null }}
+          size={20}
+          busy={false}
+          decorative
+          hostId={card.hostId}
+        />
+        <span className="font-semibold text-ink">{card.name}</span>
+        <Chip tone="iris">Shared agent advice</Chip>
+      </div>
+      <div data-selectable className="mt-2 whitespace-pre-wrap break-words text-sm text-ink-mid">
+        {text}
+      </div>
+    </div>
+  );
+}
+
+function SessionConsultations({ tabId }: { tabId: string }) {
+  const state = useStore((s) => s.state);
+  const owner = useMemo(() => findOwner(state, tabId), [state, tabId]);
+  const sessionId = owner && !owner.record.private ? owner.record.sessionId : null;
+  const hostId = useMemo(() => {
+    if (!state?.persistentAgentsEnabled || !owner) return null;
+    if (owner.instanceId === null) return state.agentFeatures?.hostId ?? null;
+    return state.remoteInstances.find((r) => r.id === owner.instanceId)?.agentFeatures?.hostId ?? null;
+  }, [owner, state]);
+  const entry = useStore((s) => (hostId && sessionId ? s.agentParticipationBySession[`${hostId}:${sessionId}`] : undefined));
+  const submitAgent = useStore((s) => s.submitAgent);
+  const loadParticipation = useStore((s) => s.loadSessionParticipation);
+  const previewContext = useStore((s) => s.previewAgentSessionContext);
+  const page = useStore((s) => (hostId ? s.agentsByHost[hostId] : undefined));
+  const [followUpFor, setFollowUpFor] = useState<{ agentId: string; prevQuestion: string } | null>(null);
+  const [followUpText, setFollowUpText] = useState("");
+  const [sendingFollowUp, setSendingFollowUp] = useState(false);
+  const visible = useMemo(
+    () => (entry?.exchanges ?? []).filter((e) => e.state !== "dismissed" && e.state !== "cancelled" && e.state !== "shared"),
+    [entry?.exchanges],
+  );
+  if (!hostId || !sessionId || visible.length === 0) return null;
+
+  async function sendFollowUp() {
+    if (!hostId || !sessionId || !followUpFor || !followUpText.trim() || sendingFollowUp) return;
+    const agent = page?.agents.find((a) => a.agentId === followUpFor.agentId);
+    if (!agent) return;
+    setSendingFollowUp(true);
+    try {
+      const ref = { hostId, agentId: agent.agentId };
+      const preview = await previewContext(hostId, ref, sessionId, { kind: "none" }, []);
+      if (!preview) return;
+      await submitAgent(
+        {
+          requestId: crypto.randomUUID(),
+          target: ref,
+          expectedRevision: agent.revision,
+          intent: {
+            kind: "consult",
+            context: { sessionId, scope: { kind: "none" }, digest: preview.digest, knowledgeIds: [], expiresAt: preview.expiresAt },
+            question: followUpText.trim(),
+          },
+        },
+        hostId,
+      );
+      setFollowUpFor(null);
+      setFollowUpText("");
+      await loadParticipation(hostId, sessionId);
+    } finally {
+      setSendingFollowUp(false);
+    }
+  }
+
+  return (
+    <section aria-label="Session agent consultations" className="my-3 space-y-2 border-t border-line-soft pt-2">
+      <div className="text-[11px] font-medium uppercase tracking-wide text-ink-dim">
+        Agent consultations (operator only)
+      </div>
+      {visible.map((exchange) => (
+        <AgentExchangeRow
+          key={exchange.id}
+          exchange={exchange}
+          hostId={hostId}
+          onFollowUp={(agentId, q) => { setFollowUpFor({ agentId, prevQuestion: q }); setFollowUpText(""); }}
+        />
+      ))}
+      {followUpFor && (
+        <form
+          onSubmit={(e) => { e.preventDefault(); void sendFollowUp(); }}
+          className="space-y-2 rounded-md border border-iris-dim bg-raised p-2.5 text-xs"
+        >
+          <p className="text-ink-dim">Follow up (explicit new consultation, question only):</p>
+          <input
+            aria-label="Follow-up question"
+            value={followUpText}
+            onChange={(e) => setFollowUpText(e.target.value)}
+            placeholder="Ask a follow-up…"
+            className="w-full rounded border border-line bg-void px-2 py-1 text-sm text-ink"
+          />
+          <div className="flex gap-2">
+            <button type="submit" disabled={sendingFollowUp || !followUpText.trim()} className="rounded bg-iris px-2.5 py-1 font-medium text-void disabled:opacity-50">
+              Consult
+            </button>
+            <button type="button" onClick={() => setFollowUpFor(null)} className="px-2 py-1 text-ink-dim hover:text-ink">
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}
+
 const SPEAKER: Record<RenderItem["kind"], string> = {
   user: "user",
   assistant: "assistant",
@@ -1809,6 +1934,7 @@ const SPEAKER: Record<RenderItem["kind"], string> = {
   fleetWake: "meta",
   swarmWake: "meta",
   planReviewWake: "meta",
+  agentAdvice: "meta",
   asyncNotify: "meta",
   councilLaunch: "meta",
 };
@@ -2205,6 +2331,8 @@ const TranscriptRow = memo(function TranscriptRow({
       return <SwarmWakeCard item={item} tabId={tabId} />;
     case "planReviewWake":
       return <PlanReviewWakeCard item={item} />;
+    case "agentAdvice":
+      return <AgentAdviceCard item={item} />;
     case "asyncNotify":
       return <AsyncNotifyCard item={item} />;
     case "councilLaunch":
@@ -3497,6 +3625,8 @@ export function TranscriptView({
               )}
             </>
           )}
+          {/* Operator-only agent consultations (never part of rpc.items or model input). */}
+          {tabId !== undefined && <SessionConsultations tabId={tabId} />}
           {/* Send at reset (issue #986): the prompt the host holds goes last. */}
           {tabId !== undefined && <HeldPromptCard tabId={tabId} />}
           {/* Scheduled prompt (issue #987): the session's schedule and its notices. */}

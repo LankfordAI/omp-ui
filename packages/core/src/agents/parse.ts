@@ -67,15 +67,58 @@ const patch = z.strictObject({
   timeoutSeconds: z.int().min(1).max(86_400),
 }).partial().refine(p => Object.keys(p).length > 0);
 
-const query = z.strictObject({
+const markEnum = z.enum(["apex", "compass", "shield", "orbit", "prism", "stack", "wave", "knot", "leaf", "beacon", "arch", "grid"]);
+const accentEnum = z.enum(["signal", "copper", "iris", "rose", "cool", "ink"]);
+const initiativeEnum = z.enum(["quiet", "helpful", "proactive"]);
+const styleEnum = z.enum(["concise", "balanced", "detailed"]);
+const setupStageEnum = z.enum(["welcome", "discover", "trial", "complete", "skipped"]);
+const participationEnum = z.enum(["requested", "proactive", "collaborative"]);
+const templateIdSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(64);
+const pageLimit = z.int().min(1).max(100).default(50);
+
+const contextChoice = z.strictObject({
+  kind: z.enum(["none", "selected", "summary", "visible"]),
+  ids: z.array(text(128).refine(s => s.trim() !== "")).max(12).optional(),
+}).refine(c => c.kind === "selected" ? (c.ids !== undefined && c.ids.length > 0) : c.ids === undefined);
+
+const reviewedContext = z.strictObject({
+  sessionId: uuid,
+  scope: contextChoice,
+  digest,
+  knowledgeIds: z.array(uuid).max(32),
+  expiresAt: timestamp,
+});
+
+const profilePatch = z.strictObject({
+  mark: markEnum,
+  accent: accentEnum,
+  imageDigest: digest.nullable(),
+  style: styleEnum,
+  initiative: initiativeEnum,
+  pinned: z.boolean(),
+  quietUntil: timestamp.nullable(),
+  setupStage: setupStageEnum,
+}).partial();
+
+const baseQuery = z.strictObject({
   promotionSessionId: uuid.optional(),
   page: z.enum(["roster", "briefing", "queue", "agent", "thread", "memory", "activity", "schedules", "importPreview"]),
   ref: ref.optional(), threadId: uuid.optional(), itemId: uuid.optional(), cursor: count.optional(),
-  limit: z.int().min(1).max(100).default(50),
+  limit: pageLimit,
 });
 
+const query = z.union([
+  baseQuery,
+  z.strictObject({ page: z.enum(["catalog", "connections"]), cursor: count.optional(), limit: pageLimit }),
+  z.strictObject({ page: z.enum(["outputs", "installs"]), ref, cursor: count.optional(), limit: pageLimit }),
+  z.strictObject({ page: z.literal("image"), digest }),
+  z.strictObject({ page: z.enum(["participants", "exchanges"]), sessionId: uuid, cursor: count.optional(), limit: pageLimit }),
+  z.strictObject({ page: z.literal("context"), ref, sessionId: uuid, scope: contextChoice, knowledgeIds: z.array(uuid).max(32).optional() }),
+  z.strictObject({ page: z.literal("jobReview"), ref, installId: uuid }),
+]);
+
 const grant = z.strictObject({
-  source: z.enum(["project", "vault", "projectMemory", "globalMemory", "mcp", "event", "peer", "worker", "channel"]),
+  source: z.enum(["project", "vault", "projectMemory", "globalMemory", "workspace", "mcp", "event", "peer", "worker", "channel"]),
   resourceId: uuid, verb: z.enum(["read", "write", "test", "ask", "report", "delegate", "status"]),
   fields: z.array(token).max(64), effect: z.enum(["allow", "prompt", "deny"]), expiresAt: timestamp.nullable(),
   peer: ref.optional(), recipientId: token.optional(),
@@ -161,12 +204,104 @@ const intent = z.discriminatedUnion("kind", [
     skillIds: z.array(uuid).max(12).optional(), suggestions: z.array(text(4096)).max(12),
   }),
   z.strictObject({ kind: z.literal("manageBinding"), action: z.enum(["connect", "disconnect", "rotate", "revoke"]), binding }),
+  // Studio & workspace intents
+  z.strictObject({
+    kind: z.literal("profile"),
+    patch: profilePatch,
+    pngBase64: z.string().max(140 * KiB).regex(/^[A-Za-z0-9+/]+={0,2}$/).optional(),
+  }).refine(i => Object.keys(i.patch).length > 0 || i.pngBase64 !== undefined),
+  z.strictObject({ kind: z.literal("landing"), value: z.enum(["resume", "briefing"]) }),
+  z.strictObject({
+    kind: z.literal("saveTemplate"),
+    manifest: text(64 * KiB),
+    digest,
+    origin: z.enum(["local", "community"]).optional(),
+  }),
+  z.strictObject({ kind: z.literal("removeTemplate"), templateId: templateIdSchema, version: z.int().positive() }),
+  z.strictObject({
+    kind: z.literal("configureConnection"),
+    action: z.enum(["save", "test", "revoke"]),
+    id: uuid,
+    descriptor: text(32 * KiB).optional(),
+  }).refine(i => i.action !== "save" || i.descriptor !== undefined),
+  z.strictObject({
+    kind: z.literal("prepareJob"),
+    installId: uuid.optional(),
+    templateId: templateIdSchema,
+    version: z.int().positive(),
+    digest,
+    jobKey: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).min(1).max(64).optional(),
+    inputs: z.record(z.string().regex(/^[a-zA-Z][\w-]{0,63}$/), text(4096)),
+    resourceIds: z.array(uuid).max(32),
+    skillIds: z.array(text(64).refine(s => s.trim() !== "")).max(16),
+    schedule: schedule.optional(),
+    identity: z.strictObject({ name, mark: markEnum, accent: accentEnum, modelId: uuid.nullable(), timeZone }).optional(),
+  }),
+  z.strictObject({ kind: z.literal("job"), action: z.enum(["trial", "activate", "discard", "remove"]), installId: uuid, digest }),
+  z.strictObject({ kind: z.literal("draftTemplate"), goal: text(4096).refine(s => s.trim() !== "") }),
+  z.strictObject({ kind: z.literal("saveOutput"), messageId: uuid, title, format: z.enum(["text", "markdown", "csv"]) }),
+  z.strictObject({ kind: z.literal("deleteOutput"), outputId: uuid }),
+  z.strictObject({
+    kind: z.literal("suppressSuggestion"),
+    sourceId: text(128).refine(s => s.trim() !== ""),
+    digest,
+    topicHash: digest,
+    decision: z.enum(["dismissed", "not_interested", "snoozed"]),
+  }),
+  z.strictObject({ kind: z.literal("restoreSuggestions") }),
+  z.strictObject({
+    kind: z.literal("recordHandoff"),
+    itemId: uuid,
+    hostId: uuid,
+    tabId: text(128).refine(s => s.trim() !== ""),
+    sessionId: uuid.nullable(),
+    status: z.enum(["open", "running", "settled", "closed", "failed"]),
+  }),
+  // Manual participation intents
+  z.strictObject({ kind: z.literal("consult"), context: reviewedContext, question: text(4096).refine(s => s.trim() !== "") }),
+  z.strictObject({
+    kind: z.literal("invite"),
+    context: reviewedContext,
+    mode: participationEnum,
+    followNew: z.boolean(),
+    autoShare: z.boolean(),
+    question: text(4096).refine(s => s.trim() !== "").optional(),
+  }).refine(i => (i.mode === "requested" || i.followNew) && (!i.autoShare || i.mode === "collaborative")),
+  z.strictObject({
+    kind: z.literal("participant"),
+    id: uuid,
+    action: z.enum(["ask", "pause", "remove", "revise", "heartbeat"]),
+    question: text(4096).refine(s => s.trim() !== "").optional(),
+    context: reviewedContext.optional(),
+    mode: participationEnum.optional(),
+    followNew: z.boolean().optional(),
+    autoShare: z.boolean().optional(),
+  }).refine(i => {
+    if (i.action === "ask") return i.question !== undefined;
+    if (i.action === "revise") {
+      const m = i.mode;
+      if (m && m !== "requested" && i.followNew === false) return false;
+      if (i.autoShare === true && m && m !== "collaborative") return false;
+      return i.context !== undefined || m !== undefined || i.followNew !== undefined || i.autoShare !== undefined;
+    }
+    return i.question === undefined && i.context === undefined && i.mode === undefined && i.followNew === undefined && i.autoShare === undefined;
+  }),
+  z.strictObject({ kind: z.literal("exchange"), id: uuid, action: z.enum(["share", "dismiss", "cancel"]), digest }),
+  z.strictObject({ kind: z.literal("humanTurn"), sessionId: uuid, digest, nonce: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/), disarm: z.boolean().optional() }),
 ]);
 
 const command = z.strictObject({ requestId: uuid, target: ref.nullable(), expectedHostId: uuid.optional(), expectedRevision: count, intent })
-  .refine(({ target, intent }) => {
+  .refine(({ target, expectedRevision, intent }) => {
     switch (intent.kind) {
-      case "create": case "promote": case "setPrimary": case "stopAll": return target === null;
+      case "create": case "promote": case "setPrimary": case "stopAll":
+      case "landing": case "saveTemplate": case "removeTemplate": case "configureConnection":
+      case "humanTurn":
+        return target === null;
+      case "prepareJob":
+        if (intent.identity !== undefined) return target === null && expectedRevision === 0 && intent.installId === undefined;
+        return target !== null;
+      case "draftTemplate":
+        return true; // Optional target agent (model selection) or workspace-level.
       case "previewImport": case "confirmImport": return true; // New or existing agent.
       case "manageBinding": return target?.agentId === intent.binding.agentId
         && (intent.action !== "connect" || intent.binding.revision === 0);
@@ -187,5 +322,16 @@ export function parseAgentQuery(raw: unknown): AgentQuery {
 }
 
 export function parseAgentCommand(raw: unknown): Command {
-  return decode(command, raw);
+  const parsed = decode(command, raw);
+  // Parse nested JSON strings a second time with the same structural wire limits.
+  if (parsed.intent.kind === "saveTemplate") {
+    let nested: unknown;
+    try { nested = JSON.parse(parsed.intent.manifest); } catch { throw new Error("invalid agent manifest"); }
+    checkWireData(nested);
+  } else if (parsed.intent.kind === "configureConnection" && parsed.intent.descriptor !== undefined) {
+    let nested: unknown;
+    try { nested = JSON.parse(parsed.intent.descriptor); } catch { throw new Error("invalid agent descriptor"); }
+    checkWireData(nested);
+  }
+  return parsed;
 }

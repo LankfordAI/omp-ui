@@ -35,11 +35,33 @@ function Origin({ hostId, sessionId }: { hostId: string; sessionId: string }) {
 
 function Message({ agent, page, message, settings }: HomeProps & { message: AgentMessage; settings: ConversationProps["settings"] }) {
   const by = { operator: "You", agent: agent.name, system: "System", external: "External message (untrusted)" };
+  const { run, busy } = useHomeAction(agent);
+  const [saved, setSaved] = useState(false);
+  const workspaceV1 = useStore((s) => {
+    const local = s.state?.agentFeatures;
+    if (local?.hostId === agent.hostId) return local.workspaceVersion === 1;
+    return s.state?.remoteInstances.find((r) => r.agentFeatures?.hostId === agent.hostId)?.agentFeatures?.workspaceVersion === 1;
+  });
   return <article className="space-y-1 border-l-2 border-line-strong pl-3">
     <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-ink-faint">
       <bdi className={message.role === "agent" ? "font-semibold text-signal" : "font-semibold text-ink-mid"}>{by[message.role]}</bdi>
       <time>{when(message.at)}</time>
       {message.originSessionId && <Origin hostId={agent.hostId} sessionId={message.originSessionId} />}
+      {workspaceV1 && message.role === "agent" && agent.state !== "archived" && (
+        <button
+          type="button"
+          disabled={busy || saved}
+          className="ml-auto text-xs text-signal hover:underline disabled:opacity-50"
+          onClick={async () => {
+            const title = message.text.split(/\r?\n/)[0]?.slice(0, 64).trim() || `${agent.name} output`;
+            if (await run({ kind: "saveOutput", messageId: message.id, title, format: "markdown" }, agent.revision)) {
+              setSaved(true);
+            }
+          }}
+        >
+          {saved ? "Saved to Files" : "Save output"}
+        </button>
+      )}
     </div>
     <p dir="auto" className="select-text whitespace-pre-wrap leading-relaxed">{message.text}</p>
     {message.sources.length > 0 && <div className={`${row} text-xs text-ink-dim`}>Sources (untrusted):

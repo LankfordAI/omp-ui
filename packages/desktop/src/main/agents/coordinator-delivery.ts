@@ -2,17 +2,83 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { activity, hash, type AgentStore } from "@omp-ui/core/agents/store";
 import type { Execution } from "@omp-ui/core/agents/types";
+import { loadRestrictedScope, parseParticipationAdvice } from "./restricted-input";
 
-export interface Result { reply: string; sources: string[] }
+export interface Result { reply: string; sources: string[]; verifiedTexts?: string[] }
 const retryAfter = [60_000, 300_000, 1_800_000];
 
 // Record the outcome and finish the check atomically. Never repeat a turn to
 // repair a missing message. No outbox row is needed for a silent observation.
 export function record(db: DatabaseSync, run: Execution, result: Result | null, now: number): void {
+  const scope = loadRestrictedScope(db, run.id);
   const id = result ? randomUUID() : null;
   if (result) {
     db.prepare("INSERT INTO results(id,executionId,reply,sources,at) VALUES(?,?,?,?,?)")
       .run(id, run.id, result.reply, JSON.stringify(result.sources), now);
+  }
+
+  // Restricted session consultations & automatic participation deliver atomically to agent_exchanges,
+  // never into Home outbox fallback. Purge temporary context payload on terminal outcome.
+  if (scope && (scope.kind === "consult" || scope.kind === "participation")) {
+    const exchangeId = typeof scope.payload.exchangeId === "string" ? scope.payload.exchangeId : null;
+    if (exchangeId) {
+      const existing = db.prepare("SELECT state,participantId FROM agent_exchanges WHERE id=?").get(exchangeId);
+      if (existing && existing.state === "pending") {
+        if (scope.kind === "participation") {
+          const parsed = result ? parseParticipationAdvice(result.reply) : null;
+          const advice = parsed?.relevant && parsed.advice ? parsed.advice : "";
+          const duplicate = advice && existing.participantId
+            ? db.prepare(`SELECT 1 FROM agent_exchanges WHERE participantId=? AND reply=? AND state IN ('ready','shared') LIMIT 1`)
+                .get(existing.participantId, advice)
+            : null;
+          if (!advice || duplicate) {
+            db.prepare("UPDATE agent_exchanges SET state='dismissed',reply=NULL,revision=revision+1 WHERE id=?").run(exchangeId);
+          } else {
+            db.prepare("UPDATE agent_exchanges SET state='ready',reply=?,revision=revision+1 WHERE id=?").run(advice, exchangeId);
+          }
+        } else {
+          const reply = result?.reply.trim() ?? "";
+          if (reply) {
+            db.prepare("UPDATE agent_exchanges SET state='ready',reply=?,revision=revision+1 WHERE id=?").run(reply, exchangeId);
+          } else {
+            db.prepare("UPDATE agent_exchanges SET state='dismissed',reply=NULL,revision=revision+1 WHERE id=?").run(exchangeId);
+          }
+        }
+      }
+    }
+    db.prepare("UPDATE executions SET status='delivered',resultRef=?,leaseUntil=NULL WHERE id=?").run(id, run.id);
+    db.prepare("DELETE FROM agent_execution_scope WHERE executionId=?").run(run.id);
+    activity(db, run.agentId, now, scope.kind === "participation" ? "participation:recorded" : "consult:recorded", run.itemId);
+    return;
+  }
+
+  // Restricted trial delivers privately into Home once and marks install as tried.
+  if (scope && scope.kind === "trial" && result) {
+    const installId = scope.installId;
+    if (installId) {
+      db.prepare("UPDATE agent_installs SET stage='tried',revision=revision+1 WHERE id=? AND agentId=? AND stage='draft'")
+        .run(installId, run.agentId);
+    }
+    const label = scope.payload.sampleData ? "[Sample trial result]\n\n" : "[One-time trial result]\n\n";
+    // Preserve trial source provenance in messages.sources so source-derived trial replies
+    // are excluded from subsequent Home history queries (which filter WHERE sources='[]').
+    const trialSources = Array.isArray(scope.payload.sourceRefs) && scope.payload.sourceRefs.length > 0
+      ? scope.payload.sourceRefs
+      : result.sources.length > 0
+        ? result.sources
+        : [`trial:${scope.installId ?? run.id}`];
+    // Use run.id as message.id so saveOutput can link exact execution provenance cleanly.
+    db.prepare(`INSERT INTO messages(id,threadId,role,text,at,epoch,sources,originSessionId)
+      VALUES(?,?,'agent',?,?,?,?,NULL) ON CONFLICT(id) DO NOTHING`)
+      .run(run.id, run.threadId, `${label}${result.reply}`, now, run.epoch, JSON.stringify(trialSources));
+    db.prepare("UPDATE executions SET status='delivered',resultRef=?,leaseUntil=NULL WHERE id=?").run(id, run.id);
+    db.prepare("DELETE FROM agent_execution_scope WHERE executionId=?").run(run.id);
+    activity(db, run.agentId, now, "job:trial:delivered", run.itemId);
+    return;
+  }
+
+  if (scope) {
+    db.prepare("DELETE FROM agent_execution_scope WHERE executionId=?").run(run.id);
   }
   db.prepare("UPDATE executions SET status=?,resultRef=?,leaseUntil=NULL WHERE id=?")
     .run(result ? "recorded" : "delivered", id, run.id);
@@ -24,8 +90,10 @@ export function record(db: DatabaseSync, run: Execution, result: Result | null, 
 export function queueResults(db: DatabaseSync, now: number): void {
   const records = db.prepare(`SELECT e.id,e.threadId,e.agentId,e.itemId,r.id AS resultId
     FROM executions e JOIN results r ON r.id=e.resultRef AND r.executionId=e.id
-    JOIN threads t ON t.id=e.threadId AND t.agentId=e.agentId AND t.audience='operator'
-    WHERE e.status='recorded' AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.executionId=e.id)`).all();
+    JOIN threads t ON t.id=e.threadId AND t.agentId=e.agentId AND t.audience='operator' AND t.kind!='background'
+    WHERE e.status='recorded'
+      AND NOT EXISTS (SELECT 1 FROM agent_execution_scope sc WHERE sc.executionId=e.id)
+      AND NOT EXISTS (SELECT 1 FROM outbox o WHERE o.executionId=e.id)`).all();
   for (const row of records) {
     const id = randomUUID();
     const execution = String(row.id);

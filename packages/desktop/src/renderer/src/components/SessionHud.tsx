@@ -47,6 +47,7 @@ import { GoalChip } from "./GoalChip";
 import { WorktreeChip } from "./WorktreeChip";
 import { PullRequestChip } from "./PullRequestChip";
 import { SecretsChip } from "./SecretsChip";
+import { AgentParticipation } from "./agents/AgentParticipation";
 import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, ProgressRing, Sheet, Switch, tipProps, type Tone } from "./ui";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, TONE_TEXT } from "./ui/tone";
 import { resolveDispatchLinks } from "../lib/dispatched-sessions";
@@ -2463,6 +2464,20 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const secretsChip = heldSecrets !== undefined && heldSecrets.length > 0 && (
     <SecretsChip secrets={heldSecrets} tabId={tabId} className={compact ? undefined : "shrink-0 [app-region:no-drag]"} />
   );
+  const agentHostId = useStore((s) => {
+    if (!s.state?.persistentAgentsEnabled) return null;
+    if (instanceId === null) return s.state.agentFeatures?.hostId ?? null;
+    return s.state.remoteInstances.find((r) => r.id === instanceId)?.agentFeatures?.hostId ?? null;
+  });
+  const sessionIdForAgents = useStore((s) => {
+    const owner = findOwner(s.state, tabId);
+    if (!owner || owner.record.private || owner.record.live !== "live") return null;
+    return owner.record.sessionId;
+  });
+  const agentParticipationChip =
+    agentHostId && sessionIdForAgents ? (
+      <AgentParticipation tabId={tabId} sessionId={sessionIdForAgents} hostId={agentHostId} compact={compact} />
+    ) : null;
 
   const refresh = () => {
     void refreshState(tabId);
@@ -2487,6 +2502,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {linkedBuilderChip}
           {pullRequestChip}
           {secretsChip}
+          {agentParticipationChip}
           {goalChip}
           {vibeChip}
           {preciseChip}
@@ -2657,6 +2673,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {costCapChip}
         {pullRequestChip}
         {secretsChip}
+        {agentParticipationChip}
         {!goalSteady && goalChip}
         {/* Remote sessions retain the informational and finish-capable
             worktree chip; only host-local open rows are suppressed (issue #435). */}

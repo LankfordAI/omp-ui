@@ -41,8 +41,10 @@ export function ingest(store: AgentStore, event: AgentEvent, now: number): Recei
     return blocked(eventKey, 0, "Event rate exceeded");
   }
   const resource = eventResourceId(binding);
+  // Support both ordinary condition-bound items AND installed template trigger items (agent_job_triggers + agent_job_access).
   const item = db.prepare(`SELECT i.revision,i.dueAt,g.id AS grantId,
       json_extract(i.condition,'$.op') AS op,json_extract(i.condition,'$.value') AS needle,
+      0 AS isTrigger,
       a.state='active' AND (a.dailyMicroUsd>0 OR (a.dailyCalls>0 AND a.dailyTokens>0)) AS allowed
     FROM items i JOIN agents a ON a.id=i.agentId JOIN grants g ON g.id=json_extract(i.condition,'$.grantId')
     WHERE i.id=? AND i.state='active' AND i.agentId=? AND g.agentId=i.agentId AND g.source='event'
@@ -52,7 +54,20 @@ export function ingest(store: AgentStore, event: AgentEvent, now: number): Recei
       AND NOT EXISTS (SELECT 1 FROM grants d WHERE d.agentId=g.agentId AND d.source=g.source AND d.resourceId=g.resourceId
         AND d.verb='read' AND d.effect='deny' AND d.revokedAt IS NULL AND (d.expiresAt IS NULL OR d.expiresAt>?))
       AND NOT EXISTS (SELECT 1 FROM schedules WHERE itemId=i.id)`)
-    .get(itemId, binding.agentId, resource, now, now);
+    .get(itemId, binding.agentId, resource, now, now) ??
+    db.prepare(`SELECT i.revision,i.dueAt,g.id AS grantId,NULL AS op,NULL AS needle,1 AS isTrigger,
+      a.state='active' AND (a.dailyMicroUsd>0 OR (a.dailyCalls>0 AND a.dailyTokens>0)) AS allowed
+    FROM agent_job_triggers tr
+    JOIN items i ON i.id=tr.itemId AND i.agentId=tr.agentId
+    JOIN agents a ON a.id=i.agentId
+    JOIN agent_job_access ja ON ja.itemId=i.id AND ja.agentId=i.agentId
+    JOIN grants g ON g.id=ja.grantId AND g.agentId=i.agentId
+    WHERE i.id=? AND i.state='active' AND i.agentId=? AND tr.resourceId=? AND g.source='event'
+      AND g.verb='read' AND g.effect='allow' AND g.recipientId IS NULL AND g.resourceId=? AND g.revokedAt IS NULL
+      AND g.peer IS NULL AND (g.expiresAt IS NULL OR g.expiresAt>?)
+      AND NOT EXISTS (SELECT 1 FROM grants d WHERE d.agentId=g.agentId AND d.source=g.source AND d.resourceId=g.resourceId
+        AND d.verb='read' AND d.effect='deny' AND d.revokedAt IS NULL AND (d.expiresAt IS NULL OR d.expiresAt>?))`)
+    .get(itemId, binding.agentId, resource, resource, now, now);
   if (!item) return blocked(eventKey, 0, "Event target unavailable");
   const write = db.prepare(`INSERT INTO source_events(resourceId,text,digest,at) VALUES(?,?,?,?)
     ON CONFLICT(resourceId) DO UPDATE SET text=excluded.text,digest=excluded.digest,at=excluded.at
@@ -60,13 +75,14 @@ export function ingest(store: AgentStore, event: AgentEvent, now: number): Recei
   if (!write.changes) return blocked(eventKey, 0, "Stale event");
   // An authenticated positive reply is conclusive even if another event
   // replaces the current source record before the next permitted poll.
-  const answered = item.allowed && item.op === "missing" && Number(item.dueAt) > now &&
+  const answered = !item.isTrigger && item.allowed && item.op === "missing" && Number(item.dueAt) > now &&
     typeof item.needle === "string" && item.needle.trim() && text.includes(item.needle);
   if (answered) {
     db.prepare(`UPDATE items SET state='resolved',nextCheck=NULL,result='Reply received',revision=revision+1,
       evidence=?,updatedAt=? WHERE id=?`).run(canonical([item.grantId, digest, String(at)]), now, itemId);
     db.prepare("UPDATE executions SET status='cancelled' WHERE itemId=? AND status='prepared'").run(itemId);
-  } else {
+  } else if (!item.isTrigger) {
+    // Only set nextCheck on non-trigger items; trigger items are dispatched exclusively via agent_job_triggers (no double-scheduling).
     db.prepare("UPDATE items SET nextCheck=min(coalesce(nextCheck,?),?) WHERE id=?").run(now, now, itemId);
   }
   const receipt = accepted(eventKey, Number(item.revision) + (answered ? 1 : 0), itemId);

@@ -295,6 +295,18 @@ A machine that runs no desktop app can still be a fleet member: `omp-ui-lite` (t
 
 `omp-ui-lite status` probes the local listener without touching any session. To opt into 24/7 Routines on the headless host, run `omp-ui-lite routines enable` (optionally with `--warn <usd> --max <usd>`) or set `OMP_UI_LITE_ROUTINES=1` in `service.env`; note that when `OMP_UI_LITE_ROUTINES` is set in `service.env`, it takes precedence on every service restart over prior CLI toggles. The shipped systemd unit (`packaging/omp-ui-lite.service`) plus `loginctl enable-linger` keep it running across logout; the join URL and token never change under it, so a machine joins once.
 
+## Persistent Agents over remote access
+
+Remote browser and Android clients access Persistent Agents only after operator
+authentication and only when both the client and owning host have
+**Settings → Experimental → Persistent Agents** enabled. Toggling the gate and
+entering local credentials remain owner-local only and are never exposed on the
+LAN API. Joined hosts with `workspaceVersion: 1` expose templates, connections,
+and manual session participation alongside Home, Briefing, and Work queue;
+older protocol-1 hosts continue working with an update hint instead of
+unsupported controls. Disconnecting or disabling clears client caches and
+suspends automatic participation leases after the 60-second heartbeat timeout.
+
 ## Related guides
 
 - [Settings](settings.md) covers the rest of the Settings surface.

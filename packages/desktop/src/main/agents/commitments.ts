@@ -59,7 +59,7 @@ export class Commitments extends Decisions {
       let itemId = null;
       if (!block && request !== "ask" && (!request.condition || store.db.prepare(`SELECT 1 FROM grants g WHERE g.id=? AND g.agentId=?
         AND g.verb='read' AND g.effect='allow' AND g.recipientId IS NULL AND g.revokedAt IS NULL
-        AND g.source IN ('project','vault','projectMemory','globalMemory','mcp','event') AND (g.expiresAt IS NULL OR g.expiresAt>?)
+        AND g.source IN ('project','vault','projectMemory','globalMemory','workspace','mcp','event') AND (g.expiresAt IS NULL OR g.expiresAt>?)
         AND NOT EXISTS(SELECT 1 FROM grants d WHERE d.agentId=g.agentId AND d.source=g.source AND d.resourceId=g.resourceId
           AND d.verb='read' AND d.effect='deny' AND d.revokedAt IS NULL AND (d.expiresAt IS NULL OR d.expiresAt>?))`)
         .get(request.condition.grantId, target.agentId, request.dueAt, now))) {
@@ -157,7 +157,28 @@ export class Commitments extends Decisions {
     const { db } = this.store;
     const { agentId } = run;
     const evidence = [...new Set(sources.map(normalize).filter(Boolean))].sort();
-    const fingerprint = hash(canonical([agentId, normalize(text), hash(canonical(evidence))]));
+    const topicHash = hash(normalize(text));
+    const evidenceDigest = hash(canonical(evidence));
+    // Respect active suppression keys (snoozed 24h / not_interested 7d / dismissed) matching topic or source evidence.
+    const suppressed = db.prepare(`SELECT 1 FROM agent_suggestion_keys
+      WHERE agentId=? AND (topicHash=? OR digest=?) AND (untilMs IS NULL OR untilMs>?) LIMIT 1`)
+      .get(agentId, topicHash, evidenceDigest, now);
+    if (suppressed) return "Suppressed by operator preference; no suggestion created.";
+    // Enforce per-agent local calendar day cap at suggestion insertion (Helpful: 1/day, Proactive: 3/day) for discovery runs.
+    if (run.kind === "discovery") {
+      const aRow = db.prepare(`SELECT a.timeZone,coalesce(p.initiative, CASE WHEN a.discovery=1 THEN 'helpful' ELSE 'quiet' END) AS initiative
+        FROM agents a LEFT JOIN agent_profiles p ON p.agentId=a.id WHERE a.id=?`).get(agentId);
+      const tz = String(aRow?.timeZone || "UTC");
+      const cap = aRow?.initiative === "proactive" ? 3 : 1;
+      const todayLocal = new Intl.DateTimeFormat("sv-SE", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+      const recent = db.prepare("SELECT updatedAt FROM items WHERE agentId=? AND kind='suggestion' AND updatedAt>?")
+        .all(agentId, now - 48 * 60 * 60 * 1000);
+      const createdToday = recent.filter((r) =>
+        new Intl.DateTimeFormat("sv-SE", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(Number(r.updatedAt)) === todayLocal,
+      ).length;
+      if (createdToday >= cap) return "Daily suggestion cap reached; no new suggestion created.";
+    }
+    const fingerprint = hash(canonical([agentId, normalize(text), evidenceDigest]));
     const id = randomUUID();
     const saved = db.prepare(`INSERT INTO items(id,agentId,actor,kind,summary,quote,state,evidence,urgent,updatedAt,suggestionHash)
       VALUES(?,?,?,'suggestion',?,?,'suggested',?,0,?,?) ON CONFLICT(agentId,suggestionHash) DO NOTHING`)

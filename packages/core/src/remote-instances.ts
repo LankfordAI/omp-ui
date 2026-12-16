@@ -401,6 +401,7 @@ export const REMOTE_PROXY_CHANNELS: ReadonlySet<string> = new Set<string>([
   // to the coordinator's RemoteInstanceManager callback (never in REMOTE_TAB_EVENTS).
   "swarm:workerPark",
   "swarm:workerResume",
+  "swarm:workerSend",
   "swarm:workerToolReply",
 ]);
 

@@ -37,12 +37,19 @@ import {
   fleetSendCommandId,
   fleetSendText,
   FLEET_SEND_COMMAND_PREFIX,
+  AGENT_ADVICE_CUSTOM_TYPE,
+  SWARM_WAKE_CUSTOM_TYPE,
+  agentAdviceArmMessage,
+  agentAdviceCommandId,
+  agentAdviceDeliveredCard,
   fleetWakeArmMessage,
   FLEET_WAKE_COMMAND_PREFIX,
   fleetWakeCommandId,
   fleetWakeDeliveredId,
   fleetWakeAcknowledgedId,
+  parseSwarmWakeCard,
   planReviewWakeDeliveredCard,
+  type AgentAdviceCard,
   planReviewPlannerTabId,
   PLAN_EXECUTE,
   PLAN_EXECUTE_LINKED,
@@ -586,6 +593,14 @@ export interface SessionManagerDependencies {
   swarmWorkerRelay?: RemoteSwarmWorkerRelay;
   /** Experimental linked plan-to-build review loop manager (issue #1690); lazy like `swarm`. */
   planReviews?: () => PlanReviewManager | undefined;
+  /** Persistent Agents observer (lazy, active only when Persistent Agents is enabled). */
+  agents?: () => {
+    onSessionFrame(tabId: string, frame: RpcFrame): void;
+    onSessionExit(tabId: string, reason?: string): void;
+    endSessionParticipation(sessionId: string, reason: string): void;
+    purgeSessionParticipation(sessionId: string): void;
+    onAdmittedClientPrompt?(sessionId: string, tabId: string, message: string, cmdId: string | null): void;
+  } | undefined;
   /** Forces the plan proposal format regardless of registry setting (Host Lite pins "md"). */
   planFormatOverride?: PlanFormat;
   /** Controls whether vault host tools may register (default true; Host Lite passes false). */
@@ -706,6 +721,13 @@ export class SessionManager {
   readonly #fleetSendAcks = new Map<string, (ok: boolean) => void>();
   /** Pending acks for fleet stop aborts (#1164), keyed by command id. */
   readonly #fleetStopAcks = new Map<string, (ok: boolean) => void>();
+  /** Pending settlement waiters for internal owner-only persistent agent advice shares. */
+  readonly #agentAdviceWaiters = new Map<
+    string,
+    { tabId: string; card: AgentAdviceCard; resolve: (outcome: "delivered" | "unknown" | "failed") => void }
+  >();
+  /** Latest verified OMP branch leaf ID observed per live tab (from get_state / branch / navigate responses). */
+  readonly #observedLeafByTab = new Map<string, string>();
   /** Pending RPC command acks (e.g. swarm live set_model / set_thinking_level / get_state), keyed by command id. */
   readonly #rpcCommandAcks = new Map<
     string,
@@ -770,6 +792,11 @@ export class SessionManager {
       onSessionObserved: (tabId, sessionId) => {
         const entry = this.live.get(tabId);
         if (entry?.kind !== "rpc-ui") return;
+        const previousSessionId = entry.record.sessionId;
+        if (previousSessionId && previousSessionId !== sessionId) {
+          this.#observedLeafByTab.delete(tabId);
+          this.deps.agents?.()?.endSessionParticipation(previousSessionId, "session-switch");
+        }
         try {
           deps.artifacts?.observeSource({lineageDir: path.resolve(deps.getSessionsRoot(), entry.record.lineageDir), runtimeKey: entry.runtimeKey, sessionId});
         } catch (error) {
@@ -1220,6 +1247,19 @@ export class SessionManager {
         },
         onExit: (tabId, info) => this.deps.planReviews?.()?.onExit(tabId, info),
         dispose: () => {},
+      },
+      {
+        onFrame: (tabId, frame) => this.deps.agents?.()?.onSessionFrame(tabId, frame),
+        onExit: (tabId) => {
+          this.clearAdviceWaitersForTab(tabId);
+          this.deps.agents?.()?.onSessionExit(tabId, "exit");
+        },
+        dispose: () => {
+          for (const [wakeId, w] of this.#agentAdviceWaiters) {
+            this.#agentAdviceWaiters.delete(wakeId);
+            w.resolve("failed");
+          }
+        },
       },
     ];
     this.collab = new CollabTracker({
@@ -2895,6 +2935,65 @@ export class SessionManager {
         const prCard = planReviewWakeDeliveredCard(frame);
         const prWakeId = prCard?.wakeId ?? fleetWakeAcknowledgedId(control);
         if (prWakeId !== null) this.deps.planReviews?.()?.onWakeDelivered(record.tabId, prWakeId);
+        // Track verified branch leaf ID and end/settle participation ONLY when Persistent Agents is enabled.
+        if (this.deps.registry.getSetting("persistentAgentsEnabled") === true) {
+          // Real omp-ui:tree bridge navigation publishes setStatus("omp-ui:tree", json) with leafId & navigation result.
+          if (
+            control?.kind === "ext_request" &&
+            control.method === "setStatus" &&
+            control.frame.statusKey === "omp-ui:tree" &&
+            typeof control.frame.statusText === "string"
+          ) {
+            try {
+              const treeSnap = JSON.parse(control.frame.statusText) as Record<string, unknown>;
+              const prevLeaf = this.#observedLeafByTab.get(record.tabId) ?? null;
+              if (typeof treeSnap.leafId === "string" && treeSnap.leafId.length > 0) {
+                this.#observedLeafByTab.set(record.tabId, treeSnap.leafId);
+              }
+              const nav = isObject(treeSnap.navigation) ? treeSnap.navigation : null;
+              const navigated = nav?.status === "ok" || (prevLeaf !== null && typeof treeSnap.leafId === "string" && treeSnap.leafId !== prevLeaf && nav !== null);
+              if (navigated && record.sessionId) {
+                this.deps.agents?.()?.endSessionParticipation(record.sessionId, "session-tree-navigate");
+              }
+            } catch { /* malformed tree status ignored */ }
+          }
+          if (control?.kind === "response" && control.success === true) {
+            const data = isObject(control.data) ? control.data : undefined;
+            const cmdName = typeof frame.command === "string" ? frame.command : "";
+            if (data && typeof data.leafId === "string" && data.leafId.length > 0) {
+              this.#observedLeafByTab.set(record.tabId, data.leafId);
+            } else if (data && typeof data.currentLeafId === "string" && data.currentLeafId.length > 0) {
+              this.#observedLeafByTab.set(record.tabId, data.currentLeafId);
+            }
+            if (cmdName === "branch" || cmdName === "navigate" || cmdName === "navigate_tree" ||
+                cmdName === "new_session" || cmdName === "switch_session") {
+              if (record.sessionId) {
+                this.deps.agents?.()?.endSessionParticipation(record.sessionId, `session-${cmdName}`);
+              }
+            }
+          }
+          // Persistent agent shared advice settled ONLY on matching custom message_end card
+          // (verifying exchangeId/sessionId/agentId/hostId) or exact pending bridge ack.
+          const deliveredCard = agentAdviceDeliveredCard(frame);
+          const deliveredWakeId = deliveredCard?.wakeId ?? null;
+          const ackWakeId = deliveredWakeId === null ? fleetWakeAcknowledgedId(control) : null;
+          const adviceWakeId = deliveredWakeId ?? ackWakeId;
+          if (adviceWakeId !== null) {
+            const waiter = this.#agentAdviceWaiters.get(adviceWakeId);
+            if (
+              waiter &&
+              waiter.tabId === record.tabId &&
+              (deliveredCard === null ||
+                (deliveredCard.exchangeId === waiter.card.exchangeId &&
+                  deliveredCard.sessionId === waiter.card.sessionId &&
+                  deliveredCard.agentId === waiter.card.agentId &&
+                  deliveredCard.hostId === waiter.card.hostId))
+            ) {
+              this.#agentAdviceWaiters.delete(adviceWakeId);
+              waiter.resolve("delivered");
+            }
+          }
+        }
         // A fleet_send prompt's ack (#959): omp answered, so the inbox entry goes either way.
         if (
           control?.kind === "response" &&
@@ -3585,6 +3684,119 @@ export class SessionManager {
           detail: err instanceof Error ? err.message : String(err),
         });
       });
+  }
+
+  private clearAdviceWaitersForTab(tabId: string): void {
+    this.#observedLeafByTab.delete(tabId);
+    for (const [wakeId, waiter] of this.#agentAdviceWaiters) {
+      if (waiter.tabId === tabId) {
+        this.#agentAdviceWaiters.delete(wakeId);
+        waiter.resolve("failed");
+      }
+    }
+  }
+
+  /** Resolve a live non-private native session origin for Persistent Agents participation. */
+  resolveLiveAgentOrigin(sessionId: string): {
+    tabId: string;
+    sessionId: string;
+    root: string;
+    lineage: string;
+    processKey: string;
+    currentLeaf: string | null;
+    privateSession: boolean;
+    admissionBlocked: boolean;
+    turnRunning: boolean;
+    awaitingHuman: boolean;
+    pendingPlan: boolean;
+    modelHold: boolean;
+    planMode: boolean;
+    fleetWakeBridgeLoaded: boolean;
+    viewed: boolean;
+    hasQueuedPrompt: boolean;
+    tracksAdmittedPrompts: boolean;
+  } | null {
+    if (!this.deps.registry.getSetting("persistentAgentsEnabled")) return null;
+    const matches = this.deps.registry.sessions.filter((s) => s.sessionId === sessionId);
+    if (matches.length !== 1) return null;
+    const record = matches[0]!;
+    if (record.private || record.mode !== "rpc-ui" || record.settledAtMs !== null) return null;
+    const entry = this.live.get(record.tabId);
+    if (!entry || entry.kind !== "rpc-ui" || entry.rpc === null) return null;
+    const pendingOp = this.pendingOp(record.tabId);
+    return {
+      tabId: record.tabId,
+      sessionId,
+      root: this.deps.getSessionsRoot(),
+      lineage: record.lineageDir,
+      processKey: entry.runtimeKey,
+      currentLeaf: this.#observedLeafByTab.get(record.tabId) ?? null,
+      privateSession: record.private,
+      admissionBlocked: pendingOp !== undefined || entry.modelHold !== null,
+      turnRunning: this.turns.isRunning(record.tabId),
+      awaitingHuman: this.awaitingHumanAnswer(record.tabId),
+      pendingPlan: this.planGates.gate(record.tabId) !== null,
+      modelHold: entry.modelHold !== null,
+      planMode: record.agentMode === "plan",
+      fleetWakeBridgeLoaded: entry.fleetWakeBridgeLoaded,
+      viewed: this.viewTracker.isViewed(record.tabId),
+      hasQueuedPrompt:
+        record.heldPrompt !== null ||
+        (this.#pendingResumeCommands.get(record.tabId)?.length ?? 0) > 0,
+      tracksAdmittedPrompts: true,
+    };
+  }
+
+  resolveLiveAgentOriginByTab(tabId: string) {
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!record || !record.sessionId) return null;
+    return this.resolveLiveAgentOrigin(record.sessionId);
+  }
+
+  /**
+   * Internal owner-only delivery of attributed persistent-agent advice into a live
+   * native session. Rejects if busy, held, private, missing bridge, or process changed.
+   * Settles on matching custom message_end or bridge already-present status (15s timeout -> unknown).
+   */
+  async shareAgentAdvice(
+    origin: { tabId: string; sessionId: string; processKey: string },
+    card: AgentAdviceCard,
+    text: string,
+  ): Promise<"delivered" | "unknown" | "failed"> {
+    if (!this.deps.registry.getSetting("persistentAgentsEnabled")) return "failed";
+    const fresh = this.resolveLiveAgentOrigin(origin.sessionId);
+    if (!fresh || fresh.tabId !== origin.tabId || fresh.processKey !== origin.processKey) return "failed";
+    if (!fresh.fleetWakeBridgeLoaded || fresh.privateSession || fresh.modelHold || fresh.turnRunning ||
+        fresh.awaitingHuman || fresh.pendingPlan) {
+      return "failed";
+    }
+    const entry = this.live.get(fresh.tabId);
+    if (!entry || entry.kind !== "rpc-ui" || entry.rpc === null) return "failed";
+    const wakeId = card.wakeId;
+    if (this.#agentAdviceWaiters.has(wakeId)) return "failed";
+    const settled = Promise.withResolvers<"delivered" | "unknown" | "failed">();
+    this.#agentAdviceWaiters.set(wakeId, { tabId: fresh.tabId, card, resolve: settled.resolve });
+    const timer = setTimeout(() => {
+      const w = this.#agentAdviceWaiters.get(wakeId);
+      if (w) {
+        this.#agentAdviceWaiters.delete(wakeId);
+        w.resolve("unknown");
+      }
+    }, 15_000);
+    timer.unref?.();
+    try {
+      entry.rpc.send({
+        type: "prompt",
+        id: agentAdviceCommandId(wakeId),
+        message: agentAdviceArmMessage(text, card),
+      });
+      return await settled.promise;
+    } catch {
+      this.#agentAdviceWaiters.delete(wakeId);
+      return "failed";
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Hands every staged fleet wake to the parent: arms on a live native process, else resumes it (§2.1). */
@@ -5075,6 +5287,10 @@ export class SessionManager {
       this.deps.registry.updateSession(tabId, { planReview: null });
     }
     this.killShell(tabId);
+    this.clearAdviceWaitersForTab(tabId);
+    if (settleRecord?.sessionId) {
+      this.deps.agents?.()?.endSessionParticipation(settleRecord.sessionId, "settled");
+    }
     // Captured before the chain runs: if a resume replaces the process while
     // this queues, the reap must never touch the successor. Absent means
     // already dormant — nothing to reap, and that is a settled session, unless
@@ -5268,12 +5484,91 @@ export class SessionManager {
     else this.deps.send(CH.onRpcFrame, tabId, frame);
   }
 
-  rpcSend(tabId: string, cmd: RpcFrame): void {
+  /**
+   * Untrusted client-originated RPC send (renderer IPC & remote WebSocket clients).
+   * Structurally refuses any internal `/omp-ui-fleet-wake` bridge command (regardless of
+   * command ID) while allowing ordinary prose (including text mentioning `omp-ui:agent-advice`).
+   * Trusted main-process subsystems (SwarmManager, PlanReviewManager, FleetWake) call `rpcSend` directly.
+   */
+  clientRpcSend(tabId: string, cmd: RpcFrame): void {
+    if (typeof cmd.message === "string") {
+      const trimmed = cmd.message.trimStart();
+      if (
+        trimmed === FLEET_WAKE_COMMAND_PREFIX ||
+        trimmed.startsWith(`${FLEET_WAKE_COMMAND_PREFIX} `) ||
+        trimmed.startsWith(`${FLEET_WAKE_COMMAND_PREFIX}\t`) ||
+        trimmed.startsWith(`${FLEET_WAKE_COMMAND_PREFIX}\n`) ||
+        trimmed.startsWith(`${FLEET_WAKE_COMMAND_PREFIX}\r`)
+      ) {
+        this.refuseArtifactPrompt(tabId, cmd, new Error("Internal wake bridge commands are not callable from client RPC."));
+        return;
+      }
+    }
+    const dispatched = this.rpcSend(tabId, cmd);
+    // Notify Persistent Agents ONLY when rpcSend actually dispatched the prompt (not refused/dropped).
+    if (
+      dispatched &&
+      this.deps.registry.getSetting("persistentAgentsEnabled") === true &&
+      (cmd.type === "prompt" || cmd.type === "steer" || cmd.type === "follow_up") &&
+      typeof cmd.message === "string"
+    ) {
+      const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+      if (rec?.sessionId && !rec.private) {
+        this.deps.agents?.()?.onAdmittedClientPrompt?.(rec.sessionId, tabId, cmd.message, typeof cmd.id === "string" ? cmd.id : null);
+      }
+    }
+  }
+
+  /**
+   * Called when a session's privacy flag changes to private, or when Persistent Agents is disabled.
+   * Immediately clears tracked leaf state and purges/settles pending advice waiters for that session.
+   */
+  onSessionPrivacyChanged(tabId: string, isPrivate: boolean): void {
+    if (!isPrivate) return;
+    this.#observedLeafByTab.delete(tabId);
+    this.clearAdviceWaitersForTab(tabId);
+    const sid = this.deps.registry.sessions.find((s) => s.tabId === tabId)?.sessionId;
+    if (sid) this.deps.agents?.()?.purgeSessionParticipation(sid);
+  }
+
+  clearAgentTracking(): void {
+    this.#observedLeafByTab.clear();
+    for (const [wakeId, waiter] of this.#agentAdviceWaiters) {
+      this.#agentAdviceWaiters.delete(wakeId);
+      waiter.resolve("failed");
+    }
+  }
+
+  rpcSend(tabId: string, cmd: RpcFrame): boolean {
+    // Even for internal rpcSend callers, refuse forged agent-advice wake commands unless sent via shareAgentAdvice
+    // (which registers an active pending #agentAdviceWaiters entry for that exact wakeId and tabId).
+    if (typeof cmd.message === "string") {
+      const trimmed = cmd.message.trimStart();
+      if (trimmed.startsWith(`${FLEET_WAKE_COMMAND_PREFIX} `)) {
+        const rest = trimmed.slice(FLEET_WAKE_COMMAND_PREFIX.length).trimStart();
+        if (rest.startsWith("deliver ")) {
+          try {
+            const payload = JSON.parse(rest.slice("deliver ".length)) as Record<string, unknown>;
+            if (payload && payload.customType === AGENT_ADVICE_CUSTOM_TYPE) {
+              const card = isObject(payload.card) ? payload.card : null;
+              const wakeId = card && typeof card.wakeId === "string" ? card.wakeId : null;
+              const waiter = wakeId ? this.#agentAdviceWaiters.get(wakeId) : undefined;
+              if (!waiter || waiter.tabId !== tabId) {
+                this.refuseArtifactPrompt(tabId, cmd, new Error("Unverified agent advice wake command rejected."));
+                return false;
+              }
+            }
+          } catch {
+            // Malformed deliver JSON is handled downstream by the bridge
+          }
+        }
+      }
+    }
     if (MODEL_HOLD_COMMANDS.has(String(cmd.type)) && typeof cmd.message === "string") {
       try { this.admitArtifactPrompt(tabId, cmd.message, false); }
       catch (error) {
         this.refuseArtifactPrompt(tabId, cmd, error);
-        return;
+        return false;
       }
     }
     if (this.deps.swarm?.()?.preventsModeTransition(tabId) === true) {
@@ -5287,7 +5582,7 @@ export class SessionManager {
           cmd,
           new Error("Stop or close the active swarm before entering Plan, Vibe, or Goal mode."),
         );
-        return;
+        return false;
       }
     }
     if (this.deps.planReviews?.()?.preventsModeTransition(tabId) === true) {
@@ -5301,7 +5596,7 @@ export class SessionManager {
           cmd,
           new Error("Linked plan review keeps this planner read-only in Plan mode while active."),
         );
-        return;
+        return false;
       }
     }
     // §6: a response aimed at a frame main holds, or at a PENDING HTML gate,
@@ -5316,10 +5611,10 @@ export class SessionManager {
       typeof cmd.id === "string" &&
       this.hostBridge.answeredIds(tabId).has(cmd.id)
     ) {
-      return;
+      return false;
     }
     if (control !== null && control.kind === "ext_response" && typeof control.id === "string") {
-      if (this.planPreflight.holdsFrame(tabId, control.id)) return;
+      if (this.planPreflight.holdsFrame(tabId, control.id)) return false;
       const gate = this.planGates.gate(tabId);
       if (
         gate?.pending !== null &&
@@ -5327,7 +5622,7 @@ export class SessionManager {
         gate.pending.frameId === control.id &&
         isHtmlPlanPath(gate.pending.planFilePath)
       ) {
-        return;
+        return false;
       }
     }
     const wasAwaitingHuman = this.awaitingHumanAnswer(tabId);
@@ -5342,15 +5637,15 @@ export class SessionManager {
       this.deps.swarm?.()?.onCoordinatorTitleChanged(tabId, cmd.name);
     }
     const entry = this.live.get(tabId);
-    if (!entry) return;
+    if (!entry) return false;
     switch (entry.kind) {
       case "rpc-ui": {
-        if (entry.modelHold !== null && this.holdModelCommand(tabId, entry, cmd)) return;
-        if (entry.rpc === null) return;
+        if (entry.modelHold !== null && this.holdModelCommand(tabId, entry, cmd)) return false;
+        if (entry.rpc === null) return false;
         const serialized = serializeRpcCommand(cmd);
         if (!serialized.ok) {
           this.refuseArtifactPrompt(tabId, cmd, new Error(serialized.error));
-          return;
+          return false;
         }
         const isTurnCommand =
           MODEL_HOLD_COMMANDS.has(String(cmd.type)) &&
@@ -5365,7 +5660,7 @@ export class SessionManager {
           splitArtifactRefreshContext(cmd.message).refreshes.length > 0;
         if (MODEL_HOLD_COMMANDS.has(String(cmd.type)) && typeof cmd.message === "string") {
           try { this.admitArtifactPrompt(tabId, cmd.message); }
-          catch (error) { this.refuseArtifactPrompt(tabId, cmd, error); return; }
+          catch (error) { this.refuseArtifactPrompt(tabId, cmd, error); return false; }
         }
         if (isTurnCommand) {
           const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
@@ -5401,7 +5696,7 @@ export class SessionManager {
               this.refuseArtifactPrompt(tabId, cmd, err);
             },
           );
-          return;
+          return true;
         }
         if (hasRefreshPayload && entry.hostToolOptions?.artifactCapture !== true) {
           void this.hostToolController.setArtifactCapture(entry, true).then((ok) => {
@@ -5412,15 +5707,15 @@ export class SessionManager {
             }
             entry.rpc.send(cmd);
           });
-          return;
+          return true;
         }
         entry.rpc.send(cmd);
-        return;
+        return true;
       }
       case "pty":
-        return;
+        return false;
       default:
-        unreachableLiveEntry(entry);
+        return unreachableLiveEntry(entry);
     }
   }
 
@@ -5569,13 +5864,19 @@ export class SessionManager {
         ? [{ projectCwd: record.projectCwd, worktree: record.worktree, ...(requireClean ? { requireClean: true } : {}) }]
         : [];
     });
+    // Capture sessionIds BEFORE deleteInner removes their registry records.
+    const deletedSessionIds = ids.map((id) => this.deps.registry.sessions.find((s) => s.tabId === id)?.sessionId ?? null);
     const settled = await Promise.allSettled(
       ids.map((id) => this.enqueueOp(id, "delete", () => this.deleteInner(id))),
     );
-    // Dispose persisted plan-review link state only for tabs whose deletion succeeded.
+    // Dispose persisted plan-review link state & purge session participation data for deleted tabs.
     settled.forEach((outcome, index) => {
       if (outcome.status === "fulfilled") {
-        this.deps.planReviews?.()?.disposeForDeletedTab(ids[index]!);
+        const deletedTabId = ids[index]!;
+        this.clearAdviceWaitersForTab(deletedTabId);
+        this.deps.planReviews?.()?.disposeForDeletedTab(deletedTabId);
+        const sid = deletedSessionIds[index];
+        if (sid) this.deps.agents?.()?.purgeSessionParticipation(sid);
       }
     });
     await this.worktreeOps.reclaim(checkouts);
@@ -6006,9 +6307,62 @@ export class SessionManager {
     });
   }
 
-  /** Alias for `resumeForSwarm`, exposed for cross-host `CH.swarmWorkerResume`. */
-  resumeSwarmWorker(tabId: string, initialCommands: RpcFrame[]): Promise<void> {
+  /**
+   * Validates that a cross-host /swarm worker RPC command (live `CH.swarmWorkerSend` OR
+   * resume `CH.swarmWorkerResume` initialCommands) targets a real remote swarm worker
+   * (never a coordinator or ordinary tab) and carries ONLY an approved command:
+   * - `abort`
+   * - `prompt` / `follow_up` / `steer` containing a valid `omp-ui:swarm-wake` deliver payload
+   *   whose parsed `SwarmWakeCard` matches this worker's `swarmId` and `memberId` / `handle`.
+   * Rejects arbitrary commands, forged `omp-ui:agent-advice`, and mismatched swarm/member IDs.
+   */
+  private isValidRemoteSwarmWorkerCommand(rec: OwnedSessionRecord, cmd: RpcFrame): boolean {
+    if (!rec.swarm || rec.swarm.role === "coordinator") return false;
+    if (cmd.type === "abort") return true;
+    if (cmd.type !== "prompt" && cmd.type !== "follow_up" && cmd.type !== "steer") return false;
+    if (typeof cmd.message !== "string") return false;
+    const trimmed = cmd.message.trimStart();
+    if (!trimmed.startsWith(`${FLEET_WAKE_COMMAND_PREFIX} `)) return false;
+    const rest = trimmed.slice(FLEET_WAKE_COMMAND_PREFIX.length).trimStart();
+    if (!rest.startsWith("deliver ")) return false;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(rest.slice("deliver ".length));
+    } catch {
+      return false;
+    }
+    if (!isObject(payload) || payload.customType !== SWARM_WAKE_CUSTOM_TYPE) return false;
+    if (typeof payload.text !== "string" || payload.text.length === 0) return false;
+    const card = parseSwarmWakeCard(payload.card);
+    if (!card) return false;
+    if (card.swarmId !== rec.swarm.swarmId) return false;
+    if (rec.swarm.remoteCoordinator && card.memberId !== rec.swarm.remoteCoordinator.memberId) return false;
+    if (card.handle !== rec.swarm.handle) return false;
+    return true;
+  }
+
+  /** Validated cross-host `CH.swarmWorkerResume`: rejects non-workers and unvalidated initialCommands before the ready rail. */
+  async resumeSwarmWorker(tabId: string, initialCommands: RpcFrame[]): Promise<void> {
+    const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!rec || !rec.swarm || rec.swarm.role === "coordinator") {
+      throw new Error("Target tab is not a remote swarm worker");
+    }
+    for (const cmd of initialCommands) {
+      if (!this.isValidRemoteSwarmWorkerCommand(rec, cmd)) {
+        throw new Error("Rejected unauthorized or malformed swarm worker resume command");
+      }
+    }
     return this.resumeForSwarm(tabId, initialCommands);
+  }
+
+  /**
+   * Dedicated authenticated cross-host /swarm worker RPC delivery (`CH.swarmWorkerSend`).
+   * Scoped strictly to remote swarm worker tabs and validated swarm-wake / abort commands.
+   */
+  sendSwarmWorkerRpc(tabId: string, cmd: RpcFrame): boolean {
+    const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!rec || !this.isValidRemoteSwarmWorkerCommand(rec, cmd)) return false;
+    return this.rpcSend(tabId, cmd);
   }
 
   /** Alias for `parkForSwarm`, exposed for cross-host `CH.swarmWorkerPark`. */

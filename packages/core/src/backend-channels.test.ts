@@ -351,6 +351,7 @@ const VALID_ARGS = {
   unpauseSwarmMember: ["tab-1", "member-1"],
   swarmWorkerPark: ["tab-1"],
   swarmWorkerResume: ["tab-1", [{ type: "prompt", message: "wake" }]],
+  swarmWorkerSend: ["tab-1", { type: "prompt", message: "wake" }],
   swarmWorkerToolReply: [{ callId: "call-1", result: { ok: true, text: "posted #3" } }],
   setPlanReviewLoopMode: ["manual"],
   setPlanReviewLoopMaxExchanges: [5],

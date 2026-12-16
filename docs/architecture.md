@@ -382,6 +382,36 @@ Vacation delays nonurgent notification delivery, not decisions. A recurrence
 requires both Agents and Routines; transferring an independent Routine leaves
 its original clock disabled. Unlink never reactivates the original.
 
+Schema v2 adds additive STRICT tables for geometric identity profiles and
+128px PNG images (`agent_profiles`, `agent_images`), workspace landing
+preferences (`agent_workspace`), versioned templates and job drafts
+(`agent_templates`, `agent_installs`, `agent_job_access`, `agent_job_triggers`),
+private UTF-8 outputs (`agent_outputs`), owner connection descriptors and
+resources (`agent_connections`, `agent_resources`), suggestion suppression
+(`agent_suggestion_keys`), plan-mode handoffs (`agent_handoffs`), and manual
+session participation (`agent_participants`, `agent_exchanges`, `agent_shares`,
+`agent_execution_scope`, `agent_review_slots`). Capable enabled owners emit
+`AgentFeatures.workspaceVersion = 1` over protocol 1; older owners keep Home,
+Work queue, and private messaging without unsupported controls.
+
+### Manual session participation and trials
+
+Restricted runs (one-time trials, template drafting, session consultations, and
+bounded automatic participation) construct read-only inputs via
+`M/agents/restricted-input.ts` and deny all tools at `invoke`. Session context
+reads only the active OMP branch of live, non-private native sessions via
+`C/agents/session-prose.ts` and `M/agents/session-context.ts`, excluding system
+prompts, reminders, tool calls, thinking, images, and secrets, and binding the
+exact previewed bytes to a 5-minute digest. Consultations and proactive reviews
+render as operator-only cards (`AgentExchangeRow`) outside `rpc.items`. Only an
+explicit operator Share (or preconsented bounded Collaborative mode) delivers
+attributed advice into the coding session through the internal owner-only
+`omp-ui:agent-advice` fleet-wake bridge (`SessionManager.shareAgentAdvice`);
+raw renderer/tool attempts to inject that custom type via `rpcSend` are dropped.
+Disabling the experiment synchronously fences admission, ends active
+participation, clears client caches, and leaves historical already-shared
+messages as inert transcript entries.
+
 ### Execution boundary
 
 The native probe on Linux x64, omp 19.5.1 (SHA-256

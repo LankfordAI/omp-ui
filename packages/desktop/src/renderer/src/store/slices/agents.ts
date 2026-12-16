@@ -4,11 +4,24 @@ import { backendFor, displayMessage } from "../../backend";
 import type { GetState, SetState } from "./shared";
 import { bumpNavigationGeneration } from "./view";
 
+export interface AgentsReturnTo {
+  tabId?: string | null;
+  page?: AgentsViewState["page"];
+  ref?: AgentRef | null;
+}
+
 export interface AgentsViewState {
-  page: "briefing" | "queue" | "team";
+  page: "briefing" | "queue" | "team" | "catalog" | "create";
   ref: AgentRef | null;
   itemId: string | null;
   threadId: string | null;
+  panel?: "overview" | "connections" | "memory" | "skills" | "files" | "settings" | null;
+  templateId?: string | null;
+  installId?: string | null;
+  createMode?: "scratch" | "learn" | "import" | "promote" | null;
+  promoteSessionId?: string | null;
+  workerId?: string | null;
+  returnTo?: AgentsReturnTo | null;
 }
 export interface AgentsSlice {
   agentsView: AgentsViewState | null;
@@ -23,6 +36,7 @@ export interface AgentsSlice {
   syncAgents(): void;
   invalidateAgents(id: string, seq: number, joined: boolean): void;
   refreshAgents(hostId?: string): Promise<void>;
+  fetchAgentPage(hostId: string, q: AgentQuery): Promise<AgentPage>;
   loadEarlierAgentMessages(): Promise<void>;
   submitAgent(command: Command, hostId?: string): Promise<Receipt>;
   clearAgents(): void;
@@ -30,17 +44,37 @@ export interface AgentsSlice {
 
 /** Only a positive route can authorize a request. Cached rosters and last-seen
  * owners are useful for reporting missing hosts, never for choosing a backend. */
+/** Only a positive, unambiguous route can authorize a request. Duplicate remote
+ * instances claiming the same hostId are both rejected rather than silently
+ * picking whichever came first. */
 export function agentRoutes(state: BackendState | null) {
   const map = new Map<string, string | null>();
   const local = state?.agentFeatures?.hostId;
   if (!state?.persistentAgentsEnabled || !local) return map;
   if (state.agentsProtocol === 1) map.set(local, null);
+  const ambiguous = new Set<string>();
   for (const instance of state.remoteInstances) {
     if (instance.status !== "joined" || instance.agentsProtocol !== 1 || !instance.persistentAgentsEnabled) continue;
     const id = instance.agentFeatures?.hostId;
-    if (id && id !== local && instance.id && !map.has(id)) map.set(id, instance.id);
+    if (!id || !instance.id || id === local) continue;
+    if (ambiguous.has(id)) continue;
+    if (map.has(id)) {
+      map.delete(id);
+      ambiguous.add(id);
+      continue;
+    }
+    map.set(id, instance.id);
   }
   return map;
+}
+
+export function hostHasWorkspaceV1(state: BackendState | null, hostId: string | null | undefined): boolean {
+  if (!state?.persistentAgentsEnabled || !hostId) return false;
+  if (state.agentFeatures?.hostId === hostId) return state.agentFeatures.workspaceVersion === 1;
+  const route = agentRoutes(state).get(hostId);
+  if (route === undefined || route === null) return false;
+  const remote = state.remoteInstances.find((r) => r.id === route);
+  return remote?.agentFeatures?.workspaceVersion === 1;
 }
 
 export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
@@ -52,12 +86,14 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
   const floor = new Map<string, number>();
   const selected = (id: string) => get().agentsHostId === id;
   const reset = { agentsPage: null, agentsView: null, agentsHostId: null, agentsError: null, agentsLoading: false };
+  let coldLandingConsumed = false;
   function remove(id: string) {
     generation.delete(id);
     floor.delete(id);
     const byHost = { ...get().agentsByHost };
     delete byHost[id];
     set({ agentsByHost: byHost, ...(selected(id) ? { agentsPage: null, agentsError: "Host offline", agentsLoading: false } : {}) });
+    get().clearHostParticipation?.(id);
   }
   return {
     ...reset, agentsByHost: {}, agentsLastSeen: {},
@@ -88,6 +124,7 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
     clearAgents() {
       generation.clear(); connections.clear(); floor.clear(); known.clear();
       set({ ...reset, agentsByHost: {}, agentsLastSeen: {} });
+      get().clearAgentParticipation?.();
     },
     invalidateAgents(id, seq, joined) {
       const host = joined ? [...known].find(([, instance]) => instance === id)?.[0] : id;
@@ -107,10 +144,25 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
       }
       const workspace = s.agentsByHost[local];
       const primary = workspace?.primary;
-      const page = view?.page ?? (primary ? "briefing" : "queue");
-      const ref = view?.ref ?? (page === "briefing" ? primary ?? null : null);
+      const requestedPage = view?.page ?? (primary ? "briefing" : "queue");
+      const ref = view?.ref ?? (requestedPage === "briefing" ? primary ?? null : null);
       const id = ref?.hostId ?? hostId ?? local;
-      const next = { page, ref, itemId: view?.itemId ?? null, threadId: view?.threadId ?? null };
+      const v1 = hostHasWorkspaceV1(s.state, id);
+      const page: AgentsViewState["page"] =
+        !v1 && (requestedPage === "catalog" || requestedPage === "create") ? "team" : requestedPage;
+      const next: AgentsViewState = {
+        page,
+        ref,
+        itemId: view?.itemId ?? null,
+        threadId: view?.threadId ?? null,
+        panel: view?.panel ?? null,
+        templateId: view?.templateId ?? null,
+        installId: view?.installId ?? null,
+        createMode: view?.createMode ?? null,
+        promoteSessionId: view?.promoteSessionId ?? null,
+        workerId: view?.workerId ?? null,
+        returnTo: view?.returnTo ?? (s.agentsView === null && s.activeTabId ? { tabId: s.activeTabId } : s.agentsView?.returnTo ?? null),
+      };
       if (s.lab) s.closeLab();
       bumpNavigationGeneration();
       const base = s.agentsByHost[id];
@@ -138,7 +190,15 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
       const ref = view?.ref;
       const current = () => generation.get(id) === ticket && agentRoutes(get().state).get(id) === instance;
       if (selected(id)) set({ agentsLoading: true });
-      const fetchPage = async (q: AgentQuery) => {
+      type BasePageQuery = {
+        page: "briefing" | "agent" | "memory" | "thread" | "activity";
+        ref?: AgentRef;
+        threadId?: string;
+        itemId?: string;
+        cursor?: number;
+        limit?: number;
+      };
+      const fetchPage = async (q: BasePageQuery) => {
         const api = backendFor(instance);
         const first = await api.getAgents(q);
         if (q.page === "thread" || q.page === "activity") return first;
@@ -190,7 +250,7 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
           ...(detail && memory && thread ? {
             agents: [...base.agents.filter((a) => a.agentId !== ref?.agentId), ...detail.agents],
             grants: detail.grants, bindings: detail.bindings, resources: detail.resources, threads: detail.threads,
-            workers: detail.workers, failedBindings: detail.failedBindings,
+            workers: detail.workers, failedBindings: detail.failedBindings, handoffs: detail.handoffs,
             ...(activity ? { items: detail.items, schedules: detail.schedules, decisions: detail.decisions, activity: activity.activity } : {}),
             messages: thread.messages, next: thread.next, knowledge: memory.knowledge, versions: memory.versions,
           } : {}) };
@@ -199,11 +259,40 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
         set({ agentsByHost: byHost, agentsLastSeen: { ...get().agentsLastSeen, [id]: Date.now() },
           ...(focused ? { agentsPage: page, agentsError: null, agentsLoading: false } :
             id === local && active ? { agentsPage: { ...active, primary: base.primary, primaryRevision: base.primaryRevision } } : {}) });
+        // Cold-start landing preference: open Briefing on ordinary launch after hydration
+        // ONLY when landing === 'briefing', an active primary exists, and no deep link or foreground session is active.
+        if (!coldLandingConsumed && id === local) {
+          coldLandingConsumed = true;
+          const cur = get();
+          if (
+            base.workspace?.landing === "briefing" &&
+            base.primary !== null &&
+            cur.agentsView === null &&
+            cur.activeTabId === null &&
+            cur.settingsPage === null &&
+            !cur.routinesOpen &&
+            !new URLSearchParams(location.search).has("agents")
+          ) {
+            cur.openAgents({ page: "briefing", ref: base.primary }, base.primary.hostId);
+          }
+        }
       } catch (error) {
         if (!current()) return;
         remove(id);
         if (selected(id)) set({ agentsError: displayMessage(error) });
       }
+    },
+    async fetchAgentPage(hostId, q) {
+      const s = get();
+      const instance = agentRoutes(s.state).get(hostId);
+      if (instance === undefined) throw new Error("Agent host unavailable");
+      const conn = connections.get(hostId) ?? Symbol();
+      connections.set(hostId, conn);
+      const page = await backendFor(instance).getAgents(q);
+      if (connections.get(hostId) !== conn || agentRoutes(get().state).get(hostId) !== instance || page.hostId !== hostId) {
+        throw new Error("Agent host disconnected");
+      }
+      return page;
     },
     async loadEarlierAgentMessages() {
       const { agentsView: view, agentsPage: page, state } = get();

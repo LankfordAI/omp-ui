@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { generatedRootBindingSource } from "./generated-extension-source";
 import { writeLineageArtifact } from "./lineage-artifact";
 import {
+  AGENT_ADVICE_CUSTOM_TYPE,
   FLEET_WAKE_COMMAND,
   FLEET_WAKE_CUSTOM_TYPE,
   SWARM_WAKE_CUSTOM_TYPE,
@@ -33,6 +34,7 @@ const COMMAND = ${JSON.stringify(FLEET_WAKE_COMMAND)};
 const CUSTOM_TYPE = ${JSON.stringify(FLEET_WAKE_CUSTOM_TYPE)};
 const SWARM_CUSTOM_TYPE = ${JSON.stringify(SWARM_WAKE_CUSTOM_TYPE)};
 const PLAN_REVIEW_CUSTOM_TYPE = ${JSON.stringify(PLAN_REVIEW_WAKE_CUSTOM_TYPE)};
+const AGENT_ADVICE_CUSTOM_TYPE = ${JSON.stringify(AGENT_ADVICE_CUSTOM_TYPE)};
 const STATUS_KEY = ${JSON.stringify(FLEET_WAKE_STATUS_KEY)};
 const TEXT_MAX = ${FLEET_WAKE_TEXT_MAX};
 const CARD_JSON_MAX = 4096;
@@ -136,7 +138,7 @@ export default function (pi: FleetWakeExtensionApi) {
     const text: unknown = parsed.text;
     const card: unknown = parsed.card;
     const rawCustomType: unknown = "customType" in parsed ? parsed.customType : CUSTOM_TYPE;
-    if (rawCustomType !== CUSTOM_TYPE && rawCustomType !== SWARM_CUSTOM_TYPE && rawCustomType !== PLAN_REVIEW_CUSTOM_TYPE) return null;
+    if (rawCustomType !== CUSTOM_TYPE && rawCustomType !== SWARM_CUSTOM_TYPE && rawCustomType !== PLAN_REVIEW_CUSTOM_TYPE && rawCustomType !== AGENT_ADVICE_CUSTOM_TYPE) return null;
     if (typeof text !== "string" || text.length < 1 || text.length > TEXT_MAX) return null;
     if (typeof card !== "object" || card === null || Array.isArray(card)) return null;
     const wakeId: unknown = "wakeId" in card ? card.wakeId : undefined;
@@ -187,9 +189,10 @@ export default function (pi: FleetWakeExtensionApi) {
         }
         handed.add(handedKey);
         try {
+          const deliverAs = payload.customType === AGENT_ADVICE_CUSTOM_TYPE ? "nextTurn" : (root.isStreaming ? "followUp" : "nextTurn");
           await root.sendCustomMessage(
             { customType: payload.customType, content: payload.text, display: true, attribution: "agent", details: payload.card },
-            { deliverAs: root.isStreaming ? "followUp" : "nextTurn", triggerTurn: true },
+            { deliverAs, triggerTurn: true },
           );
         } catch {
           // main re-arms on the next process.

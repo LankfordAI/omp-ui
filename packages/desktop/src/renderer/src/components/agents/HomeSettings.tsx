@@ -1,7 +1,9 @@
 import { useState } from "react";
-import type { AgentSettings } from "@omp-ui/core/agents/types";
+import type { AgentSettings, AgentStyle, Initiative } from "@omp-ui/core/agents/types";
+import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
 import { isValidTimeZone } from "@omp-ui/core/scheduled-prompt";
 import { Button, Switch } from "../ui";
+import { AgentMark, AgentMarkPicker, encodeAgentImageFile } from "./AgentMark";
 import { BudgetSummary, byteLength, ConfirmAction, field, heading, hint, row, useHomeAction, type HomeProps } from "./HomeControls";
 import { HomeAccess } from "./HomeAccess";
 import { Delegation } from "./Delegation";
@@ -104,9 +106,108 @@ function Preferences({ agent, page }: HomeProps) {
   </form>;
 }
 
+function AppearanceProfile({ agent, page }: HomeProps) {
+  const { run, disabled, feedback } = useHomeAction(agent);
+  const existing = page.profiles?.find((p) => p.agentId === agent.agentId);
+  const fallback = defaultMarkForAgent(agent.agentId, agent.name);
+  const current = existing ?? {
+    agentId: agent.agentId,
+    mark: fallback.mark,
+    accent: fallback.accent,
+    imageDigest: null,
+    style: "balanced" as AgentStyle,
+    initiative: (agent.discovery ? "helpful" : "quiet") as Initiative,
+    setupStage: "complete" as const,
+    pinned: false,
+    quietUntil: null,
+    revision: 0,
+  };
+  const [mark, setMark] = useState(current.mark);
+  const [accent, setAccent] = useState(current.accent);
+  const [style, setStyle] = useState<AgentStyle>(current.style);
+  const [initiative, setInitiative] = useState<Initiative>(current.initiative);
+  const [pinned, setPinned] = useState(current.pinned);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
+
+  async function saveProfile() {
+    await run(
+      { kind: "profile", patch: { mark, accent, style, initiative, pinned } },
+      current.revision,
+    );
+  }
+
+  async function uploadImage(file: File | undefined) {
+    if (!file) return;
+    setUploadErr(null);
+    try {
+      const pngBase64 = await encodeAgentImageFile(file);
+      await run({ kind: "profile", patch: {}, pngBase64 }, current.revision);
+    } catch (err) {
+      setUploadErr(err instanceof Error ? err.message : "Could not process image.");
+    }
+  }
+
+  const dirty = mark !== current.mark || accent !== current.accent || style !== current.style ||
+    initiative !== current.initiative || pinned !== current.pinned;
+
+  return (
+    <section className="space-y-3 border-b border-line pb-5">
+      <div className={row}>
+        <AgentMark profile={{ mark, accent, imageDigest: current.imageDigest }} size={36} busy={false} decorative hostId={agent.hostId} />
+        <div className="min-w-0 flex-1">
+          <h3 className={heading}>Mark, style &amp; initiative</h3>
+          <p className={hint}>Geometric identity and communication preferences.</p>
+        </div>
+      </div>
+      <AgentMarkPicker mark={mark} accent={accent} onChange={({ mark: m, accent: a }) => { setMark(m); setAccent(a); }} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1 text-xs">
+          Reply style
+          <select className={field} value={style} onChange={(e) => setStyle(e.target.value as AgentStyle)}>
+            <option value="concise">Concise</option>
+            <option value="balanced">Balanced</option>
+            <option value="detailed">Detailed</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-xs">
+          Everyday initiative
+          <select className={field} value={initiative} onChange={(e) => setInitiative(e.target.value as Initiative)}>
+            <option value="quiet">Quiet (discovery off)</option>
+            <option value="helpful">Helpful (up to 1 suggestion/day)</option>
+            <option value="proactive">Proactive (up to 3 suggestions/day)</option>
+          </select>
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <label className="flex min-h-9 cursor-pointer items-center gap-2">
+          <input type="checkbox" checked={pinned} onChange={(e) => setPinned(e.target.checked)} />
+          Pin in sidebar Agents list
+        </label>
+        <label className="cursor-pointer rounded-md border border-line px-2.5 py-1 hover:bg-hover">
+          Upload custom 128px image
+          <input type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" onChange={(e) => void uploadImage(e.target.files?.[0])} />
+        </label>
+        {current.imageDigest && (
+          <Button size="xs" variant="ghost" onClick={() => void run({ kind: "profile", patch: { imageDigest: null } }, current.revision)}>
+            Remove image
+          </Button>
+        )}
+      </div>
+      {uploadErr && <p role="alert" className="text-xs text-rose">{uploadErr}</p>}
+      <div className={row}>
+        <Button size="xs" variant="solid" disabled={disabled || !dirty} onClick={() => void saveProfile()}>
+          Save mark &amp; preferences
+        </Button>
+        {feedback}
+      </div>
+    </section>
+  );
+}
+
 export function HomeSettings({ agent, page }: HomeProps) {
   const { run, disabled, feedback } = useHomeAction(agent);
   return <div className="space-y-6">
+    <AppearanceProfile key={`prof:${agent.agentId}:${page.profiles?.find((p) => p.agentId === agent.agentId)?.revision ?? 0}`} agent={agent} page={page} />
     <Preferences key={agent.revision} agent={agent} page={page} />
     <HomeAccess agent={agent} page={page} />
     <Delegation agent={agent} page={page} />

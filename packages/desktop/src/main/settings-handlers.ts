@@ -138,6 +138,8 @@ interface SettingsHandlerDependencies {
   onRoutinesEnabledChanged?: (enabled: boolean) => void;
   /** Only the desktop root frame can change this installation's gate. */
   desktopAgents?: () => Pick<AgentService, "setEnabled">;
+  /** Called immediately when Persistent Agents is toggled off to clear session leaf/advice waiters. */
+  onAgentsDisabled?: () => void;
   /** Experimental /swarm gate moved (ADR-0103): pause active swarms and fence timers on disable. */
   onSwarmEnabledChanged?: (enabled: boolean) => void;
   /** Default routine spend caps moved: republish `routines:state`. */
@@ -226,6 +228,7 @@ export function registerSettingsHandlers(
           await agents.setEnabled(true);
         } else {
           // Fence even an in-flight boot before writing off. Persist immediately, not after a slow drain.
+          deps.onAgentsDisabled?.();
           const stopped = agents.setEnabled(false);
           try { deps.registry.setSetting("persistentAgentsEnabled", false); }
           finally { await stopped; }

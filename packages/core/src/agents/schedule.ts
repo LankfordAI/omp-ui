@@ -118,7 +118,7 @@ export function advanceSchedules(db: DatabaseSync, now: number, enabled: boolean
     RETURNING agentId,itemId`).all(cutoff);
   for (const row of expired) activity(db, String(row.agentId), now, "schedule:obsolete", String(row.itemId));
   const rows = db.prepare(`SELECT s.id,s.revision,s.schedule,s.timeZone,s.nextAt,s.agentId,s.itemId,s.routineId,
-      a.epoch,a.homeId,i.summary,i.dueAt,i.condition,i.state
+      a.epoch,a.homeId,i.summary,i.quote,i.dueAt,i.condition,i.state
     FROM schedules s JOIN agents a ON a.id=s.agentId JOIN items i ON i.id=s.itemId
     WHERE s.enabled=1 AND (s.nextAt<=? OR s.nextAt IS NULL) AND a.state='active'
       AND i.state NOT IN ('paused','resolved','dismissed')`).all(now);
@@ -147,7 +147,11 @@ export function advanceSchedules(db: DatabaseSync, now: number, enabled: boolean
       if (db.prepare("SELECT 1 FROM executions WHERE scheduleId=? AND scheduleRevision=? AND slot=?").get(id, revision, local)) {
         event = "skipped";
       } else {
-        enqueueSchedule(db, { kind: "system", id }, agentId, Number(row.epoch), String(row.homeId), String(row.summary),
+        // Only installed template jobs store their rendered task in `quote`; ordinary assignments
+        // store optional source quotes there and MUST keep executing `summary` as their instruction.
+        const isInstalled = !!db.prepare("SELECT 1 FROM agent_installs WHERE itemId=? AND stage='active' LIMIT 1").get(itemId);
+        const taskText = isInstalled ? (String(row.quote || "").trim() || String(row.summary)) : String(row.summary);
+        enqueueSchedule(db, { kind: "system", id }, agentId, Number(row.epoch), String(row.homeId), taskText,
           now, itemId, id, revision, local);
         event = "due";
       }
