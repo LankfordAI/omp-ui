@@ -124,10 +124,10 @@ describe.skipIf(unsupported)("isolated agent launch", () => {
     const input = { ...binding };
     const launch = buildAgentLaunch(scope, input);
     input.model = "other";
-    expect(launch.binding.model).toBe("inert");
+    expect(launch.binding!.model).toBe("inert");
     expect(Reflect.set(launch, "lineageDir", root)).toBe(false);
     expect(Reflect.set(launch.env, "OPENAI_API_KEY", "injected")).toBe(false);
-    expect(Reflect.set(launch.binding, "baseUrl", "https://invalid.test")).toBe(false);
+    expect(Reflect.set(launch.binding!, "baseUrl", "https://invalid.test")).toBe(false);
     expect(Reflect.set(launch.configOverlays, 0, root)).toBe(false);
     expect(() => assertAgentLaunch({ ...launch })).toThrow(/Unissued/);
     expect(() => assertAgentLaunch(new Proxy(launch, {}))).toThrow(/Unissued/);
@@ -228,5 +228,36 @@ describe.skipIf(unsupported)("isolated agent launch", () => {
       ].map(host => ({ baseUrl: `http://${host}` })),
     ]) expect(() => buildAgentLaunch(scope, { ...binding, ...invalid })).toThrow(/binding/);
     expect(fs.readdirSync(scope.registryDir)).toEqual([]);
+  });
+
+  it("builds an omp-transport launch with private overlay, TMPDIR, thinking level, and single-use redemption", () => {
+    const launch = buildAgentLaunch(scope, {
+      kind: "omp",
+      provider: "openrouter",
+      model: "google/gemini-4-neon",
+      thinkingLevel: "high",
+      maxTokens: 4096,
+      ompPath: "/usr/local/bin/omp",
+      hostEnv: { HOME: "/home/tester", PATH: "/usr/bin", OMP_UI_AGENT_MODELS: "secret", OPENAI_API_KEY: "ambient-key" },
+      providerEnv: { OPENROUTER_API_KEY: "injected-key" },
+    });
+    expect(launch.transport).toBe("omp");
+    expect(launch.binding).toBeUndefined();
+    expect(launch.model).toBe("openrouter/google/gemini-4-neon");
+    expect(launch.thinking).toBe("high");
+    expect(launch.expectedModel).toEqual({ provider: "openrouter", id: "google/gemini-4-neon" });
+    expect(launch.env.HOME).toBe("/home/tester");
+    expect(launch.env.OPENROUTER_API_KEY).toBe("injected-key");
+    expect(launch.env.OPENAI_API_KEY).toBeUndefined();
+    expect(launch.env.OMP_UI_AGENT_MODELS).toBeUndefined();
+    expect(launch.env.HINDSIGHT_AUTO_RETAIN).toBe("false");
+    expect(launch.env.HINDSIGHT_AUTO_RECALL).toBe("false");
+    expect(path.dirname(launch.env.TMPDIR!)).toBe(launch.runDir);
+    expect(JSON.parse(fs.readFileSync(launch.configOverlays[0]!, "utf8"))).toMatchObject({
+      memory: { backend: "off" },
+      models: { offline: true },
+    });
+    assertAgentLaunch(launch);
+    expect(() => assertAgentLaunch(launch)).toThrow(/Unissued or already consumed/);
   });
 });

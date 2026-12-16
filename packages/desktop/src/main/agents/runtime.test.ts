@@ -121,6 +121,77 @@ it.runIf(isolated).each(["stable", "changed", "removed"])("publishes proposals o
   }
 });
 
+it.runIf(isolated)("executes an omp-catalog model turn with thinkingLevel and per-call budget enforcement", async () => {
+  const { options, store, operator } = fixture();
+  const ompCatalog = new ModelCatalog({}, undefined, {
+    readChatModels: async () => ({
+      discovered: true,
+      error: null,
+      models: [
+        {
+          provider: "anthropic",
+          id: "claude-fable-5",
+          name: "Claude Fable 5",
+          maxTokens: 4096,
+          reasoning: true,
+          thinking: { efforts: ["low", "high"] },
+          cost: { input: 3, output: 15 },
+        },
+      ],
+    }),
+    providerEnv: () => ({ ANTHROPIC_API_KEY: "omp-test-key" }),
+    hostEnv: () => ({ PATH: "/usr/bin", HOME: options.registryDir }),
+  });
+  await ompCatalog.refreshOmp();
+
+  const created = store.apply(operator, {
+    target: null,
+    expectedRevision: 0,
+    requestId: randomUUID(),
+    intent: {
+      kind: "create",
+      name: "OmpAgent",
+      avatar: "O",
+      purpose: "Test omp transport",
+      modelId: "anthropic/claude-fable-5",
+      thinkingLevel: "high",
+      timeZone: "UTC",
+    },
+  }, 1);
+  const ompRef = { hostId: store.hostId, agentId: created.id };
+  store.apply(operator, {
+    target: ompRef,
+    expectedRevision: 1,
+    requestId: randomUUID(),
+    intent: { kind: "send", text: "Hello via omp" },
+  }, 100);
+  const [run] = store.claimDue(100, 1);
+
+  let seenLaunch: unknown = null;
+  let settledOk = false;
+  const runtime = new AgentRuntime({
+    ...options,
+    catalog: ompCatalog,
+    probe: async () => ({ key: "fixture", version: "test", transport: "rpc-host-tools" }),
+    turn: async ({ launch, ompBudget }) => {
+      seenLaunch = launch;
+      expect(launch.transport).toBe("omp");
+      expect(launch.model).toBe("anthropic/claude-fable-5");
+      expect(launch.thinking).toBe("high");
+      expect(ompBudget).toBeDefined();
+      const reservation = ompBudget!.budget.reserve(ompBudget!.grant, "call-1", ompBudget!.grant.maxTokens);
+      settledOk = reservation.settle({ callId: "call-1", input: 500, output: 100 });
+      return "Hello back";
+    },
+  });
+
+  await expect(runtime.run(run, new AbortController().signal)).resolves.toMatchObject({ reply: "Hello back" });
+  expect(seenLaunch).not.toBeNull();
+  expect(settledOk).toBe(true);
+  const alloc = store.db.prepare("SELECT status,chargedTokens FROM allocations WHERE callId='call-1'").get();
+  expect(alloc).toMatchObject({ status: "settled", chargedTokens: 600 });
+});
+
 it("does not open a broker if the epoch changes during binary revalidation", async () => {
   const { options, store, apply } = fixture();
   apply({ kind: "send", text: "status" });

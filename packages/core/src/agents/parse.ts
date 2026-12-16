@@ -48,7 +48,29 @@ function text(maxBytes: number) {
   return z.string().refine(s => s.length * 3 <= maxBytes || (s.length <= maxBytes && encoder.encode(s).byteLength <= maxBytes));
 }
 
+export const AGENT_THINKING_LEVELS = [
+  "auto", "off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent",
+] as const;
+
+export const AGENT_MODEL_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function isValidOmpModelSelector(value: string): boolean {
+  if (value.length < 3 || value.length > 256 || value !== value.trim()) return false;
+  if (/[\s\0\p{Cc}]/u.test(value) || value.includes("..")) return false;
+  const slash = value.indexOf("/");
+  if (slash <= 0 || slash === value.length - 1) return false;
+  const provider = value.slice(0, slash);
+  const id = value.slice(slash + 1);
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(provider)) return false;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,191}$/.test(id)) return false;
+  if (id.endsWith("/") || id.endsWith(":")) return false;
+  return true;
+}
+
 const uuid = z.uuid();
+const modelId = z.union([uuid, z.string().refine(isValidOmpModelSelector)]).nullable();
+const thinkingLevel = z.enum(AGENT_THINKING_LEVELS).nullable();
 const ref = z.strictObject({ hostId: uuid, agentId: uuid });
 const count = z.int().nonnegative();
 const timestamp = count.max(8_640_000_000_000_000);
@@ -59,7 +81,7 @@ const title = text(1024).refine(s => s.trim() !== "" && !/\p{Cc}/u.test(s));
 const message = text(64 * KiB).refine(s => s.trim() !== "");
 const instructions = text(80_000).refine(s => Array.from(s).length <= 20_000);
 const timeZone = z.string().regex(/^[A-Za-z][\w+/-]{0,99}$/).refine(isValidTimeZone);
-const identity = { name, avatar: text(256), purpose: text(8 * KiB), modelId: uuid.nullable(), timeZone };
+const identity = { name, avatar: text(256), purpose: text(8 * KiB), modelId, thinkingLevel: thinkingLevel.optional(), timeZone };
 const patch = z.strictObject({
   ...identity, instructions, mode: z.enum(["observe", "act"]), learning: z.boolean(), discovery: z.boolean(),
   vacation: z.boolean(), frequencyMinutes: z.int().min(15).max(7 * 24 * 60), startHour: count.max(23),
@@ -235,7 +257,7 @@ const intent = z.discriminatedUnion("kind", [
     resourceIds: z.array(uuid).max(32),
     skillIds: z.array(text(64).refine(s => s.trim() !== "")).max(16),
     schedule: schedule.optional(),
-    identity: z.strictObject({ name, mark: markEnum, accent: accentEnum, modelId: uuid.nullable(), timeZone }).optional(),
+    identity: z.strictObject({ name, mark: markEnum, accent: accentEnum, modelId, thinkingLevel: thinkingLevel.optional(), timeZone }).optional(),
   }),
   z.strictObject({ kind: z.literal("job"), action: z.enum(["trial", "activate", "discard", "remove"]), installId: uuid, digest }),
   z.strictObject({ kind: z.literal("draftTemplate"), goal: text(4096).refine(s => s.trim() !== "") }),

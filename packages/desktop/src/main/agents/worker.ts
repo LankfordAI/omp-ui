@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
 import { basename } from "node:path";
 import { lineDiff } from "@omp-ui/core";
-import { buildAgentLaunch } from "@omp-ui/core/agents/launch";
 import { canonical, type AgentStore } from "@omp-ui/core/agents/store";
 import { Decisions } from "./commitments-decisions";
 import type { WorkerAuthority } from "@omp-ui/core/agents/tools";
@@ -10,7 +8,8 @@ import type { AgentGrant, AgentResource, Execution, WorkerDetail } from "@omp-ui
 import { AgentBudget } from "./budget";
 import type { ModelCatalog } from "./catalog";
 import { probeAgentIsolation } from "./isolation";
-import { startModelBroker } from "./model-broker";
+import type { startModelBroker } from "./model-broker";
+import { isResolvedModelCurrent, runAgentModelTurn } from "./model-turn";
 import { nativeTurn, type NativeTurn } from "./native";
 import { authority, check, details, Dispatch, safe } from "./worker-dispatch";
 import { WorkerFiles } from "./worker-files";
@@ -132,7 +131,7 @@ export class AgentWorkers {
       } else check(claimedEffectId === undefined);
       return authority(store, parent, grant, now());
     };
-    const { leaseUntil, modelId } = verify();
+    const { leaseUntil, modelId, thinkingLevel } = verify();
     const model = catalog.available().find(m => m.id === modelId);
     const account = catalog.resolve(modelId);
     check(model && account);
@@ -147,7 +146,7 @@ export class AgentWorkers {
       if (this.disposed || lifetime.aborted) return false;
       try {
         return this.options.ompPath() === ompPath && this.selections().has(grant.resourceId) &&
-          this.options.projects().includes(spec.project) && catalog.resolve(modelId)?.credential === account.credential &&
+          this.options.projects().includes(spec.project) && isResolvedModelCurrent(catalog, modelId, account) &&
           verify().modelId === modelId && dispatch.running();
       } catch { return false; }
     };
@@ -180,22 +179,25 @@ export class AgentWorkers {
         live.prepared = true;
         dispatch.event("prepared");
         this.options.changed();
-        const broker = await (this.options.broker ?? startModelBroker)({ worker, budget, signal: lifetime, authorize: current,
-          endpoint: account.endpoint, accountId: account.account, model: account.model, credential: account.credential,
-          maxTokens: account.maxTokens, maxCalls: 4 });
-        let reply: string;
-        try {
-          check(current());
-          const { agentId, threadId, epoch } = child;
-          const launch = buildAgentLaunch({ registryDir, agentId, threadId, epoch, worker }, broker.binding);
-          try {
+        const { agentId, threadId, epoch } = child;
+        const reply = await runAgentModelTurn({
+          scope: { registryDir, agentId, threadId, epoch, worker },
+          ompPath,
+          resolved: account,
+          thinkingLevel,
+          maxCalls: 4,
+          signal: lifetime,
+          authorize: current,
+          budget,
+          broker: this.options.broker,
+          run: async ({ launch, ompBudget }) => {
             store.db.prepare("UPDATE threads SET lineageId=? WHERE id=? AND agentId=? AND epoch=?")
               .run(basename(launch.lineageDir), threadId, agentId, epoch);
             check(current());
             launched = true;
-            reply = await this.turn({ ompPath, input, launch, signal: lifetime }, live, dispatch, worker, brokerFiles, files, tests);
-          } finally { rmSync(launch.runDir, { recursive: true, force: true }); }
-        } finally { await broker.close(); }
+            return await this.turn({ ompPath, input, launch, signal: lifetime, ompBudget }, live, dispatch, worker, brokerFiles, files, tests);
+          },
+        });
         await tree.cleanup();
         cleaned = true;
         const result = JSON.stringify({ untrusted: true, workerId: child.id, grantId: grant.id, reply });
@@ -221,7 +223,7 @@ export class AgentWorkers {
     return { id: child.id, result, stop: () => this.stop(child.id) };
   }
 
-  private async turn(request: Pick<NativeTurn, "ompPath" | "input" | "launch" | "signal">, live: Live, dispatch: Dispatch,
+  private async turn(request: Pick<NativeTurn, "ompPath" | "input" | "launch" | "signal" | "ompBudget">, live: Live, dispatch: Dispatch,
     worker: WorkerAuthority, files: WorkerFiles, grants: Array<{ id: string; path: string }>,
     tests: Array<WorkerConfig["tests"][number] & { id: string }>) {
     let diff = "";

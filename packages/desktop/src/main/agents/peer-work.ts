@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
-import { buildAgentLaunch } from "@omp-ui/core/agents/launch";
 import { canonical, type AgentStore } from "@omp-ui/core/agents/store";
 import type { AgentModel, Execution } from "@omp-ui/core/agents/types";
 import type { PeerEnvelope, PeerReceipt } from "@omp-ui/server/agent-peer";
 import { AgentBudget, MAX_INPUT_TOKENS } from "./budget";
 import { probeAgentIsolation } from "./isolation";
-import { startModelBroker } from "./model-broker";
+import { isResolvedModelCurrent, runAgentModelTurn } from "./model-turn";
 import { nativeTurn } from "./native";
 import { requirePeer, safeText } from "./peer-policy";
 import type { RuntimeOptions } from "./runtime";
@@ -76,7 +74,7 @@ export function claimWork(store: AgentStore, e: PeerEnvelope, epoch: number, now
  * restricted worker roster has only report; even reports go to this request. */
 export async function perform(store: AgentStore, now: () => number, runtime: PeerRuntime, e: PeerEnvelope,
   run: Execution, modelId: string | null, signal: AbortSignal, current: () => boolean, revalidate: () => Promise<boolean>,
-  meter: (usage: PeerReceipt["usage"]) => void): Promise<string> {
+  meter: (usage: PeerReceipt["usage"]) => void, thinkingLevel: string | null = null): Promise<string> {
   const { catalog, registryDir } = runtime;
   const model = catalog.available().find(m => m.id === modelId);
   const binding = catalog.resolve(modelId);
@@ -86,29 +84,38 @@ export async function perform(store: AgentStore, now: () => number, runtime: Pee
   requirePeer(id === e.dispatchId && rates.join(":") === quote(model) && Number.isSafeInteger(Number(limit)) && Number(limit) > 0);
   const maxTokens = Math.min(Number(limit), model.maxTokens);
   const authorized = () => !signal.aborted && current() && runtime.ompPath() === ompPath &&
-    catalog.resolve(modelId)?.credential === binding.credential;
+    isResolvedModelCurrent(catalog, modelId, binding);
   const worker = { sources: [], tests: [], files: {}, current: authorized };
   await (runtime.probe ?? probeAgentIsolation)(ompPath, signal);
   requirePeer(authorized() && await revalidate() && authorized());
   const { budget } = new AgentBudget(store, now).forExecution(run, model);
-  const broker = await (runtime.broker ?? startModelBroker)({
-    endpoint: binding.endpoint, accountId: binding.account, model: binding.model, credential: binding.credential,
-    maxTokens, maxCalls: 1, worker, signal, authorize: authorized, revalidate, budget,
+  return await runAgentModelTurn({
+    scope: { registryDir, agentId: run.agentId, threadId: run.threadId, epoch: run.epoch, worker },
+    ompPath,
+    resolved: binding,
+    thinkingLevel,
+    maxTokens,
+    maxCalls: 1,
+    signal,
+    authorize: authorized,
+    revalidate,
+    budget,
+    broker: runtime.broker,
     onUsage: usage => meter(usage ? { input: usage.input, output: usage.output } : undefined),
-  });
-  try {
-    requirePeer(authorized());
-    const launch = buildAgentLaunch({ registryDir, agentId: run.agentId, threadId: run.threadId, epoch: run.epoch, worker }, broker.binding);
-    try {
-      const reply = await (runtime.turn ?? nativeTurn)({ ompPath, launch, signal,
+    run: async ({ launch, ompBudget }) => {
+      const reply = await (runtime.turn ?? nativeTurn)({
+        ompPath,
+        launch,
+        signal,
+        ompBudget,
         input: JSON.stringify({ task: run.input, untrusted: true, operation: e.verb, instruction: "Answer only this task in your final response." }),
-        invoke: async intent => {
+        invoke: async (intent) => {
           requirePeer(authorized() && intent.kind === "report" && safeText(intent.text));
           return "Include the report in your final response.";
         },
       });
       requirePeer(authorized() && safeText(reply));
       return reply;
-    } finally { rmSync(launch.runDir, { recursive: true, force: true }); }
-  } finally { await broker.close(); }
+    },
+  });
 }

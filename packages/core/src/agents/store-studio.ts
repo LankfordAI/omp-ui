@@ -237,7 +237,7 @@ export function applyPrepareJob(
   command: Command,
   intent: Extract<StudioIntent, { kind: "prepareJob" }>,
   now: number,
-  validModelId: (modelId: string | null) => boolean,
+  validateModel: (modelId: string | null, thinkingLevel: string | null) => string | null,
 ): Receipt {
   const resolved = resolveTemplate(db, intent.templateId, intent.version);
   if (!resolved) return blocked(command.requestId, 0, "Template not found");
@@ -266,15 +266,17 @@ export function applyPrepareJob(
       return blocked(command.requestId, 0, "New specialist requires null target and revision 0");
     }
     if (!isValidTimeZone(intent.identity.timeZone)) return blocked(command.requestId, 0, "Invalid time zone");
-    if (intent.identity.modelId && !validModelId(intent.identity.modelId)) {
-      return blocked(command.requestId, 0, "Selected model unavailable");
+    const thinkingLevel = intent.identity.thinkingLevel ?? null;
+    const modelError = validateModel(intent.identity.modelId, thinkingLevel);
+    if (modelError) {
+      return blocked(command.requestId, 0, modelError);
     }
     agentId = randomUUID();
     const homeId = randomUUID();
-    db.prepare(`INSERT INTO agents(id,hostId,homeId,updatedAt,name,avatar,purpose,modelId,timeZone)
-      VALUES(?,?,?,?,?,?,?,?,?)`)
+    db.prepare(`INSERT INTO agents(id,hostId,homeId,updatedAt,name,avatar,purpose,modelId,thinkingLevel,timeZone)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`)
       .run(agentId, hostId, homeId, now, intent.identity.name, "", resolved.template.purpose,
-        intent.identity.modelId, intent.identity.timeZone);
+        intent.identity.modelId, thinkingLevel, intent.identity.timeZone);
     db.prepare(`INSERT INTO threads(id,agentId,kind,title,audience,epoch) VALUES(?,?,'home','Home','operator',1)`)
       .run(homeId, agentId);
     db.prepare(`INSERT INTO agent_profiles(agentId,mark,accent,imageDigest,style,initiative,setupStage,pinned,quietUntil,revision)

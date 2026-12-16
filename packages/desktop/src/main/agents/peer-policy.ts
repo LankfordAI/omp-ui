@@ -114,7 +114,7 @@ export class PeerPolicy {
     const resource = [...this.resources.values()].find(r => r.direction === direction && r.op === e.verb &&
       r.peer.hostId === peer.hostId && r.peer.agentId === peer.agentId);
     requirePeer(resource && e.fields.length && e.fields.every(f => resource.fields.includes(f)));
-    const owner = this.store.db.prepare("SELECT epoch,mode,state,timeoutSeconds,modelId FROM agents WHERE id=?").get(local.agentId);
+    const owner = this.store.db.prepare("SELECT epoch,mode,state,timeoutSeconds,modelId,thinkingLevel FROM agents WHERE id=?").get(local.agentId);
     requirePeer(owner && owner.state !== "archived" && (owner.state === "active" || (direction === "in" && e.verb === "status")) &&
       (e.verb === "status" || owner.mode === "act") && (direction === "in" || e.epoch === owner.epoch));
     const matches = this.store.db.prepare(`SELECT id,effect,fields,peer,recipientId FROM grants WHERE agentId=? AND source='peer'
@@ -129,6 +129,7 @@ export class PeerPolicy {
     }
     requirePeer(allowed);
     return { grantId: allowed, epoch: Number(owner.epoch), timeout: Number(owner.timeoutSeconds) * 1000,
-      state: owner.state as "active" | "paused", mode: owner.mode as "observe" | "act", modelId: owner.modelId as string | null };
+      state: owner.state as "active" | "paused", mode: owner.mode as "observe" | "act", modelId: owner.modelId as string | null,
+      thinkingLevel: typeof owner.thinkingLevel === "string" ? owner.thinkingLevel : null };
   }
 }

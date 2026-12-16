@@ -20,7 +20,7 @@ export function authority(store: AgentStore, parent: Execution, grant: AgentGran
   currentRun(store, parent, now);
   check(grant.effect === "allow" || grant.effect === "prompt");
   if (parent.parentId !== null) check(grant.effect === "prompt" && parent.kind === "check");
-  const row = store.db.prepare(`SELECT a.modelId,e.leaseUntil,r.kind,i.quote FROM executions e
+  const row = store.db.prepare(`SELECT a.modelId,a.thinkingLevel,e.leaseUntil,r.kind,i.quote FROM executions e
     JOIN executions r ON r.id=e.rootId AND r.parentId IS NULL AND r.rootId=r.id AND r.agentId=e.agentId
       AND r.threadId=e.threadId AND r.epoch=e.epoch AND r.actor=e.actor AND r.input=e.input
       AND (e.id=r.id OR (e.parentId=r.id AND r.status='blocked'))
@@ -42,7 +42,11 @@ export function authority(store: AgentStore, parent: Execution, grant: AgentGran
       parent.parentId, parent.kind, now, grant.id, grant.revision, grant.resourceId, grant.effect, now, now);
   check(row && typeof row.modelId === "string");
   if (row.kind === "check") check(String(row.quote).split(/[^\p{L}\p{N}_-]+/u).includes(grant.id));
-  return { modelId: row.modelId, leaseUntil: Number(row.leaseUntil) };
+  return {
+    modelId: row.modelId,
+    thinkingLevel: typeof row.thinkingLevel === "string" ? row.thinkingLevel : null,
+    leaseUntil: Number(row.leaseUntil),
+  };
 }
 
 export class Dispatch {

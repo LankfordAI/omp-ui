@@ -1,10 +1,8 @@
-import { rmSync } from "node:fs";
-import { buildAgentLaunch } from "@omp-ui/core/agents/launch";
 import { scanSecrets, type AgentStore } from "@omp-ui/core/agents/store";
 import type { Execution } from "@omp-ui/core/agents/types";
 import { AgentBudget } from "./budget";
 import { probeAgentIsolation } from "./isolation";
-import { startModelBroker } from "./model-broker";
+import { isResolvedModelCurrent, runAgentModelTurn } from "./model-turn";
 import { nativeTurn } from "./native";
 import type { RuntimeOptions } from "./runtime";
 
@@ -42,7 +40,7 @@ function context(store: AgentStore, run: Execution) {
 }
 
 export async function channelTurn(store: AgentStore, now: () => number, runtime: ChannelRuntime, run: Execution,
-  modelId: string | null, signal: AbortSignal, current: () => boolean): Promise<string> {
+  modelId: string | null, signal: AbortSignal, current: () => boolean, thinkingLevel: string | null = null): Promise<string> {
   const { catalog, registryDir } = runtime;
   const model = catalog.available().find(entry => entry.id === modelId);
   const binding = catalog.resolve(modelId);
@@ -52,26 +50,36 @@ export async function channelTurn(store: AgentStore, now: () => number, runtime:
   // monetary or call/token authority. The broker reserves before every call.
   const { budget } = new AgentBudget(store, now).forExecution(run, model);
   const authorize = () => !signal.aborted && current() && runtime.ompPath() === ompPath &&
-    catalog.resolve(modelId)?.credential === binding.credential;
+    isResolvedModelCurrent(catalog, modelId, binding);
   const worker = { sources: [], files: {}, tests: [], current: authorize };
   await (runtime.probe ?? probeAgentIsolation)(ompPath, signal);
   requireScope(authorize());
-  const broker = await (runtime.broker ?? startModelBroker)({ endpoint: binding.endpoint, accountId: binding.account,
-    credential: binding.credential, model: binding.model, maxTokens: binding.maxTokens, maxCalls: 2,
-    signal, authorize, budget, worker });
-  try {
-    requireScope(authorize());
-    const launch = buildAgentLaunch({ registryDir, agentId: run.agentId, threadId: run.threadId, epoch: run.epoch, worker }, broker.binding);
-    try {
-      const safe = (text: string) => authorize() && channelText(text) && !text.includes(binding.credential) &&
-        !text.includes(broker.binding.capability);
-      const reply = await (runtime.turn ?? nativeTurn)({ launch, signal, ompPath, input: context(store, run),
-        invoke: async intent => {
+  return await runAgentModelTurn({
+    scope: { registryDir, agentId: run.agentId, threadId: run.threadId, epoch: run.epoch, worker },
+    ompPath,
+    resolved: binding,
+    thinkingLevel,
+    maxCalls: 2,
+    signal,
+    authorize,
+    budget,
+    broker: runtime.broker,
+    run: async ({ launch, ompBudget, redactSecrets }) => {
+      const safe = (text: string) => authorize() && channelText(text) &&
+        redactSecrets.every((secret) => !text.includes(secret));
+      const reply = await (runtime.turn ?? nativeTurn)({
+        launch,
+        signal,
+        ompPath,
+        input: context(store, run),
+        ompBudget,
+        invoke: async (intent) => {
           requireScope(intent.kind === "report" && Object.keys(intent).length === 2 && safe(intent.text));
           return "Include the report in your final response.";
-        } });
+        },
+      });
       requireScope(safe(reply));
       return reply;
-    } finally { rmSync(launch.runDir, { recursive: true, force: true }); }
-  } finally { await broker.close(); }
+    },
+  });
 }

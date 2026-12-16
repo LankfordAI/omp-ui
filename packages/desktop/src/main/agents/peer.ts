@@ -252,7 +252,7 @@ export class AgentPeers {
       const controller = new AbortController();
       this.inbound.set(e.dispatchId, controller);
       this.arm();
-      const task = this.process(d, run, owner.modelId, controller.signal).finally(() => {
+      const task = this.process(d, run, owner.modelId, owner.thinkingLevel, controller.signal).finally(() => {
         this.inbound.delete(e.dispatchId);
         this.tasks.delete(task);
         this.options.changed();
@@ -270,7 +270,7 @@ export class AgentPeers {
     }
   }
 
-  private async process(d: Dispatch, run: Execution | null, modelId: string | null, signal: AbortSignal) {
+  private async process(d: Dispatch, run: Execution | null, modelId: string | null, thinkingLevel: string | null, signal: AbortSignal) {
     const { now, store, runtime } = this.options;
     const e = d.envelope;
     const current = () => !signal.aborted && this.current(this.journal.read("in", e.dispatchId)!);
@@ -285,7 +285,7 @@ export class AgentPeers {
       let reply: string | undefined;
       if (run) {
         requirePeer(runtime);
-        reply = await perform(store, now, runtime, e, run, modelId, signal, current, revalidate, value => { usage = value; });
+        reply = await perform(store, now, runtime, e, run, modelId, signal, current, revalidate, value => { usage = value; }, thinkingLevel);
       }
       requirePeer(await revalidate() && current());
       store.transaction(() => {

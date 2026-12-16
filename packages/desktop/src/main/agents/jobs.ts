@@ -71,7 +71,7 @@ export class AgentJobs {
     const { store, catalog, sources, now } = this.options;
     const db = store.db;
     const at = now();
-    const agent = db.prepare(`SELECT id,epoch,revision,modelId,timeZone,state,dailyMicroUsd,dailyCalls,dailyTokens
+    const agent = db.prepare(`SELECT id,epoch,revision,modelId,thinkingLevel,timeZone,state,dailyMicroUsd,dailyCalls,dailyTokens
       FROM agents WHERE id=?`).get(agentId);
     if (!agent || agent.state === "archived") throw new Error("Agent unavailable");
     const install = db.prepare(`SELECT id,templateId,version,digest,inputs,stage,revision
@@ -81,6 +81,7 @@ export class AgentJobs {
     if (!resolved) throw new Error("Template not found");
     const parsed = parseInstallInputs(String(install.inputs));
     const job = (parsed.jobKey ? resolved.template.jobs.find((j) => j.key === parsed.jobKey) : undefined) ?? resolved.template.jobs[0]!;
+    const thinkingLevel = typeof agent.thinkingLevel === "string" ? agent.thinkingLevel : null;
     const model = catalog.available().find((m) => m.id === agent.modelId) ?? null;
     const allResources = sources.list();
     const selectedResources: AgentResource[] = [];
@@ -192,6 +193,7 @@ export class AgentJobs {
       skillIds: parsed.skillIds,
       schedule: parsed.schedule,
       modelId: model?.id ?? null,
+      thinkingLevel,
       account: model?.account ?? null,
       inPrice: model?.inputMicroUsdPerMillion ?? null,
       outPrice: model?.outputMicroUsdPerMillion ?? null,
@@ -235,6 +237,7 @@ export class AgentJobs {
       expiresAt,
       account: model?.account ?? null,
       model,
+      thinkingLevel,
       sourceLabels: selectedResources.map((r) => r.label),
       schedule: parsed.schedule,
       nextAt,
@@ -258,7 +261,7 @@ export class AgentJobs {
 
     if (intent.kind === "prepareJob") {
       return store.prepared(actor, command, now(), () =>
-        applyPrepareJob(store.db, store.hostId, command, intent, now(), (id) => !!catalog.resolve(id)),
+        applyPrepareJob(store.db, store.hostId, command, intent, now(), (id, lvl) => catalog.validateSelection(id, lvl)),
       );
     }
 

@@ -92,9 +92,14 @@ export class AgentRail {
         return this.#request("get_state", {});
       }
       const model = data.model;
-      const binding = this.launch.binding;
-      if (!isObject(model) || model.id !== binding.model || model.provider !== "isolated" ||
-          model.api !== "openai-completions" || model.baseUrl !== binding.baseUrl || model.maxTokens !== binding.maxTokens) {
+      if (this.launch.transport === "broker") {
+        const binding = this.launch.binding;
+        if (!binding || !isObject(model) || model.id !== binding.model || model.provider !== "isolated" ||
+            model.api !== "openai-completions" || model.baseUrl !== binding.baseUrl || model.maxTokens !== binding.maxTokens) {
+          return this.#reject("unexpected model binding");
+        }
+      } else if (!isObject(model) || model.provider !== this.launch.expectedModel.provider ||
+          model.id !== this.launch.expectedModel.id) {
         return this.#reject("unexpected model binding");
       }
       if (!isDeepStrictEqual(data.dumpTools, agentTools(this.launch.worker))) return this.#reject("unexpected effective tools");
@@ -119,7 +124,7 @@ export class AgentRail {
       return this.#reject("runtime capabilities changed");
     }
     if (frame.type === "message_end" && isObject(frame.message) && frame.message.role === "assistant" &&
-        (frame.message.provider !== "isolated" || frame.message.model !== this.launch.binding.model)) {
+        (frame.message.provider !== this.launch.expectedModel.provider || frame.message.model !== this.launch.expectedModel.id)) {
       return this.#reject("assistant identity changed");
     }
     return true;

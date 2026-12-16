@@ -4,6 +4,7 @@ import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
 import { isValidTimeZone } from "@omp-ui/core/scheduled-prompt";
 import { Button, Switch } from "../ui";
 import { AgentMark, AgentMarkPicker, encodeAgentImageFile } from "./AgentMark";
+import { AgentModelControl } from "./AgentModelControl";
 import { BudgetSummary, byteLength, ConfirmAction, field, heading, hint, row, useHomeAction, type HomeProps } from "./HomeControls";
 import { HomeAccess } from "./HomeAccess";
 import { Delegation } from "./Delegation";
@@ -30,6 +31,16 @@ function Preferences({ agent, page }: HomeProps) {
   function change<K extends keyof AgentSettings>(key: K, value: AgentSettings[K]) {
     const next = { ...patch, [key]: value };
     if (value === agent[key]) delete next[key];
+    setPatch(next);
+  }
+  function changeModel(nextSelection: { modelId: string | null; thinkingLevel: string | null }) {
+    const next: Partial<AgentSettings> = {
+      ...patch,
+      modelId: nextSelection.modelId,
+      thinkingLevel: nextSelection.thinkingLevel,
+    };
+    if (nextSelection.modelId === agent.modelId) delete next.modelId;
+    if (nextSelection.thinkingLevel === (agent.thinkingLevel ?? null)) delete next.thinkingLevel;
     setPatch(next);
   }
   const problem = !draft.name.trim() ? "Enter a name."
@@ -76,12 +87,18 @@ function Preferences({ agent, page }: HomeProps) {
       </section>
       <section className="space-y-3 border-t border-line pt-4">
         <h3 className={heading}>Model and automatic spending</h3>
-        <label className="block">Model<select className={field} value={draft.modelId ?? ""} onChange={e => change("modelId", e.target.value || null)}>
-          <option value="">No model</option>
-          {draft.modelId && !model && <option value={draft.modelId} disabled>Unavailable model</option>}
-          {page.models.map(m => <option key={m.id} value={m.id}>{m.model} ({m.account})</option>)}
-        </select></label>
-        {!page.models.length && <p className="text-copper">No models available. Configure a model and account on the owning host.</p>}
+        <div className="space-y-1">
+          <span className="block">Model &amp; thinking</span>
+          <AgentModelControl
+            hostId={agent.hostId}
+            pageModels={page.models}
+            modelId={draft.modelId}
+            thinkingLevel={draft.thinkingLevel ?? null}
+            disabled={disabled}
+            label="Model"
+            onChange={changeModel}
+          />
+        </div>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))] gap-3">
           {budgets.map(([key, label]) => {
             const currency = key === "dailyMicroUsd";

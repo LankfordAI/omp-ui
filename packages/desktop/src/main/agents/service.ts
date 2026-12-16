@@ -26,7 +26,7 @@ import {
 } from "./connections";
 import { AgentJobs } from "./jobs";
 import { AgentParticipation, type AgentSessionHost } from "./participation";
-import type { RpcFrame } from "@omp-ui/core";
+import type { ModelCatalogSnapshot, RpcFrame } from "@omp-ui/core";
 
 export interface AgentServiceOptions {
   registryDir: string;
@@ -50,6 +50,9 @@ export interface AgentServiceOptions {
   isLocalOperator?(): boolean;
   workspace?: WorkspaceProjectionProvider;
   sessions?: AgentSessionHost;
+  readChatModels?: () => Promise<ModelCatalogSnapshot>;
+  providerEnv?: () => NodeJS.ProcessEnv;
+  hostEnv?: () => NodeJS.ProcessEnv;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
   probe?: typeof probeAgentIsolation;
@@ -197,7 +200,19 @@ export class AgentService {
       this.ownerConnections = ownerConnections;
       const connectionHost: AgentConnectionHost = options.connections ?? ownerConnections;
       this.activeConnections = connectionHost;
-      const catalog = new ModelCatalog(env, connectionHost);
+      const catalog = new ModelCatalog(
+        env,
+        connectionHost,
+        options.readChatModels
+          ? {
+              readChatModels: options.readChatModels,
+              providerEnv: options.providerEnv ?? (() => ({})),
+              hostEnv: options.hostEnv ?? (() => env),
+            }
+          : undefined,
+      );
+      await catalog.refreshOmp().catch(() => false);
+      if (ticket !== this.generation) return;
       const sources = new AgentSources({ store, env, projects: options.projects ?? (() => []), connections: connectionHost });
       const commitments = new Commitments(store, this.now, options.routinesEnabled);
       const changed = () => this.invalidate(store);
@@ -305,6 +320,16 @@ export class AgentService {
     catch { throw new Error("Session cannot be previewed"); }
   }
 
+  async refreshModels(): Promise<void> {
+    if (!this.admitted || !this.catalog || !this.store) return;
+    const ticket = this.generation;
+    const store = this.store;
+    const changed = await this.catalog.refreshOmp().catch(() => false);
+    if (!changed || !this.admitted || this.store !== store || this.generation !== ticket) return;
+    this.jobs?.clearReviews();
+    this.invalidate(store);
+  }
+
   onSessionFrame(tabId: string, frame: RpcFrame): void {
     if (!this.admitted) return;
     this.participation?.onFrame(tabId, frame);
@@ -346,7 +371,12 @@ export class AgentService {
     if (query.page === "importPreview" && !("promotionSessionId" in query && query.promotionSessionId)) {
       page.importPreview = this.imports?.preview(actor);
     }
-    page.models = this.catalog?.available() ?? [];
+    const referencedIds = new Set<string>();
+    for (const a of page.agents) {
+      if (a.modelId) referencedIds.add(a.modelId);
+    }
+    page.models = this.catalog?.availableForPage(referencedIds) ?? [];
+    page.ompModelCount = this.catalog?.ompCount() ?? 0;
     if (query.page === "agent" || query.page === "roster" || query.page === "catalog" || query.page === "connections") {
       page.resources = [
         ...this.sources?.list() ?? [], ...this.workers?.list() ?? [], ...this.peers?.list() ?? [],
@@ -388,8 +418,25 @@ export class AgentService {
     if (intent.kind === "promote" && this.options.isPrivateSession?.(intent.sessionId) !== false) {
       return blocked("Private or missing session");
     }
-    const modelId = intent.kind === "create" ? intent.modelId : intent.kind === "edit" ? intent.patch.modelId : null;
-    if (modelId && !this.catalog?.resolve(modelId)) return blocked("Selected model unavailable");
+    if (intent.kind === "create") {
+      const modelError = this.catalog?.validateSelection(intent.modelId, intent.thinkingLevel ?? null);
+      if (modelError) return blocked(modelError);
+    } else if (intent.kind === "edit" && (intent.patch.modelId !== undefined || intent.patch.thinkingLevel !== undefined)) {
+      const targetId = command.target?.agentId;
+      const existing = targetId
+        ? store.db.prepare("SELECT modelId,thinkingLevel FROM agents WHERE id=?").get(targetId)
+        : undefined;
+      const existingModelId = existing && typeof existing.modelId === "string" ? existing.modelId : null;
+      const existingThinking = existing && typeof existing.thinkingLevel === "string" ? existing.thinkingLevel : null;
+      const nextModelId = intent.patch.modelId !== undefined ? intent.patch.modelId : existingModelId;
+      const nextThinking = intent.patch.thinkingLevel !== undefined
+        ? intent.patch.thinkingLevel
+        : intent.patch.modelId === null
+          ? null
+          : existingThinking;
+      const modelError = this.catalog?.validateSelection(nextModelId, nextThinking);
+      if (modelError) return blocked(modelError);
+    }
     if (intent.kind === "manageSchedule" && !this.options.routinesEnabled() &&
         !["stop", "pause", "delete", "unlink"].includes(intent.action)) return blocked("Routines disabled");
     if (this.status.isolation !== "verified" && (intent.kind === "send" || intent.kind === "startTopic" ||

@@ -1,10 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { AgentPage } from "@omp-ui/core/agents/types";
 import { parseLocalChecklist } from "@omp-ui/core/agents/templates";
+import { shortModelLabel } from "../../lib/format";
+import { thinkingDisplayLabel } from "../../lib/thinking-labels";
 import { useStore } from "../../store";
 import { Button } from "../ui";
 import { agentCommand, refOf } from "./actions";
 import { AgentMark } from "./AgentMark";
+import {
+  AgentModelControl,
+  pickDefaultAgentModel,
+  useAgentHostCatalog,
+  useAgentHostFavorites,
+} from "./AgentModelControl";
 import { localZone } from "./HomeControls";
 
 const STARTER_NOTES = `Send revised timeline to Sam by Friday
@@ -40,14 +48,34 @@ export function AgentWelcome({
   const [notes, setNotes] = useState(STARTER_NOTES);
   const [customText, setCustomText] = useState("");
   const [deselected, setDeselected] = useState<Set<string>>(() => new Set());
-  const [modelId, setModelId] = useState<string>(() => page.models[0]?.id ?? "");
+  const { models: catalogModels, instanceId } = useAgentHostCatalog(page.hostId, page.models);
+  const favorites = useAgentHostFavorites(instanceId);
+  const [modelId, setModelId] = useState<string | null>(() => page.models[0]?.id ?? null);
+  const [thinkingLevel, setThinkingLevel] = useState<string | null>(null);
+  const [modelTouched, setModelTouched] = useState(false);
   const [makePrimary, setMakePrimary] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (modelTouched || modelId !== null || catalogModels.length === 0) return;
+    const picked = pickDefaultAgentModel(catalogModels, favorites);
+    if (picked !== null) setModelId(picked);
+  }, [catalogModels, favorites, modelId, modelTouched]);
+
   const checklist = parseLocalChecklist(notes);
   const keptChecklist = checklist.filter((item) => !deselected.has(item.id));
-  const selectedModel = page.models.find((m) => m.id === modelId) ?? null;
+  const selectedPageModel = modelId ? page.models.find((m) => m.id === modelId) ?? null : null;
+  const selectedCatalogModel = modelId
+    ? catalogModels.find((m) => `${m.provider}/${m.id}` === modelId || (m.provider === "isolated" && m.id === modelId)) ?? null
+    : null;
+  const selectedModelLabel = modelId
+    ? selectedCatalogModel
+      ? selectedCatalogModel.name || selectedCatalogModel.id
+      : selectedPageModel
+        ? `${selectedPageModel.account} / ${selectedPageModel.name ?? selectedPageModel.model}`
+        : shortModelLabel(modelId)
+    : null;
 
   function toggleItem(id: string) {
     setDeselected((prev) => {
@@ -76,7 +104,8 @@ export function AgentWelcome({
             name: name.trim(),
             avatar: "",
             purpose,
-            modelId: selectedModel ? selectedModel.id : null,
+            modelId,
+            thinkingLevel,
             timeZone: localZone,
           },
           0,
@@ -129,7 +158,7 @@ export function AgentWelcome({
         if (failures.length > 0) {
           setError(`Created agent, but ${failures.length} suggestion(s) could not be saved: ${failures[0]}`);
         }
-      } else if (selectedPrompt === "custom" && customText.trim() && selectedModel) {
+      } else if (selectedPrompt === "custom" && customText.trim() && modelId) {
         const sent = await submitAgent(
           agentCommand(ref, { kind: "send", text: customText.trim() }, receipt.revision),
           page.hostId,
@@ -267,22 +296,29 @@ export function AgentWelcome({
                 className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
               />
             </label>
-            <label className="grid gap-1 text-xs text-ink-mid">
-              Model & account
-              <select
-                value={modelId}
-                onChange={(e) => setModelId(e.target.value)}
-                className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
-              >
-                <option value="">Inactive draft (no model yet)</option>
-                {page.models.map((m) => (
-                  <option key={m.id} value={m.id}>{m.account} · {m.model}</option>
-                ))}
-              </select>
-            </label>
+            <div className="grid gap-1 text-xs text-ink-mid">
+              <span>Model &amp; thinking</span>
+              <AgentModelControl
+                hostId={page.hostId}
+                pageModels={page.models}
+                modelId={modelId}
+                thinkingLevel={thinkingLevel}
+                disabled={creating}
+                label="Model"
+                onChange={(next) => {
+                  setModelTouched(true);
+                  setModelId(next.modelId);
+                  setThinkingLevel(next.thinkingLevel);
+                }}
+              />
+            </div>
           </div>
           <p className="text-xs text-ink-dim">
-            Host: <code className="font-mono">{page.hostId.slice(0, 8)}</code> · Model: {selectedModel ? `${selectedModel.account} / ${selectedModel.model}` : "None (inactive draft)"} · No schedules or external access enabled.
+            Host: <code className="font-mono">{page.hostId.slice(0, 8)}</code> · Model:{" "}
+            {selectedModelLabel
+              ? `${selectedModelLabel}${thinkingLevel ? ` (${thinkingDisplayLabel(thinkingLevel)} thinking)` : ""}`
+              : "None (inactive draft)"}
+            {" · No schedules or external access enabled."}
           </p>
           <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs text-ink">
             <input type="checkbox" checked={makePrimary} onChange={(e) => setMakePrimary(e.target.checked)} />
@@ -291,7 +327,7 @@ export function AgentWelcome({
           {error && <p role="alert" className="text-xs text-rose">{error}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="solid" disabled={creating || !name.trim()} onClick={() => void createAndTry()}>
-              {creating ? "Creating…" : selectedModel ? "Create and try once" : "Create inactive draft"}
+              {creating ? "Creating…" : modelId ? "Create and try once" : "Create inactive draft"}
             </Button>
             <Button variant="ghost" onClick={onLearnAboutMe}>Get to know me</Button>
             <Button variant="ghost" onClick={onStartScratch}>Start from scratch</Button>

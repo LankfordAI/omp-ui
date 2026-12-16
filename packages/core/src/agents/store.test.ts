@@ -277,3 +277,52 @@ it("uses bounded keyset pages with no repeats when a new turn arrives, and retai
   expect(store.sequence()).toBe(seq);
   expect(store.snapshot(operator, { page: "activity" }).activity).toEqual([]);
 });
+
+it("persists thinkingLevel, bumps epoch on edit, clears thinkingLevel when modelId becomes null, and migrates v2 stores with backup", () => {
+  const created = submit({ ...create, modelId: "anthropic/claude-fable-5", thinkingLevel: "high" }, 0, null);
+  const createdRef = { hostId, agentId: created.id };
+  const initialAgent = store.snapshot(operator, { page: "agent", ref: createdRef }).agents[0]!;
+  expect(initialAgent).toMatchObject({ modelId: "anthropic/claude-fable-5", thinkingLevel: "high", epoch: 1 });
+
+  expect(submit({ kind: "edit", patch: { thinkingLevel: "medium" } }, 1, createdRef).status).toBe("accepted");
+  const edited = store.snapshot(operator, { page: "agent", ref: createdRef }).agents[0]!;
+  expect(edited).toMatchObject({ modelId: "anthropic/claude-fable-5", thinkingLevel: "medium", epoch: 2 });
+
+  expect(submit({ kind: "edit", patch: { modelId: null } }, edited.revision, createdRef).status).toBe("accepted");
+  const cleared = store.snapshot(operator, { page: "agent", ref: createdRef }).agents[0]!;
+  expect(cleared).toMatchObject({ modelId: null, thinkingLevel: null, epoch: 3 });
+
+  // Verify v2 -> v3 upgrade creates a .v2.*.bak backup and preserves existing rows with thinkingLevel = null.
+  const v2Dir = mkdtempSync(join(tmpdir(), "agent-store-v2-"));
+  try {
+    const v2AgentsDir = join(v2Dir, "agents");
+    const v2File = join(v2AgentsDir, "state.sqlite");
+    const tempStore = new AgentStore({ registryDir: v2Dir, hostId });
+    const legacyId = tempStore.apply(operator, {
+      intent: { ...create, modelId: randomUUID() },
+      target: null,
+      expectedRevision: 0,
+      requestId: randomUUID(),
+    }, now).id;
+    tempStore.close();
+
+    // Downgrade the table back to exact v2 shape (no thinkingLevel column, user_version=2).
+    const rawDb = new DatabaseSync(v2File);
+    rawDb.exec("PRAGMA foreign_keys=OFF;");
+    rawDb.exec("ALTER TABLE agents DROP COLUMN thinkingLevel;");
+    rawDb.exec("PRAGMA user_version=2;");
+    rawDb.close();
+
+    const upgraded = new AgentStore({ registryDir: v2Dir, hostId });
+    try {
+      expect(upgraded.db.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
+      const migrated = upgraded.snapshot(operator, { page: "agent", ref: { hostId, agentId: legacyId } }).agents[0]!;
+      expect(migrated.thinkingLevel).toBeNull();
+      expect(migrated.modelId).toBeTruthy();
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    rmSync(v2Dir, { recursive: true, force: true });
+  }
+});

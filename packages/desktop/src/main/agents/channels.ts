@@ -222,7 +222,7 @@ export class AgentChannels {
           let reply: string | null = null;
           try {
             reply = await channelTurn(this.options.store, this.options.now, this.options.runtime, job.run,
-              job.modelId, controller.signal, current);
+              job.modelId, controller.signal, current, job.thinkingLevel);
           } finally {
             clearTimeout(timer);
             this.queue.finish(b, job.run, current() ? reply : null);

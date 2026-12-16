@@ -121,6 +121,81 @@ describe("Selected agent", () => {
     expect(submit.mock.lastCall![0].intent).toEqual({ kind: "edit", patch: { learning: false } });
   });
 
+  it("lets Settings pick an omp model and thinking level and resets thinking when switching to a non-reasoning model", async () => {
+    const readChatModels = vi.fn(async () => ({
+      discovered: true,
+      error: null,
+      models: [
+        {
+          provider: "anthropic",
+          id: "claude-fable-5",
+          name: "Claude Fable 5",
+          reasoning: true,
+          thinking: { efforts: ["low", "high"] },
+        },
+        {
+          provider: "local",
+          id: "plain-model",
+          name: "Plain Model",
+          reasoning: false,
+        },
+      ],
+    }));
+    useStore.setState({ readChatModels });
+    render();
+    await click("Settings");
+
+    // Open ModelPalette from the ModelThinkingCapsule left segment
+    const modelBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Model:"),
+    )!;
+    await act(async () => modelBtn.click());
+    const anthropicTab = Array.from(document.body.querySelectorAll("button")).find(
+      (b) => b.getAttribute("title") === "anthropic",
+    )!;
+    await act(async () => anthropicTab.click());
+    const claudeBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Claude Fable 5"),
+    )!;
+    await act(async () => claudeBtn.click());
+
+    // Open Thinking segment and pick "high"
+    const thinkBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Thinking level:"),
+    )!;
+    await act(async () => thinkBtn.click());
+    const highItem = Array.from(document.body.querySelectorAll('[role="menuitemradio"]')).find((b) =>
+      b.textContent?.includes("high"),
+    ) as HTMLButtonElement;
+    await act(async () => highItem.click());
+
+    await click("Save settings");
+    expect(submit.mock.lastCall![0].intent).toEqual({
+      kind: "edit",
+      patch: { modelId: "anthropic/claude-fable-5", thinkingLevel: "high" },
+    });
+
+    // Switch to Plain Model (no thinking efforts) -> clears thinkingLevel to null
+    const updatedModelBtn = Array.from(el.querySelectorAll("button")).find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Model:"),
+    )!;
+    await act(async () => updatedModelBtn.click());
+    const localTab = Array.from(document.body.querySelectorAll("button")).find(
+      (b) => b.getAttribute("title") === "local",
+    )!;
+    await act(async () => localTab.click());
+    const plainBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Plain Model"),
+    )!;
+    await act(async () => plainBtn.click());
+
+    await click("Save settings");
+    expect(submit.mock.lastCall![0].intent).toEqual({
+      kind: "edit",
+      patch: { modelId: "local/plain-model" },
+    });
+  });
+
   it("keeps skill revisions distinct and confirms permanent deletion", async () => {
     const skill = { id: crypto.randomUUID(), agentId, kind: "skill" as const, title: "Handover", text: "Latest", enabled: true, revision: 4, updatedAt: 1 };
     page.knowledge.push(skill);

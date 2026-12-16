@@ -256,7 +256,9 @@ export class RpcClient {
       args.push("--no-session", "--no-tools", "--no-extensions", "--no-lsp", "--no-skills", "--no-rules");
     }
     if (agent) {
-      args.push("--model", agent.model, "--no-tools", "--no-extensions", "--no-lsp", "--no-skills",
+      args.push("--model", agent.model);
+      if (agent.thinking !== undefined) args.push("--thinking", agent.thinking);
+      args.push("--no-tools", "--no-extensions", "--no-lsp", "--no-skills",
         "--no-rules", "--no-context-files", "--no-title");
       for (const overlay of agent.configOverlays) args.push("--config", overlay);
       this.#proc = defaultSpawn(opts.ompPath, args, agent.env, agent.cwd);

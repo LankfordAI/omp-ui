@@ -1000,4 +1000,52 @@ describe("ModelPalette swarm-role variant", () => {
     act(() => buttonByText("Claude Sonnet").click());
     expect(onPick).toHaveBeenCalledWith("anthropic/claude-sonnet");
   });
+
+  it("supports agent variant with No model row, chips, search, and local/remote provider keys footer", () => {
+    const richModels: ModelInfo[] = [
+      {
+        id: "claude-sonnet",
+        name: "Claude Sonnet",
+        provider: "anthropic",
+        reasoning: true,
+        input: ["text", "image"],
+        contextWindow: 200_000,
+        cost: { input: 3, output: 15 },
+      },
+    ];
+    const onPick = vi.fn();
+    const onClose = vi.fn();
+    mount(
+      <ModelPalette
+        variant="agent"
+        instanceId={null}
+        models={richModels}
+        current={null}
+        onPick={onPick}
+        onClose={onClose}
+      />,
+    );
+
+    expect(document.body.textContent).toContain("No model (inactive draft)");
+    expect(document.body.textContent).toContain("Provider keys");
+    expect(document.body.textContent).toContain("Prices are USD per Mtok");
+
+    act(() => buttonByText("No model (inactive draft)").click());
+    expect(onPick).toHaveBeenCalledWith(null);
+
+    act(() => buttonByTitle("anthropic").click());
+    const sonnetRow = buttonByText("Claude Sonnet");
+    expect(sonnetRow.textContent).toContain("Vision");
+    expect(sonnetRow.textContent).toContain("200K");
+    expect(sonnetRow.textContent).toContain("$3/$15");
+
+    setQuery("inactive", 8);
+    expect(buttonByText("No model (inactive draft)")).toBeDefined();
+    setQuery("zzz-none", 8);
+    expect(document.body.textContent).toContain("Nothing matches that search");
+
+    setQuery("", 0);
+    act(() => buttonByText("Claude Sonnet").click());
+    expect(onPick).toHaveBeenCalledWith("anthropic/claude-sonnet");
+  });
 });
