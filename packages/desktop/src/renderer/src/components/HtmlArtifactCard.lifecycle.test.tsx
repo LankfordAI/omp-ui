@@ -90,6 +90,25 @@ describe("HtmlArtifactCard guest lifecycle", () => {
     act(() => { (alert!.querySelector("button") as HTMLButtonElement).click(); });
     expect(host.querySelector("webview")).not.toBeNull();
   });
+
+  it("surfaces a dismissible script-error banner when a plain guest emits console-message level 3", () => {
+    render(artifact({ title: "Broken", html: "<script>boom()</script>", height: 300 }));
+    const frame = host.querySelector("webview");
+    expect(frame).not.toBeNull();
+    expect(host.querySelector("[data-artifact-script-error]")).toBeNull();
+    const errEvent = Object.assign(new Event("console-message"), {
+      level: 3,
+      message: "Uncaught ReferenceError: boom is not defined",
+    });
+    act(() => { frame!.dispatchEvent(errEvent); });
+    const banner = host.querySelector("[data-artifact-script-error]");
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain("Script error: Uncaught ReferenceError: boom is not defined");
+    const dismiss = [...banner!.querySelectorAll("button")].find((b) => b.textContent === "Dismiss");
+    expect(dismiss).toBeDefined();
+    act(() => { dismiss!.click(); });
+    expect(host.querySelector("[data-artifact-script-error]")).toBeNull();
+  });
 });
 
 describe("HtmlArtifactCard scripts-off hint", () => {

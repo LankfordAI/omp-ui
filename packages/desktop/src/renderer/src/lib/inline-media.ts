@@ -28,7 +28,8 @@ export function collectInlineMediaTargets(
 
   const pushTarget = (target: FileLinkTarget | null): void => {
     if (target === null) return;
-    if (previewKindForPath(target.path) === null) return;
+    const kind = previewKindForPath(target.path);
+    if (kind === null || kind === "html") return;
     const key = `${target.scope}:${target.path}`;
     if (seen.has(key)) return;
     seen.add(key);

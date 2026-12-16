@@ -86,7 +86,7 @@ export type MdSpan =
   | { kind: "math"; text: string }
   | { kind: "strong"; spans: MdSpan[] }
   | { kind: "em"; spans: MdSpan[] }
-  | { kind: "link"; spans: MdSpan[]; href: string }
+  | { kind: "link"; spans: MdSpan[]; href: string; isImage?: boolean }
   /** Harness claim marker: the literal `[INFERENCE]` token (issue #558). */
   | { kind: "inf"; text: string }
   /** Inline attachment citation token: `$$IMG1$$`, `$$VID1$$`, `$$ATT1$$`, `$$MDL1$$` (issue #1554). */
@@ -227,7 +227,18 @@ function readCitationToken(src: string, i: number): { span: MdSpan; next: number
   };
 }
 
-function readLink(src: string, i: number): { span: MdSpan; next: number } | null {
+function fallbackImageLabel(href: string): string {
+  const withoutQuery = href.split(/[?#]/)[0] ?? href;
+  const slash = Math.max(withoutQuery.lastIndexOf("/"), withoutQuery.lastIndexOf("\\"));
+  const base = slash >= 0 ? withoutQuery.slice(slash + 1) : withoutQuery;
+  return base !== "" ? base : href;
+}
+
+function readLink(
+  src: string,
+  i: number,
+  isImage = false,
+): { span: MdSpan; next: number } | null {
   let close = indexOnLine(src, "]", i + 1);
   while (close !== -1 && isEscaped(src, close)) {
     close = indexOnLine(src, "]", close + 1);
@@ -236,7 +247,7 @@ function readLink(src: string, i: number): { span: MdSpan; next: number } | null
   const paren = indexOnLine(src, ")", close + 2);
   if (paren === -1) return null;
   const text = src.slice(i + 1, close);
-  if (text === "") return null;
+  if (text === "" && !isImage) return null;
   const dest = src.slice(close + 2, paren).trim();
   const href =
     dest.startsWith("<") && dest.endsWith(">") && dest.length > 1
@@ -249,8 +260,10 @@ function readLink(src: string, i: number): { span: MdSpan; next: number } | null
   // so their labels are literal title carriers, not TeX: keep dollar math etc.
   // and suppress only bracket math on that canonical reply-link target path.
   const replyLink = parseObsidianNoteUri(href) !== null;
+  const spans: MdSpan[] =
+    text === "" ? [{ kind: "text", text: fallbackImageLabel(href) }] : parseInline(text, false, !replyLink);
   return {
-    span: { kind: "link", spans: parseInline(text, false, !replyLink), href },
+    span: isImage ? { kind: "link", spans, href, isImage: true } : { kind: "link", spans, href },
     next: paren + 1,
   };
 }
@@ -424,6 +437,16 @@ function parseInline(src: string, links = true, bracketMath = true): MdSpan[] {
         flush();
         out.push(loc.span);
         i = loc.next;
+        continue;
+      }
+    }
+
+    if (c === "!" && src[i + 1] === "[") {
+      const imageLink = readLink(src, i + 1, true);
+      if (imageLink) {
+        flush();
+        out.push(imageLink.span);
+        i = imageLink.next;
         continue;
       }
     }

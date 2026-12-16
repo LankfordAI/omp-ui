@@ -1620,4 +1620,49 @@ describe("rich markdown replies (#1752)", () => {
     act(() => root.unmount());
     el.remove();
   });
+
+  it("renders ![alt](https://...) without a stray ! or <img> tag and keeps prose file links non-monospace", () => {
+    const openFile = vi.fn();
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() =>
+      root.render(
+        <MarkdownFileLinkContext.Provider
+          value={{
+            projectCwd: "/repo",
+            sessionFiles: collectSessionFiles([], "/repo"),
+            openFile,
+          }}
+        >
+          <Markdown
+            text={[
+              "### Prototypes",
+              "",
+              "**[Open the interactive prototypes](local://atlas-workspace.html)**",
+              "",
+              "[DiffViewer.tsx](file:///repo/packages/desktop/src/DiffViewer.tsx#L10)",
+              "",
+              "![Orca Bots](https://orca.dev/docs/bots/needs-you.webp)",
+            ].join("\n")}
+          />
+        </MarkdownFileLinkContext.Provider>,
+      ),
+    );
+    expect(el.querySelector('img[src^="https://"]')).toBeNull();
+    expect(el.textContent).not.toContain("!Orca Bots");
+    expect(el.textContent).toContain("Orca Bots");
+
+    const fileLinks = [...el.querySelectorAll<HTMLElement>("[data-file-link]")];
+    expect(fileLinks).toHaveLength(2);
+    expect(fileLinks[0]!.className).not.toContain("font-mono");
+    expect(fileLinks[1]!.className).toContain("font-mono");
+
+    const h3 = el.querySelector("h3");
+    expect(h3?.className).toContain("mt-5");
+    expect(h3?.className).toContain("[&+p]:!mt-1.5");
+
+    act(() => root.unmount());
+    el.remove();
+  });
 });

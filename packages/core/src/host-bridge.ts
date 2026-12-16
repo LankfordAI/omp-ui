@@ -614,7 +614,7 @@ function renderHtmlTool(artifacts: boolean, renderUi: boolean): RpcHostToolDefin
     loadMode: "essential",
     description:
       opening +
-      "Call directly as its own tool call right before your final reply (calls from eval or subagents get no card and cannot be kept). " +
+      "Call directly as its own tool call right before your final reply; omp-ui renders the card directly below your final reply (so refer to it as \"below\", never \"above\"; calls from eval or subagents get no card and cannot be kept). " +
       `Inline every script, style, and image (data: URIs); max ${HTML_ARTIFACT_MAX_BYTES / 1024} KiB HTML. ` +
       "The document runs sandboxed with NO network (no CDNs, fetch, or external URLs), no storage, popups, forms, or navigation; theme CSS vars (--color-surface, --color-ink, etc.) and click-handler clipboard write are available." +
       (artifacts

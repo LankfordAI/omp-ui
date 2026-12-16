@@ -28,6 +28,7 @@ import { createBlobPreview, revokeBlobUrl } from "../../lib/preview-media";
 import { projectKey } from "../../lib/project-key";
 import { findOwner, sessionCwd, useStore } from "../../store";
 import { FileIcon } from "../FileIcon";
+import { HtmlPreview } from "../media/HtmlPreview";
 import { ImagePreview } from "../media/ImagePreview";
 import { MarkdownPreview } from "../media/MarkdownPreview";
 import { NativeMediaPreview } from "../media/NativeMediaPreview";
@@ -791,9 +792,13 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
   const activeText = activeReady?.kind === "text" ? activeReady : null;
   const activeMedia = activeReady?.kind === "media" ? activeReady : null;
   const previewToggleVisible = activeText !== null && activeText.sourcePreview !== null;
+  const defaultPreviewMode: "preview" | "source" =
+    activeText?.sourcePreview === "html" && activeText.scope !== "local"
+      ? "source"
+      : "preview";
   const activePreviewMode =
     previewToggleVisible && activePath !== null
-      ? (previewModes[activePath] ?? "preview")
+      ? (previewModes[activePath] ?? defaultPreviewMode)
       : null;
   const showingViewer =
     activeMedia !== null ||
@@ -1496,6 +1501,16 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
               <div className="preview-media-center h-full w-full min-h-0">
                 <SvgPreview text={activeText.content} />
               </div>
+            </div>
+          ) : activeText.sourcePreview === "html" ? (
+            <div
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+              data-editor-viewer="html"
+            >
+              <HtmlPreview
+                html={activeText.content}
+                title={activePath ?? "HTML preview"}
+              />
             </div>
           ) : (
             <div

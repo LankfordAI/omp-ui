@@ -128,4 +128,16 @@ describe("collectInlineMediaTargets", () => {
 
     expect(collectInlineMediaTargets(prose, index, "/project", undefined)).toEqual([]);
   });
+
+  it("excludes .html/.htm links from inline media cards while including ![alt](local://*.webp)", () => {
+    const index = makeIndex([]);
+    const prose = [
+      "**[Open the interactive prototype](local://atlas-workspace.html)**",
+      "![Meet Atlas](local://meet-atlas.webp)",
+    ].join("\n\n");
+
+    expect(collectInlineMediaTargets(prose, index, "/project", undefined)).toEqual([
+      { scope: "local", path: "local://meet-atlas.webp" },
+    ]);
+  });
 });

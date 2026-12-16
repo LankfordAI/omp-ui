@@ -60,19 +60,19 @@ export const ObsidianNoteLinkContext = createContext<
  */
 
 /**
- * A real scale (issue #28, retuned for the five-step app-wide scale of
- * issue #1042): h1 rises one step above the 16px body; h2/h3 hold the body
- * size and rise by weight alone; h4+ recede a step. The extra top margin
- * (roughly double the block gap) is what makes sections chunk; `first:mt-0`
- * keeps a heading that opens the answer flush.
+ * Five-step heading scale (issue #28, retuned for issue #1042): h1/h2/h3
+ * step down from 24px/20px/18px over the 16px body, while h4+ recede to 14px.
+ * Wider top margin paired with tighter bottom pull anchors each heading to
+ * the paragraph or list immediately below it; `first:mt-0` keeps an opening
+ * heading flush.
  */
 const HEADING_CLASS: Record<number, string> = {
-  1: "text-2xl mt-6 first:mt-0",
-  2: "text-xl mt-5 first:mt-0",
-  3: "text-lg mt-4 first:mt-0",
-  4: "text-sm mt-3 first:mt-0",
-  5: "text-sm mt-3 first:mt-0",
-  6: "text-sm mt-3 first:mt-0",
+  1: "text-2xl leading-snug tracking-tight mt-6 first:mt-0 [&+p]:!mt-1.5 [&+ul]:!mt-1.5 [&+ol]:!mt-1.5",
+  2: "text-xl leading-snug tracking-tight mt-5 first:mt-0 [&+p]:!mt-1.5 [&+ul]:!mt-1.5 [&+ol]:!mt-1.5",
+  3: "text-lg leading-snug tracking-[-0.01em] mt-5 first:mt-0 [&+p]:!mt-1.5 [&+ul]:!mt-1.5 [&+ol]:!mt-1.5",
+  4: "text-sm leading-snug mt-3.5 first:mt-0 [&+p]:!mt-1 [&+ul]:!mt-1 [&+ol]:!mt-1",
+  5: "text-sm leading-snug mt-3.5 first:mt-0 [&+p]:!mt-1 [&+ul]:!mt-1 [&+ol]:!mt-1",
+  6: "text-sm leading-snug mt-3.5 first:mt-0 [&+p]:!mt-1 [&+ul]:!mt-1 [&+ol]:!mt-1",
 };
 
 const COMPACT_HEADING_CLASS: Record<number, string> = {
@@ -280,13 +280,75 @@ function OpenRoutineLink({ id, children }: { id: string; children: ReactNode }) 
  * pane at the referenced file and optional line/range. Carries no `href`
  * attribute (renderer never navigates, #101).
  */
+function extractPlainSpanText(spans: readonly MdSpan[]): string {
+  let out = "";
+  for (const span of spans) {
+    switch (span.kind) {
+      case "text":
+      case "code":
+      case "math":
+      case "inf":
+      case "location":
+        out += span.text;
+        break;
+      case "citation":
+        out += span.raw;
+        break;
+      case "strong":
+      case "em":
+      case "link":
+        out += extractPlainSpanText(span.spans);
+        break;
+    }
+  }
+  return out;
+}
+
+const FILE_EXT_OR_LINE_RE = /\.[a-z0-9]{1,10}(?::\d+(?:-\d+)?)?$/i;
+
+/**
+ * Distinguishes filename/path labels (which stay monospace) from prose link
+ * labels like `**[Open the interactive prototype](local://atlas.html)**`.
+ */
+export function isFilePathLabel(spans: readonly MdSpan[]): boolean {
+  const nonWs = spans.filter((s) => !(s.kind === "text" && s.text.trim() === ""));
+  if (nonWs.length > 0 && nonWs.every((s) => s.kind === "code")) return true;
+  const text = extractPlainSpanText(spans).trim();
+  if (text === "" || /\s/.test(text)) return false;
+  return (
+    text.includes("/") ||
+    text.includes("\\") ||
+    text.startsWith("local://") ||
+    FILE_EXT_OR_LINE_RE.test(text)
+  );
+}
+
+function ImageLinkGlyph() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      className="mr-1 inline-block size-3.5 shrink-0 align-[-0.18em] text-ink-dim"
+    >
+      <rect x="2" y="3" width="12" height="10" rx="1.5" />
+      <circle cx="5.75" cy="6.25" r="1" fill="currentColor" stroke="none" />
+      <path d="M2.5 11.5 6 8l2.5 2.5L10.75 8.5l2.75 3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function OpenFileLink({
   target,
   onOpen,
+  mono = true,
   children,
 }: {
   target: FileLinkTarget;
   onOpen: (target: FileLinkTarget) => void;
+  mono?: boolean;
   children: ReactNode;
 }) {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -324,10 +386,15 @@ export function OpenFileLink({
             onOpen(target);
           }
         }}
-        className="inline-flex cursor-pointer items-center gap-1 align-baseline font-mono text-[0.92em] text-iris decoration-iris-dim underline-offset-2 transition-colors hover:underline hover:decoration-iris"
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1 align-baseline text-iris decoration-iris-dim underline-offset-2 transition-colors hover:decoration-iris",
+          mono
+            ? "font-mono text-[0.92em] hover:underline"
+            : "underline",
+        )}
       >
         <FileIcon path={target.path} className="size-3.5 shrink-0 translate-y-[0.06em]" />
-        <span className="break-all">{children}</span>
+        <span className={mono ? "break-all" : "break-words"}>{children}</span>
       </a>
       {menuAt !== null && (
         <LinkContextMenu
@@ -496,7 +563,14 @@ function Spans({
             if (isSafeHref(span.href)) {
               return (
                 <OpenExternalLink key={i} href={span.href}>
-                  {inner}
+                  {span.isImage ? (
+                    <>
+                      <ImageLinkGlyph />
+                      {inner}
+                    </>
+                  ) : (
+                    inner
+                  )}
                 </OpenExternalLink>
               );
             }
@@ -520,7 +594,12 @@ function Spans({
               );
               if (fileTarget !== null) {
                 return (
-                  <OpenFileLink key={i} target={fileTarget} onOpen={fileLinkCtx.openFile}>
+                  <OpenFileLink
+                    key={i}
+                    target={fileTarget}
+                    onOpen={fileLinkCtx.openFile}
+                    mono={isFilePathLabel(span.spans)}
+                  >
                     {inner}
                   </OpenFileLink>
                 );
@@ -622,17 +701,17 @@ function ListBlock({
         const freshItem = (streaming || fresh) && i >= initialItemCount;
         const activeItem = streaming && last;
         return (
-          <li key={i} className="flex gap-2">
+          <li key={i} className={cn("flex", list.ordered ? "gap-2" : "gap-1.5")}>
             <span
               className={cn(
                 "shrink-0 select-none text-ink-dim",
-                list.ordered ? "min-w-[1.4em] text-right tabular-nums" : "min-w-[1em]",
+                list.ordered ? "min-w-[1.4em] text-right tabular-nums" : "w-3 text-center",
                 freshItem && "animate-stream-chunk",
               )}
             >
               {list.ordered ? `${i + 1}.` : "•"}
             </span>
-            <div className={cn("min-w-0 flex-1", compact ? "leading-relaxed" : "leading-[1.7]")}>
+            <div className={cn("min-w-0 flex-1", compact ? "leading-relaxed" : "leading-[1.6]")}>
               {item.blocks.map((block, k) => {
                 const lastBlock = !hasChildren && last && k === item.blocks.length - 1;
                 return (
@@ -1145,7 +1224,7 @@ const Block = memo(function Block({
       return (
         <blockquote className={cn("border-l-2 border-line-strong pl-3 text-ink", !compact && MEASURE)}>
           {prose ? (
-            <p className={cn("whitespace-pre-wrap break-words", compact ? "leading-relaxed" : "leading-[1.7]")}>
+            <p className={cn("whitespace-pre-wrap break-words", compact ? "leading-relaxed" : "leading-[1.6]")}>
               <Spans spans={block.spans} streaming={streaming} keepStream={keepStream} animateInitial={fresh} />
               {trailing}
             </p>
@@ -1176,7 +1255,7 @@ const Block = memo(function Block({
 
     default:
       return (
-        <p className={cn("whitespace-pre-wrap break-words", compact ? "leading-relaxed" : "leading-[1.7]", !compact && MEASURE)}>
+        <p className={cn("whitespace-pre-wrap break-words", compact ? "leading-relaxed" : "leading-[1.6]", !compact && MEASURE)}>
           <Spans spans={block.spans} streaming={streaming} keepStream={keepStream} animateInitial={fresh} />
           {trailing}
         </p>
@@ -1235,7 +1314,7 @@ export const Markdown = memo(function Markdown({
   }, [requestVerify, candidatePaths]);
   if (planDocument) {
     return (
-      <div className={cn("space-y-3 text-base", className)} data-selectable>
+      <div className={cn("space-y-2.5 text-base", className)} data-selectable>
         <HtmlPlanBlock text={text} />
       </div>
     );
@@ -1243,7 +1322,7 @@ export const Markdown = memo(function Markdown({
   if (blocks.length === 0) return trailing ? <div className={className}>{trailing}</div> : null;
   return (
     <StreamWaveContext.Provider value={everStreamed ? waveCursorRef : null}>
-      <div className={cn(compact ? "space-y-2 text-xs leading-relaxed" : "space-y-3 text-base", className)} data-selectable>
+      <div className={cn(compact ? "space-y-2 text-xs leading-relaxed" : "space-y-2.5 text-base", className)} data-selectable>
         {blocks.map((block, i) => {
           const isLast = i === blocks.length - 1;
           return (

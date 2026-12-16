@@ -143,11 +143,15 @@ describe("preview kind detection and labels", () => {
     expect(isMediaPreviewKind(null)).toBe(false);
     expect(isSourcePreviewKind("svg")).toBe(true);
     expect(isSourcePreviewKind("markdown")).toBe(true);
+    expect(isSourcePreviewKind("html")).toBe(true);
     expect(isSourcePreviewKind("image")).toBe(false);
 
+    expect(previewKindForPath("demo.html")).toBe("html");
+    expect(previewKindForPath("demo.HTM")).toBe("html");
     expect(previewKindLabel("image")).toBe("Image");
     expect(previewKindLabel("svg")).toBe("SVG");
     expect(previewKindLabel("markdown")).toBe("Markdown");
+    expect(previewKindLabel("html")).toBe("HTML");
     expect(previewKindLabel("video")).toBe("Video");
     expect(previewKindLabel("audio")).toBe("Audio");
   });
@@ -157,6 +161,7 @@ describe("preview kind detection and labels", () => {
       image: 24 * 1024 * 1024,
       svg: 2 * 1024 * 1024,
       markdown: 2 * 1024 * 1024,
+      html: 2 * 1024 * 1024,
       video: 32 * 1024 * 1024,
       audio: 16 * 1024 * 1024,
     });

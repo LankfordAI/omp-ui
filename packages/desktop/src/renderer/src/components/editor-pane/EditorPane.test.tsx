@@ -1545,4 +1545,43 @@ describe("EditorPane", () => {
     mounted = null;
     expect(revokeObjectURLMock).toHaveBeenCalledWith(animatedUrl);
   });
+
+  it("defaults local:// HTML files to Preview mode and project .html files to Source mode with Preview/Source toggle", async () => {
+    seedStore([{ path: "local://demo.html" }, { path: "src/index.html" }]);
+    backendMocks.readLocalFile.mockResolvedValue({
+      ok: true,
+      kind: "text",
+      path: "local://demo.html",
+      content: "<!doctype html><html><body><h1>Demo</h1></body></html>",
+      size: 54,
+      mtimeMs: 100,
+    });
+    backendMocks.readProjectFile.mockResolvedValue({
+      ok: true,
+      path: "src/index.html",
+      absPath: "/repo/src/index.html",
+      content: "<!doctype html><html><body><h1>Demo</h1></body></html>",
+      mtimeMs: 100,
+      size: 54,
+      outsideProject: false,
+    });
+
+    const el = mount();
+    await flush(6);
+    expect(el.querySelector('[data-editor-viewer="html"]')).not.toBeNull();
+
+    // Switch to project src/index.html -> defaults to Source mode.
+    const projectTab = [...el.querySelectorAll("button")].find((b) => b.textContent?.includes("index.html"));
+    expect(projectTab).toBeDefined();
+    act(() => { projectTab!.click(); });
+    await flush(6);
+    expect(el.querySelector('[data-editor-viewer="html"]')).toBeNull();
+
+    // Clicking Preview switches project .html to the HTML viewer.
+    const previewBtn = [...el.querySelectorAll("button")].find((b) => b.textContent === "Preview");
+    expect(previewBtn).toBeDefined();
+    act(() => { previewBtn!.click(); });
+    await flush(4);
+    expect(el.querySelector('[data-editor-viewer="html"]')).not.toBeNull();
+  });
 });
