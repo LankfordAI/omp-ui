@@ -29,8 +29,8 @@ async function submit(intent: AgentIntent, expectedRevision: number) {
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: noon });
-  // A short (8.3) temp spelling never equals realpathSync.native on Windows.
-  registryDir = realpathSync(mkdtempSync(join(tmpdir(), "agents-offline-")));
+  // Only the native binding expands a short (8.3) temp spelling on Windows.
+  registryDir = realpathSync.native(mkdtempSync(join(tmpdir(), "agents-offline-")));
   mkdirSync(join(registryDir, "notes"), { mode: 0o700 });
   source = join(registryDir, "notes/replies.md");
   writeFileSync(source, "No updates");
