@@ -23,11 +23,17 @@ export function Delegation({ agent, page }: { agent: AgentSummary; page: AgentPa
     <h3 className="font-semibold text-ink">Workers and peers</h3>
     {!resources.length && <p>No approved checkouts or paired agents on this host.</p>}
     {resources.length > 0 && <p>Only the listed fields are shared. Delegation needs Act mode and an allowance. Changes stop current work.</p>}
+    {grants.length > 0 && <p>For assigned work, include the exact grant ID in the assignment quote. Background peer requests are limited to status.</p>}
     {resources.map((r) => {
       const grant = grants.find((g) => g.resourceId === r.id && g.verb === r.verb);
       const verb = r.verb ?? "delegate";
       return <div key={r.id} className="flex flex-wrap items-center justify-between gap-2">
         <span className="min-w-0 break-words">{r.label} · {verb} ({r.fields.join(", ")})</span>
+        {grant && <span className="min-w-0 select-text break-all text-xs">{grant.effect === "prompt" ? "Ask every time" : "Granted"} · {grant.id}</span>}
+        {!grant && r.source === "worker" && <button type="button" className="min-h-10 rounded-md border border-line px-3 hover:bg-raised"
+          disabled={pending} onClick={() => void send({ kind: "grant", grant: {
+            resourceId: r.id, source: "worker", verb: "delegate", fields: r.fields, expiresAt: null, effect: "prompt",
+          } })}>Ask every time</button>}
         <button className="min-h-10 rounded-md border border-line px-3 hover:bg-raised disabled:opacity-50" disabled={pending}
           onClick={() => void (grant ? send({ kind: "revoke", grantId: grant.id }, grant.revision) : send({ kind: "grant", grant: {
             resourceId: r.id, source: r.source, verb, fields: r.fields, expiresAt: null, effect: "allow", ...(r.peer ? { peer: r.peer } : {}),

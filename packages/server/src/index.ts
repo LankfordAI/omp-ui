@@ -153,7 +153,7 @@ export type RemoteAuthContext =
 
 /** Host-side callbacks for per-peer tokens and one-time Fleet pairing redemption. */
 export interface FleetPeerAuth {
-  verifyPeerToken(token: string): { peerId: string; instanceId: string; label: string } | null;
+  verifyPeerToken(token: string): { peerId: string; instanceId: string; label: string; agentOnly?: true } | null;
   redeemInvite(
     req: FleetPairRedeemRequest,
   ): { status: 200; body: FleetPairRedeemResponse } | { status: 400 | 401 | 403; error: string };
@@ -364,12 +364,12 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   };
   const fleetPeers = opts.fleetPeers ?? null;
   /** Resolves a presented WS credential to a shared or per-peer auth context. */
-  const resolveWsAuth = (value: string | null): RemoteAuthContext | null => {
+  const resolveWsAuth = (value: string | null, machine: boolean): RemoteAuthContext | null => {
     const shared = acceptedCredentialDigest(value);
-    if (shared !== null) return { kind: "shared", credentialDigest: shared };
+    if (shared !== null) return machine ? null : { kind: "shared", credentialDigest: shared };
     if (fleetPeers !== null && value !== null && value.startsWith(FLEET_PEER_TOKEN_PREFIX)) {
       const peer = fleetPeers.verifyPeerToken(value);
-      if (peer !== null) {
+      if (peer !== null && (!peer.agentOnly || machine)) {
         return {
           kind: "peer",
           peerId: peer.peerId,
@@ -662,6 +662,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         json(400, { error: err instanceof Error ? err.message : "invalid pairing request" });
         return;
       }
+      if (parsed.agentOnly && !opts.tls) {
+        json(403, { error: "Agent pairing requires TLS" });
+        return;
+      }
       let outcome: ReturnType<FleetPeerAuth["redeemInvite"]>;
       try {
         outcome = auth.redeemInvite(parsed);
@@ -893,7 +897,8 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // very next step after the landing page; the frame socket additionally
     // requires a valid pair key below.
     const { value, from } = presentedToken(req, url, true);
-    const authContext = resolveWsAuth(value);
+    const machine = !!opts.tls && from === "header" && req.headers["x-omp-agent-peer"] === "1";
+    const authContext = resolveWsAuth(value, machine);
     if (
       closing || authContext === null ||
       (url.pathname !== REMOTE_WS_PATH && url.pathname !== REMOTE_FRAME_WS_PATH)
@@ -905,7 +910,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     if (url.pathname === REMOTE_FRAME_WS_PATH) {
       const key = url.searchParams.get(REMOTE_FRAME_KEY_PARAM);
       const pair = key === null ? undefined : pairs.get(key);
-      if (pair === undefined || pair.reliable.readyState !== WebSocket.OPEN) {
+      if (pair === undefined || pair.reliable.readyState !== WebSocket.OPEN ||
+          machineSockets.has(pair.reliable) !== machine ||
+          (machine && wsAuthContext.get(pair.reliable)?.credentialDigest !== authContext.credentialDigest)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
         socket.destroy();
         return;
@@ -920,7 +927,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       wsAuthContext.set(ws, authContext);
-      if (opts.tls && from === "header" && authContext.kind === "peer" && req.headers["x-omp-agent-peer"] === "1") {
+      if (machine && authContext.kind === "peer") {
         machineSockets.add(ws);
       }
       wss.emit("connection", ws, req);

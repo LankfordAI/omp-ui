@@ -94,6 +94,10 @@ describe("parseSecretExecArgs", () => {
     expect(parseSecretExecArgs({ name: "ok", argv: ["cmd"], deliver: { env: "lower_case" } }).ok).toBe(false);
   });
 
+  it("does not allow explicit delivery under an owner-only name", () => {
+    expect(parseSecretExecArgs({ name: "tok", argv: ["my-cli"], deliver: { env: "OMP_UI_AGENT_KEY_DEPLOY" } }).ok).toBe(false);
+  });
+
   it("refuses DENIED_SECRET_ENV_VARS and LD_/DYLD_ prefixes", () => {
     for (const envVar of DENIED_SECRET_ENV_VARS) {
       expect(isDeniedSecretEnvVar(envVar), envVar).toBe(true);

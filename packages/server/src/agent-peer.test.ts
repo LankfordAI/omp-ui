@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 function transport(options: Partial<ConstructorParameters<typeof AgentPeerTransport>[0]> = {}) {
-  const peer = new AgentPeerTransport({ hostId: "B", pair: () => pair, receive: async (_, e) => answer(e), ...options });
+  const peer = new AgentPeerTransport({ hostId: "B", pair: () => pair, authorize: () => true, receive: async (_, e) => answer(e), ...options });
   cleanup.push(() => peer.stop());
   return peer;
 }
@@ -178,6 +178,37 @@ describe("agent machine protocol", () => {
     approved = true;
     await expect(sender.requestPeer(target, request())).rejects.toThrow();
     expect(deliveries).toEqual(["dispatch"]);
+  });
+
+  it("checks each dispatch after a shared identity handshake and on the reconnected socket", async () => {
+    vi.useFakeTimers();
+    let allowed = true;
+    let disconnect!: (code: number, reason: string) => void;
+    const sent: string[] = [];
+    const connect = vi.fn(async (): Promise<InstanceClient> => ({
+      async request<T>(channel: string, args: unknown[]) {
+        if (channel === "instance:identity") {
+          await Promise.resolve();
+          allowed = false;
+          return { instanceId: "B", version: "1" } as T;
+        }
+        const e = args[0] as PeerEnvelope;
+        sent.push(e.dispatchId);
+        return answer(e) as T;
+      },
+      onClose: close => { disconnect = close; }, onEvent() {}, close() {}, notify() {},
+    }));
+    const sender = transport({ hostId: "A", connect, authorize: e => e.dispatchId === "live" || allowed });
+    const wait = sender.requestPeer(target, request());
+    const live = request({ dispatchId: "live" });
+    await Promise.all([expect(wait).rejects.toThrow(), expect(sender.requestPeer(target, live)).resolves.toEqual(answer(live))]);
+    disconnect(1006, "lost");
+    allowed = true;
+    vi.advanceTimersByTime(1000);
+    const query = request({ verb: "query", payload: "" });
+    await expect(sender.requestPeer(target, query)).rejects.toThrow();
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(sent).toEqual(["live"]);
   });
 
   it("shares a single dial, reconnects without replay, and requires rotation after revocation", async () => {

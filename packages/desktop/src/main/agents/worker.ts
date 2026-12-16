@@ -3,7 +3,8 @@ import { rmSync } from "node:fs";
 import { basename } from "node:path";
 import { lineDiff } from "@omp-ui/core";
 import { buildAgentLaunch } from "@omp-ui/core/agents/launch";
-import type { AgentStore } from "@omp-ui/core/agents/store";
+import { canonical, type AgentStore } from "@omp-ui/core/agents/store";
+import { Decisions } from "./commitments-decisions";
 import type { WorkerAuthority } from "@omp-ui/core/agents/tools";
 import type { AgentGrant, AgentResource, Execution, WorkerDetail } from "@omp-ui/core/agents/types";
 import { AgentBudget } from "./budget";
@@ -31,7 +32,7 @@ interface Options {
 }
 
 export interface AgentScope { workers: AgentWorkers; execution: Execution; signal: AbortSignal }
-export interface WorkerIntent { grant: AgentGrant; text: string }
+export interface WorkerIntent { grant: AgentGrant; text: string; claimedEffectId?: string }
 export interface WorkerHandle { id: string; result: Promise<string>; stop(): Promise<void> }
 
 export async function startWorker(scope: AgentScope, job: WorkerIntent): Promise<WorkerHandle> {
@@ -43,6 +44,10 @@ interface Live {
   done: Promise<void>;
   prepared: boolean;
   partial: string;
+}
+
+function limits(spec: WorkerConfig) {
+  return `One isolated local fix. Only listed files and pinned tests. No push, publish or general shell. ${canonical(spec)}`;
 }
 
 export class AgentWorkers {
@@ -78,8 +83,17 @@ export class AgentWorkers {
     return details(this.options.store, this.options.registryDir, agentId, this.live);
   }
 
-  async invoke(execution: Execution, grant: AgentGrant, text: string, signal: AbortSignal): Promise<string> {
-    const handle = await startWorker({ workers: this, execution, signal }, { grant, text });
+  approval(execution: Execution, grant: AgentGrant, text: string): string {
+    const { store, now } = this.options;
+    const spec = this.selections().get(grant.resourceId);
+    check(!this.disposed && grant.effect === "prompt" && grant.agentId === execution.agentId &&
+      spec && this.options.projects().includes(spec.project) && text.trim() && Buffer.byteLength(text) <= 32_768 && safe(text));
+    authority(store, execution, grant, now());
+    return limits(spec);
+  }
+
+  async invoke(execution: Execution, grant: AgentGrant, text: string, signal: AbortSignal, claimedEffectId?: string): Promise<string> {
+    const handle = await startWorker({ workers: this, execution, signal }, { grant, text, claimedEffectId });
     return handle.result;
   }
 
@@ -97,22 +111,33 @@ export class AgentWorkers {
 
   claim(execution: Execution, job: WorkerIntent, signal: AbortSignal): WorkerHandle {
     const { store, now, catalog, registryDir } = this.options;
-    const { text } = job;
+    const { text, claimedEffectId } = job;
     const parent = { ...execution };
     const grant = { ...job.grant };
     check(!this.disposed && !signal.aborted && text.trim() && Buffer.byteLength(text) <= 32_768 && safe(text));
-    check(grant.agentId === parent.agentId && grant.source === "worker" && grant.verb === "delegate" && grant.effect === "allow" &&
+    check(grant.agentId === parent.agentId && grant.source === "worker" && grant.verb === "delegate" &&
       grant.fields.length === 1 && grant.fields[0] === "task" && !grant.peer && !grant.recipientId && grant.revokedAt === null);
     const spec = this.selections().get(grant.resourceId);
     const ompPath = this.options.ompPath();
     check(spec && this.options.projects().includes(spec.project) && ompPath);
     const dispatch = new Dispatch(store, parent, grant, text, now);
     const { child } = dispatch;
-    const { leaseUntil, modelId } = authority(store, parent, grant, now());
+    const decisions = new Decisions(store, now);
+    const scope = grant.effect === "prompt" ? limits(spec) : null;
+    const verify = () => {
+      if (grant.effect === "prompt") {
+        const effect = claimedEffectId && decisions.claimed(parent, claimedEffectId);
+        check(effect && effect.resourceId === grant.resourceId && effect.resourceRevision === grant.revision &&
+          canonical(effect.intent) === canonical({ kind: "startWorker", grantId: grant.id, text }) && effect.limits === scope);
+      } else check(claimedEffectId === undefined);
+      return authority(store, parent, grant, now());
+    };
+    const { leaseUntil, modelId } = verify();
     const model = catalog.available().find(m => m.id === modelId);
     const account = catalog.resolve(modelId);
     check(model && account);
     const { budget } = store.transaction(() => {
+      check(verify().modelId === modelId);
       dispatch.claim(leaseUntil);
       return this.budget.forExecution(child, model);
     });
@@ -123,7 +148,7 @@ export class AgentWorkers {
       try {
         return this.options.ompPath() === ompPath && this.selections().has(grant.resourceId) &&
           this.options.projects().includes(spec.project) && catalog.resolve(modelId)?.credential === account.credential &&
-          authority(store, parent, grant, now()).modelId === modelId && dispatch.running();
+          verify().modelId === modelId && dispatch.running();
       } catch { return false; }
     };
     const watchdog = setInterval(() => { if (!current()) live.controller.abort(); }, 250).unref();

@@ -9,7 +9,7 @@ const operations = {
   proposeSkill: ["Propose a private plain-text procedure", "text"],
   suggest: ["Suggest work for review", "text"],
   commitItem: ["Record a commitment from an explicit assignment", "quote"],
-  schedule: ["Request a schedule for an accepted responsibility", "itemId", "schedule"],
+  schedule: ["Set a five-field cron schedule for an accepted, unlocked responsibility in its existing time zone", "itemId", "schedule"],
   openTopic: ["Request a scoped investigation", "text"],
   askPeer: ["Ask a directly granted peer a question", "grantId", "text"],
   startWorker: ["Request work on an authorized checkout", "grantId", "text"],

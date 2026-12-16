@@ -94,14 +94,7 @@ class AgentAlertTest {
         assertTrue(work(host).isEmpty())
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             menu(scenario, host, R.string.agent_alert_enable)
-            await("Native code prompt") {
-                onMain {
-                    val root = roots().firstOrNull { it.findViewById<View>(R.id.agent_alert_code)?.isShown == true }
-                        ?: return@onMain false
-                    root.findViewById<EditText>(R.id.agent_alert_code).setText(code)
-                    root.findViewById<Button>(android.R.id.button1).performClick()
-                }
-            }
+            submitAlertCode()
             await("Unique scheduled check") { work(host).size == 1 }
             assertEquals(4L, store.cursor(host))
             assertNull(SavedSignIns(context).readPinnedSession(host.origin, host.pin))
@@ -146,6 +139,99 @@ class AgentAlertTest {
                     server.calls.any { it.method == "DELETE" && it.path == endpoint && it.headers["authorization"] == "Bearer $token" }
             }
             assertNull(SavedSignIns(context).readPinnedSession(host.origin, host.pin))
+        }
+    }
+
+    // Hold the permission result across a real Activity save/restore without revoking the runner's permission.
+    @Test fun recreatedPermissionGrantResumesOnceAndStillRequiresExplicitPairing() = fixture { server, host ->
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { assertTrue(it.beginAlertPermission(host)) }
+            SavedHosts(context).rename(host.origin, "Renamed")
+            scenario.recreate()
+            assertNoAlertDialog()
+            scenario.onActivity { activity ->
+                activity.onAlertPermissionResult(granted = true)
+                activity.onAlertPermissionResult(granted = true)
+            }
+            assertTrue(server.calls.isEmpty())
+            assertTrue(work(host).isEmpty())
+            submitAlertCode()
+            assertNoAlertDialog()
+            await("Paired with original host") { work(host).size == 1 }
+            assertEquals(4L, AgentAlertStore(context).cursor(host))
+            assertEquals(1, server.calls.count { it.body == """{"pairingCode":"$code"}""" })
+        }
+    }
+
+    @Test fun recreatedPermissionDenialExplainsSettingsAndConsumesTheRequest() = fixture { server, host ->
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { assertTrue(it.beginAlertPermission(host)) }
+            scenario.recreate()
+            scenario.onActivity { it.onAlertPermissionResult(granted = false) }
+            await("Blocked notifications explanation") {
+                onMain {
+                    val dialog = roots().firstOrNull {
+                        it.findViewById<android.widget.TextView>(android.R.id.message)?.text?.toString() ==
+                            context.getString(R.string.agent_alert_denied)
+                    } ?: return@onMain false
+                    dialog.findViewById<Button>(android.R.id.button1).performClick()
+                }
+            }
+            scenario.onActivity { it.onAlertPermissionResult(granted = true) }
+            assertNoAlertDialog()
+            assertTrue(server.calls.isEmpty())
+            assertTrue(work(host).isEmpty())
+        }
+    }
+
+    @Test fun replacementDuringRecreationInvalidatesEvenALaterReturnToTheOldPin() = fixture { server, host ->
+        val saved = SavedHosts(context)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { assertTrue(it.beginAlertPermission(host)) }
+            assertTrue(saved.commitPin(host.origin, "sha256:" + alertDigest("replacement")))
+            scenario.recreate()
+            scenario.onActivity { assertFalse(it.beginAlertPermission(host)) }
+            assertTrue(saved.commitPin(host.origin, host.pin))
+            scenario.onActivity { it.onAlertPermissionResult(granted = true) }
+            assertNoAlertDialog()
+            assertTrue(server.calls.isEmpty())
+            assertTrue(work(host).isEmpty())
+        }
+    }
+
+    @Test fun pinChangedOrRemovedAfterRestoreDropsGrantAndDenial() = fixture { server, host ->
+        val saved = SavedHosts(context)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            for (grant in listOf(true, false)) {
+                scenario.onActivity { assertTrue(it.beginAlertPermission(host)) }
+                scenario.recreate()
+                if (grant) assertTrue(saved.commitPin(host.origin, "sha256:" + alertDigest("replacement")))
+                else saved.remove(host.origin)
+                scenario.onActivity { it.onAlertPermissionResult(granted = grant) }
+                assertNoAlertDialog()
+                assertTrue(saved.commitPin(host.origin, host.pin))
+                scenario.onActivity { it.onAlertPermissionResult(granted = true) }
+                assertNoAlertDialog()
+            }
+            assertTrue(server.calls.isEmpty())
+            assertTrue(work(host).isEmpty())
+        }
+    }
+
+    @Test fun forgettingSignInCancelsRestoredPermissionEvenWhenPinIsUnchanged() = fixture { server, host ->
+        val session = PinnedSession(server.activeCookie.get(), System.currentTimeMillis() + 600_000)
+        val signIns = SavedSignIns(context)
+        assertTrue(signIns.writePinnedSession(host.origin, host.pin, session))
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            scenario.onActivity { assertTrue(it.beginAlertPermission(host)) }
+            scenario.recreate()
+            menu(scenario, host, R.string.host_menu_forget_sign_in)
+            assertNull(signIns.readPinnedSession(host.origin, host.pin))
+            assertEquals(host.pin, SavedHosts(context).get(host.origin)?.tlsFingerprint)
+            scenario.onActivity { it.onAlertPermissionResult(granted = true) }
+            assertNoAlertDialog()
+            assertTrue(server.calls.isEmpty())
+            assertTrue(work(host).isEmpty())
         }
     }
 
@@ -212,6 +298,25 @@ class AgentAlertTest {
             assertFalse(alerts.enabled(host))
             assertTrue(notifications(host).isEmpty())
         }
+    }
+
+    private fun submitAlertCode() {
+        await("Native code prompt") {
+            onMain {
+                val root = roots().firstOrNull { it.findViewById<View>(R.id.agent_alert_code)?.isShown == true }
+                    ?: return@onMain false
+                root.findViewById<EditText>(R.id.agent_alert_code).setText(code)
+                root.findViewById<Button>(android.R.id.button1).performClick()
+            }
+        }
+    }
+
+    private fun assertNoAlertDialog() {
+        instrumentation.waitForIdleSync()
+        assertFalse(onMain {
+            roots().any { it.findViewById<View>(R.id.agent_alert_code)?.isShown == true ||
+                it.findViewById<View>(android.R.id.message)?.isShown == true }
+        })
     }
 
     private fun pair(alerts: AgentAlerts, host: AlertHost): Boolean {

@@ -20,11 +20,15 @@ const dirs: string[] = [];
 
 afterEach(() => {
   ptySpawn.mockClear();
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
 import { readEnvPath } from "./env-path";
-import { defaultShell, normalizePtyKillSignal, ompLoginArgs, ompTuiArgs, ptyChunkToBuffer, spawnOmp, spawnOmpLogin } from "./pty";
+import {
+  defaultShell, normalizePtyKillSignal, ompLoginArgs, ompTuiArgs, ptyChunkToBuffer,
+  spawnOmp, spawnOmpLogin, spawnOmpTui, spawnShell,
+} from "./pty";
 
 function spawnOmpArgs(opts: Omit<Parameters<typeof spawnOmp>[0], "lineageDir">): string[] {
   const lineageDir = fs.mkdtempSync(path.join(os.tmpdir(), "pty-lineage-"));
@@ -154,6 +158,22 @@ describe("spawnOmp env", () => {
     const options = ptySpawn.mock.lastCall![2] as { env: NodeJS.ProcessEnv };
     return options.env;
   }
+
+  it("keeps owner-only env out of shells, login, handoff and session PTYs even after overlays", () => {
+    vi.stubEnv("OMP_UI_AGENT_CHANNEL_TEST", "owner-only");
+    const providerEnv = { OMP_UI_AGENT_KEY_TEST: "reserved", OPENAI_API_KEY: "ordinary" };
+    spawnShell(base);
+    spawnOmpLogin({ ...base, providerId: "google-antigravity" });
+    spawnOmpTui({ ...base, providerEnv });
+    const session = spawnOmpEnv({ ...base, providerEnv, childEnv: { OMP_UI_AGENT_SOURCES: "private" } });
+    for (const [, , opts] of ptySpawn.mock.calls) {
+      const { env } = opts as { env: NodeJS.ProcessEnv };
+      expect(Object.keys(env).filter((key) => /^OMP_UI_AGENT_/i.test(key))).toEqual([]);
+      expect(env.COLORTERM).toBe("truecolor");
+    }
+    expect(session.OPENAI_API_KEY).toBe("ordinary");
+    expect(process.env.OMP_UI_AGENT_CHANNEL_TEST).toBe("owner-only");
+  });
 
   it("merges the private session's child-env pin over the base env (#1094)", () => {
     const env = spawnOmpEnv({ ...base, childEnv: { HINDSIGHT_AUTO_RETAIN: "false" } });

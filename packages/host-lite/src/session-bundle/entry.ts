@@ -197,6 +197,7 @@ export type LiteSessionBundleDependencies = Omit<
   /** Captured before loading the bundle; direct callers can supply env instead. */
   agentsOverride?: boolean | null;
   agentProbe?: AgentServiceOptions["probe"];
+  peerCredentials?: AgentServiceOptions["peerCredentials"];
   /** Override paths for routines.json / routine-runs.json (defaults beside registryFile). */
   routinesFile?: string;
   routineRunsFile?: string;
@@ -434,8 +435,9 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   // Windowless default where a desktop default would reach Electron: the
   // partition clearer's fallback dynamic-imports browser-pane-contents (the
   // bundle shims it anyway; this keeps a unit-tested desktop build honest).
+  const { peerCredentials, ...sessionInput } = input;
   const manager = new SessionManager({
-    ...input,
+    ...sessionInput,
     getHostId: input.getHostId ?? (() => input.instanceId ?? input.registry.getSetting("instanceId")),
     send: emit,
     broadcast,
@@ -582,6 +584,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   let agentBroadcast = Promise.resolve();
   const agents = new AgentService({
     routines,
+    peerCredentials,
     registryDir: dataDir,
     hostId: input.instanceId ?? input.registry.getSetting("instanceId"),
     enabled: input.registry.getSetting("persistentAgentsEnabled"),

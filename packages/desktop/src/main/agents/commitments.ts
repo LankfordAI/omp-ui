@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { activity, canonical, hash } from "@omp-ui/core/agents/store";
+import { activity, canonical, hash, type AgentStore } from "@omp-ui/core/agents/store";
 import type { Actor, Command, Execution, ItemInput, Receipt } from "@omp-ui/core/agents/types";
 import type { ToolIntent } from "@omp-ui/core/agents/tools";
 import { Decisions, resumeDecision } from "./commitments-decisions";
 import { parseCommitment } from "./commitments-parse";
 import { checkContent, currentRun } from "./commitments-run";
+import { planSchedule, scheduleBlock } from "./commitments-schedule";
 
 export type { DecisionEffect } from "./commitments-decisions";
 
@@ -23,6 +24,14 @@ function normalize(text: string): string {
 }
 
 export class Commitments extends Decisions {
+  constructor(store: AgentStore, now: () => number, private readonly routinesEnabled: () => boolean = () => false) {
+    super(store, now);
+    // The tool receives no caller-supplied revision. Capture the owner's
+    // ordering point, including across restart and same-millisecond edits.
+    store.db.exec(`CREATE TABLE IF NOT EXISTS schedule_turns(
+      executionId TEXT PRIMARY KEY REFERENCES executions(id) ON DELETE CASCADE, seq INTEGER NOT NULL) STRICT`);
+  }
+
   submit(actor: Actor, cmd: Command): Receipt {
     const { store } = this;
     const { target, intent } = cmd;
@@ -39,26 +48,38 @@ export class Commitments extends Decisions {
       // Only parse the authenticated turn, never a rendered prompt, context
       // chips, origin transcript, model quote, or the text of a retrieved note.
       const request = parseCommitment(intent.text, now);
-      if (!request) return result;
-      let reason = ask;
+      if (!request) {
+        if (!intent.contextIds?.length && !intent.originSessionId) {
+          store.db.prepare("INSERT INTO schedule_turns(executionId,seq) VALUES(?,?)").run(result.id, store.sequence());
+        }
+        return result;
+      }
+      const block = request !== "ask" && request.schedule ? scheduleBlock(store, target.agentId, this.routinesEnabled()) : null;
+      let reason = block ? `${block}. Nothing scheduled.` : ask;
       let itemId = null;
-      if (request !== "ask" && (!request.condition || store.db.prepare(`SELECT 1 FROM grants g WHERE g.id=? AND g.agentId=?
+      if (!block && request !== "ask" && (!request.condition || store.db.prepare(`SELECT 1 FROM grants g WHERE g.id=? AND g.agentId=?
         AND g.verb='read' AND g.effect='allow' AND g.recipientId IS NULL AND g.revokedAt IS NULL
         AND g.source IN ('project','vault','projectMemory','globalMemory','mcp','event') AND (g.expiresAt IS NULL OR g.expiresAt>?)
         AND NOT EXISTS(SELECT 1 FROM grants d WHERE d.agentId=g.agentId AND d.source=g.source AND d.resourceId=g.resourceId
           AND d.verb='read' AND d.effect='deny' AND d.revokedAt IS NULL AND (d.expiresAt IS NULL OR d.expiresAt>?))`)
         .get(request.condition.grantId, target.agentId, request.dueAt, now))) {
+        const { schedule, ...value } = request;
         const assigned = store.apply(actor, { target, requestId: randomUUID(), expectedRevision: 0,
-          intent: { kind: "manageItem", action: "assign", value: request } }, now);
-        if (assigned.status !== "accepted") throw new Error("Could not record commitment");
-        reason = acknowledge(request);
+          intent: { kind: "manageItem", action: "assign", value } }, now);
+        if (assigned.status !== "accepted" || !assigned.itemId) throw new Error("Could not record commitment");
         itemId = assigned.itemId;
+        if (schedule) {
+          const clock = store.apply(actor, { target, requestId: randomUUID(), expectedRevision: 0,
+            intent: { kind: "manageSchedule", action: "upsert", itemId, value: schedule } }, now);
+          if (clock.status !== "accepted") throw new Error("Could not schedule briefing");
+        }
+        reason = schedule ? `Scheduled: “${value.quote}”. Undo in Work queue.` : acknowledge(value);
       }
       // A deterministic reply completes this send without an additional model
       // turn. Persist the enriched receipt under the original request hash.
       const send = store.db.prepare(`UPDATE executions SET status='delivered' WHERE id=? AND status='prepared'
         RETURNING threadId`).get(result.id)!;
-      this.message(String(send.threadId), reason, now);
+      this.message(String(send.threadId), reason, now, result.id, intent.originSessionId ?? null);
       const receipt = { ...result, itemId, reason };
       store.db.prepare("UPDATE inbox SET receipt=?,itemId=? WHERE source=? AND eventKey=?")
         .run(canonical(receipt), itemId, canonical(actor), cmd.requestId);
@@ -66,9 +87,9 @@ export class Commitments extends Decisions {
     });
   }
 
-  private message(threadId: string, text: string, now: number): void {
-    this.store.db.prepare(`INSERT INTO messages(id,threadId,role,text,at,epoch)
-      SELECT ?,id,'system',?,?,epoch FROM threads WHERE id=?`).run(randomUUID(), text, now, threadId);
+  private message(threadId: string, text: string, now: number, id: string = randomUUID(), originSessionId: string | null = null): void {
+    this.store.db.prepare(`INSERT INTO messages(id,threadId,role,text,at,epoch,originSessionId)
+      SELECT ?,id,'system',?,?,epoch,? FROM threads WHERE id=?`).run(id, text, now, originSessionId, threadId);
   }
 
   invoke(run: Execution, intent: ToolIntent, sources: string[]): string {
@@ -105,11 +126,7 @@ export class Commitments extends Decisions {
           return this.suggest(run, intent.quote, sources, now);
         case "schedule": {
           if (!trusted || !scope.active) throw new Error("Operator review required");
-          const item = db.prepare(`SELECT i.summary FROM items i LEFT JOIN schedules s ON s.itemId=i.id
-            WHERE i.id=? AND i.agentId=? AND i.state='active' AND (s.id IS NULL OR (s.enabled=1 AND s.locked=0))`)
-            .get(intent.itemId, agentId);
-          if (!item) throw new Error("Schedule unavailable");
-          return this.suggest(run, `Schedule ${item.summary}: ${intent.schedule}`, [intent.itemId], now);
+          return planSchedule(this.store, run, intent, this.routinesEnabled(), now);
         }
         case "openTopic": {
           if (!trusted || !scope.active) throw new Error("Topic requires direct operator scope");

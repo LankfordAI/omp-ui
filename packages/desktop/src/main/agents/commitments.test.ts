@@ -67,6 +67,18 @@ it("acknowledges only a direct operator reminder once, even on lost acknowledgme
   expect(page().items[0]).toMatchObject({ state: "dismissed", nextCheck: null });
 });
 
+it.each(["Remind me in 15 minutes to call Pam", "Remind me tomorrow"])("binds a deterministic reply to its sidecar: %s", text => {
+  const originSessionId = randomUUID();
+  const cmd = command({ kind: "send", text, originSessionId });
+  const receipt = work.submit(operator, cmd);
+  expect(work.submit(operator, cmd)).toEqual({ ...receipt, status: "duplicate" });
+  expect(page("thread").messages).toMatchObject([
+    { role: "operator", text, originSessionId },
+    { id: receipt.id, role: "system", text: receipt.reason, originSessionId },
+  ]);
+  expect(store.claimDue(Date.now(), 1)).toEqual([]);
+});
+
 it("asks about missing scope, invalid dates and recurrence rather than dispatching a guess", () => {
   for (const text of ["Remind me to check tomorrow", "Remind me at 2031-02-30T11:00Z to call Pam",
     "Remind me to call at 2031-02-02T10:00", "Ping me if nobody replies in 10 minutes", "Notify me every day in 1 hour",
@@ -145,9 +157,9 @@ it("suppresses dismissed proposals until subject, action or evidence changes; on
   expect(page().items[0]?.nextCheck).toBeNull();
   work.submit(operator, command({ kind: "manageItem", action: "accept", itemId: second.id }, 2));
   expect(page().items[0]).toMatchObject({ summary: "Read P1", state: "active", nextCheck: value.dueAt });
-  work.invoke(run, { kind: "schedule", itemId: second.id, schedule: "0 8 * * *" }, []);
+  expect(() => work.invoke(run, { kind: "schedule", itemId: second.id, schedule: "0 8 * * *" }, [])).toThrow(/disabled/);
   expect(page().schedules).toEqual([]);
-  expect(page().items[0]).toMatchObject({ state: "suggested", nextCheck: null });
+  expect(page().items[0]).toMatchObject({ id: second.id, state: "active", nextCheck: value.dueAt });
 });
 
 it("links a single private child under the original root without recursive topics or duplicate reports", () => {

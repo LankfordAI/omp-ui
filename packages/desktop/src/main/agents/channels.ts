@@ -27,6 +27,7 @@ export class AgentChannels {
   private readonly notifications: ChannelAlerts;
   private readonly queue: ChannelQueue;
   private readonly bots = new Map<string, Poller>();
+  private readonly failed = new Map<string, number>();
   private readonly live = new Map<string, { current(): boolean; controller: AbortController }>();
   private readonly tasks = new Set<Promise<void>>();
   private started = false;
@@ -119,6 +120,21 @@ export class AgentChannels {
     this.changed();
   }
 
+  failedBindings(bindings: readonly AgentBinding[]): string[] {
+    return bindings.filter(b => b.enabled && b.kind === "telegram" && this.failed.get(b.id) === b.revision).map(b => b.id);
+  }
+
+  /** A conflict can mean another owner or an existing webhook. Only an
+   * explicit operator retry of the same live revision may restart polling. */
+  reconnect(agentId: string, bindingId: string, revision: number): boolean {
+    const binding = this.auth.binding(bindingId);
+    if (!this.active() || !binding || binding.kind !== "telegram" || binding.agentId !== agentId ||
+        binding.revision !== revision || this.failed.get(bindingId) !== revision || this.bots.has(bindingId)) return false;
+    this.failed.delete(bindingId);
+    this.poll(binding);
+    return true;
+  }
+
   changed(): void {
     if (!this.started || this.disposed) return;
     this.auth.sync();
@@ -130,7 +146,7 @@ export class AgentChannels {
     for (const job of this.live.values()) if (!job.current()) job.controller.abort();
     if (!this.active()) return;
     for (const b of this.auth.bindings()) {
-      if (b.kind === "telegram" && !this.bots.has(b.id) && validTelegramBinding(b)) this.poll(b);
+      if (b.kind === "telegram" && !this.bots.has(b.id) && this.failed.get(b.id) !== b.revision && validTelegramBinding(b)) this.poll(b);
     }
     this.wake();
   }
@@ -157,11 +173,16 @@ export class AgentChannels {
       onReady: () => this.wake(),
     });
     this.bots.set(id, { adapter, binding, controller });
-    const task = adapter.start(controller.signal).catch(() => {
+    const stopped = () => {
+      if (this.bots.get(id)?.adapter !== adapter) return;
+      this.bots.delete(id);
       if (!isActive()) return;
+      this.failed.set(id, binding.revision);
+      this.live.get(id)?.controller.abort();
       activity(store.db, binding.agentId, this.options.now(), "channel:unavailable");
       this.options.changed();
-    }).finally(() => this.tasks.delete(task));
+    };
+    const task = adapter.start(controller.signal).then(stopped, stopped).finally(() => this.tasks.delete(task));
     this.tasks.add(task);
   }
 

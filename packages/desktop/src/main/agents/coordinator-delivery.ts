@@ -62,7 +62,7 @@ export function deliver(store: AgentStore, now: number, routines: boolean,
   const db = store.db;
   store.transaction(() => queueResults(db, now));
   const rows = db.prepare(`SELECT o.id,o.executionId,o.attempts,e.agentId,e.itemId,e.epoch,e.originSessionId,
-      e.threadId,e.kind,r.reply,r.sources,a.vacation,i.urgent,t.title,t.origin,
+      e.threadId,e.kind,r.reply,r.sources,t.title,t.origin,
       (a.epoch=e.epoch AND t.epoch=e.epoch AND t.audience='operator' AND o.recipientId=t.id
       AND a.state!='archived' AND (e.kind='direct' OR a.state='active')
       AND NOT EXISTS (SELECT 1 FROM json_each(r.sources) src WHERE NOT EXISTS
@@ -88,7 +88,8 @@ export function deliver(store: AgentStore, now: number, routines: boolean,
       });
       continue;
     }
-    if (row.vacation && !row.urgent && row.kind !== "direct") continue;
+    // Home is the durable record, not a notification. Holding this outbox
+    // claim would also make the next recurrence look like overlapping work.
     const origin = row.kind === "direct" && typeof row.originSessionId === "string" &&
       isPrivateSession?.(row.originSessionId) === false ? row.originSessionId : null;
     try {

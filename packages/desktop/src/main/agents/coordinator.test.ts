@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentStore, hash } from "@omp-ui/core/agents/store";
 import type { AgentCondition, AgentIntent, AgentRef, Execution } from "@omp-ui/core/agents/types";
+import { ChannelAlerts } from "./channel-alerts";
 import { Commitments } from "./commitments";
 import { AgentCoordinator, KnownAgentFailure } from "./coordinator";
 import type { Snapshot } from "./coordinator-checks";
+import { AgentSchedules } from "./schedules";
 import { AgentSources, eventResourceId } from "./sources";
 
 const noon = Date.parse("2026-12-16T12:00:00Z");
@@ -24,9 +26,9 @@ const schedule = vi.fn<(now: number) => void>();
 const run = vi.fn<(execution: Execution, signal: AbortSignal) => Promise<{ reply: string; sources: string[] }>>();
 const read = vi.fn<(agentId: string, grantId: string, signal: AbortSignal) => Promise<Snapshot>>();
 
-function open() {
+function open(pollAlerts?: () => void) {
   store = new AgentStore({ registryDir, hostId });
-  coordinator = new AgentCoordinator({ store, now: Date.now, run, read, changed: vi.fn(), schedule,
+  coordinator = new AgentCoordinator({ store, now: Date.now, run, read, changed: vi.fn(), schedule, pollAlerts,
     routinesEnabled: () => true, isPrivateSession: () => privateSession, permits: () => permitted });
 }
 function apply(intent: AgentIntent, expected?: number) {
@@ -319,17 +321,74 @@ it("returns an attributed automatic topic result once, only to its original audi
   expect(store.snapshot(operator, { page: "thread", ref, threadId: topic.id }).messages).toMatchObject([{ text: "Done" }]);
 });
 
-it("keeps vacation results pending while urgent work arrives, then delivers once on return", async () => {
+it("records both Vacation recurrences in Home, deferring only the routine alert across a restart", async () => {
+  const clock = new AgentSchedules({ store, now: Date.now, routinesEnabled: () => true });
+  schedule.mockImplementation(now => clock.tick(now));
   apply({ kind: "edit", patch: { vacation: true } });
-  assign(null);
-  assign(null, noon, true);
+  const id = apply({ kind: "manageItem", action: "assign", value: { summary: "Hourly", quote: "Report hourly",
+    dueAt: null, condition: null, urgent: false } }, 0);
+  apply({ kind: "manageSchedule", action: "upsert", itemId: id,
+    value: { enabled: true, locked: true, timeZone: "UTC", schedule: { kind: "cron", expr: "@hourly" } } }, 0);
+  const alerts = new ChannelAlerts(store, Date.now);
+  const start = store.sequence();
+  run.mockImplementation(async e => ({ reply: e.itemId === id ? `Report ${Date.now()}` : "Urgent", sources: [] }));
+  await advance(60 * minute);
+  expect(messages().map(m => m.text)).toEqual([`Report ${noon + 60 * minute}`]);
+  const first = alerts.read(start);
+  expect(first.items).toEqual([]);
+  const urgent = assign(null, Date.now(), true);
   await advance();
-  expect(messages()).toHaveLength(1);
+  const immediate = alerts.read(first.seq);
+  expect(immediate.items).toMatchObject([{ id: urgent, category: "urgent" }]);
+  await advance(60 * minute);
+  const second = alerts.read(immediate.seq);
+  expect(second.items).toEqual([]);
+  const reports = [`Report ${noon + 60 * minute}`, "Urgent", `Report ${noon + 120 * minute}`];
+  expect(messages().map(m => m.text)).toEqual(reports);
+  expect(item(id)).toMatchObject({ state: "active", result: reports[2] });
+  await coordinator.dispose();
+  store.close();
+  schedule.mockReset();
+  open();
+  const resumed = new ChannelAlerts(store, Date.now);
   apply({ kind: "edit", patch: { vacation: false } });
   await coordinator.reconcile();
+  const page = resumed.read(second.seq);
+  expect(page.items).toEqual([{ id, category: "outcome", seq: page.seq }]);
+  expect(resumed.read(page.seq).items).toEqual([]);
+  expect(messages().map(m => m.text)).toEqual(reports);
+  expect(run).toHaveBeenCalledTimes(3);
+});
+
+it("wakes a deferred alert at the local opening minute without more work or activity", async () => {
+  apply({ kind: "edit", patch: { timeZone: "America/New_York" } });
+  vi.setSystemTime(noon + 59 * minute); // 07:59 EST
+  const id = assign(null);
+  const alerts = new ChannelAlerts(store, Date.now);
+  const start = store.sequence();
   await advance();
-  expect(messages()).toHaveLength(2);
-  expect(run).toHaveBeenCalledTimes(2);
+  expect(messages().map(m => m.text)).toEqual(["Done"]);
+  const held = alerts.read(start);
+  expect(held.items).toEqual([]);
+  await coordinator.dispose();
+  store.close();
+  let cursor = held.seq;
+  const ids: string[] = [];
+  open(() => {
+    const page = resumed.read(cursor);
+    cursor = page.seq;
+    ids.push(...page.items.map(row => row.id));
+  });
+  const resumed = new ChannelAlerts(store, Date.now);
+  coordinator.start();
+  await vi.advanceTimersByTimeAsync(minute - 1);
+  expect(ids).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ids).toEqual([id]);
+  expect(cursor).toBeGreaterThan(held.seq);
+  await vi.advanceTimersByTimeAsync(minute);
+  expect(ids).toEqual([id]);
+  expect(run).toHaveBeenCalledTimes(1);
 });
 
 it("recovers a committed result even if the owner stops before creating the outbox row", async () => {
@@ -350,12 +409,17 @@ it("recovers a committed result even if the owner stops before creating the outb
 });
 
 it("does not interpret an ambiguous send claim as permission to redeliver", async () => {
-  apply({ kind: "edit", patch: { vacation: true } });
   const id = assign(null);
+  // Fail before the first insert, then simulate a crash during the retry.
+  // Vacation no longer holds a Home delivery pending.
+  store.db.exec(`CREATE TEMP TRIGGER interrupt BEFORE INSERT ON messages WHEN NEW.role='agent'
+    BEGIN SELECT RAISE(ABORT,'interrupted'); END`);
   await advance();
-  store.db.exec("UPDATE outbox SET status='sending'; UPDATE effects SET status='running' WHERE status='pending'");
+  expect(messages()).toEqual([]);
+  store.db.exec(`DROP TRIGGER interrupt;
+    UPDATE outbox SET status='sending' WHERE status='retry';
+    UPDATE effects SET status='running' WHERE status='retry'`);
   await coordinator.reconcile();
-  apply({ kind: "edit", patch: { vacation: false } });
   await advance(60 * minute);
   expect(item(id).state).toBe("unknown");
   expect(messages()).toEqual([]);

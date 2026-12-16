@@ -128,6 +128,17 @@ export class Decisions {
     return params.effect;
   }
 
+  /** A claim remains usable only by its original continuation while dispatch is in flight. */
+  claimed(run: Execution, id: string): DecisionEffect | null {
+    const effect = this.continuation(run);
+    if (!effect) return null;
+    const row = this.store.db.prepare(`SELECT 1 FROM effects f JOIN decisions d ON d.id=f.decisionId AND d.digest=f.digest
+      WHERE f.id=? AND f.executionId=? AND f.status='claimed' AND json_extract(d.parameters,'$.continuationId')=?
+      AND d.agentId=? AND d.itemId=? AND d.verdict='approve' AND d.digest=?`)
+      .get(id, run.id, run.id, run.agentId, run.itemId, this.effectDigest(run, effect));
+    return row ? effect : null;
+  }
+
   /** Caller supplies freshly resolved parameters, not the cached proposal.
    * Commit the unique claim before dispatch. Unknown outcomes are never retried. */
   claimDecision(run: Execution, effect: DecisionEffect): { id: string; digest: string } | null {

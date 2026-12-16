@@ -3,7 +3,7 @@ import type { AgentPage, AgentRef, AgentSummary } from "@omp-ui/core/agents/type
 import { cn } from "../../lib/cn";
 import { useCompactShell } from "../../lib/responsive";
 import { useStore } from "../../store";
-import type { AgentsViewState } from "../../store/slices/agents";
+import { agentRoutes, type AgentsViewState } from "../../store/slices/agents";
 import { useAgentAttention } from "../sidebar-agent-attention";
 import { Button, ConfirmDialog, Empty, IconButton, IconClose, IconPlus } from "../ui";
 import { agentCommand, refOf } from "./actions";
@@ -17,33 +17,45 @@ const destinations = { briefing: "Briefing", queue: "Work queue", team: "Team" }
 export function AgentsView() {
   const view = useStore((s) => s.agentsView);
   const hostId = useStore((s) => s.agentsHostId);
-  const local = useStore((s) => s.state?.agentFeatures);
-  const remotes = useStore((s) => s.state?.remoteInstances);
+  const state = useStore((s) => s.state);
+  const local = state?.agentFeatures;
   const page = useStore((s) => s.agentsPage);
   const byHost = useStore((s) => s.agentsByHost);
-  const lastSeen = useStore((s) => hostId && s.agentsLastSeen[hostId]);
+  const seen = useStore((s) => s.agentsLastSeen);
   const loading = useStore((s) => s.agentsLoading);
   const error = useStore((s) => s.agentsError);
   const refresh = useStore((s) => s.refreshAgents);
   const open = useStore((s) => s.openAgents);
   const close = useStore((s) => s.closeAgents);
   const attention = useAgentAttention();
-  if (!view || !local || !hostId) return null;
+  if (!view || !local || !hostId || !state?.persistentAgentsEnabled) return null;
 
-  const hosts = new Map([[local.hostId, "This host"]]);
-  let features = hostId === local.hostId ? local : undefined;
-  for (const remote of remotes ?? []) {
-    const id = remote.agentFeatures?.hostId;
-    if (!id || id === local.hostId || remote.status !== "joined") continue;
-    if (id === hostId) features = remote.agentFeatures;
-    if (byHost[id] || (remote.agentsProtocol === 1 && remote.persistentAgentsEnabled)) hosts.set(id, remote.nickname || id);
-  }
-  for (const id of Object.keys(byHost)) if (!hosts.has(id)) hosts.set(id, id);
-  if (!hosts.has(hostId)) hosts.set(hostId, "Offline host");
+  const routes = agentRoutes(state);
+  const lastSeen = seen[hostId];
   const primary = byHost[local.hostId]?.primary ?? null;
+  const hosts = new Map<string, StopHost>();
+  const unidentified: string[] = [];
+  function add(id: string, name: string, pending = 0) {
+    hosts.set(id, { id, name, instance: routes.get(id), pending });
+  }
+  add(local.hostId, "This host", local.pendingStops);
+  for (const remote of state.remoteInstances) {
+    const id = remote.agentFeatures?.hostId;
+    if (!id) {
+      if (remote.persistentAgentsEnabled) unidentified.push(remote.nickname || remote.id);
+      continue;
+    }
+    if (id === local.hostId || (routes.has(id) && routes.get(id) !== remote.id)) continue;
+    if (remote.persistentAgentsEnabled || seen[id] || byHost[id] || remote.status !== "joined") {
+      add(id, remote.nickname || id, remote.agentFeatures?.pendingStops);
+    }
+  }
+  for (const id of [...Object.keys(seen), ...Object.keys(byHost), hostId, primary?.hostId]) {
+    if (id && !hosts.has(id)) add(id, `Host ${id.slice(0, 8)}`);
+  }
   const base = byHost[hostId];
-  const other = attention.find((entry) => entry.hostId !== hostId);
-  const ready = page?.hostId === hostId && !!base;
+  const other = attention.find((entry) => entry.hostId !== hostId && routes.has(entry.hostId));
+  const ready = routes.has(hostId) && page?.hostId === hostId && base?.hostId === hostId;
   return (
     <section aria-label="Agents" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-void text-sm text-ink">
       <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2">
@@ -53,18 +65,16 @@ export function AgentsView() {
             const id = e.target.value;
             open({ page: view.page === "briefing" && primary?.hostId !== id ? "queue" : view.page }, id);
           }}>
-          {[...hosts].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {[...hosts.values()].map(({ id, name, instance }) => <option key={id} value={id}>{name}{instance === undefined && " (offline)"}</option>)}
         </select>
-        <div className="ml-auto flex items-center gap-1">
-          {loading && <span role="status" className="sr-only">Refreshing agents…</span>}
-          {ready && page.agents.length > 0 && <StopAll key={hostId} hostId={hostId} name={hosts.get(hostId)!} pending={features?.pendingStops ?? 0} />}
-          <IconButton label="Close Agents" onClick={close}><IconClose /></IconButton>
-        </div>
+        {loading && <span role="status" className="sr-only">Refreshing agents…</span>}
+        <StopAll key={local.hostId} hosts={hosts} unidentified={unidentified} />
+        <IconButton label="Close Agents" onClick={close}><IconClose /></IconButton>
       </header>
       {other && (
         <button type="button" className="shrink-0 truncate border-b border-line px-4 py-2 text-left text-copper hover:underline"
           onClick={() => open({ page: "queue", itemId: "decision" in other ? other.decision.itemId : other.failure.id }, other.hostId)}>
-          {"decision" in other ? "Decision needed" : "Urgent failure"} on {hosts.get(other.hostId)}
+          {"decision" in other ? "Decision needed" : "Urgent failure"} on {hosts.get(other.hostId)?.name}
         </button>
       )}
       {ready ? (
@@ -106,7 +116,10 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
   }, [view]);
   const primary = primaryRef?.hostId === page.hostId ? base.agents.find((a) => a.agentId === primaryRef.agentId && a.state !== "archived") : null;
   const agent = view.page === "team" && view.ref?.hostId === page.hostId ? page.agents.find((a) => a.agentId === view.ref?.agentId) : null;
-  const empty = !page.agents.length;
+  const empty = !base.agents.length;
+  // The first import refreshes the roster before its receipt arrives. Keep the
+  // same onboarding session (including Undo) until the user leaves this view.
+  useEffect(() => { if (empty) setAdding(view); }, [empty, view]);
   const onboarding = adding === view || empty;
   const detail = view.page === "team" ? !!view.ref : view.page === "queue" && !!view.itemId;
   const previous = trail.at(-1);
@@ -209,36 +222,79 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
   );
 }
 
-function StopAll({ hostId, name, pending }: { hostId: string; name: string; pending: number }) {
-  const submit = useStore((s) => s.submitAgent);
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
-  async function stop() {
-    setBusy(true);
-    try {
-      const receipt = await submit(agentCommand(null, { kind: "stopAll" }, 0), hostId);
-      const accepted = receipt.status === "accepted" || receipt.status === "duplicate";
-      const stopped = useStore.getState().agentsByHost[hostId]?.agents.every((a) => a.state !== "active");
-      setResult(accepted ? stopped ? "Stop confirmed" : "Stop requested" : receipt.reason ?? "Stop not confirmed");
-    } catch {
-      setResult("Stop not confirmed");
-    } finally {
-      setBusy(false);
-      setConfirm(false);
+type StopHost = { id: string; name: string; instance: string | null | undefined; pending: number };
+type StopResult = { host: StopHost; before: number; status: "sending" | "accepted" | "failed" | "offline" };
+
+function StopAll({ hosts, unidentified }: { hosts: Map<string, StopHost>; unidentified: string[] }) {
+  const byHost = useStore(s => s.agentsByHost);
+  const [confirm, setConfirm] = useState<StopHost[] | null>(null);
+  const [results, setResults] = useState<StopResult[]>([]);
+
+  async function send(attempt: StopResult) {
+    const { id, instance } = attempt.host;
+    const s = useStore.getState();
+    let status: StopResult["status"] = "offline";
+    if (instance !== undefined && agentRoutes(s.state).get(id) === instance) {
+      try {
+        const receipt = await s.submitAgent(agentCommand(null, { kind: "stopAll" }, 0), id);
+        status = receipt.status === "accepted" || receipt.status === "duplicate" ? "accepted" : "failed";
+      } catch {
+        status = "failed";
+      }
+    }
+    // Independent requests: a hung owner must not hide the others' results,
+    // and a late reply cannot overwrite a newer stop attempt.
+    setResults(current => current.map(row => row === attempt ? { ...row, status } : row));
+  }
+  function stop(targets: StopHost[]) {
+    const attempts: StopResult[] = targets.map(host => ({ host, before: byHost[host.id]?.seq ?? -1, status: "sending" }));
+    setConfirm(null);
+    setResults(attempts);
+    for (const attempt of attempts) void send(attempt);
+  }
+  const report = new Map<string, string>();
+  for (const { host, before, status } of results) {
+    const current = hosts.get(host.id);
+    const page = byHost[host.id];
+    const offline = status === "offline" || !current || current.instance === undefined || current.instance !== host.instance;
+    // Report the owner's live pending count below instead of a generic status.
+    if (!offline && status !== "failed" && current?.pending) continue;
+    const stopped = status === "accepted" && current?.pending === 0 && page?.hostId === host.id &&
+      page.seq > before && page.agents.every(a => a.state !== "active");
+    const message = offline ? "Offline — stop not confirmed. Reconnect and try again."
+      : status === "failed" ? "Stop not confirmed" : stopped ? "Stop confirmed" : "Stop pending";
+    report.set(host.id, `${current?.name ?? host.name}: ${message}`);
+  }
+  for (const { id, name, pending, instance } of hosts.values()) {
+    if (pending > 0 && instance !== undefined) {
+      const prefix = report.get(id);
+      report.set(id, `${prefix ? `${prefix}.` : `${name}:`} ${pending} ${pending === 1 ? "stop" : "stops"} pending`);
+    } else if (results.length && !report.has(id)) {
+      report.set(id, `${name}: Not included in this stop`);
     }
   }
+  const missing = unidentified.length ? `${unidentified.join(", ")}: Host identity unavailable — cannot stop` : null;
+  if (missing) report.set("unidentified", missing);
   return (
     <>
-      {(result || pending > 0) && <span role="status" className="max-w-36 text-xs text-copper [overflow-wrap:anywhere]">{pending > 0 ? `${pending} stops pending` : result}</span>}
-      <Button tone="rose" variant="ghost" onClick={() => setConfirm(true)}>Stop all</Button>
+      <Button className="ml-auto" tone="rose" variant="ghost" onClick={() => setConfirm([...hosts.values()])}>Stop all</Button>
+      {report.size > 0 && <div role="status" className="order-last max-h-24 min-w-0 basis-full overflow-y-auto text-xs text-copper [overflow-wrap:anywhere]">
+        {[...report].map(([id, text]) => <p key={id}>{text}</p>)}
+      </div>}
       {confirm && (
-        <ConfirmDialog kicker={name} title="Stop all agents on this host?" tone="rose" onClose={() => { if (!busy) setConfirm(false); }}
+        <ConfirmDialog kicker="Agents workspace" title="Stop all agents across hosts?" tone="rose" onClose={() => setConfirm(null)}
           actions={<>
-            <Button disabled={busy} onClick={() => setConfirm(false)}>Cancel</Button>
-            <Button disabled={busy} tone="rose" variant="solid" onClick={() => void stop()}>{busy ? "Stopping…" : "Stop agents"}</Button>
+            <Button onClick={() => setConfirm(null)}>Cancel</Button>
+            <Button tone="rose" variant="solid" disabled={!confirm.some(h => h.instance !== undefined && hosts.get(h.id)?.instance === h.instance)}
+              onClick={() => stop(confirm)}>Stop agents</Button>
           </>}>
-          This pauses agents and requests a stop for their workers. Independent sessions and routines continue.
+          This pauses agents and requests a stop for their workers on each connected host. Independent sessions and routines continue.
+          <ul className="mt-3 text-sm [overflow-wrap:anywhere]">
+            {confirm.map(({ id, name, instance }) => <li key={id}>{name}
+              {(instance === undefined || hosts.get(id)?.instance !== instance) && <span className="text-copper"> — Offline, cannot stop</span>}
+            </li>)}
+            {missing && <li className="text-copper">{missing}</li>}
+          </ul>
         </ConfirmDialog>
       )}
     </>

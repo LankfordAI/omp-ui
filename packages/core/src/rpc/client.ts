@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import type { Readable, Writable } from "node:stream";
+import { addChildEnv } from "../child-env";
 import { ompChildEnv } from "../omp-process";
 import { withFdSweep } from "../fd-sweep";
 import { assertAgentLaunch, type AgentLaunch } from "../agents/launch";
@@ -260,9 +261,7 @@ export class RpcClient {
       for (const overlay of agent.configOverlays) args.push("--config", overlay);
       this.#proc = defaultSpawn(opts.ompPath, args, agent.env, agent.cwd);
     } else {
-      const env = ompChildEnv(opts.ompPath);
-      if (opts.providerEnv !== undefined) Object.assign(env, opts.providerEnv);
-      if (opts.childEnv !== undefined) Object.assign(env, opts.childEnv);
+      const env = addChildEnv(ompChildEnv(opts.ompPath), opts.providerEnv, opts.childEnv);
       const spawnProcess = opts.spawnProcess ?? defaultSpawn;
       this.#proc = spawnProcess(opts.ompPath, args, env);
     }

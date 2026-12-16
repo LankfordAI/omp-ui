@@ -32,6 +32,8 @@ export interface FleetPeerRecord {
   instanceId: string;       // bound dispatcher instanceId
   label: string;            // dispatcher hostname/nickname
   tokenHash: string;        // sha256 hex of peer token; never broadcast
+  /** This credential cannot open a regular Fleet, browser or renderer socket. */
+  agentOnly?: true;
   rung: FleetRung;          // granted rung (effective = min(rung, ceiling))
   createdAt: string;
   lastSeenAt: string | null;
@@ -62,6 +64,7 @@ export interface FleetPendingReturnInvite extends FleetReturnInviteOffer {
 export interface FleetPairRedeemRequest {
   pairingCode: string;
   instanceId: string;
+  agentOnly?: true;
   label: string;
   returnInvite?: FleetReturnInviteOffer | null;
 }
@@ -69,15 +72,31 @@ export interface FleetPairRedeemRequest {
 export interface FleetPairRedeemResponse {
   peerToken: string;
   peerId: string;
+  agentOnly?: true;
   memberInstanceId: string;
   effectiveRung: FleetRung;
   ceiling: FleetRung;
+}
+
+/** Local-only redemption result. Only the host's credential store accepts this. */
+export interface RedeemedFleetCredential {
+  localId: string;
+  receipt: FleetPairRedeemResponse;
+}
+
+/** Non-secret selector for one owner's protected direct connection. */
+export interface PeerCredentialRef {
+  credentialRef: string;
+  hostId: string;
+  origin: string;
+  tlsFingerprint: string;
 }
 
 /** Strips `tokenHash` so peer rows can be broadcast safely. */
 export function redactFleetPeer(record: FleetPeerRecord): FleetPeerView {
   return {
     peerId: record.peerId,
+    ...(record.agentOnly ? { agentOnly: true } : {}),
     instanceId: record.instanceId,
     label: record.label,
     rung: record.rung,
@@ -92,6 +111,7 @@ const PEER_RECORD_KEYS: readonly string[] = [
   "instanceId",
   "label",
   "tokenHash",
+  "agentOnly",
   "rung",
   "createdAt",
   "lastSeenAt",
@@ -118,6 +138,7 @@ export function isFleetPeerRecord(value: unknown): value is FleetPeerRecord {
     return false;
   }
   if (typeof v.tokenHash !== "string" || !SHA256_HEX_PATTERN.test(v.tokenHash)) return false;
+  if (v.agentOnly !== undefined && v.agentOnly !== true) return false;
   if (typeof v.rung !== "string" || !FLEET_RUNGS.includes(v.rung as FleetRung)) return false;
   if (typeof v.createdAt !== "string" || v.createdAt === "") return false;
   if (v.lastSeenAt !== null && (typeof v.lastSeenAt !== "string" || v.lastSeenAt === "")) return false;
@@ -128,6 +149,7 @@ export function isFleetPeerRecord(value: unknown): value is FleetPeerRecord {
 const REDEEM_REQUEST_KEYS: readonly string[] = [
   "pairingCode",
   "instanceId",
+  "agentOnly",
   "label",
   "returnInvite",
 ];
@@ -218,6 +240,10 @@ export function parseFleetPairRedeemRequest(value: unknown): FleetPairRedeemRequ
   }
   const instanceId = parseInstanceId(raw.instanceId, "instanceId");
   const label = parseLabel(raw.label, "label");
+  if (raw.agentOnly !== undefined) {
+    if (raw.agentOnly !== true || raw.returnInvite !== undefined) throw new Error("invalid agent-only pairing");
+    return { pairingCode, instanceId, label, agentOnly: true };
+  }
   if (raw.returnInvite === undefined) {
     return { pairingCode, instanceId, label };
   }

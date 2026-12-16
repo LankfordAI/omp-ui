@@ -447,7 +447,7 @@ export const Composer = memo(function Composer({
   // promotion or fork must not activate an @word carried over in the draft.
   const [mentionOrigin, setMentionOrigin] = useState<string | null>(null);
   const [recipient, setRecipient] = useState<{ address: AgentAddress; initialText: string } | null>(null);
-  const [sidecars, setSidecars] = useState<AgentAddress[]>([]);
+  const [sidecars, setSidecars] = useState<Array<AgentAddress & { executionId: string }>>([]);
   const addressLive = useStore(s => !recipient || (recipient.address.tabId === tabId && currentAgent(s, recipient.address) !== null));
   const sequences = useStore(useShallow(s => sidecars.length === 0 ? NO_AGENT_SEQUENCES : sidecars.map(address =>
     address.tabId === tabId ? currentAgent(s, address)?.seq : undefined)));
@@ -1843,7 +1843,7 @@ export const Composer = memo(function Composer({
             onClose={sent => {
               if (!currentAgent(useStore.getState(), address)) return;
               if (sent) {
-                setSidecars(previous => [address, ...previous.filter(entry => entry.ref.agentId !== address.ref.agentId)]);
+                setSidecars(previous => [{ ...address, executionId: sent }, ...previous.filter(entry => entry.ref.agentId !== address.ref.agentId)]);
               } else if (initialText) {
                 // Only restore what was already here, never edits or context made for the agent.
                 setText(current => current ? `${initialText}\n${current}` : initialText);

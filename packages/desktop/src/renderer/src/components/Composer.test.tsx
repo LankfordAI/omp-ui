@@ -5752,6 +5752,19 @@ describe("Composer agent recipients", () => {
     expect(document.activeElement).toBe(composerInput());
   });
 
+  it.each(["Recorded reminder", "Which deadline?"])("shows the exact deterministic response: %s", async text => {
+    setup();
+    const reply = thread(1, "stale answer");
+    const system = reply.messages.at(-1)!;
+    reply.messages.push({ ...system, id: receipt.id, text }, { ...system, id: "other", text: "unrelated" });
+    backendMock.getAgents.mockResolvedValue(reply);
+    renderComposer();
+    press(typeDraft("remind me @lark"), "Enter");
+    await act(async () => { press(composerInput(), "Enter"); });
+    expect(document.body.textContent).toContain(text);
+    expect(document.body.textContent).not.toMatch(/Waiting for a reply|unrelated|stale answer/);
+  });
+
   it("requires explicit context selection and Escape discards agent-only text without aborting", async () => {
     setup();
     const rpc = useStore.getState().rpc[TAB]!;

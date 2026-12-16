@@ -135,11 +135,14 @@ describe("agent inference broker", () => {
     expect(charges).toEqual([]);
   });
 
-  it.each(["lost meter", "failed commit"])("retains the bound and withholds tools after %s", async (fault) => {
+  it.each(["lost meter", "failed commit", "zero prompt", "zero completion", "zero usage"])("retains the bound and withholds tools after %s", async (fault) => {
     const { store, first } = budgetFixture();
     if (fault === "failed commit") store.db.exec(`CREATE TRIGGER fail_charge BEFORE UPDATE ON allocations WHEN NEW.status='settled'
       BEGIN SELECT RAISE(ABORT,'settlement failed'); END`);
-    const raw = chunk({ tool_calls: [{ ...call, index: 0 }] }, "tool_calls", fault === "lost meter" ? {} : { usage }) + done;
+    const prompt = fault === "zero prompt" || fault === "zero usage" ? 0 : usage.prompt_tokens;
+    const output = fault === "zero completion" || fault === "zero usage" ? 0 : usage.completion_tokens;
+    const meter = { prompt_tokens: prompt, completion_tokens: output, total_tokens: prompt + output };
+    const raw = chunk({ tool_calls: [{ ...call, index: 0 }] }, "tool_calls", fault === "lost meter" ? {} : { usage: meter }) + done;
     const { broker, post, charges, seen } = await fixture((res) => res.end(raw), first);
     const response = await post({ ...body, max_completion_tokens: 4 });
     expect(response.status).toBe(502);

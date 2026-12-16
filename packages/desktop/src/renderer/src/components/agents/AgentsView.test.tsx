@@ -187,6 +187,92 @@ describe("Agents workspace", () => {
     expect(container.querySelector("textarea")).toBeNull();
   });
 
+  it("stops every participating owner from an empty roster and reports confirmations, pending work and offline hosts separately", async () => {
+    const page = { ...snapshot(), agents: [], items: [], decisions: [] };
+    const joined = snapshot(remote);
+    mount(page, joined);
+    const missing = crypto.randomUUID();
+    const { state } = useStore.getState();
+    act(() => useStore.setState({ agentsLastSeen: { [missing]: Date.now() }, state: { ...state!, remoteInstances: [
+      { ...state!.remoteInstances[0]!, agentFeatures: { ...features, hostId: remote, pendingStops: 2 } },
+      remoteInstance({ id: "unsupported", persistentAgentsEnabled: true, agentFeatures: { ...features, hostId: crypto.randomUUID() } }),
+      remoteInstance({ id: "unidentified", nickname: "No ID", persistentAgentsEnabled: true, agentsProtocol: 1 }),
+      remoteInstance({ id: "off", persistentAgentsEnabled: false, agentsProtocol: 1, agentFeatures: { ...features, hostId: crypto.randomUUID() } }),
+    ] } }));
+    const receipt: Receipt = { id: crypto.randomUUID(), status: "accepted", revision: 0, itemId: null, reason: null };
+    const delayed = Promise.withResolvers<Receipt>();
+    submit.mockImplementation(async (_, id) => {
+      if (id === remote) return delayed.promise;
+      const refreshed = { ...page, seq: 6 };
+      useStore.setState({ agentsPage: refreshed, agentsByHost: { [local]: refreshed, [remote]: joined } });
+      return receipt;
+    });
+    act(() => button("Stop all").click());
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    expect(dialog.textContent).toContain("Independent sessions and routines continue");
+    expect(dialog.textContent).toContain(missing.slice(0, 8));
+    expect(dialog.textContent).toContain("No ID: Host identity unavailable");
+    expect(submit).not.toHaveBeenCalled();
+    await act(async () => button("Stop agents", dialog).click());
+    expect(submit.mock.calls.map(([, id]) => id).sort()).toEqual([local, remote].sort());
+    for (const [command] of submit.mock.calls) expect(command).toMatchObject({ target: null, expectedRevision: 0, intent: { kind: "stopAll" } });
+    expect(submit.mock.calls[0]![0].requestId).not.toBe(submit.mock.calls[1]![0].requestId);
+    expect(container.textContent).toContain("This host: Stop confirmed");
+    expect(container.textContent).toContain(`${missing.slice(0, 8)}: Offline`);
+    select("Agent host", remote);
+    await act(async () => {
+      const paused = { ...joined, seq: 6, agents: [{ ...joined.agents[0]!, state: "paused" as const }] };
+      useStore.setState(s => ({ agentsPage: paused, agentsByHost: { ...s.agentsByHost, [remote]: paused } }));
+      delayed.resolve(receipt);
+    });
+    expect(container.textContent).toContain("2 stops pending");
+    expect(container.textContent).not.toContain("box-a: Stop confirmed");
+    expect(container.textContent).toContain("This host: Stop confirmed");
+    act(() => useStore.setState({ state }));
+    expect(container.textContent).toContain("box-a: Stop confirmed");
+  });
+
+  it("never substitutes a new owner for a disconnected primary during stop confirmation", async () => {
+    const page = snapshot();
+    const joined = snapshot(remote);
+    page.primary = { hostId: remote, agentId: joined.agents[0]!.agentId };
+    mount(page, joined);
+    act(() => button("Stop all").click());
+    const replacement = crypto.randomUUID();
+    act(() => useStore.setState(s => ({ state: { ...s.state!, remoteInstances: [
+      remoteInstance({ nickname: "Replacement", persistentAgentsEnabled: true, agentsProtocol: 1, agentFeatures: { ...features, hostId: replacement } }),
+    ] }, agentsByHost: { [local]: page }, agentsPage: null })));
+    submit.mockRejectedValueOnce(new Error("unavailable"));
+    await act(async () => button("Stop agents", document.body).click());
+    expect(submit.mock.calls.map(([, id]) => id)).toEqual([local]);
+    expect(container.textContent).toContain("This host: Stop not confirmed");
+    expect(container.textContent).toContain(`${remote.slice(0, 8)}: Offline`);
+    expect(container.textContent).toContain("Replacement: Not included");
+    expect(useStore.getState().agentsByHost[local]?.primary).toEqual(page.primary);
+    expect(button("Stop all").disabled).toBe(false);
+    act(() => useStore.setState(s => ({ state: { ...s.state!, persistentAgentsEnabled: false } })));
+    expect(container.textContent).toBe("");
+  });
+
+  it("does not let a late accepted stop overwrite a newer refusal", async () => {
+    const page = snapshot();
+    mount(page);
+    const delayed = Promise.withResolvers<Receipt>();
+    const receipt: Receipt = { id: crypto.randomUUID(), revision: 0, status: "blocked", reason: "Unavailable", itemId: null };
+    submit.mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(receipt);
+    for (let i = 0; i < 2; i++) {
+      act(() => button("Stop all").click());
+      await act(async () => button("Stop agents", document.body).click());
+    }
+    await act(async () => {
+      const paused = { ...page, seq: 6, agents: [{ ...page.agents[0]!, state: "paused" as const }] };
+      useStore.setState({ agentsByHost: { [local]: paused }, agentsPage: paused });
+      delayed.resolve({ ...receipt, status: "accepted", reason: null });
+    });
+    expect(container.textContent).toContain("This host: Stop not confirmed");
+    expect(container.textContent).not.toContain("Stop confirmed");
+  });
+
   it("offers creation, promotion and import for an empty roster", () => {
     mount({ ...snapshot(), agents: [], items: [], decisions: [] });
     expect(button("Create").getAttribute("aria-pressed")).toBe("true");

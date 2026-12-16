@@ -15,6 +15,7 @@ import { ArtifactGuestBroker } from "./artifact-guest-broker";
 import { ArtifactThumbnailCapturer } from "./artifact-thumbnail-capturer";
 import { installHtmlArtifactGuard, isArtifactSessionLocked } from "./html-artifact-guard";
 import { MainBackend } from "./backend";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 
 if (process.platform === "linux") {
@@ -410,7 +411,9 @@ async function driver(): Promise<void> {
   mkdirSync(runDirectory, { recursive: true, mode: 0o700 });
   results.runDirectory = runDirectory;
   for (const workerPhase of ["write", "read"]) {
-    const childEnv: NodeJS.ProcessEnv = { ...process.env, XDG_CONFIG_HOME: join(runDirectory, "config"), XDG_DATA_HOME: join(runDirectory, "data") };
+    const childEnv = withoutAgentEnv();
+    childEnv.XDG_CONFIG_HOME = join(runDirectory, "config");
+    childEnv.XDG_DATA_HOME = join(runDirectory, "data");
     delete childEnv.ELECTRON_RUN_AS_NODE;
     const child = spawn(process.execPath, [join(__dirname, "artifact-library-smoke.js"), `--phase=${workerPhase}`, `--out=${runDirectory}`, ...process.argv.filter(value => /^--(?:ozone-platform|no-sandbox|disable-gpu)(?:=|$)/.test(value))], { stdio: "inherit", env: childEnv });
     worker = child;

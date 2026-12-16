@@ -214,6 +214,118 @@ it("pairs once, projects only affected item IDs and invalidates on device revoke
   expect(replacement.intake.pollAlerts(pair.token, seq)).toBeNull();
 });
 
+it("lets decisions and urgent failures pass quiet hours and Vacation without losing older device alerts", async () => {
+  const f = fixture();
+  const b = f.connect("alerts");
+  f.owner.start();
+  f.apply({ kind: "edit", patch: { vacation: true, timeZone: "America/New_York" } });
+  const pair = f.owner.intake.pairAlerts(f.owner.pair(b.id))!;
+  function emit(event: string, urgent = false) {
+    const id = f.apply({ kind: "manageItem", action: "assign", value: { summary: "Private", quote: "Sensitive",
+      urgent, condition: null, dueAt: null } }, 0);
+    activity(f.store.db, b.agentId, f.now(), event, id);
+    return { id, seq: f.store.sequence() };
+  }
+  const ordinary = emit("delivery:delivered");
+  const urgent = emit("execution:unknown", true);
+  const decision = emit("decision:waiting");
+  const page = f.owner.intake.pollAlerts(pair.token, pair.seq)!;
+  expect(page.items).toEqual([{ ...urgent, category: "urgent" }, { ...decision, category: "decision" }]);
+  expect(page.seq).toBeGreaterThan(ordinary.seq);
+  expect(f.owner.alerts(pair.seq)).toEqual(page);
+  f.advance(60 * 60_000); // 20:00 EST
+  f.apply({ kind: "edit", patch: { vacation: false } });
+  const blocked = emit("execution:blocked");
+  const urgentAtNight = emit("delivery:failed", true);
+  const approvalAtNight = emit("decision:waiting");
+  const quiet = f.owner.intake.pollAlerts(pair.token, page.seq)!;
+  expect(quiet.items).toEqual([{ ...urgentAtNight, category: "urgent" }, { ...approvalAtNight, category: "decision" }]);
+  const desktop = f.owner.alerts(page.seq);
+  expect(desktop).toEqual(quiet);
+  const next = await f.restart();
+  f.advance(12 * 60 * 60_000 - 1001);
+  expect(next.intake.pollAlerts(pair.token, quiet.seq)?.items).toEqual([]);
+  f.advance(1); // 08:00 EST, no new journal activity
+  const ready = next.intake.pollAlerts(pair.token, quiet.seq)!;
+  expect(ready.seq).toBeGreaterThan(quiet.seq);
+  expect(ready.items).toEqual([ordinary, blocked].map(({ id }) => ({ id, category: "outcome", seq: ready.seq })));
+  expect(next.intake.pollAlerts(pair.token, quiet.seq)).toEqual(ready); // lost response
+  expect(next.intake.pollAlerts(pair.token, ready.seq)?.items).toEqual([]);
+  expect(next.alerts(desktop.seq).items).toEqual(ready.items);
+  expect(next.alerts(ready.seq).items).toEqual([]);
+});
+
+it("pages a deferred backlog at the opening of an overnight notification window", () => {
+  const f = fixture();
+  const binding = f.connect("alerts");
+  f.owner.start();
+  f.apply({ kind: "edit", patch: { startHour: 22, endHour: 6 } });
+  const { intake } = f.owner;
+  const pair = intake.pairAlerts(f.owner.pair(binding.id))!;
+  f.advance(6 * 3_600_000);
+  const ids = Array.from({ length: 101 }, () => {
+    const id = f.apply({ kind: "manageItem", action: "assign", value: { summary: "Task", quote: "Review",
+      urgent: false, condition: null, dueAt: null } }, 0);
+    activity(f.store.db, binding.agentId, f.now(), "delivery:delivered", id);
+    return id;
+  });
+  const held = intake.pollAlerts(pair.token, pair.seq)!;
+  expect(held.items).toEqual([]);
+  f.advance(16 * 3_600_000);
+  const first = intake.pollAlerts(pair.token, held.seq)!;
+  expect(first.items.map(row => row.id)).toEqual(ids.slice(0, 100));
+  f.advance(3 * 3_600_000);
+  const second = intake.pollAlerts(pair.token, first.seq)!;
+  expect(second.items.map(row => row.id)).toEqual(ids.slice(100));
+  expect(second.items[0]!.seq).toBeGreaterThan(first.seq);
+  expect(intake.pollAlerts(pair.token, second.seq)?.items).toEqual([]);
+});
+
+it("does not expose a previous pairing's deferred items to a replacement device", () => {
+  const f = fixture();
+  const b = f.connect("alerts");
+  f.owner.start();
+  const { intake } = f.owner;
+  const old = intake.pairAlerts(f.owner.pair(b.id))!;
+  const id = f.apply({ kind: "manageItem", action: "assign", value: { summary: "Private", quote: "Sensitive",
+    urgent: false, condition: null, dueAt: null } }, 0);
+  activity(f.store.db, b.agentId, f.now(), "delivery:failed", id);
+  expect(intake.pollAlerts(old.token, old.seq)?.items).toEqual([]);
+  const replacement = intake.pairAlerts(f.owner.pair(b.id))!;
+  f.advance(8 * 60 * 60_000);
+  expect(intake.pollAlerts(old.token, old.seq)).toBeNull();
+  expect(intake.pollAlerts(replacement.token, 0)?.items).toEqual([]);
+});
+
+it("retires a conflicting Telegram poller and permits only one explicit same-owner reconnect", async () => {
+  const f = fixture();
+  const b = f.connect("telegram", "12345678", "42.42.0");
+  f.configure([b, `12345678:${"b".repeat(35)}`]);
+  const polling = Promise.withResolvers<void>();
+  let attempts = 0;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const ok = (result: unknown) => Response.json({ ok: true, result });
+    if (url.endsWith("/getMe")) { attempts++; return ok({ id: 12345678, is_bot: true }); }
+    if (url.endsWith("/getWebhookInfo")) return ok({ url: attempts === 1 ? "https://conflict.invalid" : "" });
+    if (!JSON.parse(String(init.body)).timeout) return ok([]);
+    const pending = Promise.withResolvers<Response>();
+    init.signal!.addEventListener("abort", () => pending.reject(new Error("shutdown")), { once: true });
+    polling.resolve();
+    return pending.promise;
+  });
+  f.owner.start();
+  await vi.waitFor(() => expect(f.owner.failedBindings([b])).toEqual([b.id]));
+  f.owner.changed();
+  expect(attempts).toBe(1);
+  expect(f.owner.reconnect(randomUUID(), b.id, b.revision)).toBe(false);
+  expect(f.owner.reconnect(b.agentId, b.id, b.revision + 1)).toBe(false);
+  expect(f.owner.reconnect(b.agentId, b.id, b.revision)).toBe(true);
+  expect(f.owner.reconnect(b.agentId, b.id, b.revision)).toBe(false);
+  await polling.promise;
+  expect(f.owner.failedBindings([b])).toEqual([]);
+  expect(attempts).toBe(2);
+});
+
 it("commits Telegram offsets before inference and never retries a send with a lost acknowledgement", async () => {
   const f = fixture();
   f.fund();

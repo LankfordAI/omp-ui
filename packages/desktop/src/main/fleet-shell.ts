@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import type { ChildProcess } from "node:child_process";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 
 export interface FleetCommandSpec {
   command: string;
@@ -52,7 +53,7 @@ export function killProcessTree(child: ChildProcess, platform: NodeJS.Platform =
   if (child.pid === undefined) return;
   if (platform === "win32") {
     try {
-      spawn("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore" });
+      spawn("taskkill", ["/T", "/F", "/PID", String(child.pid)], { env: withoutAgentEnv(), stdio: "ignore" });
     } catch {
       // A dead child or missing taskkill changes nothing about the outcome.
     }
@@ -104,7 +105,7 @@ export function launchFleetShell(
   onData: (stream: "stdout" | "stderr", chunk: Buffer) => void,
 ): FleetShellHandle {
   const platform = deps.platform ?? process.platform;
-  const env = deps.env ?? process.env;
+  const env = withoutAgentEnv(deps.env);
   const plan = shellPlan(platform, command);
   const spawner = deps.spawnFn ?? defaultSpawn;
   const { promise, resolve, reject } = Promise.withResolvers<{ exitCode: number | null; spawnError: string | null }>();

@@ -1060,7 +1060,7 @@ export class MainBackend {
       verifyPeerToken: (token) => {
         const peer = this.fleetPeers.match(token);
         if (peer === null) return null;
-        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label };
+        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label, agentOnly: peer.agentOnly };
       },
       redeemInvite: (req) => {
         const ceiling = this.registry.getSetting("fleetExecCeiling");
@@ -1068,6 +1068,7 @@ export class MainBackend {
         if (!res.ok) return { status: res.status, error: res.reason };
         const { peer, token } = this.fleetPeers.createPeer({
           instanceId: req.instanceId,
+          agentOnly: req.agentOnly,
           label: req.label,
           rung: res.rung,
         });
@@ -1098,6 +1099,7 @@ export class MainBackend {
           body: {
             peerToken: token,
             peerId: peer.peerId,
+            agentOnly: peer.agentOnly,
             memberInstanceId: this.registry.getSetting("instanceId"),
             effectiveRung: res.rung,
             ceiling,
@@ -1343,6 +1345,7 @@ export class MainBackend {
       routines: this.routines,
       registryDir: path.dirname(registryFile),
       isJoined: (hostId) => this.remoteInstances.isAgentOwner(hostId),
+      peerCredentials: { inbound: this.fleetPeers, outbound: this.remoteInstances.peerCredentials },
       onAlert: (event) => this.notifier.notifyAgent(event),
       hostId: this.registry.getSetting("instanceId"),
       enabled: this.registry.getSetting("persistentAgentsEnabled"),

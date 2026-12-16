@@ -137,6 +137,7 @@ const intent = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("grant"), grant }),
   z.strictObject({ kind: z.literal("revoke"), grantId: uuid }),
   z.strictObject({ kind: z.literal("stopWorker"), workerId: uuid }),
+  z.strictObject({ kind: z.literal("reconnectTelegram"), bindingId: uuid }),
   z.strictObject({ kind: z.enum(["pause", "resume", "archive", "restore", "stop", "stopAll"]) }),
   z.strictObject({
     kind: z.literal("send"), text: message, threadId: uuid.optional(), originSessionId: uuid.optional(),
@@ -162,7 +163,7 @@ const intent = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("manageBinding"), action: z.enum(["connect", "disconnect", "rotate", "revoke"]), binding }),
 ]);
 
-const command = z.strictObject({ requestId: uuid, target: ref.nullable(), expectedRevision: count, intent })
+const command = z.strictObject({ requestId: uuid, target: ref.nullable(), expectedHostId: uuid.optional(), expectedRevision: count, intent })
   .refine(({ target, intent }) => {
     switch (intent.kind) {
       case "create": case "promote": case "setPrimary": case "stopAll": return target === null;

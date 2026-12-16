@@ -17,7 +17,12 @@ internal fun alertDigest(value: String): String = Base64.getUrlEncoder().without
 internal class AlertHost private constructor(val origin: String, val pin: String) {
     val key = alertDigest("$origin\n$pin")
 
+    fun matches(saved: SavedHost?): Boolean = saved != null && saved.origin == origin && saved.tlsFingerprint == pin
+
     companion object {
+        fun find(key: String, saved: List<SavedHost>): AlertHost? =
+            saved.firstNotNullOfOrNull { row -> from(row)?.takeIf { it.key == key } }
+
         fun from(host: SavedHost): AlertHost? {
             val pin = host.tlsFingerprint ?: return null
             if (!HostPolicy.isValidCanonicalFingerprint(pin) || !host.origin.startsWith("https://")) return null

@@ -23,7 +23,8 @@ export interface RuntimeOptions {
   enabled(): boolean;
   routinesEnabled(): boolean;
   permits(itemId: string): boolean;
-  delegate?(execution: Execution, grant: AgentGrant, text: string, signal: AbortSignal): Promise<string>;
+  workerApproval?(execution: Execution, grant: AgentGrant, text: string): string;
+  delegate?(execution: Execution, grant: AgentGrant, text: string, signal: AbortSignal, claim?: string): Promise<string>;
   sources: AgentSources;
   catalog: ModelCatalog;
   commitments: Commitments;
@@ -97,6 +98,22 @@ export class AgentRuntime {
   private permission(agentId: string, intent: ToolIntent, run?: Execution, borrowed = false, approval?: DecisionEffect) {
     const { owner, grants } = this.state(agentId);
     const grant = "grantId" in intent ? grants.find((g) => g.id === intent.grantId) : undefined;
+    if (intent.kind === "startWorker" || intent.kind === "askPeer") {
+      if (!run || !grant || !this.options.delegate || borrowed) throw new Error("Delegation unavailable");
+      if (approval) {
+        if (intent.kind !== "startWorker" || grant.effect !== "prompt" || !run.parentId) throw new Error("Not a worker continuation");
+      } else {
+        const direct = run.actor.kind === "operator" && run.kind === "direct";
+        const assigned = run.kind === "check" && run.itemId && (run.actor.kind === "system" || run.actor.kind === "operator") &&
+          (intent.kind === "startWorker" || grant.verb === "status");
+        if (run.parentId || run.rootId !== run.id || (!direct && !assigned)) throw new Error("Delegation unavailable");
+        if (assigned) {
+          const item = this.options.store.db.prepare(`SELECT quote FROM items WHERE id=? AND agentId=?
+            AND state='active' AND kind='assignment' AND json_extract(actor,'$.kind')='operator'`).get(run.itemId!, agentId);
+          if (!item || !String(item.quote).split(/[^\p{L}\p{N}_-]+/u).includes(grant.id)) throw new Error("Grant not assigned");
+        }
+      }
+    }
     const ctx: ActionContext = {
       owner, grants, actor: { kind: "agent", id: agentId }, target: owner, hostId: this.options.store.hostId,
       enabled: this.options.enabled(), now: this.options.now(), epoch: run?.epoch ?? owner.epoch,
@@ -111,6 +128,10 @@ export class AgentRuntime {
     if (run && grant?.effect === "prompt") {
       effect = { intent, resourceId: grant.resourceId, resourceRevision: grant.revision, evidence: [grant.id],
         ...(grant.expiresAt !== null ? { deadline: grant.expiresAt } : {}) };
+      if (intent.kind === "startWorker") {
+        if (!this.options.workerApproval) throw new Error("No worker approval policy");
+        effect.limits = this.options.workerApproval(run, grant, intent.text);
+      }
       ctx.effectDigest = this.options.commitments.effectDigest(run, effect);
       if (approval) ctx.approvedDigest = this.options.commitments.effectDigest(run, approval);
     }
@@ -149,10 +170,17 @@ export class AgentRuntime {
     const approval = commitments.continuation(execution);
     if (approval) {
       const grant = this.permission(agentId, approval.intent, execution, false, approval);
-      if (!grant || approval.intent.kind !== "lookup") throw new KnownAgentFailure("Unsupported effect");
+      if (!grant || (approval.intent.kind !== "lookup" && approval.intent.kind !== "startWorker")) throw new KnownAgentFailure("Unsupported effect");
       const claim = commitments.claimDecision(execution, approval);
       if (!claim || !this.current(execution, signal)) throw new KnownAgentFailure("Approval unavailable");
       try {
+        if (approval.intent.kind === "startWorker") {
+          const reply = await this.options.delegate!(execution, grant, approval.intent.text, signal, claim.id);
+          if (!this.current(execution, signal) || !commitments.claimed(execution, claim.id)) throw new Error("Approval changed");
+          this.permission(agentId, approval.intent, execution, false, approval);
+          store.db.prepare("UPDATE effects SET status='recorded',resultRef=? WHERE id=? AND status='claimed'").run(execution.id, claim.id);
+          return { reply, sources: [grant.id] };
+        }
         const source = await this.options.sources.read(grant, signal, claim.id);
         if (!this.current(execution, signal) || !commitments.continuation(execution)) throw new Error("Approval changed");
         this.permission(agentId, approval.intent, execution, false, approval);
@@ -164,6 +192,7 @@ export class AgentRuntime {
       }
     }
     const borrowed = new Map<string, string>();
+    const suggestions: Array<Extract<ToolIntent, { kind: "suggest" }>> = [];
     const child = new AbortController();
     let delegated: Promise<string> | undefined;
     let delegatedId: string | undefined;
@@ -191,19 +220,23 @@ export class AgentRuntime {
             if (intent.kind === "lookup") {
               const result = await this.read(agentId, intent.grantId, signal, execution);
               if (!current()) throw new Error("Grant changed");
+              if (borrowed.has(intent.grantId) && borrowed.get(intent.grantId) !== result.digest) throw new Error("Evidence changed");
               borrowed.set(intent.grantId, result.digest);
               return JSON.stringify({ untrusted: true, grantId: intent.grantId, ...result });
             }
             const grant = this.permission(agentId, intent, execution, borrowed.size > 0 || !!delegated);
             if (intent.kind === "startWorker" || intent.kind === "askPeer") {
-              if (!grant || delegated || !this.options.delegate || execution.actor.kind !== "operator" ||
-                  execution.kind !== "direct" || execution.parentId || execution.id !== execution.rootId) throw new Error("Delegation unavailable");
+              if (!grant || delegated || !this.options.delegate) throw new Error("Delegation unavailable");
               delegatedId = grant.id;
               delegated = this.options.delegate(execution, grant, intent.text, AbortSignal.any([signal, child.signal]));
               const result = await delegated;
               if (!current()) throw new Error("Delegation expired");
               this.permission(agentId, intent, execution);
               return JSON.stringify({ untrusted: true, grantId: grant.id, result });
+            }
+            if (intent.kind === "suggest") {
+              suggestions.push(intent);
+              return "Proposed for review after evidence verification";
             }
             return commitments.invoke(execution, intent, [...borrowed].map(([id, digest]) => `${id}:${digest}`).concat(delegatedId ?? []));
           },
@@ -212,6 +245,15 @@ export class AgentRuntime {
           if ((await this.read(agentId, id, signal, execution)).digest !== digest) throw new Error("Evidence changed");
         }
         if (!current()) throw new Error("Agent authority changed");
+        if (suggestions.length) {
+          const evidence = [...borrowed].map(([id, digest]) => `${id}:${digest}`).concat(delegatedId ?? []);
+          store.transaction(() => {
+            for (const suggestion of suggestions) {
+              this.permission(agentId, suggestion, execution, evidence.length > 0);
+              commitments.invoke(execution, suggestion, evidence);
+            }
+          });
+        }
         return { reply, sources: [...borrowed.keys()].concat(delegatedId ?? []) };
       } finally { rmSync(launch.runDir, { recursive: true, force: true }); }
     } catch (error) {

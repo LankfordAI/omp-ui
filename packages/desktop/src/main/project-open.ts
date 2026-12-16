@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { ProjectOpenAvailability, ProjectOpenTarget } from "@omp-ui/core";
 import { readEnvPath, vscodeUrlPath, withoutAppImageRuntime } from "@omp-ui/core";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 import { app } from "electron";
 
 import { openExternal, openPath, spawnDetached } from "./system-open";
@@ -50,7 +51,7 @@ const electronHost: ProjectOpenHost = {
   // ES2022, same convention as live-entry.ts.
   runLauncher: (file, args, cwd) =>
     new Promise((resolve, reject) => {
-      const child = spawn(file, args, { cwd, stdio: "ignore", env: withoutAppImageRuntime() });
+      const child = spawn(file, args, { cwd, stdio: "ignore", env: withoutAgentEnv(withoutAppImageRuntime()) });
       child.on("error", reject);
       child.on("exit", (code, signal) => {
         if (code === 0) resolve();

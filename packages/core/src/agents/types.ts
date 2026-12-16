@@ -56,6 +56,7 @@ export type AgentIntent =
   | { kind: "grant"; grant: GrantInput }
   | { kind: "revoke"; grantId: string }
   | { kind: "stopWorker"; workerId: string }
+  | { kind: "reconnectTelegram"; bindingId: string }
   | { kind: "pause" | "resume" | "archive" | "restore" | "stop" }
   | { kind: "stopAll" }
   | { kind: "send"; text: string; threadId?: string; originSessionId?: string; contextIds?: string[] }
@@ -71,7 +72,7 @@ export type AgentIntent =
   | { kind: "confirmImport"; digest: string; name: string; selected: string[]; replace: string[]; undo?: boolean }
   | { kind: "promote"; sessionId: string; name: string; messageIds: string[]; knowledgeIds: string[]; skillIds?: string[]; suggestions: string[] }
   | { kind: "manageBinding"; action: "connect" | "disconnect" | "rotate" | "revoke"; binding: AgentBinding };
-export interface Command { requestId: string; target: AgentRef | null; expectedRevision: number; intent: AgentIntent }
+export interface Command { requestId: string; target: AgentRef | null; expectedHostId?: string; expectedRevision: number; intent: AgentIntent }
 export interface Receipt { id: string; revision: number; status: "accepted" | "duplicate" | "blocked" | "conflict"; itemId: string | null; reason: string | null }
 export interface PromotionEntry { id: string; role: "user" | "assistant"; text: string }
 export interface AgentQuery {
@@ -83,6 +84,7 @@ export interface AgentPage {
   promotion?: PromotionEntry[];
   importPreview?: ImportPreview;
   workers?: WorkerDetail[];
+  failedBindings?: string[];
   hostId: string; seq: number; next: number | null; primary: AgentRef | null; primaryRevision: number;
   agents: AgentSummary[]; grants: AgentGrant[]; items: AgentItem[]; schedules: AgentSchedule[]; decisions: AgentDecision[];
   threads: AgentThread[]; messages: AgentMessage[]; knowledge: Knowledge[]; versions: Knowledge[]; activity: AgentActivity[];

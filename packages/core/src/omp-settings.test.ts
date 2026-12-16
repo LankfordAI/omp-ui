@@ -160,6 +160,17 @@ describe("readOmpGoalContinuationModes", () => {
 
 describe("readOmpSettings", () => {
 
+  it("runs catalog probes with explicit provider access but no agent owner env", async () => {
+    const env = { ...process.env, OPENAI_API_KEY: "ordinary", OMP_UI_AGENT_KEY_TEST: "private", OMP_UI_AGENT_SOURCES: "private" };
+    const stdout = await execOmpConfigRunner(process.execPath)([
+      "-e",
+      `process.stdout.write(JSON.stringify([process.env.OPENAI_API_KEY === "ordinary",
+        Object.keys(process.env).some(key => /^OMP_UI_AGENT_/i.test(key))]))`,
+    ], { cwd: os.tmpdir(), env });
+    expect(JSON.parse(stdout)).toEqual([true, false]);
+    expect(env.OMP_UI_AGENT_KEY_TEST).toBe("private");
+  });
+
   it("forces plain output on every spawn (issue #812)", async () => {
     // The real execFile runner, with node standing in for omp: the child
     // prints what the environment it received carries. An inherited

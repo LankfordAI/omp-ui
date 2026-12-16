@@ -82,6 +82,41 @@ it("redeems a direct operator read once, without a second inference or autonomou
   expect(store.db.prepare("SELECT count(*) AS n FROM effects WHERE decisionId=?").get(decision.id)?.n).toBe(1);
 });
 
+it.each(["stable", "changed", "removed"])("publishes proposals only after a %s source is rechecked", async (outcome) => {
+  const { options, store, apply } = fixture();
+  const root = join(options.registryDir, "notes");
+  mkdirSync(root);
+  const file = join(root, "status.md");
+  writeFileSync(file, "a fact");
+  const sources = new AgentSources({ store, projects: () => [], env: {
+    OMP_UI_AGENT_SOURCES: JSON.stringify([{ source: "vault", label: "fixture", root, path: "status.md" }]),
+  } });
+  const g = apply({ kind: "grant", grant: { source: "vault", resourceId: sources.list()[0].id,
+    fields: ["text"], verb: "read", effect: "allow", expiresAt: null } });
+  apply({ kind: "send", text: "Look for changes" }, 2);
+  const [run] = store.claimDue(100, 1);
+  const proposals = () => store.db.prepare("SELECT summary FROM items WHERE state='suggested'").all();
+  const runtime = new AgentRuntime({ ...options, sources,
+    probe: async () => ({ key: "fixture", version: "test", transport: "rpc-host-tools" }),
+    turn: async ({ invoke }) => {
+      await invoke({ kind: "lookup", grantId: g.id });
+      await invoke({ kind: "suggest", text: "Publish reviewed note" });
+      expect(proposals()).toEqual([]);
+      if (outcome === "changed") writeFileSync(file, "new evidence");
+      if (outcome === "removed") rmSync(file);
+      return "done";
+    },
+  });
+  const task = runtime.run(run, new AbortController().signal);
+  if (outcome === "stable") {
+    await expect(task).resolves.toMatchObject({ reply: "done" });
+    expect(proposals()).toEqual([{ summary: "Publish reviewed note" }]);
+  } else {
+    await expect(task).rejects.toThrow(/changed|unavailable/);
+    expect(proposals()).toEqual([]);
+  }
+});
+
 it("does not open a broker if the epoch changes during binary revalidation", async () => {
   const { options, store, apply } = fixture();
   apply({ kind: "send", text: "status" });

@@ -8,7 +8,7 @@ import { currentAgent, type AgentAddress } from "./AgentRecipientScope";
 /** Only the latest reply for this session leaves the thread read. In particular,
  * no agent text enters rpc.items, composerQueue, draft history or notices. */
 export function AgentSidecar({ address, seq, compact, onDismiss }: {
-  address: AgentAddress;
+  address: AgentAddress & { executionId: string };
   seq: number;
   compact: boolean;
   onDismiss(): void;
@@ -27,9 +27,13 @@ export function AgentSidecar({ address, seq, compact, onDismiss }: {
           setResult({ seq, text: null, failed: true });
           return;
         }
-        const latest = page.messages.findLast(message => message.threadId === homeId && message.epoch === epoch &&
-          message.originSessionId === sessionId && (message.role === "agent" || message.role === "operator"));
-        setResult({ seq, text: latest?.role === "agent" ? latest.text : null, failed: false });
+        // Deterministic acknowledgments share their send's execution ID. Never
+        // substitute a generic notice, or another session's Home response.
+        const scoped = page.messages.filter(message => message.threadId === homeId && message.epoch === epoch &&
+          message.originSessionId === sessionId);
+        const ack = scoped.find(message => message.role === "system" && message.id === address.executionId);
+        const latest = scoped.findLast(message => message.role === "agent" || message.role === "operator");
+        setResult({ seq, text: ack?.text ?? (latest?.role === "agent" ? latest.text : null), failed: false });
       } catch {
         if (!retired) setResult({ seq, text: null, failed: true });
       }

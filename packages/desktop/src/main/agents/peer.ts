@@ -4,8 +4,10 @@ import type { AgentGrant, AgentRef, AgentResource, Execution, GrantInput } from 
 import { AgentPeerTransport, parsePeerEnvelope, peerDigest, type AgentPeerHandler, type PeerEnvelope, type PeerReceipt } from "@omp-ui/server/agent-peer";
 import { MAX_INPUT_TOKENS } from "./budget";
 import { PeerJournal, type Dispatch } from "./peer-journal";
-import { PeerPolicy, requirePeer, safeText } from "./peer-policy";
+import { PeerPolicy, requirePeer, safeText, type PeerCredentials } from "./peer-policy";
 import { claimWork, inference, perform, reserve, type PeerRuntime } from "./peer-work";
+
+export type { PeerCredentials } from "./peer-policy";
 
 const LEASE = 60_000;
 const RENEW = 20_000;
@@ -16,6 +18,8 @@ interface Options {
   now(): number;
   changed(): void;
   enabled?(): boolean;
+  permits?(itemId: string): boolean;
+  peerCredentials?: PeerCredentials;
   runtime?: PeerRuntime;
 }
 
@@ -43,16 +47,28 @@ export class AgentPeers {
   private readonly nextStop = new Map<string, number>();
   private timer?: NodeJS.Timeout;
   private disposed = false;
+  private pairing?: AbortController;
 
   constructor(private readonly options: Options) {
     const { store, hostId, env, now } = options;
     requirePeer(store.hostId === hostId);
-    this.policy = new PeerPolicy(store, env);
+    this.policy = new PeerPolicy(store, env, options.peerCredentials);
     this.journal = new PeerJournal(store, now);
     this.transport = new AgentPeerTransport({ hostId, now, pair: id => this.policy.pair(id),
+      authorize: envelope => this.authorize(envelope),
       receive: (sender, envelope) => this.receive(sender, envelope) });
     this.handle = this.transport.handle;
     if (this.pendingStops()) this.arm();
+  }
+
+  start(): void {
+    const { peerCredentials, enabled, changed } = this.options;
+    if (!peerCredentials?.pair || this.pairing || this.disposed || enabled?.() === false) return;
+    const { signal } = this.pairing = new AbortController();
+    const task = peerCredentials.pair(signal).then(paired => {
+      if (paired && !signal.aborted && enabled?.() !== false) changed();
+    }).catch(() => { /* A failed pairing cannot disable unrelated agents. */ }).finally(() => this.tasks.delete(task));
+    this.tasks.add(task);
   }
 
   list(): AgentResource[] { return this.policy.list(); }
@@ -61,12 +77,17 @@ export class AgentPeers {
     return Number(this.options.store.db.prepare("SELECT count(*) AS n FROM peer_dispatches WHERE state='stopping'").get()!.n);
   }
 
-  async requestPeer(ref: AgentRef, envelope: PeerEnvelope): Promise<PeerReceipt> {
+  private authorize(envelope: PeerEnvelope): boolean {
+    if (this.disposed) return false;
     const d = this.journal.read(envelope.verb === "validate" ? "in" : "out", envelope.dispatchId);
-    requirePeer(!this.disposed && d && canonical(ref) === canonical(envelope.target));
+    if (!d) return false;
     this.match(d, envelope);
-    if (envelope.verb === "stop") requirePeer(d.state === "stopping");
-    else requirePeer(this.current(d));
+    // A cancellation is deliberately still possible after revoking the work.
+    return envelope.verb === "stop" ? d.state === "stopping" : this.current(d);
+  }
+
+  async requestPeer(ref: AgentRef, envelope: PeerEnvelope): Promise<PeerReceipt> {
+    requirePeer(canonical(ref) === canonical(envelope.target) && this.authorize(envelope));
     const answer = await this.transport.requestPeer(ref, envelope);
     requirePeer(!this.disposed && answer.requestDigest === envelope.requestDigest && answer.dispatchId === envelope.dispatchId);
     return answer;
@@ -85,10 +106,35 @@ export class AgentPeers {
     try {
       const owner = this.policy.authority(d.direction, d.envelope, at, d.grantId);
       if (owner.epoch !== d.epoch) return false;
+      if (d.direction === "out") {
+        const e = d.envelope;
+        return d.executionId === e.rootId && !!this.origin(e.source.agentId, e.rootId, e.epoch, e.verb, d.grantId, at);
+      }
       return !d.executionId || !!store.db.prepare(`SELECT 1 FROM executions e JOIN threads t ON t.id=e.threadId AND t.agentId=e.agentId
         WHERE e.id=? AND e.status='running' AND e.leaseUntil>? AND e.epoch=? AND t.epoch=e.epoch
         AND (e.itemId IS NULL OR EXISTS (SELECT 1 FROM items WHERE id=e.itemId AND state='active'))`).get(d.executionId, at, d.epoch);
     } catch { return false; }
+  }
+
+  /** Re-read the root and audience on every send, renewal and reverse validation.
+   * A scheduled check can read typed status only when the operator explicitly
+   * named the grant in the assignment, not a suggestion or model-generated input. */
+  private origin(agentId: string, id: string, epoch: number, verb: PeerEnvelope["verb"], grantId: string, at: number) {
+    const row = this.options.store.db.prepare(`SELECT e.leaseUntil,e.threadId,e.kind,e.itemId,e.actor,i.quote
+      FROM executions e JOIN threads t ON e.threadId=t.id AND t.agentId=e.agentId
+      LEFT JOIN items i ON i.id=e.itemId AND i.agentId=e.agentId
+      LEFT JOIN schedules s ON s.id=e.scheduleId AND s.itemId=i.id AND s.agentId=e.agentId AND s.revision=e.scheduleRevision
+      WHERE e.id=? AND e.agentId=? AND e.epoch=? AND e.epoch=t.epoch AND e.rootId=e.id AND e.parentId IS NULL
+        AND e.status='running' AND e.leaseUntil>? AND t.audience='operator'
+        AND ((e.kind='direct' AND e.itemId IS NULL AND json_extract(e.actor,'$.kind')='operator') OR
+          (e.kind='check' AND ?='status' AND i.state='active' AND i.kind='assignment' AND json_extract(i.actor,'$.kind')='operator'
+            AND s.kind='agent' AND (json_extract(e.actor,'$.kind')='operator' OR
+              (json_extract(e.actor,'$.kind')='system' AND json_extract(e.actor,'$.id')=s.id
+                AND (s.enabled=1 OR json_extract(s.schedule,'$.kind')='once')))))`)
+      .get(id, agentId, epoch, at, verb);
+    if (row?.kind === "check" && (!String(row.quote).split(/[^\p{L}\p{N}_-]+/u).includes(grantId) ||
+        !this.options.permits?.(String(row.itemId)))) return;
+    return row;
   }
 
   async invoke(execution: Execution, grant: AgentGrant, text: string, signal: AbortSignal): Promise<string> {
@@ -102,14 +148,9 @@ export class AgentPeers {
     const key = hash(canonical([execution.id, grant.id, payload]));
     const db = store.db;
     const d = store.transaction(() => {
-      // Do not accept a synthetic execution, a peer task, an inferred follow-on
-      // or an execution whose original operator audience has been lost.
-      const run = db.prepare(`SELECT e.leaseUntil FROM executions e JOIN threads t ON e.threadId=t.id AND t.agentId=e.agentId
-        WHERE e.id=? AND e.agentId=? AND e.threadId=? AND e.epoch=? AND e.epoch=t.epoch AND e.rootId=? AND e.parentId IS NULL
-        AND e.status='running' AND e.leaseUntil>? AND t.audience='operator' AND e.kind='direct' AND e.rootId=e.id
-        AND json_extract(e.actor,'$.kind')='operator'`).get(execution.id, execution.agentId,
-          execution.threadId, execution.epoch, execution.rootId, at);
-      requirePeer(run);
+      const run = this.origin(execution.agentId, execution.id, execution.epoch, resource.op, grant.id, at);
+      requirePeer(run && execution.rootId === execution.id && execution.parentId === null && execution.threadId === run.threadId &&
+        execution.kind === run.kind && execution.itemId === run.itemId && canonical(execution.actor) === run.actor);
       const existing = db.prepare(`SELECT dispatchId FROM peer_dispatches WHERE direction='out' AND idempotencyKey=?`).get(key);
       if (existing) {
         const prior = this.journal.read("out", String(existing.dispatchId))!;
@@ -390,6 +431,7 @@ export class AgentPeers {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    this.pairing?.abort();
     clearTimeout(this.timer);
     for (const d of this.journal.open()) {
       this.journal.stopping(d);

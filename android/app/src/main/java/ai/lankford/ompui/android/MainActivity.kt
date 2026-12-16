@@ -138,11 +138,7 @@ class MainActivity : ComponentActivity() {
     private val alerts by lazy { AgentAlerts(this) }
     private var permissionHost: AlertHost? = null
     private var retryQueue: AlertHost? = null
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val host = permissionHost ?: return@registerForActivityResult
-        permissionHost = null
-        if (granted && alerts.canPost()) promptAlertCode(host) else explainBlockedAlerts()
-    }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission(), ::onAlertPermissionResult)
     private val signInWorker = Executors.newSingleThreadExecutor()
     private val pinnedWorker = Executors.newSingleThreadExecutor()
 
@@ -215,6 +211,10 @@ class MainActivity : ComponentActivity() {
             startDataClearing()
         } else {
             alerts.restore()
+            // Restore before ActivityResultRegistry delivers a pending result at STARTED. Never re-launch the request.
+            savedInstanceState?.getString(ALERT_PERMISSION_HOST)?.let { key ->
+                permissionHost = AlertHost.find(key, savedHosts.all())?.takeUnless(alerts::enabled)
+            }
             val remembered = preferences.getString("origin", "") ?: ""
             if (savedInstanceState == null) openNotification(intent)
             else if (savedInstanceState.getBoolean("connected") && remembered.isNotBlank()) {
@@ -629,7 +629,7 @@ class MainActivity : ComponentActivity() {
         host.pendingToken = null
         hosts[origin]?.let { if (it !== host) retire(it) }
         if (previousPin != null && previousPin != pin) {
-            previousRecord?.let(AlertHost::from)?.let(alerts::disable)
+            previousRecord?.let(AlertHost::from)?.let(::stopAlerts)
             signIns.deletePinnedSession(origin, previousPin)
         }
         if (previousPin == null) signIns.delete(origin)
@@ -1287,7 +1287,7 @@ class MainActivity : ComponentActivity() {
             if (alerts.enabled(host)) {
                 if (!alerts.canPost()) actions += getString(R.string.agent_alert_blocked) to ::explainBlockedAlerts
                 actions += getString(R.string.agent_alert_disable) to {
-                    alerts.disable(host)
+                    stopAlerts(host)
                     notice(getString(R.string.agent_alert_disabled))
                 }
             } else {
@@ -1312,21 +1312,38 @@ class MainActivity : ComponentActivity() {
 
     private fun stopAlerts(origin: String, pin: String?) {
         val host = savedHosts.get(origin)?.let(AlertHost::from) ?: return
-        if (host.pin == pin) {
-            if (permissionHost?.key == host.key) permissionHost = null
-            if (retryQueue?.key == host.key) retryQueue = null
-            alerts.disable(host)
-        }
+        if (host.pin == pin) stopAlerts(host)
+    }
+
+    private fun stopAlerts(host: AlertHost) {
+        if (permissionHost?.key == host.key) permissionHost = null
+        if (retryQueue?.key == host.key) retryQueue = null
+        alerts.disable(host)
     }
 
     private fun requestAlerts(host: AlertHost) {
-        if (!canShowDialog()) return
-        if (alerts.canPost()) promptAlertCode(host)
-        else if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            permissionHost = host
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else explainBlockedAlerts()
+            if (beginAlertPermission(host)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else continueAlertOptIn(host, granted = true)
+    }
+
+    internal fun beginAlertPermission(host: AlertHost): Boolean {
+        if (permissionHost != null || !canShowDialog() || !alerts.canEnable(host)) return false
+        permissionHost = host
+        return true
+    }
+
+    internal fun onAlertPermissionResult(granted: Boolean) {
+        val host = permissionHost ?: return
+        permissionHost = null
+        continueAlertOptIn(host, granted)
+    }
+
+    private fun continueAlertOptIn(host: AlertHost, granted: Boolean) {
+        // The saved pin can change even after recreation, before either a grant or a denial arrives.
+        if (!canShowDialog() || !alerts.canEnable(host)) return
+        if (granted && alerts.canPost()) promptAlertCode(host) else explainBlockedAlerts()
     }
 
     private fun explainBlockedAlerts() {
@@ -1339,7 +1356,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun promptAlertCode(host: AlertHost) {
-        if (!canShowDialog() || savedHosts.get(host.origin)?.tlsFingerprint != host.pin) return
         val code = passwordField().apply {
             id = R.id.agent_alert_code
             setHint(R.string.agent_alert_code)
@@ -1628,6 +1644,8 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("connected", active != null)
         outState.putBoolean("queue", webView?.url == active?.viewOrigin?.plus(HostPolicy.AGENT_QUEUE) && active != null)
+        // Only the digest of the canonical origin and pin, never a pairing code or sign-in.
+        permissionHost?.let { outState.putString(ALERT_PERMISSION_HOST, it.key) }
         // Do not save WebView history, form values, pairing URLs, or DOM into the Activity bundle.
         super.onSaveInstanceState(outState)
     }
@@ -1707,6 +1725,7 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     companion object {
+        private const val ALERT_PERMISSION_HOST = "alertPermissionHostKey"
         private const val MAX_LIVE_HOSTS = 4
         private const val MAX_PASSWORD = 1024
         private val MIME = Regex("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")

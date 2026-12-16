@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isValidTimeZone, type PromptSchedule } from "../scheduled-prompt";
-import { checkOutstanding, enqueueSchedule, nextAgentRun } from "./schedule";
+import { checkOutstanding, enqueueSchedule, nextAgentRun, saveSchedule } from "./schedule";
 import type { PreparedRoutine } from "./store";
 import { activity, fence } from "./store-execution";
 import { accepted, blocked, canonical, conflict, hash } from "./store-receipt";
@@ -167,11 +167,7 @@ export function manageSchedule(db: DatabaseSync, actor: Actor, agent: AgentRow, 
     if (!value) return blocked(id, revision, "Schedule required");
     if (row?.routineId && value.enabled && prepared?.routineId !== row.routineId) return blocked(id, revision, "Linked policy required");
     fence(db, agent.id, now, itemId);
-    db.prepare(`INSERT INTO schedules(id,agentId,itemId,schedule,timeZone,enabled,locked,nextAt) VALUES(?,?,?,?,?,?,?,?)
-      ON CONFLICT(itemId) DO UPDATE SET schedule=excluded.schedule,timeZone=excluded.timeZone,enabled=excluded.enabled,
-      locked=excluded.locked,nextAt=excluded.nextAt,revision=revision+1`).run(id, agent.id, itemId,
-        canonical(schedule), zone, Number(value.enabled), Number(value.locked), value.enabled ? next : null);
-    db.prepare("UPDATE items SET nextCheck=NULL WHERE id=?").run(itemId);
+    saveSchedule(db, id, agent.id, itemId, value, next);
   } else if (action === "run") {
     if (item.state !== "active" || agent.state !== "active") return blocked(id, revision, "Work paused");
     if (row?.routineId && prepared?.routineId !== row.routineId) return blocked(id, revision, "Linked policy required");

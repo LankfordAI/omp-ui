@@ -167,11 +167,14 @@ describe("runRoutineScript against the real shell", () => {
       expect(result).toEqual({ kind: "failed", timedOut: true, exitCode: null });
     });
 
-    it("strips provider-key sentinels from the child env", async () => {
+    it("keeps provider and owner-only variables out of hooks without breaking ordinary shell access", async () => {
       const f = fakeChild();
       let seenEnv: NodeJS.ProcessEnv | undefined;
       const promise = runRoutineScript("env", "/repo", ENV, {
-        env: { PATH: "/bin", OPENAI_API_KEY: "sentinel-key", ANTHROPIC_API_KEY: "sentinel-2" },
+        env: {
+          PATH: "/bin", OPENAI_API_KEY: "sentinel-key", ANTHROPIC_API_KEY: "sentinel-2",
+          OMP_UI_AGENT_CHANNEL_TEST: "private", OMP_UI_AGENT_WORKERS: "private", SSH_AUTH_SOCK: "socket",
+        },
         spawnFn: (_c, _a, opts: FleetSpawnOptions) => {
           seenEnv = opts.env;
           return f.child;
@@ -181,6 +184,9 @@ describe("runRoutineScript against the real shell", () => {
       await promise;
       expect(seenEnv!["OPENAI_API_KEY"]).toBeUndefined();
       expect(seenEnv!["ANTHROPIC_API_KEY"]).toBeUndefined();
+      expect(seenEnv).not.toHaveProperty("OMP_UI_AGENT_CHANNEL_TEST");
+      expect(seenEnv).not.toHaveProperty("OMP_UI_AGENT_WORKERS");
+      expect(seenEnv!.SSH_AUTH_SOCK).toBe("socket");
     });
   });
 

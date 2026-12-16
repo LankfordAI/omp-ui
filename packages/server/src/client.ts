@@ -479,6 +479,7 @@ async function postToOrigin(
   contentType: string,
   body: string,
   tlsFingerprint?: string | null,
+  signal?: AbortSignal,
 ): Promise<HttpPostResult> {
   const fullUrl = `${origin}${urlPath}`;
   const usePinnedTls =
@@ -487,6 +488,8 @@ async function postToOrigin(
     tlsFingerprint.length > 0;
   if (usePinnedTls) {
     const res = await pinnedHttpsRequest(fullUrl, tlsFingerprint, {
+      signal,
+      timeoutMs: signal ? REMOTE_CONNECT_TIMEOUT_MS : undefined,
       method: "POST",
       headers: { "content-type": contentType },
       body,
@@ -591,7 +594,9 @@ function parseRedeemResponse(body: unknown): FleetPairRedeemResponse | null {
   if (typeof r.peerId !== "string" || r.peerId === "") return null;
   if (typeof r.memberInstanceId !== "string" || r.memberInstanceId === "") return null;
   if (!isFleetRung(r.effectiveRung) || !isFleetRung(r.ceiling)) return null;
+  if (r.agentOnly !== undefined && r.agentOnly !== true) return null;
   return {
+    ...(r.agentOnly ? { agentOnly: true } : {}),
     peerToken: r.peerToken,
     peerId: r.peerId,
     memberInstanceId: r.memberInstanceId,
@@ -620,8 +625,10 @@ function readErrorField(bodyText: string): string | null {
 export async function redeemFleetPairingCode(
   origin: string,
   req: FleetPairRedeemRequest,
-  opts: { tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number } = {},
+  opts: { tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<FleetPairRedeemResponse> {
+  if (req.agentOnly && (!origin.startsWith("https://") || URL.parse(origin)?.origin !== origin ||
+      !opts.tlsFingerprint || !isValidTlsFingerprint(opts.tlsFingerprint))) throw new Error("Pinned agent pairing required");
   let response: HttpPostResult;
   try {
     response = await postToOrigin(
@@ -630,8 +637,10 @@ export async function redeemFleetPairingCode(
       "application/json",
       JSON.stringify(req),
       opts.tlsFingerprint,
+      opts.signal,
     );
   } catch (err) {
+    opts.signal?.throwIfAborted();
     const mismatch = tlsMismatchFailure(err);
     if (mismatch !== null) throw new InstanceConnectError(mismatch);
     const classified = await classifyTlsUpgradeOrUntrusted(
@@ -678,7 +687,7 @@ export async function redeemFleetPairingCode(
     throw new Error("pairing failed: remote returned a malformed JSON response");
   }
   const parsed = parseRedeemResponse(body);
-  if (parsed === null) {
+  if (parsed === null || parsed.agentOnly !== req.agentOnly) {
     throw new Error("pairing failed: remote returned an unexpected pairing payload");
   }
   return parsed;

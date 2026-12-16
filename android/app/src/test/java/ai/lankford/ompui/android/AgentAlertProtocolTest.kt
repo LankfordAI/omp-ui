@@ -5,6 +5,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -111,6 +112,32 @@ class AgentAlertProtocolTest {
             assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it is PinnedCertificateMismatchException })
         }
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun permissionKeyRecoversTheExactPinnedOriginAfterRenameAndReordering() {
+        val saved = SavedHost("https://example.com", "Desktop", 1, "sha256:" + "A".repeat(43))
+        val key = checkNotNull(AlertHost.from(saved)).key
+        val other = saved.copy(origin = "https://example.com:8443", lastUsedMs = 4)
+        val restored = checkNotNull(AlertHost.find(key, listOf(other, saved.copy(name = "Home", lastUsedMs = 2))))
+        assertEquals(saved.origin, restored.origin)
+        assertEquals(saved.tlsFingerprint, restored.pin)
+        assertTrue(restored.matches(saved))
+        assertFalse(restored.matches(other))
+        assertNull(AlertHost.find(key, listOf(other)))
+        assertNull(AlertHost.find(saved.origin, listOf(saved)))
+    }
+
+    @Test fun pendingPermissionCannotFollowAReplacedRevokedOrMalformedPin() {
+        val saved = SavedHost("https://example.com", "Desktop", 1, "sha256:" + "A".repeat(43))
+        val requested = checkNotNull(AlertHost.from(saved))
+        val replacement = "sha256:" + alertDigest("replacement")
+        for (pin in listOf(replacement, null, "", "sha256:broken")) {
+            val current = saved.copy(tlsFingerprint = pin)
+            assertFalse(requested.matches(current))
+            assertNull(AlertHost.find(requested.key, listOf(current)))
+        }
+        assertFalse(requested.matches(null))
+        assertNull(AlertHost.find(requested.key, emptyList()))
     }
 
     @Test fun queueIsOnlyAnExactMainFrameRouteOnAPinnedHost() {

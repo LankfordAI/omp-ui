@@ -16,6 +16,7 @@ interface Options {
   now(): number;
   routinesEnabled(): boolean;
   changed(): void;
+  pollAlerts?(): void;
   run(execution: Execution, signal: AbortSignal): Promise<Result>;
   read(agentId: string, grantId: string, signal: AbortSignal): Promise<Snapshot>;
   schedule(now: number): void;
@@ -161,6 +162,9 @@ export class AgentCoordinator {
     deliver(this.store, now, this.options.routinesEnabled(), this.options.isPrivateSession, this.options.permits);
     this.options.schedule(now);
     this.store.transaction(() => prepareChecks(this.store.db, now));
+    // An alert window can reopen without any journal change. Reuse the
+    // owner minute timer, including its first wake after a cold start.
+    if (this.seq === this.store.sequence()) this.options.pollAlerts?.();
     // Drain a batch for manual ticks too. A slow run never prevents another
     // wake from picking up a free lane or expiring an unrelated decision.
     while (!this.disposed) {

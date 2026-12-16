@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { withoutAppImageRuntime } from "./appimage-env";
+import { addChildEnv } from "./child-env";
 import { withoutProviderKeys } from "./provider-catalog";
 
 const execFileAsync = promisify(execFile);
@@ -41,7 +42,7 @@ export async function git(
       cwd,
       // Provider keys never ride a git child (finding 9): a repo's hook or
       // credential helper runs with this env.
-      env: Object.assign(withoutProviderKeys(withoutAppImageRuntime()), options.env),
+      env: addChildEnv(withoutProviderKeys(withoutAppImageRuntime()), options.env),
       timeout: options.timeoutMs,
       maxBuffer: 32 * 1024 * 1024,
       encoding: "utf8" as const,

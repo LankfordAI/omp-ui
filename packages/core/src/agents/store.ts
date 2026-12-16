@@ -150,6 +150,7 @@ export class AgentStore {
       case "manageSchedule": return manageSchedule(db, actor, agent, intent, expected, now, prepared);
       case "decide": return decide(db, agent, intent, expected, now);
       case "stopWorker": return blocked(id, revision, "Worker owner required");
+      case "reconnectTelegram": return blocked(id, revision, "Channel owner required");
       case "manageBinding": return this.binding(agent, intent, expected, now);
       case "forget": case "editKnowledge": case "revert": return this.knowledge(agent, intent, expected, now);
       case "revoke": {

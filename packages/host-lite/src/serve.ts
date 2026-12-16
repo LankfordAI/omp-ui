@@ -90,6 +90,7 @@ export interface LiteServeOptions {
     version: string;
     instanceId: string;
     agentsOverride: boolean | null;
+    peerStore: FleetPeerStore;
   }) => Promise<LiteSessions>;
   env?: NodeJS.ProcessEnv;
   /**
@@ -360,8 +361,9 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
     // LiteSessions.on). Production builds the real cluster here through the one
     // authoritative Registry serve just loaded; tests pass `sessions` directly.
     const version = opts.version ?? PACKAGE_VERSION;
+    const peerStore = new FleetPeerStore(path.join(dataDir, "fleet-peers.json"));
     if (opts.buildSessions !== undefined) {
-      sessions = await opts.buildSessions({ registry, dataDir, version, instanceId, agentsOverride });
+      sessions = await opts.buildSessions({ registry, dataDir, version, instanceId, agentsOverride, peerStore });
     } else {
       sessions = opts.sessions ?? registryOnlySessions(registry);
     }
@@ -374,13 +376,12 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
     // unupgraded desktop gives): broken exec must not stop the box joining.
     // `liveFleet` is whichever handle became active; stop() disposes it.
     const loadedRegistry = registry;
-    const peerStore = new FleetPeerStore(path.join(dataDir, "fleet-peers.json"));
     const inviteManager = new FleetPairingInviteManager();
     const fleetPeers: FleetPeerAuth = {
       verifyPeerToken(token) {
         const peer = peerStore.match(token);
         if (peer === null) return null;
-        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label };
+        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label, agentOnly: peer.agentOnly };
       },
       redeemInvite(req) {
         const ceiling = loadedRegistry.getSetting("fleetExecCeiling");
@@ -392,6 +393,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
           instanceId: req.instanceId,
           label: req.label,
           rung: redeemed.rung,
+          agentOnly: req.agentOnly,
         });
         const effectiveRung = fleetEffectiveRung(
           { label: created.peer.label, rung: created.peer.rung, updatedAt: created.peer.createdAt },
@@ -402,6 +404,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
           status: 200,
           body: {
             peerToken: created.token,
+            agentOnly: created.peer.agentOnly,
             peerId: created.peer.peerId,
             memberInstanceId: instanceId,
             effectiveRung,

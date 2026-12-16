@@ -8,6 +8,7 @@ import { AgentStore, hash } from "@omp-ui/core/agents/store";
 import { agentTools, parseAgentTool } from "@omp-ui/core/agents/tools";
 import type { AgentIntent } from "@omp-ui/core/agents/types";
 import { ModelCatalog } from "./catalog";
+import { Commitments } from "./commitments";
 import type { startModelBroker } from "./model-broker";
 import type { NativeTurn } from "./native";
 import { AgentWorkers, startWorker } from "./worker";
@@ -15,7 +16,7 @@ import { WorkerTree } from "./worker-tree";
 
 type Script = (turn: NativeTurn) => Promise<string>;
 
-function fixture(script: Script) {
+function fixture(script: Script, effect: "allow" | "prompt" = "allow") {
   const dir = mkdtempSync(join(tmpdir(), "worker-lifecycle-"));
   const registryDir = join(dir, "registry");
   const project = join(dir, "fixture");
@@ -80,7 +81,7 @@ function fixture(script: Script) {
   const [resource] = workers.list();
   apply({ kind: "edit", patch: { mode: "act", dailyCalls: 4, dailyTokens: 500_000 } }, 1);
   apply({ kind: "grant", grant: { source: "worker", resourceId: resource.id, verb: "delegate", fields: resource.fields,
-    effect: "allow", expiresAt: null } }, 2);
+    effect, expiresAt: null } }, 2);
   const grant = store.snapshot(operator, { page: "agent", ref }).grants[0];
   apply({ kind: "send", text: "parent-private-history" }, 3);
   const [execution] = store.claimDue(now(), 1);
@@ -90,6 +91,47 @@ function fixture(script: Script) {
 }
 
 describe.skipIf(process.platform !== "linux")("restricted agent workers", () => {
+  it.each(["direct", "assignment", "withdrawn"])("spends one exact prompt claim for %s", async source => {
+    const f = fixture(async () => "Review the fix", "prompt");
+    const { store, grant, workers, execution, agentId } = f;
+    const work = new Commitments(store, f.options.now);
+    const operator = { kind: "operator", id: "owner" } as const;
+    const text = "fix task";
+    if (source === "assignment") {
+      const id = randomUUID();
+      store.db.prepare(`INSERT INTO items(id,agentId,actor,kind,summary,quote,state,urgent,updatedAt)
+        VALUES(?,?,?,'assignment','Fix',?,'active',0,1000)`).run(id, agentId, JSON.stringify(operator), `use ${grant.id}x`);
+      store.db.prepare("UPDATE executions SET itemId=?,kind='check' WHERE id=?").run(id, execution.id);
+      execution.itemId = id;
+      execution.kind = "check";
+      expect(() => workers.approval(execution, grant, text)).toThrow();
+      store.db.prepare("UPDATE items SET quote=? WHERE id=?").run(`use ${grant.id}.`, id);
+    }
+    await expect(f.start()).rejects.toThrow();
+    const effect = { intent: { kind: "startWorker" as const, grantId: grant.id, text }, resourceId: grant.resourceId,
+      resourceRevision: grant.revision, evidence: [grant.id], limits: workers.approval(execution, grant, text) };
+    const decision = work.createDecision(execution, effect);
+    expect(decision.effect).toContain(f.spec.commit);
+    expect(work.submit(operator, { requestId: randomUUID(), target: { hostId: store.hostId, agentId }, expectedRevision: 1,
+      intent: { kind: "decide", decisionId: decision.id, digest: decision.digest, verdict: "approve" } }).status).toBe("accepted");
+    const [run] = store.claimDue(1000, 1);
+    const claim = work.claimDecision(run, effect)!;
+    const invoke = (id?: string, task = text) => workers.invoke(run, grant, task, new AbortController().signal, id);
+    await expect(invoke()).rejects.toThrow();
+    await expect(invoke(randomUUID())).rejects.toThrow();
+    await expect(invoke(claim.id, text + " ")).rejects.toThrow();
+    if (source === "withdrawn") {
+      f.options.turn.mockImplementationOnce(async ({ launch, invoke }) => {
+        store.db.prepare("UPDATE effects SET status='blocked' WHERE id=?").run(claim.id);
+        await invoke({ kind: "editTrackedText", fileGrantId: launch.worker!.sources[0], expectedHash: hash("pinned\n"), text: "changed" });
+        return "unexpected";
+      });
+      await expect(invoke(claim.id)).rejects.toThrow();
+      expect(workers.details(agentId)[0].transcript).not.toContain("Edited task.txt");
+    } else await expect(invoke(claim.id)).resolves.toContain("Review the fix");
+    await expect(invoke(claim.id)).rejects.toThrow();
+    expect(f.options.turn).toHaveBeenCalledTimes(1);
+  });
   it("binds the whole operator grant to one registered project, commit, file and test bundle", () => {
     const { env, resource, projects, spec, workers } = fixture(async () => "done");
     expect(resource).toMatchObject({ source: "worker", fields: ["task"], verb: "delegate" });

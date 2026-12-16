@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
+import { createHash } from "node:crypto";
+import { FLEET_PEER_ID_PATTERN, type PeerCredentialRef, type RedeemedFleetCredential } from "./fleet-peers";
 import { writeTextAtomic } from "./atomic-write";
 import type { KeyCipher } from "./provider-keys";
-import type { RemoteInstanceRecord } from "./remote-instances";
+import { TLS_FINGERPRINT_PATTERN, type RemoteInstanceRecord } from "./remote-instances";
 
 /**
  * Persisted joined-instance records with their credentials (issue #416),
@@ -14,7 +16,7 @@ import type { RemoteInstanceRecord } from "./remote-instances";
 /** On-disk shape; `credential` is base64 of the KeyCipher blob, never plaintext. */
 interface RemoteInstanceFile {
   schemaVersion: 1;
-  instances: Array<RemoteInstanceRecord & { credential: string }>;
+  instances: Array<RemoteInstanceRecord & { credential: string; pairing?: string }>;
 }
 
 export const REMOTE_INSTANCE_STORE_UNAVAILABLE =
@@ -26,9 +28,18 @@ interface Entry {
   credential: string | null;
   /** The blob as loaded, kept so a nickname rename never rewrites an undecryptable credential. */
   blob: string;
+  /** Sealed proof of a pinned Fleet redemption, separate from the ordinary join secret. */
+  pairing?: string;
+  binding?: { localId: string; hostId: string; agentOnly: boolean; digest: string };
 }
 
-function isStoredInstance(value: unknown): value is RemoteInstanceRecord & { credential: string } {
+function pairingDigest(record: RemoteInstanceRecord, blob: string) {
+  return createHash("sha256").update(JSON.stringify([
+    "omp-ui:paired:v1", record.id, record.url, record.tlsFingerprint, blob,
+  ])).digest("hex");
+}
+
+function isStoredInstance(value: unknown): value is RemoteInstanceFile["instances"][number] {
   if (value === null || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
   return (
@@ -63,7 +74,7 @@ export class RemoteInstanceStore {
     if (!Array.isArray(instances)) return;
     for (const raw of instances) {
       if (!isStoredInstance(raw)) continue;
-      const { credential: blob, ...record } = raw;
+      const { credential: blob, pairing, ...record } = raw;
       let credential: string | null = null;
       try {
         const value = this.cipher.decrypt(Buffer.from(blob, "base64"));
@@ -71,7 +82,18 @@ export class RemoteInstanceStore {
       } catch {
         // Wrong keyring, rotated master key, or a truncated file: kept, flagged.
       }
-      this.entries.push({ record, credential, blob });
+      const entry: Entry = { record, credential, blob };
+      if (pairing !== undefined) {
+        entry.pairing = pairing;
+        try {
+          const binding = JSON.parse(this.cipher.decrypt(Buffer.from(pairing, "base64")));
+          if (binding?.digest === pairingDigest(record, blob) && typeof binding.localId === "string" &&
+              typeof binding.hostId === "string" && typeof binding.agentOnly === "boolean") entry.binding = binding;
+        } catch { /* Failed authentication: keep the entry for a fresh sign-in. */ }
+        // Don't forward a stale secret on the general join socket either.
+        if (!entry.binding) entry.credential = null;
+      }
+      this.entries.push(entry);
     }
   }
 
@@ -79,7 +101,7 @@ export class RemoteInstanceStore {
   private save(): void {
     const data: RemoteInstanceFile = {
       schemaVersion: 1,
-      instances: this.entries.map((e) => ({ ...e.record, credential: e.blob })),
+      instances: this.entries.map((e) => ({ ...e.record, credential: e.blob, pairing: e.pairing })),
     };
     writeTextAtomic(this.file, `${JSON.stringify(data, null, 2)}\n`, 0o600);
   }
@@ -110,30 +132,54 @@ export class RemoteInstanceStore {
     return this.entries.find((e) => e.record.id === id)?.credential ?? null;
   }
 
-  add(record: RemoteInstanceRecord, credential: string): void {
+  /** A token-shaped string entered manually (or loaded from a legacy join) is
+   * not evidence of a pairing. Bind the sealed proof to both principals, the
+   * exact encrypted blob, record, pin and endpoint used at redemption. */
+  pairedCredential(localId: string, ref: PeerCredentialRef, agentOnly: boolean): string | null {
+    const entry = this.entries.find(e => e.record.id === ref.credentialRef);
+    if (!this.canStore || !entry?.binding || localId === ref.hostId || entry.binding.localId !== localId ||
+        entry.record.url !== ref.origin || entry.record.tlsFingerprint !== ref.tlsFingerprint ||
+        entry.binding.hostId !== ref.hostId || entry.binding.agentOnly !== agentOnly) return null;
+    return entry.credential;
+  }
+
+  private seal(record: RemoteInstanceRecord, value: string | RedeemedFleetCredential): Entry {
+    const credential = typeof value === "string" ? value : value.receipt.peerToken;
+    const entry: Entry = { record, credential, blob: this.encrypt(credential) };
+    if (typeof value !== "string" && FLEET_PEER_ID_PATTERN.test(value.receipt.peerId) &&
+        /^ompui_peer_[\w-]{43}$/.test(credential) && record.tlsFingerprint && TLS_FINGERPRINT_PATTERN.test(record.tlsFingerprint) &&
+        record.url.startsWith("https://") && URL.parse(record.url)?.origin === record.url) {
+      entry.binding = { localId: value.localId, hostId: value.receipt.memberInstanceId,
+        agentOnly: !!value.receipt.agentOnly, digest: pairingDigest(record, entry.blob) };
+      entry.pairing = this.encrypt(JSON.stringify(entry.binding));
+    }
+    return entry;
+  }
+
+  add(record: RemoteInstanceRecord, credential: string | RedeemedFleetCredential): void {
     if (this.entries.some((e) => e.record.id === record.id)) {
       throw new Error(`instance ${record.id} already exists`);
     }
-    const blob = this.encrypt(credential);
-    this.entries.push({ record: { ...record }, credential, blob });
-    this.save();
+    this.entries.push(this.seal({ ...record }, credential));
+    try { this.save(); } catch (error) { this.entries.pop(); throw error; }
   }
 
   update(
     id: string,
-    patch: { nickname?: string; url?: string; credential?: string; tlsFingerprint?: string | null },
+    patch: { nickname?: string; url?: string; credential?: string | RedeemedFleetCredential; tlsFingerprint?: string | null },
   ): void {
     const entry = this.entry(id);
-    if (patch.credential !== undefined) {
-      entry.blob = this.encrypt(patch.credential);
-      entry.credential = patch.credential;
+    const record = { ...entry.record };
+    if (patch.nickname !== undefined) record.nickname = patch.nickname;
+    if (patch.url !== undefined) record.url = patch.url;
+    if (patch.tlsFingerprint !== undefined) record.tlsFingerprint = patch.tlsFingerprint;
+    if (entry.pairing && patch.credential === undefined &&
+        (record.url !== entry.record.url || record.tlsFingerprint !== entry.record.tlsFingerprint)) {
+      throw new Error("Pair again before changing the paired endpoint or pin");
     }
-    if (patch.nickname !== undefined) entry.record = { ...entry.record, nickname: patch.nickname };
-    if (patch.url !== undefined) entry.record = { ...entry.record, url: patch.url };
-    if (patch.tlsFingerprint !== undefined) {
-      entry.record = { ...entry.record, tlsFingerprint: patch.tlsFingerprint };
-    }
-    this.save();
+    const index = this.entries.indexOf(entry);
+    this.entries[index] = patch.credential === undefined ? { ...entry, record } : this.seal(record, patch.credential);
+    try { this.save(); } catch (error) { this.entries[index] = entry; throw error; }
   }
 
   remove(id: string): void {

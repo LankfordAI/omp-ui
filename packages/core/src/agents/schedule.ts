@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isValidTimeZone, nextRunAfter, SCHEDULED_PROMPT_LATE_MS, type PromptSchedule } from "../scheduled-prompt";
 import { activity, enqueue } from "./store-execution";
-import type { Actor } from "./types";
+import { canonical } from "./store-receipt";
+import type { Actor, AgentScheduleInput } from "./types";
 
 const MINUTE = 60_000;
 const DAY = 1440 * MINUTE;
@@ -71,6 +72,17 @@ function slot(schedule: PromptSchedule, zone: string, due: number): string {
   const intended = schedule.kind === "cron" && wall - previous > MINUTE
     ? nextRunAfter(schedule, "UTC", previous) ?? wall : wall;
   return new Date(intended).toISOString().slice(0, 16);
+}
+
+// Both writers have already checked authority and the current clock inside
+// the owner transaction. An item has exactly one automatic wake-up path.
+export function saveSchedule(db: DatabaseSync, id: string, agentId: string, itemId: string,
+  value: AgentScheduleInput, next: number | null): void {
+  db.prepare(`INSERT INTO schedules(id,agentId,itemId,schedule,timeZone,enabled,locked,nextAt) VALUES(?,?,?,?,?,?,?,?)
+    ON CONFLICT(itemId) DO UPDATE SET schedule=excluded.schedule,timeZone=excluded.timeZone,enabled=excluded.enabled,
+    locked=excluded.locked,nextAt=excluded.nextAt,revision=revision+1`).run(id, agentId, itemId,
+      canonical(value.schedule), value.timeZone, Number(value.enabled), Number(value.locked), value.enabled ? next : null);
+  db.prepare("UPDATE items SET nextCheck=NULL WHERE id=?").run(itemId);
 }
 
 export function checkOutstanding(db: DatabaseSync, itemId: string): boolean {

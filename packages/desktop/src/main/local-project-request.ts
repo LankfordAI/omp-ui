@@ -58,7 +58,9 @@ export interface LocalProjectRequestDeps {
  */
 export const execLocalGit: LocalGitRunner = (args, opts) => {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
-  const child = spawn("git", args, { cwd: opts.cwd, env: opts.env, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn("git", args, {
+    cwd: opts.cwd, env: withoutProviderKeys(opts.env ?? process.env), stdio: ["ignore", "pipe", "pipe"],
+  });
   let stdout = "";
   let stderr = "";
   let settled = false;

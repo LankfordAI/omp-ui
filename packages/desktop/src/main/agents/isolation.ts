@@ -11,7 +11,7 @@ import { agentTools } from "@omp-ui/core/agents/tools";
 import { nativeTurn } from "./native";
 
 const verified = new Map<string, string>();
-const launchSchema = 2;
+const launchSchema = 3;
 
 async function digest(file: string): Promise<string> {
   const hash = createHash("sha256");

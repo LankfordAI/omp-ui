@@ -50,6 +50,7 @@ describe("system-open on Linux", () => {
     async () => {
       const mount = "/tmp/.mount_omp-uiTEST00";
       vi.stubEnv("APPDIR", mount);
+      vi.stubEnv("OMP_UI_AGENT_PEER_TEST", "private");
       vi.stubEnv("APPIMAGE", "/home/u/omp-ui.AppImage");
       vi.stubEnv("ARGV0", "/home/u/omp-ui.AppImage");
       vi.stubEnv("OWD", "/home/u");
@@ -66,6 +67,7 @@ describe("system-open on Linux", () => {
         expect(env[name]).toBeUndefined();
       }
       expect(env.PATH).toBe("/usr/bin");
+      expect(env).not.toHaveProperty("OMP_UI_AGENT_PEER_TEST");
       expect(shellMock.openExternal).not.toHaveBeenCalled();
     },
   );

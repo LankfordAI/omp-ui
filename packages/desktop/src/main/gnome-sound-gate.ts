@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 
 /**
  * GNOME's two switches that silence our synthesized cue before it ever
@@ -31,7 +32,7 @@ export type GnomeSoundGate = () => Promise<boolean>;
 
 function runGsettings(args: string[]): Promise<string> {
   const { promise, resolve, reject } = Promise.withResolvers<string>();
-  execFile("gsettings", args, { timeout: 2_000 }, (err, stdout) => {
+  execFile("gsettings", args, { env: withoutAgentEnv(), timeout: 2_000 }, (err, stdout) => {
     if (err !== null) reject(err);
     else resolve(stdout);
   });

@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 import {
   FLEET_RUNGS,
   isUnsafeFleetId,
@@ -393,6 +394,7 @@ export async function startLocalControlServer(opts: {
     try {
       const username = os.userInfo().username;
       execFileSync("icacls", [metaPath, "/inheritance:r", "/grant:r", `${username}:(R,W)`], {
+        env: withoutAgentEnv(),
         stdio: "ignore",
         timeout: 5_000,
       });

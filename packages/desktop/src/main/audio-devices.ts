@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { AudioDeviceEntry, AudioDeviceRole } from "@omp-ui/core";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 
 /** Re-exported from core so main-process callers can import the role from the module that uses it. */
 export type { AudioDeviceRole } from "@omp-ui/core";
@@ -20,7 +21,7 @@ export interface AudioDeviceRunner {
 export function execPactlRunner(): AudioDeviceRunner {
   return {
     run: (cmd, args) =>
-      execFileAsync(cmd, args, { maxBuffer: 16 * 1024 * 1024 }).then(({ stdout }) => stdout),
+      execFileAsync(cmd, args, { env: withoutAgentEnv(), maxBuffer: 16 * 1024 * 1024 }).then(({ stdout }) => stdout),
   };
 }
 

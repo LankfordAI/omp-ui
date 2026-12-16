@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   SECRET_OUTPUT_MAX_BYTES,
+  isDeniedSecretEnvVar,
   withoutAppImageRuntime,
   withoutProviderKeys,
   type SecretExecToolArgs,
@@ -98,6 +99,7 @@ export async function runSecretExec(
   const platform = opts.platform ?? process.platform;
   const env = withoutProviderKeys(withoutAppImageRuntime(opts.env ?? process.env));
   if (args.deliver.kind === "env") {
+    if (isDeniedSecretEnvVar(args.deliver.envVar)) return { ok: false, error: "Reserved environment variable" };
     env[args.deliver.envVar] = secretBuf.toString("utf8");
   }
 

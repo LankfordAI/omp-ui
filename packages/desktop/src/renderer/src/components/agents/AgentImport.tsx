@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { previewImport, validateImportFiles, type ImportFile, type ImportFileMetadata, type ImportFormat, type ImportPreview } from "@omp-ui/core/agents/import";
 import type { AgentRef, Command } from "@omp-ui/core/agents/types";
 import { backendFor } from "../../backend";
 import { useStore } from "../../store";
+import { agentRoutes } from "../../store/slices/agents";
 import { agentCommand, refOf } from "./actions";
 
 const field = "mt-1 block w-full min-w-0 rounded-md border border-line bg-raised px-3 py-2 text-sm text-ink focus:border-signal";
@@ -91,8 +92,7 @@ function LocalReview({ hostId, preview, onCompare }: {
   hostId: string; preview: ImportPreview; onCompare(destination: Destination, instanceId: string | null): void;
 }) {
   const agents = useStore(s => s.agentsByHost[hostId]?.agents);
-  const instanceId = useStore(s => s.state?.agentFeatures?.hostId === hostId ? null : s.state?.remoteInstances.find(r =>
-    r.status === "joined" && r.agentFeatures?.hostId === hostId)?.id);
+  const instanceId = useStore(s => agentRoutes(s.state).get(hostId));
   const [id, setId] = useState("");
   const [name, setName] = useState("");
   const [reviewed, setReviewed] = useState(false);
@@ -182,6 +182,11 @@ export function AgentImport({ hostId, onFinish }: { hostId: string; onFinish(age
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [undone, setUndone] = useState(false);
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, [hostId]);
   async function run(operation: () => Promise<void>) {
     if (busy) return;
     setBusy(true); setError(""); setUndone(false);
@@ -202,9 +207,11 @@ export function AgentImport({ hostId, onFinish }: { hostId: string; onFinish(age
     {step.stage === "local" && <LocalReview hostId={hostId} preview={step.preview} onCompare={(destination, instanceId) => run(async () => {
       const { format, files, sourceDigest } = step.preview;
       const receipt = await submit(agentCommand(destination.target, { kind: "previewImport", format, files }, destination.revision));
+      const current = () => active.current && agentRoutes(useStore.getState().state).get(hostId) === instanceId;
+      if (!current()) throw new Error("Agent host disconnected");
       const page = await backendFor(instanceId).getAgents({ page: "importPreview" });
       const preview = page.importPreview;
-      if (page.hostId !== hostId || !preview || preview.digest !== receipt.id || preview.sourceDigest !== sourceDigest || preview.format !== format) {
+      if (!current() || page.hostId !== hostId || !preview || preview.digest !== receipt.id || preview.sourceDigest !== sourceDigest || preview.format !== format) {
         throw new Error("The host preview changed. Compare again before importing.");
       }
       setStep({ stage: "review", destination, preview });

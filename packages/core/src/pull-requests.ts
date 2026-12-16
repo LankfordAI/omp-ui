@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { withoutAppImageRuntime } from "./appimage-env";
+import { withoutAgentEnv } from "./child-env";
 import { git } from "./git";
 import { branchPushRepository } from "./pr-url";
 import type { GitRunner } from "./branches";
@@ -52,7 +53,9 @@ export const runGh: GhRunner = (cwd, args) =>
       args,
       {
         cwd,
-        env: { ...withoutAppImageRuntime(), GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1" },
+        env: Object.assign(withoutAgentEnv(withoutAppImageRuntime()), {
+          GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1",
+        }),
         timeout: GH_TIMEOUT_MS,
         maxBuffer: 8 * 1024 * 1024,
         encoding: "utf8",

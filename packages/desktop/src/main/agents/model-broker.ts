@@ -244,7 +244,10 @@ async function relay(response: http.IncomingMessage, res: http.ServerResponse, c
     check(first || chunk.usage);
     if (chunk.usage) {
       usage = chunk.usage;
-      check(finish && usage.prompt_tokens <= MAX_INPUT_TOKENS && usage.completion_tokens <= limit &&
+      // A nonempty prompt and a generated completion (including a tool-only
+      // response) cannot cost zero tokens. Never release an unmetered effect.
+      check(finish && usage.prompt_tokens > 0 && usage.completion_tokens > 0 &&
+        usage.prompt_tokens <= MAX_INPUT_TOKENS && usage.completion_tokens <= limit &&
         usage.total_tokens === usage.prompt_tokens + usage.completion_tokens);
     }
   }

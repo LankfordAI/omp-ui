@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { FleetPeerStore, PeerCredentialRef } from "@omp-ui/core";
 import { canonical, hash, scanSecrets, type AgentStore } from "@omp-ui/core/agents/store";
 import type { AgentRef, AgentResource, GrantInput } from "@omp-ui/core/agents/types";
 import type { PeerEnvelope, PeerPair } from "@omp-ui/server/agent-peer";
@@ -7,9 +8,15 @@ const pairing = z.strictObject({
   approved: z.literal(true), hostId: z.uuid(), peerId: z.string().regex(/^[\w-]{22}$/),
   origin: z.string().max(2048).refine(s => s.startsWith("https://") && URL.parse(s)?.origin === s),
   tlsFingerprint: z.string().regex(/^sha256:[\w-]{43}$/),
-  credentialRef: z.string().regex(/^OMP_UI_AGENT_PEER_[A-Z0-9_]{1,64}$/),
+  credentialRef: z.uuid(),
   agents: z.array(z.strictObject({ agentId: z.uuid(), label: z.string().min(1).max(80).regex(/^[^\p{Cc}\p{Cf}]+$/u) })).min(1).max(64),
 });
+
+export interface PeerCredentials {
+  inbound: Pick<FleetPeerStore, "get">;
+  outbound(localId: string, ref: PeerCredentialRef): string | null;
+  pair?(signal: AbortSignal): Promise<boolean>;
+}
 
 const operations = {
   status: { verb: "status", fields: ["state", "mode", "pending"] },
@@ -42,9 +49,9 @@ export class PeerPolicy {
   private readonly resources = new Map<string, Resource>();
   private readonly config: string | undefined;
 
-  constructor(private readonly store: AgentStore, private readonly env: NodeJS.ProcessEnv) {
+  constructor(private readonly store: AgentStore, private readonly env: NodeJS.ProcessEnv, credentials?: PeerCredentials) {
     const raw = this.config = env.OMP_UI_AGENT_PEERS;
-    if (!raw || Buffer.byteLength(raw) > 128 * 1024) return;
+    if (!credentials || !raw || Buffer.byteLength(raw) > 128 * 1024) return;
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { return; }
     const entries = z.array(pairing).max(64).safeParse(parsed);
@@ -58,10 +65,10 @@ export class PeerPolicy {
       identities.add(entry.peerId);
     }
     for (const { agents, ...binding } of entries.data) {
-      const { hostId, peerId, origin, tlsFingerprint, credentialRef } = binding;
+      const { hostId, peerId, origin, tlsFingerprint } = binding;
       const credential = () => {
-        const value = env[credentialRef];
-        return env.OMP_UI_AGENT_PEERS === raw && value && /^ompui_peer_[\w-]{43}$/.test(value) ? value : null;
+        if (env.OMP_UI_AGENT_PEERS !== raw || credentials.inbound.get(peerId)?.instanceId !== hostId) return null;
+        return credentials.outbound(store.hostId, binding);
       };
       this.pairs.set(hostId, { peerId, origin, tlsFingerprint, credential });
       for (const { agentId, label } of agents) {
@@ -79,13 +86,14 @@ export class PeerPolicy {
 
   pair(hostId: string): PeerPair | null {
     const pair = this.pairs.get(hostId);
-    return pair?.credential() ? pair : null;
+    try { return pair?.credential() ? pair : null; } catch { return null; }
   }
 
   list(): AgentResource[] {
     const result: AgentResource[] = [];
+    const paired = new Set([...this.pairs.keys()].filter(id => this.pair(id)));
     for (const { direction: _, op: __, ...resource } of this.resources.values()) {
-      if (this.pair(resource.peer.hostId)) result.push({ ...resource, peer: { ...resource.peer }, fields: [...resource.fields] });
+      if (paired.has(resource.peer.hostId)) result.push({ ...resource, peer: { ...resource.peer }, fields: [...resource.fields] });
     }
     return result;
   }

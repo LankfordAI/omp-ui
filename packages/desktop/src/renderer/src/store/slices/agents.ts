@@ -28,14 +28,17 @@ export interface AgentsSlice {
   clearAgents(): void;
 }
 
-function routes(state: BackendState | null) {
+/** Only a positive route can authorize a request. Cached rosters and last-seen
+ * owners are useful for reporting missing hosts, never for choosing a backend. */
+export function agentRoutes(state: BackendState | null) {
   const map = new Map<string, string | null>();
-  if (!state?.persistentAgentsEnabled) return map;
-  if (state.agentsProtocol === 1 && state.agentFeatures) map.set(state.agentFeatures.hostId, null);
+  const local = state?.agentFeatures?.hostId;
+  if (!state?.persistentAgentsEnabled || !local) return map;
+  if (state.agentsProtocol === 1) map.set(local, null);
   for (const instance of state.remoteInstances) {
     if (instance.status !== "joined" || instance.agentsProtocol !== 1 || !instance.persistentAgentsEnabled) continue;
     const id = instance.agentFeatures?.hostId;
-    if (id && !map.has(id)) map.set(id, instance.id);
+    if (id && id !== local && instance.id && !map.has(id)) map.set(id, instance.id);
   }
   return map;
 }
@@ -43,6 +46,9 @@ function routes(state: BackendState | null) {
 export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
   let known = new Map<string, string | null>();
   const generation = new Map<string, symbol>();
+  // Unlike read generations, an owner connection survives refreshes (including
+  // the invalidation emitted by the command itself), but not a reconnect.
+  const connections = new Map<string, symbol>();
   const floor = new Map<string, number>();
   const selected = (id: string) => get().agentsHostId === id;
   const reset = { agentsPage: null, agentsView: null, agentsHostId: null, agentsError: null, agentsLoading: false };
@@ -58,11 +64,17 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
     syncAgents() {
       const state = get().state;
       if (!state?.persistentAgentsEnabled) {
-        if (known.size || get().agentsView) get().clearAgents();
+        if (known.size || generation.size || connections.size || get().agentsView || Object.keys(get().agentsLastSeen).length) get().clearAgents();
         return;
       }
-      const next = routes(state);
-      for (const [id, instance] of known) if (next.get(id) !== instance) remove(id);
+      const next = agentRoutes(state);
+      for (const [id, instance] of known) {
+        if (next.get(id) === instance) continue;
+        connections.delete(id);
+        // Even an owner lost during its first read belongs in the stop report.
+        if (!get().agentsLastSeen[id]) set({ agentsLastSeen: { ...get().agentsLastSeen, [id]: Date.now() } });
+        remove(id);
+      }
       const previous = known;
       known = next;
       for (const [id, instance] of next) if (previous.get(id) !== instance) void get().refreshAgents(id);
@@ -74,7 +86,7 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
       }
     },
     clearAgents() {
-      generation.clear(); floor.clear(); known.clear();
+      generation.clear(); connections.clear(); floor.clear(); known.clear();
       set({ ...reset, agentsByHost: {}, agentsLastSeen: {} });
     },
     invalidateAgents(id, seq, joined) {
@@ -93,14 +105,18 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
         set({ pendingRoutineDiscard: { kind: "agents", view, hostId } });
         return;
       }
-      const primary = s.agentsByHost[local]?.primary;
+      const workspace = s.agentsByHost[local];
+      const primary = workspace?.primary;
       const page = view?.page ?? (primary ? "briefing" : "queue");
       const ref = view?.ref ?? (page === "briefing" ? primary ?? null : null);
       const id = ref?.hostId ?? hostId ?? local;
       const next = { page, ref, itemId: view?.itemId ?? null, threadId: view?.threadId ?? null };
       if (s.lab) s.closeLab();
       bumpNavigationGeneration();
-      set({ agentsView: next, agentsHostId: id, agentsPage: s.agentsByHost[id] ?? null, agentsError: null,
+      const base = s.agentsByHost[id];
+      const agentsPage = base && id !== local
+        ? { ...base, primary: primary ?? null, primaryRevision: workspace?.primaryRevision ?? 0 } : base ?? null;
+      set({ agentsView: next, agentsHostId: id, agentsPage, agentsError: null,
         artifacts: null, stats: null, fleet: null, fleetTerminal: null, compactSurface: null,
         customizationsOpen: false, routinesOpen: false, routineFocusId: null });
       void get().refreshAgents(id);
@@ -114,31 +130,43 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
       const local = s.state?.agentFeatures?.hostId;
       const id = hostId ?? s.agentsHostId ?? local;
       if (!id || !local) return;
-      const instance = routes(s.state).get(id);
-      if (instance === undefined) { remove(id); return; }
+      const instance = agentRoutes(s.state).get(id);
+      if (instance === undefined) { connections.delete(id); remove(id); return; }
       const ticket = Symbol();
       generation.set(id, ticket);
       const view = selected(id) ? s.agentsView : null;
       const ref = view?.ref;
-      const current = () => generation.get(id) === ticket && routes(get().state).get(id) === instance;
+      const current = () => generation.get(id) === ticket && agentRoutes(get().state).get(id) === instance;
       if (selected(id)) set({ agentsLoading: true });
       const fetchPage = async (q: AgentQuery) => {
         const api = backendFor(instance);
         const first = await api.getAgents(q);
-        if (q.page === "thread" || q.page === "activity" || q.page === "memory") return first;
+        if (q.page === "thread" || q.page === "activity") return first;
+        const validate = (part: AgentPage, cursor: number) => {
+          if (part.hostId !== id || part.seq !== first.seq || (part.next !== null && (!Number.isSafeInteger(part.next) || part.next <= cursor)) ||
+              (q.page === "memory" && (part.knowledge.some(k => k.agentId !== q.ref?.agentId) || part.versions.some(k => k.agentId !== q.ref?.agentId)))) {
+            throw new Error("Agent data changed. Refresh to see current work.");
+          }
+        };
+        validate(first, 0);
         while (first.next !== null && current()) {
           const cursor = first.next;
           const next = await api.getAgents({ ...q, cursor });
-          if (next.seq !== first.seq || next.hostId !== id || (next.next !== null && next.next <= cursor)) {
-            throw new Error("Agent data changed. Refresh to see current work.");
+          if (!current()) return first;
+          validate(next, cursor);
+          if (q.page === "memory") {
+            // One composite offset advances both lists, even after one runs out.
+            first.knowledge.push(...next.knowledge);
+            first.versions.push(...next.versions);
+          } else {
+            if (!q.ref) first.agents.push(...next.agents);
+            first.items.push(...next.items);
+            first.decisions.push(...next.decisions);
+            first.schedules.push(...next.schedules);
+            first.grants.push(...next.grants);
+            first.threads.push(...next.threads);
+            first.bindings.push(...next.bindings);
           }
-          if (!q.ref) first.agents.push(...next.agents);
-          first.items.push(...next.items);
-          first.decisions.push(...next.decisions);
-          first.schedules.push(...next.schedules);
-          first.grants.push(...next.grants);
-          first.threads.push(...next.threads);
-          first.bindings.push(...next.bindings);
           first.next = next.next;
         }
         return first;
@@ -162,7 +190,7 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
           ...(detail && memory && thread ? {
             agents: [...base.agents.filter((a) => a.agentId !== ref?.agentId), ...detail.agents],
             grants: detail.grants, bindings: detail.bindings, resources: detail.resources, threads: detail.threads,
-            workers: detail.workers,
+            workers: detail.workers, failedBindings: detail.failedBindings,
             ...(activity ? { items: detail.items, schedules: detail.schedules, decisions: detail.decisions, activity: activity.activity } : {}),
             messages: thread.messages, next: thread.next, knowledge: memory.knowledge, versions: memory.versions,
           } : {}) };
@@ -181,7 +209,7 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
       const { agentsView: view, agentsPage: page, state } = get();
       const ref = view?.ref;
       if (!page?.next || !ref) return;
-      const instance = routes(state).get(ref.hostId);
+      const instance = agentRoutes(state).get(ref.hostId);
       if (instance === undefined) return;
       const earlier = await backendFor(instance).getAgents({ page: "thread", ref, cursor: page.next,
         ...(view.threadId ? { threadId: view.threadId } : {}) });
@@ -190,13 +218,23 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
     },
     async submitAgent(command, hostId) {
       const state = get().state;
-      const id = command.target?.hostId ?? hostId ?? state?.agentFeatures?.hostId;
-      if (!id || (hostId && hostId !== id)) throw new Error("Agent host unavailable");
-      const instance = routes(state).get(id);
+      // The primary pointer always belongs to the operator's workspace, even
+      // when the designated agent lives on a joined host.
+      const id = command.intent.kind === "setPrimary" ? state?.agentFeatures?.hostId : command.target?.hostId ?? hostId;
+      if (!id || (hostId !== undefined && hostId !== id) || (command.expectedHostId !== undefined && command.expectedHostId !== id)) {
+        throw new Error("Agent host unavailable");
+      }
+      const instance = agentRoutes(state).get(id);
       if (instance === undefined) throw new Error("Agent host unavailable");
-      const receipt = await backendFor(instance).commandAgent(command);
-      if (routes(get().state).get(id) !== instance) throw new Error("Agent host disconnected");
+      const connection = connections.get(id) ?? Symbol();
+      connections.set(id, connection);
+      const checkOwner = () => {
+        if (connections.get(id) !== connection || agentRoutes(get().state).get(id) !== instance) throw new Error("Agent host disconnected");
+      };
+      const receipt = await backendFor(instance).commandAgent(command.target ? command : { ...command, expectedHostId: id });
+      checkOwner();
       await get().refreshAgents(id);
+      checkOwner();
       return receipt;
     },
   };

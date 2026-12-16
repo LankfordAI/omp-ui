@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FleetPeerStore } from "@omp-ui/core";
+import { advanceSchedules } from "@omp-ui/core/agents/schedule";
 import { AgentStore } from "@omp-ui/core/agents/store";
 import type { AgentIntent, AgentRef, Execution, GrantInput } from "@omp-ui/core/agents/types";
 import { peerDigest, type PeerEnvelope } from "@omp-ui/server/agent-peer";
@@ -18,13 +20,14 @@ class Owner {
   readonly hostId = randomUUID();
   readonly store = new AgentStore({ registryDir: this.registryDir, hostId: this.hostId });
   readonly env: NodeJS.ProcessEnv = {
-    OMP_UI_AGENT_PEER_TEST: `ompui_peer_${"p".repeat(43)}`,
     OMP_UI_AGENT_MODELS: JSON.stringify([{ model: "synthetic", account: "fixture", endpoint: "https://example.invalid/chat/completions",
       credentialRef: "OMP_UI_AGENT_KEY_LOCAL" }]), OMP_UI_AGENT_KEY_LOCAL: "private-provider-token",
   };
   readonly catalog = new ModelCatalog(this.env);
   readonly ref: AgentRef;
-  readonly peerId = randomUUID().replaceAll("-", "").slice(0, 22);
+  readonly inbound = new FleetPeerStore(join(this.registryDir, "fleet-peers.json"));
+  peerId = "";
+  permits = true;
   readonly wire: PeerEnvelope[] = [];
   readonly turn = vi.fn<NonNullable<PeerRuntime["turn"]>>(async () => "Only this task");
   readonly runtime: PeerRuntime = {
@@ -54,11 +57,15 @@ class Owner {
   }
 
   connect(other: Owner) {
-    const config = [{ approved: true, hostId: other.hostId, peerId: other.peerId, origin: "https://remote.invalid",
-      tlsFingerprint: `sha256:${"p".repeat(43)}`, credentialRef: "OMP_UI_AGENT_PEER_TEST",
+    const incoming = this.inbound.getByInstanceId(other.hostId) ??
+      this.inbound.createPeer({ instanceId: other.hostId, label: "Remote" }).peer;
+    other.peerId = incoming.peerId;
+    const config = [{ approved: true, hostId: other.hostId, peerId: incoming.peerId, origin: "https://remote.invalid",
+      tlsFingerprint: `sha256:${"p".repeat(43)}`, credentialRef: other.hostId,
       agents: [{ agentId: other.ref.agentId, label: "Remote" }] }];
     this.env.OMP_UI_AGENT_PEERS = JSON.stringify(config);
-    this.peers = new AgentPeers({ store: this.store, env: this.env, hostId: this.hostId, changed: vi.fn(), now, runtime: this.runtime });
+    this.peers = new AgentPeers({ store: this.store, env: this.env, hostId: this.hostId, changed: vi.fn(), now, runtime: this.runtime,
+      permits: () => this.permits, peerCredentials: { inbound: this.inbound, outbound: () => `ompui_peer_${"p".repeat(43)}` } });
     // Replace only the socket. Exercise the authenticated machine handler on
     // both ends, including the reverse online check and wire receipt filters.
     vi.spyOn(this.peers.transport, "requestPeer").mockImplementation(async (_target, e) => {
@@ -86,6 +93,18 @@ class Owner {
     const id = this.submit({ kind: "grant", grant: { source: "peer", resourceId: resource.id, verb: resource.verb!,
       peer: resource.peer, fields: fields ?? resource.fields, effect, expiresAt: null } });
     return this.store.snapshot(operator, { page: "agent", ref: this.ref }).grants.find(g => g.id === id)!;
+  }
+
+  briefing(quote: string): Execution {
+    const itemId = this.submit({ kind: "manageItem", action: "assign", value: {
+      summary: "Morning briefing", quote, dueAt: null, condition: null, urgent: false,
+    } }, 0);
+    this.submit({ kind: "manageSchedule", action: "upsert", itemId, value: {
+      enabled: true, timeZone: "UTC", schedule: { kind: "cron", expr: "@hourly" }, locked: true,
+    } }, 0);
+    vi.setSystemTime(Number(this.store.db.prepare("SELECT nextAt FROM schedules WHERE itemId=?").get(itemId)!.nextAt));
+    this.store.transaction(() => advanceSchedules(this.store.db, now(), true, () => true));
+    return this.store.claimDue(now(), 1)[0]!;
   }
 
   direct(): Execution {
@@ -125,7 +144,50 @@ it("authenticates a directly paired machine and never carries text through a sta
   await expect(b.peers.handle({ ...a.auth(), peerId: b.peerId }, [request])).rejects.toThrow();
   const tampered = { ...request, fields: ["mode"] };
   await expect(b.peers.handle(a.auth(), [{ ...tampered, requestDigest: peerDigest(tampered) }])).rejects.toThrow();
-  delete a.env.OMP_UI_AGENT_PEER_TEST;
+  a.inbound.revoke(b.peerId);
+  expect(a.peers.list()).toEqual([]);
+});
+
+it("admits an explicitly assigned scheduled status check in Observe without transmitting briefing text", async () => {
+  const { a, b } = paired("observe");
+  const grant = a.grant("To", "status", ["pending"]);
+  b.grant("From", "status");
+  const run = a.briefing(`Report status (${grant.id}).`);
+  expect(run).toMatchObject({ kind: "check", actor: { kind: "system" } });
+  const result = await a.peers.invoke(run, grant, "private briefing", new AbortController().signal);
+  expect(JSON.parse(result).status).toEqual({ pending: 0 });
+  expect(a.wire).toMatchObject([{ verb: "status", fields: ["pending"], payload: "" }]);
+  expect(b.turn).not.toHaveBeenCalled();
+});
+
+it.each(["substring", "suggestion", "peer", "recursive", "discovery", "schedule", "gate", "delegate"])(
+  "refuses %s authority on an automatic check", async variant => {
+    const { a, b } = paired();
+    const op = variant === "delegate" ? "delegate" : "status";
+    const grant = a.grant("To", op);
+    b.grant("From", op);
+    const run = a.briefing(variant === "substring" ? `x-${grant.id}` : grant.id);
+    const { db } = a.store;
+    if (variant === "suggestion") db.exec("UPDATE items SET kind='responsibility'");
+    if (variant === "peer") db.prepare("UPDATE items SET actor=?").run(JSON.stringify({ kind: "peer", id: b.ref.agentId }));
+    if (variant === "recursive") db.exec("UPDATE executions SET parentId=id");
+    if (variant === "discovery") db.exec("UPDATE executions SET kind='discovery'");
+    if (variant === "schedule") db.exec("UPDATE schedules SET revision=revision+1");
+    if (variant === "gate") a.permits = false;
+    await expect(a.peers.invoke(run, grant, "task", new AbortController().signal)).rejects.toThrow("Peer authority unavailable");
+    expect(a.wire).toEqual([]);
+  });
+
+it("rejects legacy raw Fleet credential references even when a matching environment key exists", async () => {
+  const { a, b } = paired();
+  await a.peers.dispose();
+  const config = JSON.parse(a.env.OMP_UI_AGENT_PEERS!);
+  config[0].credentialRef = "OMP_UI_AGENT_PEER_TEST";
+  a.env.OMP_UI_AGENT_PEER_TEST = `ompui_peer_${"p".repeat(43)}`;
+  a.env.OMP_UI_AGENT_PEERS = JSON.stringify(config);
+  a.peers = new AgentPeers({ store: a.store, hostId: a.hostId, now, env: a.env, changed: vi.fn(),
+    peerCredentials: { inbound: a.inbound, outbound: () => null } });
+  expect(a.inbound.get(b.peerId)?.instanceId).toBe(b.hostId);
   expect(a.peers.list()).toEqual([]);
 });
 

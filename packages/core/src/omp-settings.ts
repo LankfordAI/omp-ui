@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { withoutAgentEnv } from "./child-env";
 import { getOmpAgentDir } from "./omp-config";
 import { SKILLS_SETTING_KEYS, TOOL_SETTING_KEYS } from "./omp-capability-keys";
 import {
@@ -117,7 +118,7 @@ export const execOmpConfigRunner: (ompPath: string) => OmpConfigRunner =
         // every enum's options. Harmless for the `--json` reads.
         {
           cwd: opts.cwd,
-          env: { ...opts.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+          env: Object.assign(withoutAgentEnv(opts.env), { NO_COLOR: "1", FORCE_COLOR: "0" }),
           timeout: 15_000,
           maxBuffer: 4 * 1024 * 1024,
         },
@@ -244,7 +245,8 @@ export function pristineEnvironment(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const child: NodeJS.ProcessEnv = { ...env, HOME: pristineHome };
+  const child = withoutAgentEnv(env);
+  child.HOME = pristineHome;
   if (platform === "win32") {
     child.USERPROFILE = pristineHome;
     delete child.HOMEDRIVE;

@@ -24,6 +24,8 @@ import {
   type FleetReturnInviteOffer,
   type InstanceIdentity,
   type ProjectGroup,
+  type PeerCredentialRef,
+  type RedeemedFleetCredential,
   type RemoteInstanceInput,
   type RemoteInstancePatch,
   type RemoteInstanceRecord,
@@ -114,6 +116,7 @@ interface Entry {
   client: InstanceClient | null;
   /** The direct socket identity, never a renderer-supplied ID or a Fleet peer credential. */
   operatorHostId: string | null;
+  pairedHostId: string | null;
   agents: AgentAvailability;
   agentEpoch: number;
   /** The remote's own registry groups, kept dimmed across a loss so tabs stay mounted. */
@@ -197,6 +200,17 @@ export class RemoteInstanceManager {
     for (const record of deps.store.list()) this.#entries.set(record.id, this.#newEntry(record));
   }
 
+  /** Only directly authenticated pinned Fleet joins qualify. No search through
+   * snapshots, shared login fallback or credential exposure in summaries. */
+  readonly peerCredentials = (localId: string, ref: PeerCredentialRef): string | null => {
+    const entry = this.#entries.get(ref.credentialRef);
+    // An outage on the human-facing socket isn't a revocation. The machine
+    // reconnect independently verifies the same host and pin before any send.
+    if (this.#stopped || !entry || entry.pairedHostId !== ref.hostId || localId !== this.deps.localInstanceId() ||
+        (entry.status !== "joined" && entry.status !== "unreachable" && entry.status !== "connecting")) return null;
+    return this.deps.store.pairedCredential(localId, ref, false);
+  };
+
   /** Dials every stored record. Called once from index.ts after the embedded server starts. */
   start(): void {
     for (const entry of this.#entries.values()) void this.#dial(entry);
@@ -270,7 +284,7 @@ export class RemoteInstanceManager {
       input.secret.kind === "pair"
         ? explicitPair || pairingCode
         : pairingCode;
-    let credential: string;
+    let credential: string | RedeemedFleetCredential;
     if (input.secret.kind === "pair" || pairCode !== null) {
       if (!pairCode) throw new Error("pairing code is empty");
       credential = await this.#redeemPairingCredential(
@@ -306,7 +320,7 @@ export class RemoteInstanceManager {
       patch.secret !== undefined ||
       patch.tlsFingerprint !== undefined;
     let url: string | undefined;
-    let credential: string | undefined;
+    let credential: string | RedeemedFleetCredential | undefined;
     let tlsFingerprint: string | null | undefined;
     if (reconnect) {
       const { origin, token, pairingCode, tlsFingerprint: urlFp } = normalizeInstanceUrl(
@@ -342,6 +356,7 @@ export class RemoteInstanceManager {
 
     // Every check above passed: one write, then the in-memory record follows the store.
     this.deps.store.update(id, { nickname, url, credential, tlsFingerprint });
+    if (credential !== undefined) entry.pairedHostId = null;
     const stored = this.deps.store.list().find((r) => r.id === id);
     if (stored) entry.record = stored;
     if (reconnect) {
@@ -553,6 +568,7 @@ export class RemoteInstanceManager {
       version: null,
       client: null,
       operatorHostId: null,
+      pairedHostId: null,
       agents: {},
       agentEpoch: 0,
       projects: [],
@@ -585,7 +601,7 @@ export class RemoteInstanceManager {
     pairingCode: string,
     mutualJoin: boolean,
     tlsFingerprint: string | null,
-  ): Promise<string> {
+  ): Promise<RedeemedFleetCredential> {
     // Fail before consuming a single-use pairing code if local credential storage is unavailable.
     if (!this.deps.store.canStore) {
       throw new Error(
@@ -603,20 +619,16 @@ export class RemoteInstanceManager {
       tlsFingerprint !== null
         ? await this.#redeemPair(origin, req, { tlsFingerprint })
         : await this.#redeemPair(origin, req);
-    return redeemed.peerToken;
+    return { localId: req.instanceId, receipt: redeemed };
   }
 
   async #credentialFor(
     origin: string,
     urlToken: string | null,
-    secret: RemoteInstanceInput["secret"],
+    secret: Exclude<RemoteInstanceInput["secret"], { kind: "pair" }>,
     tlsFingerprint: string | null,
   ): Promise<string> {
     const value = secret.value.trim();
-    if (secret.kind === "pair") {
-      if (value === "") throw new Error("pairing code is empty");
-      return this.#redeemPairingCredential(origin, value, false, tlsFingerprint);
-    }
     if (value === "") {
       if (urlToken !== null) return urlToken;
       throw new Error(secret.kind === "token" ? "access token is empty" : "password is empty");
@@ -772,6 +784,7 @@ export class RemoteInstanceManager {
     }
 
     if (!credential.startsWith(FLEET_PEER_TOKEN_PREFIX)) entry.operatorHostId = identity.instanceId;
+    else entry.pairedHostId = identity.instanceId;
     const agents = entry.agents;
     let state: BackendState;
     try {

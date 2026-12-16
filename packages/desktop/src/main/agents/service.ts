@@ -13,7 +13,7 @@ import { Commitments } from "./commitments";
 import { BudgetDenied } from "./budget";
 import { promote, promotionEntries } from "./promotion";
 import { AgentWorkers } from "./worker";
-import { AgentPeers } from "./peer";
+import { AgentPeers, type PeerCredentials } from "./peer";
 import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
 import { AgentImports } from "./import";
 import { AgentChannels } from "./channels";
@@ -31,6 +31,7 @@ export interface AgentServiceOptions {
   projects?(): readonly string[];
   isPrivateSession?(sessionId: string): boolean;
   isJoined?(hostId: string): boolean;
+  peerCredentials?: PeerCredentials;
   promotionSource?(sessionId: string): { root: string; lineage: string } | null;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
@@ -88,6 +89,10 @@ export class AgentService {
   private invalidate(store: AgentStore): void {
     if (this.store !== store) return;
     this.options.onChange(this.options.hostId, store.sequence());
+    this.pollAlerts();
+  }
+
+  private pollAlerts(): void {
     if (this.options.onAlert && this.admitted && this.channels) {
       const events = this.channels.alerts(this.lastAlert);
       this.lastAlert = events.seq;
@@ -151,25 +156,29 @@ export class AgentService {
       const env = options.env ?? process.env;
       const catalog = new ModelCatalog(env);
       const sources = new AgentSources({ store, env, projects: options.projects ?? (() => []) });
-      const commitments = new Commitments(store, this.now);
+      const commitments = new Commitments(store, this.now, options.routinesEnabled);
       const changed = () => this.invalidate(store);
       const enabled = () => this.admitted && ticket === this.generation;
       const workers = this.workers = new AgentWorkers({ store, env, catalog, changed, registryDir: options.registryDir,
-        projects: options.projects ?? (() => []), ompPath: options.ompPath, now: this.now });
-      const peers = this.peers = new AgentPeers({ store, hostId: options.hostId, env, now: this.now, changed, enabled,
-        runtime: { registryDir: options.registryDir, ompPath: options.ompPath, catalog, probe: options.probe,
-          broker: options.broker, turn: options.turn } });
+        projects: options.projects ?? (() => []), ompPath: options.ompPath, now: this.now,
+        probe: options.probe, broker: options.broker, turn: options.turn });
       const schedules = new AgentSchedules({ store, now: this.now, routines: options.routines,
         routinesEnabled: options.routinesEnabled, sources });
+      const peers = this.peers = new AgentPeers({ store, hostId: options.hostId, env, now: this.now, changed, enabled,
+        peerCredentials: options.peerCredentials, permits: (itemId) => schedules.permits(itemId),
+        runtime: { registryDir: options.registryDir, ompPath: options.ompPath, catalog, probe: options.probe,
+          broker: options.broker, turn: options.turn } });
       const runtime = new AgentRuntime({ store, sources, catalog, commitments, now: this.now,
         registryDir: options.registryDir, ompPath: options.ompPath, probe: options.probe,
         broker: options.broker, turn: options.turn, enabled,
-        delegate: (run, grant, text, signal) => grant.source === "worker"
-          ? workers.invoke(run, grant, text, signal) : peers.invoke(run, grant, text, signal),
+        workerApproval: (run, grant, text) => workers.approval(run, grant, text),
+        delegate: (run, grant, text, signal, claim) => grant.source === "worker"
+          ? workers.invoke(run, grant, text, signal, claim) : peers.invoke(run, grant, text, signal),
         routinesEnabled: options.routinesEnabled, permits: (itemId) => schedules.permits(itemId) });
       const coordinator = new AgentCoordinator({ store, now: this.now, routinesEnabled: options.routinesEnabled,
         isPrivateSession: options.isPrivateSession,
         changed,
+        pollAlerts: () => this.pollAlerts(),
         read: (agentId, grantId, signal) => runtime.read(agentId, grantId, signal),
         schedule: (now) => schedules.tick(now),
         permits: (itemId) => schedules.permits(itemId),
@@ -203,6 +212,7 @@ export class AgentService {
     }
     this.admitted = true;
     this.coordinator?.start();
+    this.peers?.start();
     this.channels?.start();
     options.onStatus();
   }
@@ -234,6 +244,7 @@ export class AgentService {
       ...this.sources?.list() ?? [], ...this.workers?.list() ?? [], ...this.peers?.list() ?? [],
     ];
     if (query.page === "agent" && query.ref) page.workers = this.workers?.details(query.ref.agentId) ?? [];
+    if (query.page === "agent") page.failedBindings = this.channels?.failedBindings(page.bindings) ?? [];
     return page;
   }
 
@@ -244,7 +255,8 @@ export class AgentService {
     if (previous) return previous;
     const { intent } = command;
     const blocked = (reason: string): Receipt => store.reject(actor, command, this.now(), reason);
-    if (command.target && command.target.hostId !== this.options.hostId) return blocked("Wrong home host");
+    if ((command.target && command.target.hostId !== this.options.hostId) ||
+        (command.expectedHostId && command.expectedHostId !== this.options.hostId)) return blocked("Wrong home host");
     if (intent.kind === "send" && intent.originSessionId && this.options.isPrivateSession?.(intent.originSessionId) !== false) {
       return blocked("Cannot attach to a Private or missing session");
     }
@@ -269,7 +281,9 @@ export class AgentService {
       if (!resource || grant.verb !== (resource.verb ?? "read") || grant.fields.length === 0 ||
           !grant.fields.every((f) => resource.fields.includes(f)) || grant.recipientId ||
           (grant.source === "peer" ? !this.peers?.allows(grant) : grant.peer !== undefined) ||
-          (grant.source === "worker" && grant.effect !== "allow")) return blocked("Resource or capability unavailable");
+          (grant.source === "worker" && (grant.fields.length !== 1 || grant.verb !== "delegate"))) {
+        return blocked("Resource or capability unavailable");
+      }
     }
     if (intent.kind === "stopWorker" && command.target) {
       const agentId = command.target.agentId;
@@ -279,6 +293,16 @@ export class AgentService {
       await this.workers.stop(intent.workerId);
       return this.owner(actor).prepared(actor, command, this.now(), () => ({ id: intent.workerId, status: "accepted",
         revision: command.expectedRevision, itemId: null, reason: null }));
+    }
+    if (intent.kind === "reconnectTelegram" && command.target) {
+      const { bindingId } = intent;
+      if (!this.channels?.reconnect(command.target.agentId, bindingId, command.expectedRevision)) {
+        return blocked("Channel unavailable or binding changed");
+      }
+      const receipt = store.prepared(actor, command, this.now(), () => ({ id: bindingId, status: "accepted",
+        revision: command.expectedRevision, itemId: null, reason: null }));
+      this.invalidate(store);
+      return receipt;
     }
     if (intent.kind === "manageBinding" && !this.channels && ["connect", "rotate"].includes(intent.action)) {
       return blocked("Channel owner unavailable");

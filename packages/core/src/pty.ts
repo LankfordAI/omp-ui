@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as pty from "node-pty";
 import { withoutAppImageRuntime } from "./appimage-env";
+import { addChildEnv, withoutAgentEnv } from "./child-env";
 import { ompChildEnv } from "./omp-process";
 import { withFdSweep } from "./fd-sweep";
 import { batched } from "./pty-batch";
@@ -125,7 +126,7 @@ export function spawnOmp(opts: {
     cols: opts.cols,
     rows: opts.rows,
     cwd: opts.cwd,
-    env: Object.assign(ompChildEnv(opts.ompPath), XTERM_ENV, opts.providerEnv, opts.childEnv),
+    env: addChildEnv(ompChildEnv(opts.ompPath), XTERM_ENV, opts.providerEnv, opts.childEnv),
     encoding: null, // raw Buffers, not decoded strings
   });
 
@@ -156,7 +157,7 @@ export function spawnShell(opts: {
     cols: opts.cols,
     rows: opts.rows,
     cwd: opts.cwd,
-    env: Object.assign(withoutAppImageRuntime(), XTERM_ENV),
+    env: Object.assign(withoutAgentEnv(withoutAppImageRuntime()), XTERM_ENV),
     encoding: null, // raw Buffers, same as spawnOmp
   });
   return adapt(opts.id, proc);
@@ -233,7 +234,7 @@ export function spawnOmpTui(opts: {
     cols: opts.cols,
     rows: opts.rows,
     cwd: opts.cwd,
-    env: Object.assign(ompChildEnv(opts.ompPath), XTERM_ENV, opts.providerEnv),
+    env: addChildEnv(ompChildEnv(opts.ompPath), XTERM_ENV, opts.providerEnv),
     encoding: null, // raw Buffers, same as spawnOmp
   });
   return adapt(opts.id, proc);

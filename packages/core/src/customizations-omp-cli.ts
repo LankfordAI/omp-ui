@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { withoutAgentEnv } from "./child-env";
 import { isObject } from "./guards";
 import type { OmpConfigRunner } from "./omp-settings";
 import { getMarketplacesRegistryPath } from "./paths";
@@ -46,7 +47,7 @@ export function execOmpCliRunner(ompPath: string, timeoutMs: number): OmpConfigR
         [...args],
         {
           cwd: opts.cwd,
-          env: { ...opts.env, NO_COLOR: "1" },
+          env: Object.assign(withoutAgentEnv(opts.env), { NO_COLOR: "1" }),
           timeout: timeoutMs,
           maxBuffer: MAX_BUFFER_BYTES,
           windowsHide: true,

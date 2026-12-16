@@ -1,4 +1,5 @@
-import type { ItemInput } from "@omp-ui/core/agents/types";
+import type { AgentScheduleInput, ItemInput } from "@omp-ui/core/agents/types";
+import { isValidTimeZone, presetCron } from "@omp-ui/core/scheduled-prompt";
 
 // Only private notifications. Source checks require an explicit immutable
 // grant and a literal predicate, never an inferred account or search query.
@@ -8,8 +9,58 @@ const needsScope = /^(?:(?:can|could|would) you )?(?:please )?(?:(?:follow up|ch
 const timing = /\b(?:at|by|on) (\d{4}-\d{2}-\d{2})[T ]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d{1,3}))?)? *(Z|UTC|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)\b|\bin ([1-9]\d{0,5}) *(minutes?|mins?|hours?|hrs?|m|h)\b/i;
 const unclear = /\b(?:if|when|unless|until|once|after|before|or|instead|maybe|every|recurring|daily|weekly|monthly|tomorrow|today|tonight|later|soon|again|it|this|that|them|then|something|someone)\b|\b(?:at|on|by|in) \d|\d{4}-\d\d-\d\d|[;?`]/i;
 
-export function parseCommitment(text: string, now: number): ItemInput | "ask" | null {
+type Commitment = ItemInput & { schedule?: AgentScheduleInput };
+
+// A complete request for a private briefing, not a quoted instruction,
+// conditional request or a request to notify some other audience.
+const briefing = /^(?:brief me|(?:(?:send|give|prepare for) me|schedule|create|set up|prepare|i want) (?:a |my )?(weekday )?(?:morning )?briefing)\b[,:]? */i;
+const weekdays = /^(?:(?:every|each) weekday|(?:on )?weekdays)\b[,:]? */i;
+const clock = /^at (\d{1,2})(?::([0-5]\d))?(?: *(am|pm))? +(?:in )?(UTC|[a-z]+\/[\w+/-]{1,90})$/i;
+
+function parseBriefing(line: string, quote: string): Commitment | "ask" | null {
+  const body = line.replace(/^(?:(?:can|could|would) you )?(?:please )?/i, "");
+  const prefix = briefing.exec(body);
+  const first = weekdays.exec(body);
+  if (!first && (!prefix || !/\b(?:weekdays?|at|daily|weekly|recurring|every|schedule)\b/i.test(body))) return null;
+  if (/\p{C}|\p{Zl}|\p{Zp}/u.test(line)) return "ask";
+  let time: string;
+  if (prefix) {
+    const tail = body.slice(prefix[0].length);
+    const cadence = weekdays.exec(tail);
+    if (prefix[1]) time = tail;
+    else if (cadence) time = tail.slice(cadence[0].length);
+    else {
+      const suffix = / (?:every weekday|each weekday|(?:on )?weekdays)$/i.exec(tail);
+      if (!suffix) return "ask";
+      time = tail.slice(0, suffix.index);
+    }
+  } else {
+    const tail = body.slice(first![0].length);
+    const at = tail.search(/,? (?:brief me|send me|give me|prepare|schedule|create|set up)\b/i);
+    if (at < 0) return null;
+    const action = tail.slice(at).replace(/^,? /, "");
+    if (briefing.exec(action)?.[0] !== action) return "ask";
+    time = tail.slice(0, at);
+  }
+  const match = clock.exec(time);
+  if (!match) return "ask";
+  const [, hh, mm, meridiem, zone] = match;
+  const timeZone = zone!.toUpperCase() === "UTC" ? "UTC" : zone!;
+  let hour = Number(hh);
+  if (!isValidTimeZone(timeZone)) return "ask";
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return "ask";
+    hour = hour % 12 + (meridiem.toLowerCase() === "pm" ? 12 : 0);
+  } else if (!mm || hour > 23) return "ask";
+  const expr = presetCron({ kind: "weekdays", hour, minute: Number(mm ?? 0) });
+  return { summary: "Prepare my weekday briefing", quote, condition: null, dueAt: null, urgent: false,
+    schedule: { schedule: { kind: "cron", expr }, enabled: true, locked: false, timeZone } };
+}
+
+export function parseCommitment(text: string, now: number): Commitment | "ask" | null {
   const line = text.trim().replace(/[.!?]$/, "");
+  const recurring = parseBriefing(line, text);
+  if (recurring) return recurring;
   if (/^(?:please )?remind me (?:what|how|where|why|who)\b/i.test(line)) return null;
   const prefix = request.exec(line);
   if (!prefix) return needsScope.test(line) ? "ask" : null;

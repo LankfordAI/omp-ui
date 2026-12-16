@@ -1,6 +1,7 @@
 // Zero Node-import on purpose: the renderer bundles this file to label and
 // group the providers page, exactly like omp-settings-keys.ts. Node-only logic
 // (reading, decrypting, and resolving the values) lives in provider-keys.ts.
+import { withoutAgentEnv } from "./child-env";
 import { compareVersions } from "./semver";
 //
 // The list is transcribed from omp's own `--help` environment table (re-verified
@@ -158,12 +159,12 @@ export const PROVIDER_ENV_NAMES: readonly string[] = PROVIDER_KEY_SPECS.flatMap(
 ]);
 
 /**
- * A copy of `env` with every catalogued provider variable removed. Children
+ * A copy without owner-only agent settings or catalogued provider variables. Children
  * that need no model access — git-adjacent helpers, redaction CLI runs —
  * never inherit credentials (finding 9).
  */
 export function withoutProviderKeys(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const copy = { ...env };
+  const copy = withoutAgentEnv(env);
   for (const name of PROVIDER_ENV_NAMES) delete copy[name];
   return copy;
 }

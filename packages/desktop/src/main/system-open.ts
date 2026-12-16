@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 
 import { withoutAppImageRuntime } from "@omp-ui/core/appimage-env";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 import { shell } from "electron";
 
 /*
@@ -30,7 +31,7 @@ export function spawnDetached(file: string, args: string[], cwd: string): Promis
       cwd,
       detached: true,
       stdio: "ignore",
-      env: withoutAppImageRuntime(),
+      env: withoutAgentEnv(withoutAppImageRuntime()),
     });
     child.on("error", reject);
     child.on("spawn", () => {

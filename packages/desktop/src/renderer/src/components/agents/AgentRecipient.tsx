@@ -52,7 +52,7 @@ export function AgentRecipient({ address, initialText, active, compact, hasAttac
   active: boolean;
   compact: boolean;
   hasAttachments: boolean;
-  onClose(sent: boolean): void;
+  onClose(executionId: string | null): void;
 }) {
   const [text, setText] = useState(initialText);
   const [choosing, setChoosing] = useState(false);
@@ -104,7 +104,7 @@ export function AgentRecipient({ address, initialText, active, compact, hasAttac
       if (receipt.status === "blocked" || receipt.status === "conflict") {
         setError(receipt.reason ?? "Message not sent. Check the recipient and try again.");
       } else {
-        onClose(true);
+        onClose(receipt.id);
       }
     } catch {
       if (live.current) setError("Delivery unconfirmed. Retry the same message to check delivery.");
@@ -117,7 +117,7 @@ export function AgentRecipient({ address, initialText, active, compact, hasAttac
   function dismiss() {
     if (inFlight.current) return;
     if (choosing) setChoosing(false);
-    else onClose(false);
+    else onClose(null);
   }
 
   return (
@@ -132,7 +132,7 @@ export function AgentRecipient({ address, initialText, active, compact, hasAttac
           <span className="truncate">To <bdi>{address.name}</bdi></span>
         </Chip>
         <span className="min-w-0 flex-1 truncate text-xs text-ink-mid">{address.detail}</span>
-        <IconButton label="Cancel agent message" disabled={sending} className={compact ? "size-11" : undefined} onClick={() => onClose(false)}>
+        <IconButton label="Cancel agent message" disabled={sending} className={compact ? "size-11" : undefined} onClick={() => onClose(null)}>
           <IconClose />
         </IconButton>
       </div>

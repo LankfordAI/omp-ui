@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { accepted, activity, canonical, hash, scanSecrets, type AgentStore } from "@omp-ui/core/agents/store";
 import type { AgentGrant, Execution, WorkerDetail } from "@omp-ui/core/agents/types";
+import { currentRun } from "./commitments-run";
 import { WorkerTree } from "./worker-tree";
 
 export function check(ok: unknown): asserts ok {
@@ -16,24 +17,31 @@ export function safe(text: string) {
  * use. An automatic check must originate from an operator assignment naming
  * this precise worker grant, never from discovery, suggestions or a peer. */
 export function authority(store: AgentStore, parent: Execution, grant: AgentGrant, now: number) {
-  const row = store.db.prepare(`SELECT a.modelId,e.leaseUntil FROM executions e
+  currentRun(store, parent, now);
+  check(grant.effect === "allow" || grant.effect === "prompt");
+  if (parent.parentId !== null) check(grant.effect === "prompt" && parent.kind === "check");
+  const row = store.db.prepare(`SELECT a.modelId,e.leaseUntil,r.kind,i.quote FROM executions e
+    JOIN executions r ON r.id=e.rootId AND r.parentId IS NULL AND r.rootId=r.id AND r.agentId=e.agentId
+      AND r.threadId=e.threadId AND r.epoch=e.epoch AND r.actor=e.actor AND r.input=e.input
+      AND (e.id=r.id OR (e.parentId=r.id AND r.status='blocked'))
     JOIN agents a ON a.id=e.agentId AND a.epoch=e.epoch
     JOIN threads t ON t.id=e.threadId AND t.agentId=a.id AND t.epoch=a.epoch
     JOIN grants g ON g.agentId=a.id LEFT JOIN items i ON i.id=e.itemId AND i.agentId=a.id
     WHERE a.hostId=? AND a.id=? AND a.state='active' AND a.mode='act' AND a.epoch=? AND t.audience='operator'
       AND t.kind IN ('home','topic','background') AND e.id=? AND e.threadId=? AND e.rootId=? AND e.itemId IS ?
       AND e.parentId IS ? AND e.kind=? AND e.status='running' AND e.leaseUntil>?
-      AND ((e.kind IN ('direct','topic') AND json_extract(e.actor,'$.kind')='operator' AND e.itemId IS NULL)
-        OR (e.kind='check' AND json_extract(e.actor,'$.kind') IN ('system','operator') AND i.state='active'
-          AND i.kind='assignment' AND json_extract(i.actor,'$.kind')='operator' AND instr(i.quote,g.id)>0))
+      AND ((r.kind IN ('direct','topic') AND json_extract(r.actor,'$.kind')='operator' AND r.itemId IS NULL)
+        OR (r.kind='check' AND r.itemId=e.itemId AND json_extract(r.actor,'$.kind') IN ('system','operator') AND i.state='active'
+          AND i.kind='assignment' AND json_extract(i.actor,'$.kind')='operator'))
       AND g.source='worker' AND g.id=? AND g.revision=? AND g.resourceId=? AND g.verb='delegate'
-      AND g.effect='allow' AND g.fields='["task"]' AND g.revokedAt IS NULL AND g.peer IS NULL AND g.recipientId IS NULL
+      AND g.effect=? AND g.fields='["task"]' AND g.revokedAt IS NULL AND g.peer IS NULL AND g.recipientId IS NULL
       AND json_extract(g.actor,'$.kind')='operator' AND (g.expiresAt IS NULL OR g.expiresAt>?)
       AND NOT EXISTS (SELECT 1 FROM grants d WHERE d.agentId=a.id AND d.source='worker' AND d.resourceId=g.resourceId
         AND d.verb='delegate' AND d.effect='deny' AND d.revokedAt IS NULL AND (d.expiresAt IS NULL OR d.expiresAt>?))`)
     .get(store.hostId, parent.agentId, parent.epoch, parent.id, parent.threadId, parent.rootId, parent.itemId,
-      parent.parentId, parent.kind, now, grant.id, grant.revision, grant.resourceId, now, now);
+      parent.parentId, parent.kind, now, grant.id, grant.revision, grant.resourceId, grant.effect, now, now);
   check(row && typeof row.modelId === "string");
+  if (row.kind === "check") check(String(row.quote).split(/[^\p{L}\p{N}_-]+/u).includes(grant.id));
   return { modelId: row.modelId, leaseUntil: Number(row.leaseUntil) };
 }
 

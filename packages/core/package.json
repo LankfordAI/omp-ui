@@ -129,6 +129,7 @@
     "./request-telemetry": "./src/request-telemetry.ts",
     "./customizations-types": "./src/customizations-types.ts",
     "./appimage-env": "./src/appimage-env.ts",
+    "./child-env": "./src/child-env.ts",
     "./atomic-write": "./src/atomic-write.ts",
     "./registry": "./src/registry.ts",
     "./settled-retention-constants": "./src/settled-retention-constants.ts",

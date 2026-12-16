@@ -7,6 +7,7 @@ import type { AgentPage, AgentSummary, Command, Receipt } from "@omp-ui/core/age
 import { backendState, remoteInstance } from "../../test/fixtures";
 import { useStore } from "../../store";
 import { AgentImport } from "./AgentImport";
+import { AgentsView } from "./AgentsView";
 
 const { backendFor, getAgents } = vi.hoisted(() => {
   const getAgents = vi.fn<() => Promise<AgentPage>>();
@@ -168,6 +169,55 @@ describe("Agent import", () => {
     expect(submit).toHaveBeenLastCalledWith({ requestId: expect.any(String), target: { hostId: remote, agentId }, expectedRevision: 8,
       intent: { kind: "confirmImport", digest: preview.digest, name: "Atlas", selected: [], replace: [], undo: true } }, remote);
     expect(container.textContent).toContain("Undo complete");
+  });
+
+  it("keeps the first import mounted across the workspace refresh and undoes it on the original host", async () => {
+    const imported = mount(remote);
+    const empty = { ...imported, agents: [] };
+    act(() => {
+      useStore.setState({ agentsByHost: { [remote]: empty }, refreshAgents: vi.fn(async () => {}) });
+      useStore.getState().openAgents({ page: "queue" }, remote);
+      root.render(<AgentsView />);
+    });
+    act(() => button("Import").click());
+    const preview = previewImport([{ name: "SOUL.md", text: "Use UTC" }], "hermes");
+    respond(empty, preview);
+    await pick([file("SOUL.md", "Use UTC")]);
+    nameAgent(); check();
+    await act(async () => button("Compare").click());
+    check();
+    const confirmation = Promise.withResolvers<Receipt>();
+    submit.mockImplementationOnce(async () => {
+      useStore.setState({ agentsByHost: { [remote]: imported }, agentsPage: imported });
+      return confirmation.promise;
+    });
+    await act(async () => button("Import selected").click());
+    expect(container.textContent).toContain("Waiting for the host");
+    await act(async () => confirmation.resolve(receipt(agentId, 7)));
+    expect(container.textContent).toContain("Imported into Beacon");
+    submit.mockImplementationOnce(async () => {
+      useStore.setState({ agentsByHost: { [remote]: empty }, agentsPage: empty });
+      return receipt(agentId, 0);
+    });
+    await act(async () => button("Undo import").click());
+    expect(submit).toHaveBeenLastCalledWith({ requestId: expect.any(String), target: null, expectedRevision: 7,
+      intent: { kind: "confirmImport", digest: preview.digest, name: "Beacon", selected: [], replace: [], undo: true } }, remote);
+    expect(container.textContent).toContain("Undo complete");
+  });
+
+  it("does not fetch a preview through an instance reassigned while comparison was in flight", async () => {
+    mount(remote);
+    await pick([file("SOUL.md", "Use UTC")]);
+    nameAgent(); check();
+    const comparison = Promise.withResolvers<Receipt>();
+    submit.mockReturnValueOnce(comparison.promise);
+    await act(async () => button("Compare").click());
+    await act(async () => {
+      useStore.setState(s => ({ state: { ...s.state!, remoteInstances: [remoteInstance({ id: "joined" })] } }));
+      comparison.resolve(receipt("a".repeat(64), 0));
+    });
+    expect(getAgents).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("disconnected");
   });
 
   it("invalidates a reviewed comparison when the paused agent changes", async () => {

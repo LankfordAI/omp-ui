@@ -26,6 +26,15 @@ function fixtureCommand(name: string, source: string): { cwd: string; env: NodeJ
 }
 
 describe("git", () => {
+  it("does not hand agent credentials from Git overlays to repository helpers", async () => {
+    const fixture = fixtureCommand("fixture-env", `process.stdout.write(JSON.stringify([
+      "OMP_UI_AGENT_PEER_TEST" in process.env, process.env.GIT_TERMINAL_PROMPT
+    ]));`);
+    const env = { ...fixture.env, OMP_UI_AGENT_PEER_TEST: "private", GIT_TERMINAL_PROMPT: "0" };
+    const result = await git(fixture.cwd, ["fixture-env"], { env });
+    expect(JSON.parse(result)).toEqual([false, "0"]);
+  });
+
   it("normalizes trimmed stderr into a plain Error message", async () => {
     const fixture = fixtureCommand(
       "fixture-fail",

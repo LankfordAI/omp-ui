@@ -81,6 +81,16 @@ separate. Review the selected account, zone, frequency and limits before enablin
 work. Grant only the required source. In Team → Responsibilities add a condition,
 comparison text and a deadline. Missing evidence never counts as a missing reply.
 
+With Routines enabled and an allowance, “Brief me every weekday at 09:00
+America/New_York” creates a private weekday briefing. Review its clock in
+Responsibilities. Only unlocked active schedules can be adjusted by the agent;
+paused, stopped and deleted schedules require operator action. For a worker,
+choose **Ask every time** to approve one local task against the displayed commit,
+files and tests. This never grants push or publish. To authorize a worker or
+peer status in a scheduled assignment, include the exact grant ID from Settings
+in its source quote. Discovery cannot delegate. Quiet hours and Vacation defer
+nonurgent notifications, not Home results or the next recurrence.
+
 For tracked Project text use `source: project`, a registered absolute `project`
 and a relative `path`. Memory reads require selected bank and row IDs. MCP reads
 require a reviewed read-only operation and pinned schema. `OMP_UI_AGENT_WORKERS`
@@ -91,12 +101,28 @@ origin and fingerprint, approved remote agent IDs and a protected credential
 reference. Pair explicitly at both ends. A peer token never authorizes a general
 Agents command. No automatic checkout transfer or machine provisioning.
 
+Use the protected pairing record, not a raw peer token. For Desktop, the
+outbound `credentialRef` is the UUID of the pinned joined instance. On Lite,
+place the other host’s single-use pinned HTTPS invite in the owner-only file
+`<dataDir>/agent-peer-<remoteHostUUID>.invite` (mode 0600); the owner redeems
+it for an agent-only credential. Lite’s `credentialRef` is the remote host UUID.
+In each `OMP_UI_AGENT_PEERS` entry set `approved: true`, the remote `hostId`,
+local inbound `peerId`, `origin`, `tlsFingerprint`, `credentialRef` and
+`agents` (remote `agentId` and `label` pairs). Restart after configuration and
+grant the matching direction on each host. Removing the pairing revokes the
+corresponding access. Workspace **Stop all** reports unreachable owners
+separately. Reconnect and stop them explicitly rather than assuming they stopped.
+
 Optional [channels](../../docs/remote-access.md#agent-notifications-and-access)
 start disconnected. Connect in Team → Settings, then set `OMP_UI_AGENT_CHANNELS`
 entries with `bindingId`, `revision` and a dedicated `credentialRef` beginning
 `OMP_UI_AGENT_CHANNEL_`. Rotate the secret and revision together. For Telegram
 use a numeric bot ID and `chat.sender.topic` (topic 0 for no topic). No external
-account is required. Import only exported text snapshots. Review selections and
+account is required. If Telegram polling stops, remove any conflicting webhook
+or poller, then choose **Reconnect Telegram** on the same binding. This does not
+resend a message whose delivery is uncertain.
+
+Import only exported text snapshots. Review selections and
 conflicts before confirming; imported records have no live channels or grants.
 
 ## Credentials

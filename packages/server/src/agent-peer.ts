@@ -121,6 +121,8 @@ export type AgentPeerHandler = (auth: RemoteAuthContext, args: unknown[]) => Pro
 interface TransportOptions {
   hostId: string;
   pair(hostId: string): PeerPair | null;
+  /** Synchronous, per-envelope sender check against the live dispatch and owner. */
+  authorize(envelope: PeerEnvelope): boolean;
   /** The owner must independently authorize this verb, agent, grant, lease and dispatch. */
   receive(authenticatedHostId: string, envelope: PeerEnvelope): Promise<PeerReceipt>;
   now?: () => number;
@@ -177,10 +179,14 @@ export class AgentPeerTransport {
       this.#links.set(hostId, link);
     }
     const client = await this.#open(link);
-    const remaining = envelope.expiresAt - this.#now();
-    if (remaining <= 0 || !this.#current(link) || link.client !== client) throw unavailable();
+    if (!this.#current(link) || link.client !== client) throw unavailable();
     let answer: unknown;
     try {
+      // Even a reused link awaits #open. Check the *specific* pending dispatch
+      // after identity/reconnect, with no yield before client.request (also for controls).
+      if (this.options.authorize(envelope) !== true) throw unavailable();
+      const remaining = envelope.expiresAt - this.#now();
+      if (remaining <= 0) throw unavailable();
       answer = await hostRequest(client, AGENT_PEER_CHANNEL, [envelope], Math.min(remaining, REMOTE_CONNECT_TIMEOUT_MS));
     } catch (err) {
       // A single denied request must not interrupt unrelated leases on this socket.

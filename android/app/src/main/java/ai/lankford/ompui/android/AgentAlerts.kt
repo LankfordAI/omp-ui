@@ -33,7 +33,9 @@ internal class AgentAlerts(context: Context) {
     private fun clearing() = app.getSharedPreferences("connection", Context.MODE_PRIVATE)
         .getBoolean(LocalDataClearer.PENDING, false) || LocalDataClearer.state.value == LocalDataClearer.State.CLEARING
 
-    private fun stillSaved(host: AlertHost) = !clearing() && saved.get(host.origin)?.tlsFingerprint == host.pin
+    private fun stillSaved(host: AlertHost) = !clearing() && host.matches(saved.get(host.origin))
+
+    fun canEnable(host: AlertHost) = stillSaved(host) && !enabled(host)
 
     fun restore() = synchronized(lock) {
         for (row in saved.all()) {
@@ -46,7 +48,7 @@ internal class AgentAlerts(context: Context) {
     fun pair(host: AlertHost, code: String, done: (Boolean) -> Unit) {
         val attempt = Any()
         synchronized(lock) {
-            if (!stillSaved(host) || !canPost() || enabled(host) || host.key in pairing) {
+            if (!canEnable(host) || !canPost() || host.key in pairing) {
                 done(false)
                 return
             }
@@ -122,7 +124,7 @@ internal class AgentAlerts(context: Context) {
 
     fun beginCheck(key: String): Check? = synchronized(lock) {
         if (clearing()) return@synchronized null
-        val host = saved.all().firstNotNullOfOrNull { AlertHost.from(it)?.takeIf { h -> h.key == key } }
+        val host = AlertHost.find(key, saved.all())
         val sealed = host?.let { store.sealed(it) }
         if (host == null || sealed == null || store.cursor(host) < 0) {
             cancel(key)

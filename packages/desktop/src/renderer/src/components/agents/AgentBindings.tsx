@@ -16,10 +16,12 @@ export function AgentBindings({ agent, page }: { agent: AgentSummary; page: Agen
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const submit = useStore((s) => s.submitAgent);
-  async function bind(action: "connect" | "rotate" | "revoke" | "disconnect", binding: AgentBinding) {
+  async function bind(action: "connect" | "rotate" | "revoke" | "disconnect" | "reconnect", binding: AgentBinding) {
     setError(""); setBusy(true); setCode("");
     try {
-      const receipt = await submit(agentCommand(agent, { kind: "manageBinding", action, binding }, binding.revision));
+      const receipt = await submit(agentCommand(agent, action === "reconnect"
+        ? { kind: "reconnectTelegram", bindingId: binding.id }
+        : { kind: "manageBinding", action, binding }, binding.revision));
       if (receipt.status !== "accepted") throw new Error(receipt.reason ?? "Refresh and try again");
       if (binding.kind === "alerts" && receipt.reason) setCode(receipt.reason);
       setAccount(""); setRecipient("");
@@ -33,6 +35,10 @@ export function AgentBindings({ agent, page }: { agent: AgentSummary; page: Agen
       <div className="break-all">{binding.kind} · {binding.accountId} / {binding.recipientId} · {binding.enabled ? "Enabled" : "Disconnected"}</div>
       <code className="select-text break-all text-xs">{binding.id} · revision {binding.revision}</code>
       {binding.enabled && <div className="flex flex-wrap gap-2">
+        {page.failedBindings?.includes(binding.id) && <>
+          <p role="status" className="w-full text-copper">Polling stopped. Check the bot credential and remove any competing webhook or poller before reconnecting.</p>
+          <button className={button} disabled={busy} onClick={() => void bind("reconnect", binding)}>Reconnect Telegram</button>
+        </>}
         <button className={button} disabled={busy} onClick={() => void bind("rotate", binding)}>{binding.kind === "alerts" ? "New pairing code" : "Rotate credential"}</button>
         <button className={button} disabled={busy} onClick={() => void bind("revoke", binding)}>Revoke</button>
       </div>}
