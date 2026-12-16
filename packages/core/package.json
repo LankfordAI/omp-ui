@@ -8,6 +8,8 @@
     ".": "./src/index.ts",
     "./anonymize": "./src/anonymize.ts",
     "./types": "./src/types.ts",
+    "./agents/launch": "./src/agents/launch.ts",
+    "./agents/tools": "./src/agents/tools.ts",
     "./carryover-context": "./src/carryover-context.ts",
     "./model-role": "./src/model-role.ts",
     "./backend-channels": "./src/backend-channels.ts",

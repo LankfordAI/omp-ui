@@ -156,6 +156,12 @@ import { RemoteSwarmWorkerRelay } from "../../../desktop/src/main/swarm-worker-r
 import type { LiteRoutinesControl, LiteSessions } from "../seams";
 import { createLocalRoutineDispatch } from "./local-routine-dispatch";
 
+// Node-only entry points for the owner's binary capability check. Never IPC.
+export { probeAgentIsolation } from "../../../desktop/src/main/agents/isolation";
+export { nativeTurn } from "../../../desktop/src/main/agents/native";
+export { startModelBroker } from "../../../desktop/src/main/agents/model-broker";
+export { buildAgentLaunch } from "@omp-ui/core/agents/launch";
+
 /** One rebroadcast frame; the seam's sink signature (RemoteHost addSink). */
 type LiteSink = (channel: string, args: unknown[]) => void;
 
