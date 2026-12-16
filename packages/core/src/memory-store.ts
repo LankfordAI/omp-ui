@@ -195,10 +195,20 @@ function probeBank(dbPath: string, cwdAbs: string): { cwdRows: number; lastWrite
  * recently written confirmed bank wins. A single unconfirmed pattern match is
  * trusted (a fresh bank has no rows yet). Null means no bank exists yet.
  */
-export function resolveProjectBank(base: MemoryBase, projectCwd: string): ResolvedBank | null {
+export function resolveProjectBank(base: MemoryBase, projectCwd: string, selectedBank?: string): ResolvedBank | null {
   const cwdAbs = path.resolve(projectCwd);
   const seg = sanitizeBankName(path.basename(cwdAbs)) ?? "default";
   const banksDir = path.join(base.baseDir, "banks");
+  // An explicit authorization never permits probing sibling banks or the
+  // ordinary single-pattern fallback. Require a row confirming this Project.
+  if (selectedBank !== undefined) {
+    if (!/^[A-Za-z0-9_-]{1,255}$/.test(selectedBank) || selectedBank === base.baseBank) return null;
+    const dir = path.join(banksDir, selectedBank);
+    const dbPath = path.join(dir, "mnemopi.db");
+    if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() ||
+        !fs.lstatSync(dbPath, { throwIfNoEntry: false })?.isFile() || !probeBank(dbPath, cwdAbs)?.cwdRows) return null;
+    return { bank: selectedBank, dbPath };
+  }
   let dirents: fs.Dirent[];
   try {
     dirents = fs.readdirSync(banksDir, { withFileTypes: true });

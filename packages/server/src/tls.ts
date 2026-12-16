@@ -668,6 +668,7 @@ export function pinnedHttpsRequest(
     headers?: Record<string, string>;
     body?: string | Buffer;
     timeoutMs?: number;
+    signal?: AbortSignal;
   } = {},
 ): Promise<PinnedHttpResponse> {
   return new Promise<PinnedHttpResponse>((resolve, reject) => {
@@ -694,6 +695,7 @@ export function pinnedHttpsRequest(
       headers,
       agent,
       timeout: opts.timeoutMs,
+      signal: opts.signal,
     },
     (res) => {
       const chunks: Buffer[] = [];

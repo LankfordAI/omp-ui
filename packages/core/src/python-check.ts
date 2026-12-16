@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import os from "node:os";
+import { withoutAgentEnv } from "./child-env";
 import type { PythonCheckSnapshot } from "./types";
 
 // The `omp setup python --check` probe (issue #671). Lives apart from
@@ -22,7 +23,7 @@ export const execOmpProbeRunner: (ompPath: string) => OmpProbeRunner =
       execFile(
         ompPath,
         [...args],
-        { cwd: opts.cwd, env: opts.env, timeout: 15_000, maxBuffer: 1024 * 1024 },
+        { cwd: opts.cwd, env: withoutAgentEnv(opts.env), timeout: 15_000, maxBuffer: 1024 * 1024 },
         (err, stdout, stderr) => {
           if (err !== null && typeof err.code === "number") {
             resolve({ code: err.code, stdout, stderr });
@@ -41,7 +42,7 @@ export type InterpreterVersionReader = (interpreterPath: string) => Promise<stri
 
 export const execInterpreterVersion: InterpreterVersionReader = (interpreterPath) =>
   new Promise((resolve) => {
-    execFile(interpreterPath, ["--version"], { timeout: 5_000 }, (_err, stdout, stderr) => {
+    execFile(interpreterPath, ["--version"], { env: withoutAgentEnv(), timeout: 5_000 }, (_err, stdout, stderr) => {
       const line = `${stdout}${stderr}`.trim().split("\n")[0] ?? "";
       resolve(line === "" ? null : line);
     });

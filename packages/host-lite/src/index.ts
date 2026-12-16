@@ -1,4 +1,4 @@
-export type { LiteKeyCipher, LiteRoutinesControl, LiteSessions } from "./seams";
+export type { LiteAgentsControl, LiteAgentsStatus, LiteKeyCipher, LiteRoutinesControl, LiteSessions } from "./seams";
 export { resolveLiteHome, electronAppDataDir, ensureLiteHome, ensureInstanceId } from "./config";
 export { acquireDataDirLock, acquireDataDirLockAsync, dataDirFlockPath, dataDirLockPath, DataDirLockedError } from "./data-dir-lock";
 export {
@@ -11,6 +11,7 @@ export {
   fetchLocalRoutinesStatus,
   LocalControlHttpError,
   LocalControlUnavailableError,
+  requestLocalAgents,
   requestLocalControl,
   revokeLocalPeer,
   setLocalRoutineSpend,
@@ -23,7 +24,7 @@ export { LiteMdnsAdvertiser } from "./discovery";
 export type { LiteMdnsAdvertiserConfig } from "./discovery";
 export { LiteRemoteServer } from "./remote-server";
 export type { LiteRemoteServerDeps, LiteRemoteSettings } from "./remote-server";
-export { applyFleetEnvOverrides, applyRoutinesEnvOverride, PACKAGE_VERSION, resolveLitePackageVersion, seedMemberDefaults, startLiteFleetMember } from "./serve";
+export { applyAgentsEnvOverride, applyFleetEnvOverrides, applyRoutinesEnvOverride, PACKAGE_VERSION, resolveLitePackageVersion, seedMemberDefaults, startLiteFleetMember } from "./serve";
 export type { LiteInstance, LiteServeOptions } from "./serve";
 export { runLiteCli, LITE_EXIT } from "./cli";
 export type { LiteCliDeps, LiteCliIo, LiteExitCode } from "./cli";

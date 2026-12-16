@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { AGENT_ENV_NAME } from "./child-env";
 import {
   COMMIT_TARGET_COMMANDS,
   COUNCIL_AGENT,
@@ -219,10 +220,12 @@ interface RunResult { ok: boolean; code: number | string | null; stdout: string;
 /** Rejects only on abort; every other failure resolves with ok=false. stdin is closed at once. */
 function run(cmd: string, args: string[], cwd: string, signal: AbortSignal | undefined, timeoutMs: number): Promise<RunResult> {
   return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) if (${AGENT_ENV_NAME.toString()}.test(key)) delete env[key];
     const child = nodeChildProcess.execFile(
       cmd,
       args,
-      { cwd, encoding: "utf8", timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, signal, windowsHide: true },
+      { cwd, env, encoding: "utf8", timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, signal, windowsHide: true },
       (error, stdout, stderr) => {
         if (error !== null && error.name === "AbortError") return reject(error);
         const code = error === null ? 0 : typeof error.code === "number" || typeof error.code === "string" ? error.code : null;

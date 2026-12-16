@@ -54,6 +54,77 @@ Settings that mirror the desktop's remote-access page (`remoteEnabled`,
 `remoteBind`, `remotePort`, `remoteToken`) persist in this root's registry, not
 Electron userData.
 
+## Persistent Agents
+
+Experimental, off by default. Use `omp-ui-lite agents status`, `enable`,
+`disable` or `stop-all` on the owner. The local control socket or locked offline
+registry is required; the LAN API has no setter. `OMP_UI_LITE_AGENTS` accepts
+`1`/`true` or `0`/`false` at boot and prevents conflicting edits. Verify
+isolation status before assigning work. Disabling stops owned work, not other
+sessions or independent Routines. On restart, overdue checks reconcile first.
+See [ownership and recovery](../../docs/architecture.md#persistent-agents-experimental).
+
+Host configuration uses explicit JSON arrays. A minimal example with a local
+OpenAI-compatible streaming provider and one reviewed text note:
+
+```sh
+export OMP_UI_AGENT_MODELS='[{"model":"inert","account":"fixture","endpoint":"http://127.0.0.1:8090/v1/chat/completions","credentialRef":"OMP_UI_AGENT_KEY_FIXTURE","maxTokens":512}]'
+export OMP_UI_AGENT_SOURCES='[{"source":"vault","label":"Replies","root":"/srv/notes","path":"replies.md"}]'
+```
+
+Supply the named key separately through protected host configuration. No
+OAuth store or ordinary provider variable is forwarded. Model selection is
+explicit; an unknown price requires both a bounded daily call and token limit.
+Set integer `inputMicroUsdPerMillion` and `outputMicroUsdPerMillion` for a
+priced binding. Zero autonomous allowance blocks spending. Direct messages are
+separate. Review the selected account, zone, frequency and limits before enabling
+work. Grant only the required source. In Team → Responsibilities add a condition,
+comparison text and a deadline. Missing evidence never counts as a missing reply.
+
+With Routines enabled and an allowance, “Brief me every weekday at 09:00
+America/New_York” creates a private weekday briefing. Review its clock in
+Responsibilities. Only unlocked active schedules can be adjusted by the agent;
+paused, stopped and deleted schedules require operator action. For a worker,
+choose **Ask every time** to approve one local task against the displayed commit,
+files and tests. This never grants push or publish. To authorize a worker or
+peer status in a scheduled assignment, include the exact grant ID from Settings
+in its source quote. Discovery cannot delegate. Quiet hours and Vacation defer
+nonurgent notifications, not Home results or the next recurrence.
+
+For tracked Project text use `source: project`, a registered absolute `project`
+and a relative `path`. Memory reads require selected bank and row IDs. MCP reads
+require a reviewed read-only operation and pinned schema. `OMP_UI_AGENT_WORKERS`
+selects a registered project, full commit, approved files and fixed test commands;
+Linux file mediation and rootless Podman are required for edits and tests.
+`OMP_UI_AGENT_PEERS` selects direct Fleet peers by host and peer ID, pinned HTTPS
+origin and fingerprint, approved remote agent IDs and a protected credential
+reference. Pair explicitly at both ends. A peer token never authorizes a general
+Agents command. No automatic checkout transfer or machine provisioning.
+
+Use the protected pairing record, not a raw peer token. For Desktop, the
+outbound `credentialRef` is the UUID of the pinned joined instance. On Lite,
+place the other host’s single-use pinned HTTPS invite in the owner-only file
+`<dataDir>/agent-peer-<remoteHostUUID>.invite` (mode 0600); the owner redeems
+it for an agent-only credential. Lite’s `credentialRef` is the remote host UUID.
+In each `OMP_UI_AGENT_PEERS` entry set `approved: true`, the remote `hostId`,
+local inbound `peerId`, `origin`, `tlsFingerprint`, `credentialRef` and
+`agents` (remote `agentId` and `label` pairs). Restart after configuration and
+grant the matching direction on each host. Removing the pairing revokes the
+corresponding access. Workspace **Stop all** reports unreachable owners
+separately. Reconnect and stop them explicitly rather than assuming they stopped.
+
+Optional [channels](../../docs/remote-access.md#agent-notifications-and-access)
+start disconnected. Connect in Team → Settings, then set `OMP_UI_AGENT_CHANNELS`
+entries with `bindingId`, `revision` and a dedicated `credentialRef` beginning
+`OMP_UI_AGENT_CHANNEL_`. Rotate the secret and revision together. For Telegram
+use a numeric bot ID and `chat.sender.topic` (topic 0 for no topic). No external
+account is required. If Telegram polling stops, remove any conflicting webhook
+or poller, then choose **Reconnect Telegram** on the same binding. This does not
+resend a message whose delivery is uncertain.
+
+Import only exported text snapshots. Review selections and
+conflicts before confirming; imported records have no live channels or grants.
+
 ## Credentials
 
 Provider keys and machine secrets seal through `src/credentials`: AES-256-GCM,

@@ -353,6 +353,69 @@ The physical-frame limit applies to each newline-delimited stdout frame: 1 MiB u
 
 Every native command the renderer sends is armed with a 30 s budget, but that budget measures two different things because OMP answers on a single serial chain (`RpcInputDispatcher`). **Strict** commands — everything OMP answers from memory, plus a plain-text `prompt` — must be acknowledged within the window; expiry means the chain is wedged and is the diagnostic issue #302's attribution relies on, so it must keep firing. **Late-ack** commands are those whose handler OMP awaits before acknowledging: `compact`, `handoff`, `abort`, `abort_and_prompt`, `export_html`, `login`, `new_session`, `switch_session`, `branch`, `set_model`, `cycle_model`, `get_available_models`, `bash`, `predict_word`, and any `prompt` that is a slash command or contains `/skill:<name>` (OMP runs the whole agent turn inside that handler). For them the window measures the process's **silence**: `lastFrameAt` records the wall-clock of the last frame seen for the tab, and the budget re-arms for the remainder of the window while frames keep arriving, failing only after a full quiet window. Off-chain commands — `bash` and `predict_word`, flagged `offChain` in `SESSION_COMMANDS` (`packages/core/src/session-command.ts`) — are exempted client-side from that measurement: OMP dispatches them outside the serial chain and they emit no frames while they run, so a quiet pending one re-arms unconditionally and its completion never retires attribution for earlier commands ([#678](https://github.com/LankfordAI/omp-ui/issues/678), [#715](https://github.com/LankfordAI/omp-ui/issues/715)). `isLateAckCommand` in the renderer store's `shared` slice owns the classification. Waits are never left to expire against a process that went away — process exit, hibernation, boot, and session deletion all abandon them silently: a settling session hides its tab ([#926](https://github.com/LankfordAI/omp-ui/issues/926)) and focus falls back to the next visible session or the Welcome screen, so nothing dead stays on canvas; the exit card reports what happened when the session's **Settled** sidebar row resurfaces the tab, and a fresh boot already reports it from reconstructed state.
 
+## Persistent Agents (experimental)
+
+Enable **Settings → Experimental → Persistent Agents** locally, or use the
+[Host Lite controls](../packages/host-lite/README.md#persistent-agents). Fresh
+disabled owners do not create storage, probe a model or run a clock. An enabled
+owner is independent of connected clients. A disabled client cannot drive a
+joined owner. Choose a home host and name in Team. No primary, Project or
+preexisting assistant is required. A primary selects the initial Briefing;
+otherwise the workspace starts in Work queue.
+
+The host records commands and deduplication receipts together in an owner-only
+SQLite database beside the registry, using foreign keys, WAL and FULL sync.
+An agent decision is independent of session attention and has its own revision,
+policy epoch, effect digest and expiry. IPC and authenticated browser operators
+fetch pages; notifications carry invalidations, not agent histories. Other
+channels cannot grant authority. Delegation is one hop, to the named owner only.
+An unavailable host is not an empty queue. Stop pauses work; a remote stop isn't
+confirmed until the owner receives an acknowledgment. A lost dispatch or effect
+acknowledgment is **unknown**, not permission to try again.
+
+A commitment outlives tabs and session deletion. Discovery and learning are
+independent. Disabling learning doesn't delete facts. Forget removes revisions,
+not the original conversation or copies already delivered. Resolved activity
+is eligible for removal after 90 days. Unresolved work, explicit history and
+knowledge persist; dedupe receipts can survive longer than their owning item.
+Vacation delays nonurgent notification delivery, not decisions. A recurrence
+requires both Agents and Routines; transferring an independent Routine leaves
+its original clock disabled. Unlink never reactivates the original.
+
+### Execution boundary
+
+The native probe on Linux x64, omp 19.5.1 (SHA-256
+`c87d455208e2bb0787f5ede29384272aff0b1be833fe303cc53c0d494a893148`),
+confirmed protocol 2 in Desktop and the bundled Lite path. With discovery and
+native tools disabled, the explicitly registered RPC tools remained callable.
+The probe compared registration, effective tool schemas, actual model requests
+and effects. Ordinary write and unregistered calls returned tool-not-found.
+A read-only worker saw only lookup and report; granted workers additionally
+saw editTrackedText and runApprovedTest. Agent brains lack those effects.
+Plain @file mentions otherwise expanded before inference even without tools;
+the isolated rail encodes them as data. A changed binary, platform or launch
+schema requires a new synthetic probe. No prompt-only or tool-hiding fallback.
+
+Each process receives a fresh private home, cwd and native lineage. The host
+reconstructs a bounded audience-compatible context and enforces current grants
+and budgets at dispatch. A short-lived loopback inference capability is not a
+provider key. Unsupported storage permissions, unverified tools or bindings,
+unsupported bank layouts and unavailable worker sandboxes fail closed. This is
+not an OS sandbox for arbitrary repository code: tests require rootless Podman
+and a pinned local image; automatic publish, push, merge and mail are not granted.
+
+### Recovery
+
+Stop the owner and hold the offline registry lock before touching storage.
+Never delete a corrupt database or ignore a newer schema. Keep the database and
+WAL together. Migrations preserve a consistent pre-migration copy. With Agents
+disabled, use the core offline recovery helper `stageAgentRestore` to validate a
+same-owner, supported snapshot into an empty, owner-only staging directory. Do
+not overwrite the source. Switch files only while offline, preserving the old
+set separately. Restored work stays paused, grants revoked and bindings off.
+Reconcile unknown actions, deliveries and outstanding charges against their
+original IDs before reauthorizing. Never replay a potentially delivered effect.
+
 ## Session ownership and storage
 
 OMP's JSONL files are authoritative for session identity, transcript content, title, status, and lineage changes. omp-ui's `registry.json` is authoritative for application preferences, registered projects, owned-session membership, `tabId`, current mode, agent mode, model and advisor choices, the compaction method captured by a fresh native session, worktree metadata, and cached display fields. Cached registry fields are fallback display data, not a replacement transcript.

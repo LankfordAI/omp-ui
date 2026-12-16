@@ -83,7 +83,7 @@ describe("runSecretExec (ADR-0105)", () => {
         argv: [
           NODE,
           "-e",
-          "process.stdout.write(JSON.stringify({ hasSecret: process.env.DEPLOY_TOKEN === 'env-canary-secret-999', hasProvider: 'OPENAI_API_KEY' in process.env, echoed: process.env.DEPLOY_TOKEN }))",
+          "process.stdout.write(JSON.stringify({ hasSecret: process.env.DEPLOY_TOKEN === 'env-canary-secret-999', hasProvider: 'OPENAI_API_KEY' in process.env, hasAgent: 'OMP_UI_AGENT_MCP_TEST' in process.env, echoed: process.env.DEPLOY_TOKEN }))",
         ],
         cwd: null,
         deliver: { kind: "env", envVar: "DEPLOY_TOKEN" },
@@ -92,7 +92,7 @@ describe("runSecretExec (ADR-0105)", () => {
       Buffer.from(canary, "utf8"),
       {
         sessionCwd: os.tmpdir(),
-        env: { ...process.env, OPENAI_API_KEY: "sk-should-be-stripped" },
+        env: { ...process.env, OPENAI_API_KEY: "sk-should-be-stripped", OMP_UI_AGENT_MCP_TEST: "private" },
       },
     );
     expect(res.ok).toBe(true);
@@ -102,6 +102,7 @@ describe("runSecretExec (ADR-0105)", () => {
     expect(JSON.parse(res.stdout)).toEqual({
       hasSecret: true,
       hasProvider: false,
+      hasAgent: false,
       echoed: "[REDACTED]",
     });
   });

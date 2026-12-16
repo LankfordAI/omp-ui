@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 import {
   Registry,
   parseVaultDetails,
@@ -143,7 +144,7 @@ function round2(n: number): number {
 function generate(vault: string, notes: number): number {
   const run = spawnSync(process.execPath, [GEN, `--out=${vault}`, `--notes=${notes}`], {
     encoding: "utf8",
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    env: Object.assign(withoutAgentEnv(), { ELECTRON_RUN_AS_NODE: "1" }),
   });
   if (run.status !== 0) throw new Error(`gen-fixture-vault exited ${run.status}: ${run.stderr.trim()}`);
   const { bytes } = JSON.parse(run.stdout.trim()) as { bytes?: unknown };

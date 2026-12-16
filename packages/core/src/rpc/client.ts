@@ -1,11 +1,15 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import type { Readable, Writable } from "node:stream";
+import { addChildEnv } from "../child-env";
 import { ompChildEnv } from "../omp-process";
 import { withFdSweep } from "../fd-sweep";
+import { assertAgentLaunch, type AgentLaunch } from "../agents/launch";
+import { AgentRail } from "../agents/rail";
 import { RpcChunkReassembler, serializeRpcCommand, type RpcFrame } from "./codec";
 
 export interface RpcChildProcess {
+  readonly pid?: number;
   stdin: Writable;
   stdout: Readable;
   stderr: Readable;
@@ -21,6 +25,8 @@ export type RpcSpawnFn = (
 ) => RpcChildProcess;
 
 export interface RpcClientOpts {
+  /** Host-only launch capability. Never decoded from spawn arguments. */
+  isolatedAgent?: AgentLaunch;
   cwd: string;
   /** Absolute lineage dir (ADR-0003); created if missing, passed to omp as --session-dir. */
   lineageDir: string;
@@ -139,13 +145,15 @@ const STDERR_TAIL_BYTES = 8192;
 /** Park ceiling for a deferred client: boot noise is a handful of frames; more means the pool forgot to arm or kill. */
 const MAX_PARKED_FRAMES = 4096;
 
-function defaultSpawn(ompPath: string, args: string[], env: NodeJS.ProcessEnv): RpcChildProcess {
+function defaultSpawn(ompPath: string, args: string[], env: NodeJS.ProcessEnv, cwd?: string): RpcChildProcess {
   const cmd = withFdSweep(ompPath, args);
   const proc = spawn(cmd.file, cmd.args, {
     stdio: ["pipe", "pipe", "pipe"] as ["pipe", "pipe", "pipe"],
+    cwd,
     env,
   });
   return {
+    pid: proc.pid,
     stdin: proc.stdin,
     stdout: proc.stdout,
     stderr: proc.stderr,
@@ -198,12 +206,26 @@ export class RpcClient {
   readonly #spawnedAt = Date.now();
   #readySeen = false;
   #dead = false;
+  readonly #agent?: AgentRail;
 
   constructor(opts: RpcClientOpts) {
     // The lineage dir must exist before the child starts and before the
     // caller's lineage watcher does (ADR-0003) — the same guarantee
     // spawnOmp makes (pty.ts).
-    fs.mkdirSync(opts.lineageDir, { recursive: true });
+    const agent = opts.isolatedAgent;
+    if (agent !== undefined) {
+      if (opts.cwd !== agent.cwd || opts.lineageDir !== agent.lineageDir ||
+          [opts.bare, opts.extensions, opts.providerEnv, opts.childEnv, opts.advisor, opts.initialCommands,
+            opts.deferArm, opts.configOverlays, opts.resumeSessionId, opts.model, opts.thinking,
+            opts.spawnProcess].some((value) => value !== undefined)) {
+        throw new Error("Incompatible isolated agent launch options");
+      }
+      // Each run starts a fresh native lineage; history is reauthorized by the host.
+      assertAgentLaunch(agent);
+      this.#agent = new AgentRail(agent, (cmd) => this.#write(cmd), (reason) => this.#fatal(reason));
+    } else {
+      fs.mkdirSync(opts.lineageDir, { recursive: true });
+    }
     this.#opts = opts;
     this.#initialCommands = opts.initialCommands;
     this.#armed = !opts.deferArm;
@@ -233,24 +255,34 @@ export class RpcClient {
     if (opts.bare) {
       args.push("--no-session", "--no-tools", "--no-extensions", "--no-lsp", "--no-skills", "--no-rules");
     }
-    const env = ompChildEnv(opts.ompPath);
-    if (opts.providerEnv !== undefined) Object.assign(env, opts.providerEnv);
-    if (opts.childEnv !== undefined) Object.assign(env, opts.childEnv);
-    const spawnProcess = opts.spawnProcess ?? defaultSpawn;
-    this.#proc = spawnProcess(opts.ompPath, args, env);
+    if (agent) {
+      args.push("--model", agent.model, "--no-tools", "--no-extensions", "--no-lsp", "--no-skills",
+        "--no-rules", "--no-context-files", "--no-title");
+      for (const overlay of agent.configOverlays) args.push("--config", overlay);
+      this.#proc = defaultSpawn(opts.ompPath, args, agent.env, agent.cwd);
+    } else {
+      const env = addChildEnv(ompChildEnv(opts.ompPath), opts.providerEnv, opts.childEnv);
+      const spawnProcess = opts.spawnProcess ?? defaultSpawn;
+      this.#proc = spawnProcess(opts.ompPath, args, env);
+    }
     // A child that exits immediately after emitting `ready` can close stdin
     // before `#startCommandRail()` writes `negotiate_protocol`; swallow
     // expected broken-pipe errors so they never surface as uncaught exceptions
     // ahead of `onExit` (#1382).
     this.#proc.stdin.on("error", (err: NodeJS.ErrnoException) => {
-      if (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED") return;
+      if (!agent && (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED")) return;
       this.#fatal(`omp stdin error: ${err.message}`);
     });
     this.#proc.stdout.on("data", (chunk: Buffer) => this.#onStdout(chunk));
     this.#proc.stderr.on("data", (chunk: Buffer) => this.#onStderr(chunk));
-    this.#proc.onSpawnError((err) => this.#fatal(`failed to spawn omp: ${err.message}`));
+    this.#proc.onSpawnError((err) => {
+      this.#fatal(`failed to spawn omp: ${err.message}`);
+      // Node doesn't emit exit if exec never succeeded.
+      if (this.#agent && this.#proc.pid === undefined) this.#sinks.onExit(null);
+    });
     this.#proc.onExit((code) => {
       const fatal = this.#dead;
+      this.#agent?.dispose();
       this.#dead = true;
       clearTimeout(this.#readyTimer);
       if (!fatal && code !== 0 && code !== null) {
@@ -302,6 +334,18 @@ export class RpcClient {
   }
 
   send(cmd: object): boolean {
+    return this.#agent ? this.#agent.send(cmd) : this.#write(cmd);
+  }
+
+  get agentPid(): number | undefined {
+    return this.#agent ? this.#proc.pid : undefined;
+  }
+
+  get agentReady(): boolean {
+    return !this.#dead && this.#agent?.ready === true;
+  }
+
+  #write(cmd: object): boolean {
     if (this.#dead || this.#proc.stdin.destroyed || this.#proc.stdin.writableEnded) return false;
     const serialized = serializeRpcCommand(cmd);
     if (!serialized.ok) return false;
@@ -311,6 +355,7 @@ export class RpcClient {
 
   kill(signal?: NodeJS.Signals): void {
     this.#dead = true;
+    this.#agent?.dispose();
     clearTimeout(this.#readyTimer);
     this.#deferred = null;
     this.#proc.kill(signal);
@@ -382,6 +427,7 @@ export class RpcClient {
   }
 
   #startCommandRail(): boolean {
+    if (this.#agent) return this.#agent.start();
     this.send({ type: "negotiate_protocol", protocolVersion: 2 });
     const initialCommands = this.#initialCommands;
     this.#initialCommands = undefined;
@@ -396,6 +442,7 @@ export class RpcClient {
   }
 
   #onFrame(frame: RpcFrame): void {
+    if (this.#agent && !this.#agent.receive(frame)) return;
     const parked = this.#deferred;
     if (parked !== null) {
       // Even an adopted child stays parked until ready: boot-time request
@@ -464,6 +511,7 @@ export class RpcClient {
 
   #fatal(msg: string): void {
     if (this.#dead) return;
+    this.#agent?.dispose();
     this.#dead = true;
     clearTimeout(this.#readyTimer);
     this.#proc.kill();

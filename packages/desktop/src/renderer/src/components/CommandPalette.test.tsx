@@ -148,6 +148,38 @@ const CWD_RECORD = {
   streamStalled: false,
 };
 
+describe("CommandPalette Agents", () => {
+  it("gates workspace destinations, keeps navigation and excludes actions on the covered session", () => {
+    renderPalette(false);
+    const enabled = backendState({ persistentAgentsEnabled: true,
+      agentFeatures: { hostId: "local", isolation: "verified", override: null, reason: null, pendingStops: 0 } });
+    const { refreshAgents } = useStore.getState();
+    try {
+      act(() => useStore.setState({ state: { ...enabled, persistentAgentsEnabled: false },
+        tabs: [tabInfo({ tabId: "tab-1" })], activeTabId: "tab-1", refreshAgents: vi.fn(async () => {}) }));
+      expect(document.body.textContent).not.toContain("Open Agents");
+      expect(document.body.textContent).toContain("Toggle browser pane");
+      act(() => useStore.setState({ state: enabled }));
+      expect(document.body.textContent).toContain("Open Agents work queue");
+      expect(document.body.textContent).not.toContain("Open Agents briefing");
+      typeQuery("Open Agents team");
+      pressPalette("Enter");
+      expect(useStore.getState().agentsView?.page).toBe("team");
+      act(() => openPalette());
+      expect(document.body.textContent).not.toContain("Toggle browser pane");
+      expect(document.body.textContent).not.toContain("Share session");
+      typeQuery("Open Agents work queue");
+      pressPalette("Enter");
+      expect(useStore.getState().agentsView?.page).toBe("queue");
+    } finally {
+      act(() => {
+        useStore.getState().closeAgents();
+        useStore.setState({ refreshAgents });
+      });
+    }
+  });
+});
+
 describe("CommandPalette capabilities actions (issue #383)", () => {
   function renderWithTab(mode: "rpc-ui" | "pty"): void {
     Object.defineProperty(window, "matchMedia", {

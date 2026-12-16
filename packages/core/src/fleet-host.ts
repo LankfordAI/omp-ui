@@ -20,6 +20,7 @@ import {
   type FleetSendMode,
 } from "./fleet";
 import { writeTextAtomic } from "./atomic-write";
+import { withoutAgentEnv } from "./child-env";
 import {
   removeLineageArtifact,
   writeLineageArtifact,
@@ -212,7 +213,7 @@ function defaultRun(file: string, args: string[]): Promise<string> {
     execFile(
       file,
       args,
-      { encoding: "utf8", timeout: PROBE_RUN_TIMEOUT_MS, windowsHide: true },
+      { env: withoutAgentEnv(), encoding: "utf8", timeout: PROBE_RUN_TIMEOUT_MS, windowsHide: true },
       (err, stdout) => {
         if (err) reject(err);
         else resolve(stdout.trim());

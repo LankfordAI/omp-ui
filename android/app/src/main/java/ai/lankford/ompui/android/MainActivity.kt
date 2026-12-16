@@ -1,5 +1,6 @@
 package ai.lankford.ompui.android
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
@@ -11,6 +12,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputFilter
@@ -93,6 +95,7 @@ class MainActivity : ComponentActivity() {
         @Volatile var transport: PinnedHostTransport? = null,
         @Volatile var session: PinnedSession? = null,
         var bootstrapHtml: String? = null,
+        val openQueue: Boolean = false,
     ) {
         val viewOrigin = tlsFingerprint?.let { pinnedViewOrigin(origin, it) } ?: origin
         val view: WebView = createWebView(this)
@@ -132,6 +135,10 @@ class MainActivity : ComponentActivity() {
     internal val activeHostBackground: Int? get() = active?.background
     private val savedHosts by lazy { SavedHosts(this) }
     private val signIns by lazy { SavedSignIns(this) }
+    private val alerts by lazy { AgentAlerts(this) }
+    private var permissionHost: AlertHost? = null
+    private var retryQueue: AlertHost? = null
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission(), ::onAlertPermissionResult)
     private val signInWorker = Executors.newSingleThreadExecutor()
     private val pinnedWorker = Executors.newSingleThreadExecutor()
 
@@ -203,12 +210,30 @@ class MainActivity : ComponentActivity() {
             showDataClearing()
             startDataClearing()
         } else {
+            alerts.restore()
+            // Restore before ActivityResultRegistry delivers a pending result at STARTED. Never re-launch the request.
+            savedInstanceState?.getString(ALERT_PERMISSION_HOST)?.let { key ->
+                permissionHost = AlertHost.find(key, savedHosts.all())?.takeUnless(alerts::enabled)
+            }
             val remembered = preferences.getString("origin", "") ?: ""
-            if (savedInstanceState?.getBoolean("connected") == true && remembered.isNotBlank()) {
-                runCatching { HostPolicy.endpoint(remembered) }.onSuccess { open(it) }
+            if (savedInstanceState == null) openNotification(intent)
+            else if (savedInstanceState.getBoolean("connected") && remembered.isNotBlank()) {
+                runCatching { HostPolicy.endpoint(remembered) }.onSuccess { open(it, savedInstanceState.getBoolean("queue")) }
             }
         }
         refreshHostLists()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openNotification(intent)
+    }
+
+    private fun openNotification(intent: Intent) {
+        if (clearingData) return
+        val host = alerts.queueHost(intent) ?: return
+        showConnection()
+        open(HostPolicy.endpoint(host.origin), openQueue = true)
     }
 
     private fun buildChrome() {
@@ -378,11 +403,14 @@ class MainActivity : ComponentActivity() {
             return
         }
         address.setText(endpoint.origin)
-        open(endpoint)
+        val retry = retryQueue
+        open(endpoint, openQueue = retry != null && endpoint.origin == retry.origin && endpoint.token == null &&
+            endpoint.tlsFingerprint == null && savedHosts.get(endpoint.origin)?.tlsFingerprint == retry.pin)
     }
 
-    private fun open(endpoint: HostEndpoint) {
+    private fun open(endpoint: HostEndpoint, openQueue: Boolean = false) {
         if (clearingData) return
+        retryQueue = null
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             showConnection()
@@ -391,6 +419,7 @@ class MainActivity : ComponentActivity() {
         }
         val savedPin = savedHosts.get(endpoint.origin)?.tlsFingerprint
         val suppliedPin = endpoint.tlsFingerprint
+        if (openQueue && savedPin == null) return
         if (suppliedPin == null && savedPin != null && runCatching {
             HostPolicy.endpoint("${endpoint.origin}/?fp=$savedPin").tlsFingerprint != savedPin
         }.getOrDefault(true)) {
@@ -405,7 +434,8 @@ class MainActivity : ComponentActivity() {
         }
         val pin = suppliedPin ?: savedPin
         if (pin != null) {
-            openPinned(HostEndpoint(endpoint.origin, endpoint.initialUrl, endpoint.token, pin), allowStoredSession = savedPin == pin)
+            openPinned(HostEndpoint(endpoint.origin, endpoint.initialUrl, endpoint.token, pin),
+                allowStoredSession = savedPin == pin, openQueue = openQueue)
         } else openUnpinned(endpoint)
     }
 
@@ -422,7 +452,7 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    private fun openPinned(endpoint: HostEndpoint, allowStoredSession: Boolean) {
+    private fun openPinned(endpoint: HostEndpoint, allowStoredSession: Boolean, openQueue: Boolean = false) {
         invalidatePinnedAttempts()
         val pin = endpoint.tlsFingerprint ?: return
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)) {
@@ -432,7 +462,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         val existing = hosts[endpoint.origin]
-        if (allowStoredSession && existing != null && existing.tlsFingerprint == pin && !existing.failed &&
+        // A notification always authenticates a fresh document, even if a retained view exists.
+        if (!openQueue && allowStoredSession && existing != null && existing.tlsFingerprint == pin && !existing.failed &&
             !existing.needsReauthentication && endpoint.token == null) {
             show(existing)
             return
@@ -446,7 +477,7 @@ class MainActivity : ComponentActivity() {
         formMessage.text = "Verifying the pinned desktop connection…"
         formMessage.setTextColor(FOREGROUND)
         progress.visibility = View.VISIBLE
-        val host = HostView(endpoint.origin, endpoint.token, pin, PinnedHostTransport(endpoint.origin, pin))
+        val host = HostView(endpoint.origin, endpoint.token, pin, PinnedHostTransport(endpoint.origin, pin), openQueue = openQueue)
         pinnedAttempts.put(endpoint.origin, host)?.let { if (!it.closed) retire(it) }
         startPinnedBootstrap(host, endpoint.token, allowStoredSession)
     }
@@ -534,7 +565,10 @@ class MainActivity : ComponentActivity() {
             is PinnedSignInResult.Accepted -> commitPinned(host, result.session, result.html)
             PinnedSignInResult.Rejected -> {
                 val rejectedStoredSession = host.session != null
-                if (rejectedStoredSession) signIns.deletePinnedSession(host.origin, host.tlsFingerprint!!)
+                if (rejectedStoredSession) {
+                    stopAlerts(host.origin, host.tlsFingerprint)
+                    signIns.deletePinnedSession(host.origin, host.tlsFingerprint!!)
+                }
                 host.session = null
                 when {
                     host.pendingToken != null -> {
@@ -549,7 +583,10 @@ class MainActivity : ComponentActivity() {
                     else -> showFailure(host, SIGN_IN_NOT_ACCEPTED)
                 }
             }
-            PinnedSignInResult.PasswordRequired -> promptPinnedPassword(host)
+            PinnedSignInResult.PasswordRequired -> {
+                if (host.session != null) stopAlerts(host.origin, host.tlsFingerprint)
+                promptPinnedPassword(host)
+            }
             is PinnedSignInResult.Throttled -> {
                 val seconds = result.retryAfterSeconds
                 showFailure(host, "Too many sign-in attempts. ${if (seconds == null) "Retry later." else "Retry after $seconds seconds."} Saved sign-in data was kept.")
@@ -591,14 +628,17 @@ class MainActivity : ComponentActivity() {
         host.bootstrapHtml = html
         host.pendingToken = null
         hosts[origin]?.let { if (it !== host) retire(it) }
-        if (previousPin != null && previousPin != pin) signIns.deletePinnedSession(origin, previousPin)
+        if (previousPin != null && previousPin != pin) {
+            previousRecord?.let(AlertHost::from)?.let(::stopAlerts)
+            signIns.deletePinnedSession(origin, previousPin)
+        }
         if (previousPin == null) signIns.delete(origin)
         hosts[origin] = host
         host.view.visibility = View.GONE
         content.addView(host.view, 0, FrameLayout.LayoutParams(-1, -1))
         evictBeyondLimit(host)
         show(host)
-        host.view.loadUrl("${host.viewOrigin}/")
+        host.view.loadUrl(host.viewOrigin + if (host.openQueue) HostPolicy.AGENT_QUEUE else "/")
         progress.progress = 0
         progress.visibility = View.VISIBLE
         refreshHostLists()
@@ -608,6 +648,7 @@ class MainActivity : ComponentActivity() {
         if (host.closed || host.tlsFingerprint == null) return
         val origin = host.origin
         val pin = host.tlsFingerprint
+        stopAlerts(origin, pin)
         if (confirmed && host.session != null) {
             signIns.deletePinnedSession(origin, pin)
             host.session = null
@@ -626,13 +667,14 @@ class MainActivity : ComponentActivity() {
         retire(host)
         if (wasActive) {
             showConnection()
-            openPinned(HostEndpoint(origin, "$origin/", null, pin), allowStoredSession = false)
+            openPinned(HostEndpoint(origin, "$origin/", null, pin), allowStoredSession = false, openQueue = host.openQueue)
         }
     }
 
     private fun pinnedTransportFailed(host: HostView, error: Throwable) {
         if (host.closed) return
         if (hasPinnedCertificateMismatch(error)) {
+            stopAlerts(host.origin, host.tlsFingerprint)
             host.transport?.close()
             host.transport = null
             showFailure(host, "Desktop fingerprint changed. Copy a fresh Android pairing link from that desktop.")
@@ -936,7 +978,7 @@ class MainActivity : ComponentActivity() {
             retire(host, rendererGone = true)
             if (wasActive) {
                 notice(getString(R.string.renderer_restarted))
-                runCatching { HostPolicy.endpoint(host.origin) }.onSuccess { open(it) }
+                runCatching { HostPolicy.endpoint(host.origin) }.onSuccess { open(it, host.openQueue) }
             }
             return true
         }
@@ -949,7 +991,7 @@ class MainActivity : ComponentActivity() {
         val uri = request.url
         val path = uri.encodedPath ?: return blocked()
         if (uri.encodedFragment != null) return blocked()
-        val target = HostPolicy.pinnedTarget(path, uri.encodedQuery) ?: return blocked()
+        val target = HostPolicy.pinnedViewTarget(path, uri.encodedQuery, request.isForMainFrame) ?: return blocked()
         if (path == "/") {
             val html = host.bootstrapHtml
             if (html != null) {
@@ -1141,7 +1183,7 @@ class MainActivity : ComponentActivity() {
             val origin = stale.origin
             val pin = stale.tlsFingerprint ?: return
             retire(stale)
-            openPinned(HostEndpoint(origin, "$origin/", null, pin), allowStoredSession = false)
+            openPinned(HostEndpoint(origin, "$origin/", null, pin), allowStoredSession = false, openQueue = stale.openQueue)
             return
         }
         val view = webView ?: return
@@ -1191,6 +1233,8 @@ class MainActivity : ComponentActivity() {
             fallback?.let { show(it) }
         }
         showConnection()
+        retryQueue = if (host.openQueue) savedHosts.get(host.origin)?.let(AlertHost::from)
+            ?.takeIf { it.pin == host.tlsFingerprint } else null
         address.setText(host.origin)
         formMessage.text = "$message\n\nTap Connect to retry. Your host sessions are unchanged."
         formMessage.setTextColor(WARNING)
@@ -1239,8 +1283,20 @@ class MainActivity : ComponentActivity() {
                 promptSignIn(origin, null)
             }
         }
+        AlertHost.from(saved)?.let { host ->
+            if (alerts.enabled(host)) {
+                if (!alerts.canPost()) actions += getString(R.string.agent_alert_blocked) to ::explainBlockedAlerts
+                actions += getString(R.string.agent_alert_disable) to {
+                    stopAlerts(host)
+                    notice(getString(R.string.agent_alert_disabled))
+                }
+            } else {
+                actions += getString(R.string.agent_alert_enable) to { requestAlerts(host) }
+            }
+        }
         if (hasSignIn) actions += getString(R.string.host_menu_forget_sign_in) to {
             if (pin == null) signIns.delete(origin) else {
+                stopAlerts(origin, pin)
                 pinnedAttempts[origin]?.let { retire(it) }
                 signIns.deletePinnedSession(origin, pin)
                 hosts[origin]?.let { retire(it) }
@@ -1252,6 +1308,86 @@ class MainActivity : ComponentActivity() {
             .setTitle(saved.name)
             .setItems(actions.map { it.first }.toTypedArray()) { _, which -> if (!clearingData) actions[which].second() }
             .show()
+    }
+
+    private fun stopAlerts(origin: String, pin: String?) {
+        val host = savedHosts.get(origin)?.let(AlertHost::from) ?: return
+        if (host.pin == pin) stopAlerts(host)
+    }
+
+    private fun stopAlerts(host: AlertHost) {
+        if (permissionHost?.key == host.key) permissionHost = null
+        if (retryQueue?.key == host.key) retryQueue = null
+        alerts.disable(host)
+    }
+
+    private fun requestAlerts(host: AlertHost) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (beginAlertPermission(host)) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else continueAlertOptIn(host, granted = true)
+    }
+
+    internal fun beginAlertPermission(host: AlertHost): Boolean {
+        if (permissionHost != null || !canShowDialog() || !alerts.canEnable(host)) return false
+        permissionHost = host
+        return true
+    }
+
+    internal fun onAlertPermissionResult(granted: Boolean) {
+        val host = permissionHost ?: return
+        permissionHost = null
+        continueAlertOptIn(host, granted)
+    }
+
+    private fun continueAlertOptIn(host: AlertHost, granted: Boolean) {
+        // The saved pin can change even after recreation, before either a grant or a denial arrives.
+        if (!canShowDialog() || !alerts.canEnable(host)) return
+        if (granted && alerts.canPost()) promptAlertCode(host) else explainBlockedAlerts()
+    }
+
+    private fun explainBlockedAlerts() {
+        if (!canShowDialog()) return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.agent_alert_title)
+            .setMessage(R.string.agent_alert_denied)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun promptAlertCode(host: AlertHost) {
+        val code = passwordField().apply {
+            id = R.id.agent_alert_code
+            setHint(R.string.agent_alert_code)
+            setSingleLine(true)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        val body = dialogBody(dialogText(getString(R.string.agent_alert_pair, host.origin)), code,
+            dialogText(getString(R.string.agent_alert_limits)))
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.agent_alert_title)
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton(R.string.dialog_cancel, null)
+            .setPositiveButton(R.string.agent_alert_enable_confirm, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = code.text.toString().trim()
+                if (!AgentAlertProtocol.pairingCode.matches(value)) {
+                    code.error = getString(R.string.agent_alert_invalid_code)
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                alerts.pair(host, value) { success ->
+                    runOnUiThread {
+                        if (!canShowDialog()) return@runOnUiThread
+                        notice(if (success && alerts.enabled(host)) getString(R.string.agent_alert_enabled, hostLabel(host.origin))
+                            else getString(R.string.agent_alert_error))
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun promptRename(origin: String) {
@@ -1279,6 +1415,7 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton(R.string.remove_confirm) { _, _ ->
                 if (clearingData) return@setPositiveButton
                 val pin = savedHosts.get(origin)?.tlsFingerprint
+                stopAlerts(origin, pin)
                 pinnedAttempts[origin]?.let { retire(it) }
                 savedHosts.remove(origin)
                 signIns.delete(origin)
@@ -1459,6 +1596,8 @@ class MainActivity : ComponentActivity() {
 
     private fun showDataClearing() {
         clearingData = true
+        permissionHost = null
+        retryQueue = null
         // Destroy every browsing context before deleting so no page can recreate cookies/storage.
         closeAllHosts()
         switcher.visibility = View.GONE
@@ -1504,6 +1643,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("connected", active != null)
+        outState.putBoolean("queue", webView?.url == active?.viewOrigin?.plus(HostPolicy.AGENT_QUEUE) && active != null)
+        // Only the digest of the canonical origin and pin, never a pairing code or sign-in.
+        permissionHost?.let { outState.putString(ALERT_PERMISSION_HOST, it.key) }
         // Do not save WebView history, form values, pairing URLs, or DOM into the Activity bundle.
         super.onSaveInstanceState(outState)
     }
@@ -1583,6 +1725,7 @@ class MainActivity : ComponentActivity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     companion object {
+        private const val ALERT_PERMISSION_HOST = "alertPermissionHostKey"
         private const val MAX_LIVE_HOSTS = 4
         private const val MAX_PASSWORD = 1024
         private val MIME = Regex("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")

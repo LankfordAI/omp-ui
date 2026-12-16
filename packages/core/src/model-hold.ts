@@ -1,4 +1,5 @@
 import * as net from "node:net";
+import { addChildEnv } from "./child-env";
 import { readModelsFileProviderBaseUrl } from "./models-file";
 import { ompChildEnv, spawnOmpOneShot, type OmpOneShotProcess, type OmpOneShotSpawn } from "./omp-process";
 import type { ModelHold, NotFoundModelHold, UnreachableModelHold } from "./types";
@@ -136,8 +137,7 @@ export function readModelSelectorError(opts: ModelSelectorProbeOpts): Promise<st
   ];
   let child: OmpOneShotProcess;
   try {
-    const env = ompChildEnv(opts.ompPath);
-    if (opts.providerEnv !== undefined) Object.assign(env, opts.providerEnv);
+    const env = addChildEnv(ompChildEnv(opts.ompPath), opts.providerEnv);
     child = (opts.spawn ?? spawnOmpOneShot)(opts.ompPath, argv, env);
   } catch {
     return Promise.resolve(null);

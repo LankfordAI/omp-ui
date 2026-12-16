@@ -6,6 +6,7 @@ import {
   ProviderKeys,
   ProviderOAuth,
   resolveOmpBinary,
+  type FleetPeerStore,
   type FleetFinishOutcome,
   type FleetFinishRequest,
   type FleetSendOutcome,
@@ -16,6 +17,7 @@ import {
   type Registry,
 } from "@omp-ui/core";
 import { loadSessionBundle } from "./bundle-artifact";
+import { litePeerCredentials } from "./credentials/peer";
 import type { LiteKeyCipher, LiteSessions } from "./seams";
 
 /**
@@ -34,6 +36,9 @@ export interface ProductionSessionsDeps {
   version: string;
   /** Member's stable instance id (`<dataDir>/instance-id`), forwarded to routine dispatchers. */
   instanceId?: string;
+  /** The gate latched by serve, not the environment of a later CLI caller. */
+  agentsOverride?: boolean | null;
+  peerStore?: FleetPeerStore;
   /**
    * S3's codec; ProviderKeys speaks core's Buffer-based `KeyCipher`, adapted
    * below. Null = keys from env only (writes refused). Boot passes the concrete
@@ -174,6 +179,9 @@ export async function createProductionSessions(deps: ProductionSessionsDeps): Pr
     registryFile: path.join(deps.dataDir, "registry.json"),
     providerKeys,
     ...(deps.instanceId === undefined ? {} : { instanceId: deps.instanceId }),
+    agentsOverride: deps.agentsOverride,
+    peerCredentials: deps.peerStore && deps.instanceId && keyCipher.available
+      ? litePeerCredentials(deps.dataDir, deps.instanceId, deps.peerStore, keyCipher) : undefined,
     env,
     hasOAuthProvider: () => providerOAuth.hasModelAccount(),
     getOmpPath: () => ompPath,

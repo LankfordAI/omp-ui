@@ -6669,6 +6669,23 @@ describe("stall auto-continue (issue #251)", () => {
 });
 
 describe("initialization snapshot ordering", () => {
+  it("keeps an authoritative Lite state when desktop-only services are absent", async () => {
+    const state = makeBackendState();
+    h.mockBackend.getState.mockResolvedValueOnce(state);
+    h.mockBackend.getAppUpdateState.mockRejectedValueOnce(new Error("unknown channel app:updateGetState"));
+    h.mockBackend.getOmpUpdateState.mockRejectedValueOnce(new Error("unknown channel omp:updateGetState"));
+    h.mockBackend.getWebhooksState.mockRejectedValueOnce(new Error("unknown channel webhooks:getState"));
+    h.mockBackend.getMcpEndpointState.mockRejectedValueOnce(new Error("unknown channel mcp-endpoint:getState"));
+    h.mockBackend.getProviderOAuthState.mockRejectedValueOnce(new Error("unknown channel provider-oauth:getState"));
+    // Evaluate the initial-hydration latch against a fresh web client.
+    vi.resetModules();
+    vi.doMock("../../lib/platform", () => ({ IS_ELECTRON: false }));
+    try {
+      const { useStore: client } = await import("../../store");
+      await client.getState().init();
+      expect(client.getState().state).toEqual(state);
+    } finally { vi.doUnmock("../../lib/platform"); }
+  });
   it("registers listeners first, starts all reads together, and commits only after the slowest", async () => {
     const stateRead = h.deferred<BackendState>();
     const appRead = h.deferred<AppUpdateState>();

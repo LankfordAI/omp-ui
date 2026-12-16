@@ -46,6 +46,7 @@ import { createStatsSlice } from "./store/slices/stats";
 import { createFleetSlice } from "./store/slices/fleet";
 import { createLabSlice } from "./store/slices/lab";
 import { createArtifactsSlice } from "./store/slices/artifacts";
+import { createAgentsSlice } from "./store/slices/agents";
 import {
   createRoutinesSlice,
   type PendingRoutineNavigation,
@@ -565,6 +566,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     syncBackdropMotion(state);
     reconcilePlanGates(state);
     reconcileBridgeAvailability(state);
+    get().syncAgents();
     rpcCommandSlice.reconcilePlan(state);
     // A deleted session — or any Routine run (ADR-0100, #1465) — holds no
     // unread mark (issue #1037): the registry is the truth, and only local
@@ -617,6 +619,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...fleet,
     ...createArtifactsSlice(set, get),
     ...createRoutinesSlice(set, get),
+    ...createAgentsSlice(set, get),
     ...createCustomizationsSlice(set, get),
     ...createSwarmSlice(set, get, m),
     worktreeSetupState: {},
@@ -784,6 +787,11 @@ export const useStore = create<UiStore>()((set, get, api) => {
         get().replaceWebhooks(webhooks);
       });
       // Routines (ADR-0100, amended §8, #1306): local + joined-remote updates.
+      backend.onAgentAlertOpen?.((itemId) => get().openAgents({ page: "queue", itemId }));
+      backend.onAgentsChanged?.((hostId, seq) => get().invalidateAgents(hostId, seq, false));
+      backend.onRemoteAgentsChanged?.((instanceId, seq) => get().invalidateAgents(instanceId, seq, true));
+      window.addEventListener("offline", () => get().clearAgents());
+      window.addEventListener("online", () => get().syncAgents());
       backend.onRoutinesState((routines) => get().replaceRoutines(routines));
       backend.onRemoteRoutinesState((instanceId, routines) =>
         get().replaceRemoteRoutines(instanceId, routines),
@@ -830,15 +838,24 @@ export const useStore = create<UiStore>()((set, get, api) => {
       let webhooks: WebhooksState;
       let mcpEndpoint: McpEndpointState;
       let providerOAuth: ProviderOAuthState;
+      // Host Lite deliberately omits desktop services. Only that precise
+      // refusal keeps the initial disabled state. Never mask network failures,
+      // or make the authoritative state and remote reads optional (#1768).
+      function optionalDesktop<T>(read: Promise<T>, channel: string, initial: T): Promise<T> {
+        return read.catch((error: unknown) => {
+          if (!IS_ELECTRON && error instanceof Error && error.message === `unknown channel ${channel}`) return initial;
+          throw error;
+        });
+      }
       try {
         [state, appUpdate, ompUpdate, remote, webhooks, mcpEndpoint, providerOAuth] = await Promise.all([
           backend.getState(),
-          backend.getAppUpdateState(),
-          backend.getOmpUpdateState(),
+          optionalDesktop(backend.getAppUpdateState(), "app:updateGetState", get().appUpdate),
+          optionalDesktop(backend.getOmpUpdateState(), "omp:updateGetState", get().ompUpdate),
           backend.getRemoteState(),
-          backend.getWebhooksState(),
-          backend.getMcpEndpointState(),
-          backend.getProviderOAuthState(),
+          optionalDesktop(backend.getWebhooksState(), "webhooks:getState", get().webhooks),
+          optionalDesktop(backend.getMcpEndpointState(), "mcp-endpoint:getState", get().mcpEndpoint),
+          optionalDesktop(backend.getProviderOAuthState(), "provider-oauth:getState", get().providerOAuth),
         ]);
       } catch (err) {
         hydrating = false;

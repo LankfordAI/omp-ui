@@ -5,6 +5,8 @@
  * Zero Node or Electron imports (ADR-0002).
  */
 
+import { AGENT_ENV_NAME } from "./child-env";
+
 export const SECRET_EXEC_TOOL_NAME = "omp-ui_secret_exec";
 export const SECRET_HTTP_TOOL_NAME = "omp-ui_secret_http";
 export const SECRET_REQUESTS_PER_RUN = 10;
@@ -212,7 +214,7 @@ function parseTimeoutMs(raw: unknown, defaultMs: number, maxMs: number): SecretP
 
 export function isDeniedSecretEnvVar(envVar: string): boolean {
   const upper = envVar.toUpperCase();
-  if (DENIED_SECRET_ENV_VARS.has(upper)) return true;
+  if (DENIED_SECRET_ENV_VARS.has(upper) || AGENT_ENV_NAME.test(upper)) return true;
   if (upper.startsWith("LD_") || upper.startsWith("DYLD_")) return true;
   return false;
 }
@@ -257,7 +259,7 @@ function parseDelivery(raw: unknown): SecretParseResult<SecretExecDelivery> {
     if (isDeniedSecretEnvVar(raw.env)) {
       return {
         ok: false,
-        error: `deliver.env "${raw.env}" is refused because it controls loader, shell, proxy, or runtime injection`,
+        error: `deliver.env "${raw.env}" is refused because it is reserved for the host or controls loader, shell, proxy, or runtime injection`,
       };
     }
     return { ok: true, value: { kind: "env", envVar: raw.env } };

@@ -302,7 +302,7 @@ import {
 } from "@omp-ui/core";
 import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
-import { mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
+import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
 import { normalizeProjectIconRaster } from "./project-icon-raster";
 import { HeadWatcherHub } from "./git-head-watchers";
 import { OmpUpdater } from "./omp-update";
@@ -354,6 +354,7 @@ import { mcpSpawnPreferencesFor } from "./spawn-config";
 import { RoutineLifecycleManager } from "./routine-lifecycle";
 import { runRoutineScript } from "./routine-scripts";
 import { RoutineService } from "./routine-service";
+import { AgentService } from "./agents/service";
 import { SwarmManager } from "./swarm-manager";
 import { RemoteSwarmWorkerRelay } from "./swarm-worker-relay";
 import { PlanReviewManager } from "./plan-review-manager";
@@ -452,6 +453,8 @@ export class MainBackend {
   private readonly mcp: McpEndpointService;
   /** Routines (ADR-0100): host-local schedules, per-run timers, and retention. */
   private readonly routines: RoutineService;
+  private readonly agents: AgentService;
+  private agentDrain: Promise<void> | null = null;
   /** Created before the session manager registers it as a frame observer. */
   private routineLifecycle: RoutineLifecycleManager | null = null;
   /** Experimental /swarm multi-agent orchestration (ADR-0103, #1492). */
@@ -1057,7 +1060,7 @@ export class MainBackend {
       verifyPeerToken: (token) => {
         const peer = this.fleetPeers.match(token);
         if (peer === null) return null;
-        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label };
+        return { peerId: peer.peerId, instanceId: peer.instanceId, label: peer.label, agentOnly: peer.agentOnly };
       },
       redeemInvite: (req) => {
         const ceiling = this.registry.getSetting("fleetExecCeiling");
@@ -1065,6 +1068,7 @@ export class MainBackend {
         if (!res.ok) return { status: res.status, error: res.reason };
         const { peer, token } = this.fleetPeers.createPeer({
           instanceId: req.instanceId,
+          agentOnly: req.agentOnly,
           label: req.label,
           rung: res.rung,
         });
@@ -1095,6 +1099,7 @@ export class MainBackend {
           body: {
             peerToken: token,
             peerId: peer.peerId,
+            agentOnly: peer.agentOnly,
             memberInstanceId: this.registry.getSetting("instanceId"),
             effectiveRung: res.rung,
             ceiling,
@@ -1107,6 +1112,8 @@ export class MainBackend {
       mcp: this.mcp,
       version: this.appVersion,
       fleetPeers: fleetPeerAuth,
+      agentPeer: (auth, args) => this.agents.handlePeer(auth, args),
+      agentIntake: () => this.agents.intake(),
       tlsDir: path.dirname(registryFile),
       instanceId: () => this.registry.getSetting("instanceId"),
       label: () => os.hostname(),
@@ -1285,6 +1292,7 @@ export class MainBackend {
       localModelFavorites: () => this.registry.getFavorites(),
     });
     this.routines = new RoutineService({
+      agentRegistryDir: path.dirname(registryFile),
       store: new RoutineStore(opts.routinesFile ?? path.join(path.dirname(registryFile), "routines.json")),
       history: routineHistory,
       catalog: new RoutineCatalogService({
@@ -1332,6 +1340,33 @@ export class MainBackend {
       machineLabel: () => this.fleetLabel,
       send: (state) => this.send(CH.onRoutinesState, state),
       broadcast: () => void this.broadcast(),
+    });
+    this.agents = new AgentService({
+      routines: this.routines,
+      registryDir: path.dirname(registryFile),
+      isJoined: (hostId) => this.remoteInstances.isAgentOwner(hostId),
+      peerCredentials: { inbound: this.fleetPeers, outbound: this.remoteInstances.peerCredentials },
+      onAlert: (event) => this.notifier.notifyAgent(event),
+      hostId: this.registry.getSetting("instanceId"),
+      enabled: this.registry.getSetting("persistentAgentsEnabled"),
+      ompPath: () => this.ompPath,
+      routinesEnabled: () => this.registry.getSetting("routinesEnabled"),
+      projects: () => this.registry.projects.map((project) => project.path).filter(path.isAbsolute),
+      promotionSource: (sessionId) => {
+        const record = this.registry.sessions.find((s) => s.sessionId === sessionId && !s.private);
+        return record ? { root: this.sessionsRoot, lineage: record.lineageDir } : null;
+      },
+      isPrivateSession: (sessionId) => {
+        let found = false;
+        for (const record of this.registry.sessions) {
+          if (record.sessionId !== sessionId) continue;
+          if (record.private || found) return true;
+          found = true;
+        }
+        return !found;
+      },
+      onChange: (hostId, seq) => this.send(CH.onAgentsChanged, hostId, seq),
+      onStatus: () => void this.broadcast(),
     });
     this.swarms = new SwarmManager({
       registryFile: this.registryFile,
@@ -1951,6 +1986,15 @@ export class MainBackend {
    * consent changes explicitly refused for remote clients.
    */
   handlers(scope: "desktop" | "remote" = "desktop"): ChannelTable {
+    // IPC validates the root frame; the socket must carry a human credential, not a Fleet pairing.
+    // Resolve per request, never when the transport caches this table.
+    const agentOperator = () => {
+      const auth = currentRemoteAuth();
+      if (auth?.kind === "peer" || (scope === "remote" && auth?.kind !== "shared")) {
+        throw new Error("Authenticated operator required");
+      }
+      return { kind: "operator", id: "operator" } as const;
+    };
     const table = {
       request: {
         [CH.getState]: () => this.buildState(),
@@ -2131,7 +2175,17 @@ export class MainBackend {
             void this.sessions.syncArtifactHostTools(enabled).catch(error =>
               console.warn("[artifacts] host tool reconciliation failed:", error));
           },
-          onRoutinesEnabledChanged: (enabled) => this.routines.onEnabledChanged(enabled),
+          onRoutinesEnabledChanged: (enabled) => {
+            this.routines.onEnabledChanged(enabled);
+            this.agents.routinesChanged();
+          },
+          desktopAgents: () => {
+            if (scope !== "desktop" || currentRemoteAuth() !== null) {
+              throw new Error("Persistent Agents can only be changed in the desktop app.");
+            }
+            if (this.agentDrain) throw new Error("Agent owner closed");
+            return this.agents;
+          },
           onSwarmEnabledChanged: (enabled) => this.swarms.onEnabledChanged(enabled),
           onRoutineSpendDefaultsChanged: () => this.routines.publish(),
           onMcpPreferencesChanged: () => this.routines.clearCatalogCache(),
@@ -2849,6 +2903,8 @@ export class MainBackend {
         [CH.rotateWebhookSecret]: (id: string) => this.webhooks.rotate(id),
         [CH.removeWebhook]: (id: string) => this.webhooks.remove(id),
         [CH.clearWebhookDeliveries]: () => this.webhooks.clearDeliveries(),
+        [CH.getAgents]: (query) => this.agents.query(agentOperator(), query),
+        [CH.commandAgent]: (command) => this.agents.submit(agentOperator(), command),
         // Routines (ADR-0100): host-local like webhooks:*; never proxied to a joined instance.
         [CH.getRoutinesState]: () => this.routines.state(),
         [CH.createRoutine]: (input: RoutineInput) => this.routines.create(input),
@@ -2936,8 +2992,10 @@ export class MainBackend {
         [CH.reconnectRemoteInstance]: (id: string) => this.remoteInstances.reconnect(id),
         [CH.refreshRemoteInstanceState]: (id: string) => this.remoteInstances.refresh(id),
         [CH.probeRemoteInstanceTls]: (url: string) => this.remoteInstances.probeTls(url),
-        [CH.remoteInstanceRequest]: (instanceId: string, channel: string, args: unknown[]) =>
-          this.remoteInstances.request(instanceId, channel, args),
+        [CH.remoteInstanceRequest]: (instanceId: string, channel: string, args: unknown[]) => {
+          if (channel === CH.getAgents || channel === CH.commandAgent) agentOperator();
+          return this.remoteInstances.request(instanceId, channel, args);
+        },
         // Fleet dispatch (issue #899, ADR-0061): only hostReport and
         // sessionSummary cross the proxy; the rest orchestrate in this main.
         [CH.fleetHostReport]: () => this.fleetHostReport(),
@@ -3373,6 +3431,8 @@ export class MainBackend {
         this.disconnectDesktopPanePort();
       }
     });
+    // Bind the guarded handlers first. The service reconciles before admitting work.
+    void this.agents.boot().catch(() => console.warn("[agents] owner startup failed"));
   }
 
   private setDesktopPaneSubscription(tabId: string, clientId: string, on: boolean): void {
@@ -4157,6 +4217,11 @@ export class MainBackend {
     this.remoteInstances.start();
   }
 
+  /** Fence immediately. Electron awaits this drain before releasing transports and exiting. */
+  drainAgents(): Promise<void> {
+    return this.agentDrain ??= this.agents.dispose();
+  }
+
   /** Persists any deferred ephemeral registry writes synchronously before app quit (#1286). */
   flushRegistry(): void {
     this.registry.flush();
@@ -4171,6 +4236,7 @@ export class MainBackend {
    */
   killAll(): Promise<void> {
     this.disposed = true;
+    const agentsSettled = this.drainAgents();
     const statsSettled = this.statsCollector.dispose();
     this.usageTelemetry.dispose();
     if (this.diskMemoSweepTimer !== null) {
@@ -4206,6 +4272,7 @@ export class MainBackend {
     this.remoteInstances.stop();
     void this.remote.stop();
     return Promise.allSettled([
+      agentsSettled,
       statsSettled,
       headsSettled,
       prsSettled,
@@ -4903,6 +4970,9 @@ export class MainBackend {
       experimentsEnabled: this.registry.getSetting("experimentsEnabled"),
       autoresearchEnabled: this.registry.getSetting("autoresearchEnabled"),
       routinesEnabled: this.registry.getSetting("routinesEnabled"),
+      persistentAgentsEnabled: this.registry.getSetting("persistentAgentsEnabled"),
+      ...(this.agents.isReady() ? { agentsProtocol: 1 as const } : {}),
+      agentFeatures: this.agents.features(),
       swarmEnabled: this.registry.getSetting("swarmEnabled"),
       swarmModels: this.registry.getSetting("swarmModels"),
       chatToolOverrides: this.registry.getSetting("chatToolOverrides"),

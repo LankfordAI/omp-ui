@@ -354,6 +354,20 @@ posix("FleetServer.exec", () => {
 });
 
 posix("runFleetCommand", () => {
+  it("keeps the owner's agent variables out of a real Fleet shell", async () => {
+    vi.stubEnv("OMP_UI_AGENT_KEY_TEST", "private");
+    vi.stubEnv("OMP_UI_AGENT_PEERS", "private");
+    try {
+      const outcome = await runFleetCommand({
+        command: 'test -z "${OMP_UI_AGENT_KEY_TEST+x}${OMP_UI_AGENT_PEERS+x}"', cwd: null, timeoutMs: null,
+      });
+      expect(outcome).toMatchObject({ status: "accepted", exitCode: 0 });
+      expect(process.env.OMP_UI_AGENT_PEERS).toBe("private");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("captures stdout, stderr, and the exit code", async () => {
     const outcome = await runFleetCommand({ command: "echo out; echo err >&2; exit 7", cwd: null, timeoutMs: null });
     expect(outcome).toEqual({ status: "accepted", exitCode: 7, stdout: "out\n", stderr: "err\n", truncated: false, timedOut: false });

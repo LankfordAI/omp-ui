@@ -162,6 +162,8 @@ describe("session bundle", () => {
       // request channels on handlers, fire-and-forget rails on notify.
       for (const ch of [
         "getState",
+        "getAgents",
+        "commandAgent",
         "spawnSession",
         "restartSession",
         "settleSession",
@@ -192,6 +194,7 @@ describe("session bundle", () => {
 
       // Physically-impossible-without-a-window channels: absent, not denied.
       for (const ch of [
+        "setPersistentAgentsEnabled",
         "browserPaneEnsure",
         "browserPaneSubscribe",
         "browserPaneInput",

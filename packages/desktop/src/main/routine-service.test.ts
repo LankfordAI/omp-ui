@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import {
   ARTIFACT_CAPTURE_TOOL_NAME,
   ROUTINE_ARTIFACT_PLAN_MODE_ERROR,
@@ -16,6 +17,10 @@ import {
   type RoutineInput,
   type RoutinesState,
 } from "@omp-ui/core";
+import { AgentStore } from "@omp-ui/core/agents/store";
+import type { Actor, AgentIntent, Command } from "@omp-ui/core/agents/types";
+import { duplicateRoutineInput } from "@omp-ui/core/routine";
+import { AgentSchedules } from "./agents/schedules";
 import { RoutineLifecycleManager } from "./routine-lifecycle";
 import { ROUTINES_DISABLED_ERROR } from "./routine-scheduler";
 import { RoutineService } from "./routine-service";
@@ -106,6 +111,7 @@ function harness() {
     publish: () => {},
   });
   const service = new RoutineService({
+    agentRegistryDir: dir,
     store,
     history,
     catalog: { list: listCatalog, clearCache: () => {} },
@@ -144,6 +150,176 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe("Routine ownership transfer", () => {
+  const actor: Actor = { kind: "operator", id: "operator" };
+  let store: AgentStore;
+  let h: {
+    service: RoutineService; store: RoutineStore; history: RoutineRunHistory; live: Set<string>; enabled: { value: boolean };
+    listCatalog: Mock<() => Promise<RoutineCatalogSnapshot>>; dispatch: Mock<() => Promise<FleetDispatchResult>>;
+  };
+  let schedules: AgentSchedules;
+  let itemId: string;
+  let target: { hostId: string; agentId: string };
+  let routineId: string;
+
+  function command(intent: AgentIntent, expectedRevision = 0): Command {
+    return { requestId: randomUUID(), target, intent, expectedRevision };
+  }
+
+  function preview() {
+    return schedules.submit(actor, command({ kind: "manageSchedule", itemId, action: "dryRun", routineId }));
+  }
+
+  function confirm(digest: string) {
+    const request = command({ kind: "manageSchedule", itemId, action: "associate", routineId, digest });
+    return schedules.submit(actor, request);
+  }
+
+  beforeEach(async () => {
+    h = harness();
+    routineId = (await h.service.create(input())).id;
+    const hostId = randomUUID();
+    store = new AgentStore({ registryDir: dir, hostId });
+    schedules = new AgentSchedules({ store, now: Date.now, routinesEnabled: () => h.enabled.value, routines: h.service });
+    const owner = store.apply(actor, { requestId: randomUUID(), target: null, expectedRevision: 0,
+      intent: { kind: "create", name: "Agent", avatar: "A", purpose: "Review", timeZone: "UTC", modelId: null } }, T0);
+    target = { hostId, agentId: owner.id };
+    itemId = store.apply(actor, command({ kind: "manageItem", action: "assign", value: {
+      summary: "Review status", quote: "Check progress", dueAt: null, condition: null, urgent: false,
+    } }), T0).id;
+  });
+  afterEach(() => {
+    store.close();
+    h.service.dispose();
+  });
+
+  it("requires a current, explicit review and prevents re-enable, removal, host-tool edits and replacement copies", async () => {
+    const review = await preview();
+    expect(review).toMatchObject({ status: "accepted", id: expect.stringMatching(/^[a-f0-9]{64}$/), reason: expect.stringMatching(/Observe/) });
+    expect(h.store.get(routineId)?.enabled).toBe(true);
+    const original = await h.service.update(routineId, { name: "Changed" });
+    expect(await confirm(review.id)).toMatchObject({ status: "conflict" });
+    expect(h.store.get(routineId)?.enabled).toBe(true);
+    const copy = await h.service.create(duplicateRoutineInput(original, [original.name]));
+    const request = command({ kind: "manageSchedule", itemId, action: "associate", routineId, digest: (await preview()).id });
+    expect(await schedules.submit(actor, request)).toMatchObject({ status: "accepted", revision: 1 });
+    expect(await schedules.submit(actor, request)).toMatchObject({ status: "duplicate" });
+    expect(h.service.state().routines).toMatchObject([{ id: copy.id }]);
+    expect(h.store.get(routineId)).toMatchObject({ enabled: false, nextRunAtMs: null });
+    expect(store.snapshot(actor, { page: "schedules" }).schedules).toMatchObject([
+      { kind: "agent", routineId, enabled: false, nextAt: null, locked: true, schedule: original.schedule },
+    ]);
+    await expect(h.service.update(routineId, { enabled: true })).rejects.toThrow(/linked/);
+    await expect(h.service.updateFromAgent({ id: routineId, enabled: true }, new Date().toISOString())).rejects.toThrow(/linked/);
+    await expect(h.service.runNow(routineId)).rejects.toThrow(/linked/);
+    await expect(h.service.dryRun({ kind: "saved", id: routineId })).rejects.toThrow(/linked/);
+    expect(() => h.service.remove(routineId)).toThrow(/linked/);
+    await expect(h.service.create(duplicateRoutineInput(original, []))).rejects.toThrow(/duplicate/);
+    await expect(h.service.update(copy.id, { enabled: true })).rejects.toThrow(/duplicate/);
+    await expect(h.service.runNow(copy.id)).rejects.toThrow(/linked/);
+    expect(await schedules.submit(actor, command({ kind: "manageSchedule", action: "delete", itemId }, 1)))
+      .toMatchObject({ status: "blocked" });
+    const value = { schedule: original.schedule, timeZone: original.timeZone, enabled: true, locked: true };
+    expect(schedules.upsertSchedule(target, itemId, value, 1)).toMatchObject({ status: "accepted" });
+    schedules.tick(T0 + 30 * 60_000);
+    expect(store.db.prepare("SELECT input,status FROM executions").all()).toMatchObject([{ input: "Review status", status: "prepared" }]);
+    expect(h.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("retains history and restores the source disabled on unlink, even across a stale catalog edit", async () => {
+    const run = await h.service.runNow(routineId);
+    expect(await preview()).toMatchObject({ status: "blocked", reason: expect.stringMatching(/active/) });
+    h.live.delete(run.tabId);
+    h.history.update(run.runId, { outcome: "on-time", finishedAtMs: T0 });
+    const review = await preview();
+    const slow = Promise.withResolvers<RoutineCatalogSnapshot>();
+    h.listCatalog.mockImplementationOnce(() => slow.promise);
+    const editing = h.service.update(routineId, { toolPolicy: input().toolPolicy, enabled: true });
+    expect(await confirm(review.id)).toMatchObject({ status: "accepted" });
+    h.enabled.value = false;
+    expect(await schedules.submit(actor, command({ kind: "manageSchedule", action: "unlink", itemId }, 1)))
+      .toMatchObject({ status: "accepted", revision: 2 });
+    h.enabled.value = true;
+    slow.resolve(CATALOG);
+    await expect(editing).rejects.toThrow(/linked/);
+    expect(h.service.state().routines).toMatchObject([{ id: routineId, enabled: false, nextRunAtMs: null }]);
+    expect(h.history.list(routineId)).toMatchObject([{ id: run.runId, outcome: "on-time" }]);
+    expect(store.snapshot(actor, { page: "schedules" }).schedules).toMatchObject([{ enabled: false, routineId: null }]);
+    await h.service.update(routineId, { enabled: true });
+    expect(h.store.get(routineId)?.nextRunAtMs).toBe(T0 + 30 * 60_000);
+  });
+
+  it("refuses in-flight dispatches, arbitrary tools, hooks and artifact bindings", async () => {
+    const slow = Promise.withResolvers<RoutineCatalogSnapshot>();
+    h.listCatalog.mockImplementationOnce(() => slow.promise);
+    const run = h.service.runNow(routineId);
+    expect(await preview()).toMatchObject({ status: "blocked", reason: expect.stringMatching(/active/) });
+    slow.resolve(CATALOG);
+    const { runId, tabId } = await run;
+    h.live.delete(tabId);
+    h.history.update(runId, { outcome: "on-time" });
+    await h.service.update(routineId, { scripts: { pre: "", post: "test" } });
+    expect((await preview()).reason).toMatch(/hooks/);
+    await h.service.update(routineId, { scripts: { pre: "", post: "" }, toolPolicy: { ...input().toolPolicy, allow: ["bash"] } });
+    expect((await preview()).reason).toMatch(/tool/);
+    await h.service.update(routineId, { toolPolicy: input().toolPolicy, artifact: { artifactId: randomUUID(), datasetIds: ["data"], autoApply: false } });
+    expect((await preview()).reason).toMatch(/artifact/);
+    expect(h.store.get(routineId)?.enabled).toBe(true);
+  });
+
+  it("rejects broader Project access and invalidates a link if cost policy later widens", async () => {
+    const grant = store.apply(actor, command({ kind: "grant", grant: { source: "project", resourceId: randomUUID(), verb: "read",
+      effect: "allow", expiresAt: null, fields: ["text"] } }, 1), T0);
+    expect((await preview()).reason).toMatch(/Project/);
+    store.apply(actor, command({ kind: "revoke", grantId: grant.id }, 1), T0);
+    expect(await confirm((await preview()).id)).toMatchObject({ status: "accepted" });
+    expect(schedules.permits(itemId)).toBe(true);
+    store.apply(actor, command({ kind: "edit", patch: { dailyMicroUsd: 6_000_000 } }, 3), T0);
+    expect(schedules.permits(itemId)).toBe(false);
+    expect(await schedules.submit(actor, command({ kind: "manageSchedule", itemId, action: "run" }, 1)))
+      .toMatchObject({ status: "blocked", reason: expect.stringMatching(/limits/) });
+  });
+
+  it("keeps both clocks paused if unlink is interrupted before releasing ownership", async () => {
+    await confirm((await preview()).id);
+    const { schedule, timeZone } = input();
+    schedules.upsertSchedule(target, itemId, { schedule, timeZone, enabled: true, locked: true }, 1);
+    vi.spyOn(h.service.transfers, "prepareUnlink").mockImplementationOnce(() => { throw new Error("interrupted"); });
+    expect(await schedules.submit(actor, command({ kind: "manageSchedule", itemId, action: "unlink" }, 2)))
+      .toMatchObject({ status: "blocked" });
+    schedules.tick(T0 + DAY);
+    expect(store.snapshot(actor, { page: "schedules" }).schedules).toMatchObject([{ routineId, enabled: false, nextAt: null }]);
+    expect(h.store.get(routineId)?.enabled).toBe(false);
+    await expect(h.service.runNow(routineId)).rejects.toThrow(/linked/);
+    expect(await schedules.submit(actor, command({ kind: "manageSchedule", itemId, action: "unlink" }, 2)))
+      .toMatchObject({ status: "accepted" });
+    expect(h.service.state().routines).toMatchObject([{ id: routineId, enabled: false }]);
+  });
+
+  it.each(["before", "after"])("recovers a crash %s the source write without opening the Agents gate", async boundary => {
+    const review = await preview();
+    const update = h.store.update.bind(h.store);
+    vi.spyOn(h.store, "update").mockImplementationOnce((id, changes) => {
+      if (boundary === "after") update(id, changes);
+      throw new Error("power loss");
+    });
+    await expect(confirm(review.id)).rejects.toThrow("power loss");
+    await expect(h.service.runNow(routineId)).rejects.toThrow(/linked/);
+    expect(schedules.permits(itemId)).toBe(false);
+    expect(store.snapshot(actor, { page: "schedules" }).schedules).toMatchObject([{ routineId, enabled: false }]);
+    h.service.dispose();
+    store.close();
+    vi.setSystemTime(T0 + DAY);
+    h = harness();
+    h.service.boot();
+    expect(h.store.get(routineId)).toMatchObject({ enabled: false, nextRunAtMs: null });
+    expect(h.service.state().routines).toEqual([]);
+    await expect(h.service.runNow(routineId)).rejects.toThrow(/linked/);
+    await expect(h.service.update(routineId, { enabled: true })).rejects.toThrow(/linked/);
+    expect(h.dispatch).not.toHaveBeenCalled();
+  });
 });
 
 describe("RoutineService CRUD", () => {

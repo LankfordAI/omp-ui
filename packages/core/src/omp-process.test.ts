@@ -54,6 +54,31 @@ afterEach(() => {
 });
 
 describe("ompChildEnv", () => {
+  it.each(["linux", "win32"] as const)("keeps agent credentials and configuration with the owner on %s", (platform) => {
+    const owner = Object.freeze({
+      OMP_UI_AGENT_KEY_EXAMPLE: "provider",
+      OMP_UI_AGENT_CHANNEL_EXAMPLE: "channel",
+      OMP_UI_AGENT_PEER_EXAMPLE: "peer",
+      OMP_UI_AGENT_MCP_EXAMPLE: "mcp",
+      OMP_UI_AGENT_MODELS: "models",
+      OMP_UI_AGENT_CHANNELS: "channels",
+      OMP_UI_AGENT_PEERS: "peers",
+      OMP_UI_AGENT_WORKERS: "workers",
+      OMP_UI_AGENT_SOURCES: "sources",
+      Omp_Ui_Agent_Key_Mixed: "case alias",
+      OMP_UI_AGENT_FUTURE_CONFIG: "future",
+      OMP_UI_LITE_AGENTS: "1",
+      OMP_AGENT_DIR: "ordinary",
+      SSH_AUTH_SOCK: "socket",
+    });
+    const child = ompChildEnv(platform === "win32" ? "C:\\bin\\omp.exe" : "/bin/omp", owner, platform);
+    expect(child).toEqual({
+      ...(platform === "win32" ? { Path: "C:\\bin" } : { PATH: "/bin" }),
+      OMP_AGENT_DIR: "ordinary", SSH_AUTH_SOCK: "socket",
+    });
+    expect(owner.OMP_UI_AGENT_KEY_EXAMPLE).toBe("provider");
+  });
+
   it("copies the base environment and prepends the omp directory to PATH", () => {
     const base = { PATH: path.join("old", "bin"), KEEP: "yes" };
     const env = ompChildEnv(path.join("resolved", "bin", "omp"), base);
@@ -137,12 +162,15 @@ describe("runOmpOnce", () => {
     const result = runOmpOnce({
       ompPath: "/opt/omp/bin/omp",
       argv,
+      providerEnv: { OPENAI_API_KEY: "ordinary", OMP_UI_AGENT_KEY_TEST: "reserved" },
       timeout: 1000,
       spawn: fake.spawn,
     });
 
     expect(fake.invocation().ompPath).toBe("/opt/omp/bin/omp");
     expect(fake.invocation().argv).toBe(argv);
+    expect(fake.invocation().env.OPENAI_API_KEY).toBe("ordinary");
+    expect(fake.invocation().env).not.toHaveProperty("OMP_UI_AGENT_KEY_TEST");
     expect(readEnvPath(fake.invocation().env)?.startsWith(`${path.dirname("/opt/omp/bin/omp")}${path.delimiter}`)).toBe(true);
     expect(fake.stderr.listenerCount("data")).toBe(1);
     fake.stderr.write("Working...");

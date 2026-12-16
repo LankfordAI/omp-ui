@@ -5,6 +5,7 @@ import * as https from "node:https";
 import * as os from "node:os";
 import type { TLSSocket } from "node:tls";
 import { promisify } from "node:util";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 import {
   discoveredPeersFromMdnsPacket,
   encodeMdnsAnnouncement,
@@ -299,6 +300,7 @@ async function queryMdnsPeers(
 async function execCliStdout(cmd: string, args: string[]): Promise<string | null> {
   try {
     const { stdout } = await execFileAsync(cmd, args, {
+      env: withoutAgentEnv(),
       timeout: CLI_TIMEOUT_MS,
       maxBuffer: 4 * 1024 * 1024,
     });

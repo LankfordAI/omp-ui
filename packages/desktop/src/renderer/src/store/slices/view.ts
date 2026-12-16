@@ -214,9 +214,9 @@ export function getNavigationGeneration(): number { return navigationGeneration;
  */
 export function focusOn(
   tabId: string,
-): Pick<UiStore, "activeTabId" | "lab" | "stats" | "fleet" | "fleetTerminal" | "artifacts" | "routinesOpen" | "customizationsOpen"> {
+): Pick<UiStore, "activeTabId" | "lab" | "stats" | "fleet" | "fleetTerminal" | "artifacts" | "routinesOpen" | "agentsView" | "agentsPage" | "customizationsOpen"> {
   bumpNavigationGeneration();
-  return { activeTabId: tabId, lab: null, stats: null, fleet: null, fleetTerminal: null, artifacts: null, routinesOpen: false, customizationsOpen: false };
+  return { activeTabId: tabId, lab: null, stats: null, fleet: null, fleetTerminal: null, artifacts: null, routinesOpen: false, agentsView: null, agentsPage: null, customizationsOpen: false };
 }
 
 /**
@@ -230,6 +230,7 @@ export function isHomeView(
     | "activeTabId"
     | "artifacts"
     | "routinesOpen"
+    | "agentsView"
     | "customizationsOpen"
     | "lab"
     | "stats"
@@ -242,6 +243,7 @@ export function isHomeView(
   if (shownTab) return false;
   if (s.artifacts !== null && s.state?.artifactLibraryEnabled === true) return false;
   if (s.routinesOpen && hasAnyRoutinesHost(s.state)) return false;
+  if (s.agentsView) return false;
   if (s.customizationsOpen) return false;
   if (s.lab !== null && s.state?.experimentsEnabled === true) return false;
   if (s.stats !== null) return false;
@@ -711,7 +713,7 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
       fleet: null,
       fleetTerminal: null,
       artifacts: null,
-      routinesOpen: false,
+      routinesOpen: false, agentsView: null, agentsPage: null,
       customizationsOpen: false,
       routineFocusId: null,
     });

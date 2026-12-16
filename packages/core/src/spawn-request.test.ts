@@ -104,6 +104,8 @@ describe("parseSpawnRequest", () => {
 
   it.each([
     ["non-object", null],
+    ["host-only agent launch", { ...newRpcRequest, isolatedAgent: { kind: "isolatedAgent" } }],
+    ["host-only agent resume", { ...resumeRequest, isolatedAgent: {} }],
     ["unknown origin", { ...newRpcRequest, origin: "restart" }],
     ["unknown mode", { ...newRpcRequest, mode: "tui" }],
     ["missing new mode", { ...newRpcRequest, mode: undefined }],

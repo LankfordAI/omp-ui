@@ -10,6 +10,7 @@ import type {
   RequestHandlers,
   RoutinesState,
 } from "@omp-ui/core";
+import type { AgentFeatures } from "@omp-ui/core/agents/types";
 import type { FleetProviderKeyLegs, FleetSessionLegs } from "./fleet-legs/types";
 
 /**
@@ -41,7 +42,11 @@ export interface LiteKeyCipher {
  * `instance:identity`, `remote:*`) are silently shadowed by the core's own
  * handlers; never rely on overriding them here.
  */
+import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
+import type { AgentIntake } from "@omp-ui/server/agent-intake";
 export interface LiteSessions {
+  readonly agentPeer?: AgentPeerHandler;
+  readonly agentIntake?: () => AgentIntake | undefined;
   /** Session/request channels the member exposes on top of the core table. */
   readonly handlers: Partial<RequestHandlers>;
   /**
@@ -77,12 +82,28 @@ export interface LiteSessions {
    * the LAN WebSocket table. Absent on bare test fakes.
    */
   readonly routinesControl?: LiteRoutinesControl;
+  /** Gate changes are OS-local only. Agent queries and commands use the authenticated request table. */
+  readonly agentsControl?: LiteAgentsControl;
+  /** Fence admission synchronously, before waiting for network teardown. Also awaited by dispose(). */
+  disposeAgents?(): Promise<void>;
   /** Unified project registration (resolveRepositoryKey + watcher + broadcast). */
   addProject?(rawPath: string): Promise<ProjectRecord>;
   /** Member-side fleet session control verbs (fleet:send/finish/stop/settle). */
   readonly fleetSessions?: FleetSessionLegs;
   /** Member-side provider key installation (fleet:providerKeys). */
   readonly providerKeys?: FleetProviderKeyLegs;
+}
+
+export interface LiteAgentsStatus extends AgentFeatures {
+  enabled: boolean;
+  ready: boolean;
+}
+
+export interface LiteAgentsControl {
+  state(): LiteAgentsStatus;
+  enable(): Promise<LiteAgentsStatus>;
+  disable(): Promise<LiteAgentsStatus>;
+  stopAll(): Promise<LiteAgentsStatus>;
 }
 
 /**

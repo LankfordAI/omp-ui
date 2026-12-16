@@ -24,9 +24,11 @@ import { formatSnoozeUntil, fromDateTimeLocal, snoozeDaysFromNow, snoozePresets,
 import { useShallow } from "zustand/react/shallow";
 import { canSettle, deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, isHomeView, supportsBulkAction, useStore } from "../store";
 import { AttentionStack } from "./AttentionStack";
+import { primaryAgent, useAgentAttention } from "./sidebar-agent-attention";
+import { refOf } from "./agents/actions";
 import { SessionRow } from "./SessionRow";
 import { useSplitSlot } from "./split-slot";
-import { Button, Chevron, Collapsible, ConfirmDialog, Empty, IconArtifacts, IconButton, IconClose, IconCustomizations, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Menu, MenuItem, MenuSeparator, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
+import { Button, Chevron, Collapsible, ConfirmDialog, Empty, ICON_STROKE, IconArtifacts, IconButton, IconClose, IconCustomizations, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Menu, MenuItem, MenuSeparator, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
 import { FIELD } from "./settings/rows";
 
 /* ------------------------------------------------------------------- icons */
@@ -605,6 +607,11 @@ export function Sidebar() {
   const openRoutines = useStore((st) => st.openRoutines);
   const requestCloseRoutines = useStore((st) => st.requestCloseRoutines);
   const routinesOpen = useStore((st) => st.routinesOpen);
+  const agentsOpen = useStore((st) => st.agentsView !== null);
+  const openAgents = useStore((st) => st.openAgents);
+  const closeAgents = useStore((st) => st.closeAgents);
+  const primary = useStore(primaryAgent);
+  const agentAttention = useAgentAttention();
   const openCustomizations = useStore((st) => st.openCustomizations);
   const closeCustomizations = useStore((st) => st.closeCustomizations);
   const customizationsOpen = useStore((st) => st.customizationsOpen);
@@ -982,7 +989,7 @@ export function Sidebar() {
   const headerButton = compact ? "size-9 rounded-md border border-line" : "size-7";
   const footerButtonClass = cn(
     "flex flex-1 items-center justify-center gap-1.5 px-1 w-auto",
-    compact ? "min-h-11" : "h-7",
+    compact ? "min-h-11 min-w-11" : "h-7",
   );
 
   const sidebar = (
@@ -1035,6 +1042,21 @@ export function Sidebar() {
               </>
             )}
           </div>
+          {primary && (
+            <IconButton
+              label={`Message ${primary.name} (primary agent)`}
+              onClick={() => {
+                openAgents({ page: "team", ref: refOf(primary) });
+                closeCompactSurface();
+              }}
+              className={compact ? "size-11 rounded-md border border-line" : headerButton}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden className="size-4" {...ICON_STROKE}>
+                <path d="M4 2.5h8a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7l-4.5 2.25V11A2 2 0 0 1 2 9.5v-5a2 2 0 0 1 2-2Z" />
+                <path d="M5 6h6M5 8.5h3" />
+              </svg>
+            </IconButton>
+          )}
           <IconButton
             label="New session — pick a project"
             keys={newSessionKeys}
@@ -1055,13 +1077,14 @@ export function Sidebar() {
             {/* The flagged-but-filtered / section-hidden case still owns the
                 scroll container (#1037): a non-empty stack renders even when
                 pinned and active are both empty. */}
-            {lists.pinned.length > 0 || lists.active.length > 0 || attention.length > 0 ? (
+            {lists.pinned.length > 0 || lists.active.length > 0 || attention.length > 0 || agentAttention.length > 0 ? (
               /* The main list owns the free height, so Working and Settled
                  stay docked to the bottom edge of the sidebar whatever the
                  row count (issue #1044, restoring #937). */
               <div data-sidebar-scroller className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1">
                 <AttentionStack
                   entries={attention}
+                  agents={agentAttention}
                   onActivate={closeCompactSurface}
                   onReminderContextMenu={(entry, event) => {
                     if (!entry.reachable) return;
@@ -1353,7 +1376,7 @@ export function Sidebar() {
               Host connection…
             </a>
           )}
-          <div className="flex w-full items-center gap-1">
+          <div className="flex w-full flex-wrap items-center gap-1">
             <IconButton
               label="Home"
               pressed={homeOpen}
@@ -1395,6 +1418,28 @@ export function Sidebar() {
                     className="rounded-full bg-copper-wash px-1 font-mono text-xs leading-4 tabular-nums text-copper"
                   >
                     {artifactPendingReviewCount}
+                  </span>
+                )}
+              </IconButton>
+            )}
+            {state?.persistentAgentsEnabled && (
+              <IconButton
+                label={agentAttention.length ? `Agents (${agentAttention.length} pending)` : "Agents"}
+                pressed={agentsOpen}
+                onClick={() => {
+                  if (agentsOpen) closeAgents();
+                  else openAgents();
+                  closeCompactSurface();
+                }}
+                className={footerButtonClass}
+              >
+                <svg viewBox="0 0 16 16" aria-hidden className="size-4 shrink-0" {...ICON_STROKE}>
+                  <circle cx="6" cy="5" r="2.5" />
+                  <path d="M1.5 13.5v-1a4.5 3 0 0 1 9 0v1M10.5 2.75a2.5 2.5 0 0 1 0 4.5M12 9.75c1.5.5 2.5 1.5 2.5 2.75v1" />
+                </svg>
+                {agentAttention.length > 0 && (
+                  <span data-agents-pending className="rounded-full bg-copper-wash px-1 font-mono text-xs leading-4 tabular-nums text-copper">
+                    {agentAttention.length}
                   </span>
                 )}
               </IconButton>

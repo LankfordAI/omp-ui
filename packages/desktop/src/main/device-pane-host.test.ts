@@ -1825,6 +1825,14 @@ describe("Windows batch execution and defaultRun hardening", () => {
     expect(() => resolveExecInvocation(file, args, {}, "win32")).toThrow(/Disallowed character in Windows batch/);
   });
 
+  it("does not pass owner configuration to an SDK command with a supplied environment", async () => {
+    vi.useRealTimers();
+    const result = await defaultRun(process.execPath, [
+      "-e", `process.exit("OMP_UI_AGENT_WORKERS" in process.env || !process.env.ANDROID_HOME ? 1 : 0)`,
+    ], { env: { ...process.env, OMP_UI_AGENT_WORKERS: "private", ANDROID_HOME: "sdk" }, timeoutMs: 5_000 });
+    expect(result.code).toBe(0);
+  });
+
   it("resolves defaultRun spawn failures with the binary path instead of throwing", async () => {
     vi.useRealTimers();
     const missing = path.join(os.tmpdir(), "omp-ui-nonexistent-avdmanager-binary");

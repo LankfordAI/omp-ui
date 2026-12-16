@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import * as os from "node:os";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 import * as path from "node:path";
 import {
   CH,
@@ -337,7 +338,7 @@ export function defaultRun(
       invocation.file,
       invocation.args,
       {
-        env: opts.env,
+        env: withoutAgentEnv(opts.env),
         cwd: opts.cwd,
         timeout: opts.timeoutMs,
         maxBuffer: opts.maxOutputBytes ?? 16 * 1024 * 1024,

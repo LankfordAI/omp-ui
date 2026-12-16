@@ -8,6 +8,7 @@ import * as path from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  CH,
   LOSSY_CHANNELS,
   PANE_FRAME_CHANNELS,
   dispatchNotify,
@@ -15,6 +16,9 @@ import {
   type ChannelTable,
   type RemoteBind,
 } from "@omp-ui/core";
+import { AGENT_PEER_CHANNEL, type AgentPeerHandler } from "./agent-peer";
+import { handleAgentIntake, type AgentIntake } from "./agent-intake";
+export type { AgentIntake } from "./agent-intake";
 import { loginPage } from "./login-page";
 import { LoginThrottle } from "./login-throttle";
 import {
@@ -98,6 +102,8 @@ export interface RemoteServerOptions {
    * Absent means `/fleet/pair/redeem` is not mounted and peer tokens are not accepted.
    */
   fleetPeers?: FleetPeerAuth | null;
+  agentPeer?: AgentPeerHandler | null;
+  agentIntake?: () => AgentIntake | undefined;
   /** When present, serves HTTPS/WSS with this PEM cert & key instead of plain HTTP. */
   tls?: { cert: string; key: string } | null;
   /** Host instance identifier; only its 8-char prefix is exposed via `/healthz?discover=1`. */
@@ -147,7 +153,7 @@ export type RemoteAuthContext =
 
 /** Host-side callbacks for per-peer tokens and one-time Fleet pairing redemption. */
 export interface FleetPeerAuth {
-  verifyPeerToken(token: string): { peerId: string; instanceId: string; label: string } | null;
+  verifyPeerToken(token: string): { peerId: string; instanceId: string; label: string; agentOnly?: true } | null;
   redeemInvite(
     req: FleetPairRedeemRequest,
   ): { status: 200; body: FleetPairRedeemResponse } | { status: 400 | 401 | 403; error: string };
@@ -358,12 +364,12 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   };
   const fleetPeers = opts.fleetPeers ?? null;
   /** Resolves a presented WS credential to a shared or per-peer auth context. */
-  const resolveWsAuth = (value: string | null): RemoteAuthContext | null => {
+  const resolveWsAuth = (value: string | null, machine: boolean): RemoteAuthContext | null => {
     const shared = acceptedCredentialDigest(value);
-    if (shared !== null) return { kind: "shared", credentialDigest: shared };
+    if (shared !== null) return machine ? null : { kind: "shared", credentialDigest: shared };
     if (fleetPeers !== null && value !== null && value.startsWith(FLEET_PEER_TOKEN_PREFIX)) {
       const peer = fleetPeers.verifyPeerToken(value);
-      if (peer !== null) {
+      if (peer !== null && (!peer.agentOnly || machine)) {
         return {
           kind: "peer",
           peerId: peer.peerId,
@@ -656,6 +662,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         json(400, { error: err instanceof Error ? err.message : "invalid pairing request" });
         return;
       }
+      if (parsed.agentOnly && !opts.tls) {
+        json(403, { error: "Agent pairing requires TLS" });
+        return;
+      }
       let outcome: ReturnType<FleetPeerAuth["redeemInvite"]>;
       try {
         outcome = auth.redeemInvite(parsed);
@@ -696,6 +706,12 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         tlsFingerprint,
       });
       send(res, 200, payload, "application/json; charset=utf-8");
+      return;
+    }
+    if (url.pathname.startsWith("/agents/v1/")) {
+      const intake = opts.agentIntake?.();
+      if (!intake?.enabled()) { send(res, 404, "not found"); return; }
+      handleAgentIntake(req, res, intake);
       return;
     }
     if (webhooks !== null && webhooks.enabled() && url.pathname.startsWith(WEBHOOK_PATH_PREFIX)) {
@@ -781,6 +797,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   const frameWss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
   /** Authenticated WS connection identity, recorded at upgrade, read in `connection`. */
   const wsAuthContext = new WeakMap<WebSocket, RemoteAuthContext>();
+  const machineSockets = new WeakSet<WebSocket>();
   /** Live reliable sockets per authenticated peerId, for immediate revocation disconnect. */
   const peerSockets = new Map<string, Set<WebSocket>>();
   const pairs = new Map<string, FramePair>();
@@ -879,8 +896,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // Pairing-friendly: the token in the upgrade query is the pairing flow's
     // very next step after the landing page; the frame socket additionally
     // requires a valid pair key below.
-    const { value } = presentedToken(req, url, true);
-    const authContext = resolveWsAuth(value);
+    const { value, from } = presentedToken(req, url, true);
+    const machine = !!opts.tls && from === "header" && req.headers["x-omp-agent-peer"] === "1";
+    const authContext = resolveWsAuth(value, machine);
     if (
       closing || authContext === null ||
       (url.pathname !== REMOTE_WS_PATH && url.pathname !== REMOTE_FRAME_WS_PATH)
@@ -892,7 +910,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     if (url.pathname === REMOTE_FRAME_WS_PATH) {
       const key = url.searchParams.get(REMOTE_FRAME_KEY_PARAM);
       const pair = key === null ? undefined : pairs.get(key);
-      if (pair === undefined || pair.reliable.readyState !== WebSocket.OPEN) {
+      if (pair === undefined || pair.reliable.readyState !== WebSocket.OPEN ||
+          machineSockets.has(pair.reliable) !== machine ||
+          (machine && wsAuthContext.get(pair.reliable)?.credentialDigest !== authContext.credentialDigest)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
         socket.destroy();
         return;
@@ -907,6 +927,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       wsAuthContext.set(ws, authContext);
+      if (machine && authContext.kind === "peer") {
+        machineSockets.add(ws);
+      }
       wss.emit("connection", ws, req);
     });
   });
@@ -1004,11 +1027,34 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       if (frame === null) return;
       const run = (): void => {
         if (frame.t === "notify") {
+          if (machineSockets.has(ws)) return;
           const paneSubscribe = PANE_FRAME_CHANNELS.some((row) => row.subscribe === frame.ch);
           dispatchNotify(paneSubscribe ? subscriptionTable : table, frame.ch, frame.args);
           return;
         }
         const id = frame.id;
+        if (machineSockets.has(ws) && frame.ch !== AGENT_PEER_CHANNEL && frame.ch !== "instance:identity") {
+          reply(ws, makeServerResponseErr(id, "Not available to agent peers"));
+          return;
+        }
+        if (frame.ch === AGENT_PEER_CHANNEL) {
+          if (!opts.agentPeer || authContext?.kind !== "peer" || !machineSockets.has(ws) ||
+              !peerSockets.get(authContext.peerId)?.has(ws) || ws.readyState !== WebSocket.OPEN) {
+            reply(ws, makeServerResponseErr(id, "Agent peer unavailable"));
+            return;
+          }
+          void Promise.resolve().then(() => opts.agentPeer!(authContext, frame.args))
+            .then((receipt) => reply(ws, makeServerResponseOk(id, receipt)))
+            .catch(() => reply(ws, makeServerResponseErr(id, "Agent peer refused")));
+          return;
+        }
+        // Local consent is never a LAN capability. A paired machine credential
+        // is not an operator session, even if the machine has Fleet grants.
+        if (frame.ch === CH.setPersistentAgentsEnabled ||
+            ((frame.ch === CH.getAgents || frame.ch === CH.commandAgent) && authContext?.kind !== "shared")) {
+          reply(ws, makeServerResponseErr(id, `unknown channel ${frame.ch}`));
+          return;
+        }
         void dispatchRequest(table, frame.ch, frame.args)
           .then((value) => {
             reply(ws, makeServerResponseOk(id, value));
@@ -1063,7 +1109,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         ? encodeBinaryEvent(channel, args[0], payload)
         : JSON.stringify(makeServerEventFrame(channel, args));
     for (const client of wss.clients) {
-      if (client.readyState !== WebSocket.OPEN) continue;
+      if (client.readyState !== WebSocket.OPEN || machineSockets.has(client)) continue;
       client.send(frame);
     }
   });

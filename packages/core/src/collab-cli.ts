@@ -2,6 +2,7 @@
 // --json` against the resolved binary. Main-process only (issue #686) — the
 // renderer never shells out, it sees the tracker's snapshots.
 import { execFile } from "node:child_process";
+import { withoutAgentEnv } from "./child-env";
 import { isObject } from "./guards";
 import { parseCollabListing } from "./collab";
 import type { CollabHostRow, CollabLinkResult } from "./collab";
@@ -26,7 +27,7 @@ const DEFAULT_TIMEOUT_MS = 8_000;
 const defaultExec: CollabCliExec = (ompPath, argv) =>
   // Executor form (not Promise.withResolvers): core's tsconfig lib is ES2022.
   new Promise((resolve) => {
-    execFile(ompPath, [...argv], { timeout: DEFAULT_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(ompPath, [...argv], { env: withoutAgentEnv(), timeout: DEFAULT_TIMEOUT_MS, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
       // execFile errors carry the exit code (or a spawn failure as a string);
       // both are outcomes, not throws — the registry answers via streams.
       const code = err === null ? 0 : typeof err.code === "number" ? err.code : null;

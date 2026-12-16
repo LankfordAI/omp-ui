@@ -87,8 +87,8 @@ async function run(
     if (key.startsWith(ROUTINE_SCRIPT_ENV_PREFIX)) delete spawnEnv[key];
   }
   Object.assign(spawnEnv, env);
-  // withoutProviderKeys removes the exact catalogued provider names only: a
-  // hook still sees ordinary shell credentials (gh, AWS, SSH agent). That is
+  // Beyond agent-only settings and catalogued provider keys, a hook still
+  // sees ordinary shell credentials (gh, AWS, SSH agent). That is
   // intended — and exactly why the editor carries the copper hook warning.
 
   const out = new StreamTail(ROUTINE_TEST_OUTPUT_CAP);

@@ -36,6 +36,7 @@ import {
   type InstanceClient,
 } from "@omp-ui/server";
 import { pathToFileURL } from "node:url";
+import { agentsEnvOverride, checkAgentsGateEdit, stopOfflineAgents } from "./agents-gate";
 import { ensureInstanceId, ensureLiteHome, resolveLiteHome } from "./config";
 import { acquireDataDirLockAsync, DataDirLockedError } from "./data-dir-lock";
 import {
@@ -47,6 +48,7 @@ import {
   fetchLocalAccessStatus,
   fetchLocalPeers,
   fetchLocalRoutinesStatus,
+  requestLocalAgents,
   revokeLocalPeer,
   setLocalAccessCeiling,
   setLocalAccessGrant,
@@ -108,6 +110,9 @@ Commands:
                                              List, add, or remove Fleet project roots.
   access tags list|set <t1,t2,...|clear>     List or set this host's Fleet machine tags.
   access peers list|revoke <peerId>          List paired Fleet peers or revoke one peer credential.
+  agents [status]                            Print the local Persistent Agents gate, isolation and boot override.
+  agents enable|disable                      Change the gate locally, retaining agent records.
+  agents stop-all                            Pause all owned work without changing the gate.
   routines [status]                          Print host-local Routines gate status, spend defaults, and run counts.
   routines enable [--warn <usd>] [--max <usd>]   Enable Routines on this host (optionally setting spend defaults).
   routines disable                           Disable Routines on this host without reaping live runs.
@@ -122,6 +127,7 @@ Environment:
   OMP_UI_LITE_PORT           Boot override for remote port (1024-65535).
   OMP_UI_LITE_TLS            Boot override for remote TLS mode (off|self-signed|custom).
   OMP_UI_LITE_ADVERTISE_LAN  Boot override for mDNS LAN advertisement (1/true or 0/false).
+  OMP_UI_LITE_AGENTS         Fix persistentAgentsEnabled at boot (1/true or 0/false).
   OMP_UI_LITE_ROUTINES       Boot override for routinesEnabled (1/true or 0/false).
   OMP_UI_LITE_CONTAINER      Set to 1/true in container images for immutable-image Fleet upkeep behavior.
 `;
@@ -146,6 +152,7 @@ export async function runLiteCli(argv: readonly string[], deps: LiteCliDeps): Pr
   if (command === "token") return runToken(argv.slice(1), deps);
   if (command === "pair") return runPair(argv.slice(1), deps);
   if (command === "access") return runAccess(argv.slice(1), deps);
+  if (command === "agents") return runAgents(argv.slice(1), deps);
   if (command === "routines") return runRoutines(argv.slice(1), deps);
   deps.io.stderr(`omp-ui-lite: unknown command "${command}"`);
   deps.io.stdout(HELP);
@@ -371,6 +378,71 @@ function parseSpendFlags(args: readonly string[]): ParsedSpendFlags | SpendFlags
     else patch.maxUsd = num;
   }
   return { ok: true, patch };
+}
+
+async function runAgents(args: readonly string[], deps: LiteCliDeps): Promise<LiteExitCode> {
+  const action = args[0] ?? "status";
+  if (args.length > 1 || (action !== "status" && action !== "enable" && action !== "disable" && action !== "stop-all")) {
+    deps.io.stderr("usage: omp-ui-lite agents status|enable|disable|stop-all");
+    return LITE_EXIT.USAGE;
+  }
+  const { io } = deps;
+  const dataDir = (deps.resolveDataDir ?? resolveLiteHome)(io.env);
+  try {
+    // A running daemon owns the gate, including its own boot environment.
+    // Never turn a refusal (including an older daemon's 404) into an offline edit.
+    try {
+      const state = await requestLocalAgents(dataDir, action);
+      const override = state.override === null ? "" : `; boot override OMP_UI_LITE_AGENTS=${state.override}`;
+      io.stdout(`agents: ${state.enabled ? "enabled" : "disabled"}${override}`);
+      io.stdout(`owner: ${state.ready ? "ready" : "unavailable"}; isolation: ${state.isolation}${state.reason ? ` — ${state.reason}` : ""}`);
+      if (action === "stop-all") io.stdout("stop-all: accepted");
+      io.stdout(`pending stops: ${state.pendingStops}`);
+      return LITE_EXIT.OK;
+    } catch (error) {
+      if (!(error instanceof LocalControlUnavailableError)) throw error;
+    }
+
+    const file = path.join(dataDir, "registry.json");
+    // A malformed boot flag must not prevent an emergency stop.
+    const override = action === "stop-all" ? null : agentsEnvOverride(io.env);
+    let enabled: boolean;
+    if (action === "status") {
+      // Never use Registry.load for a read-only command: it can migrate or quarantine files.
+      const raw: unknown = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
+      const settings = raw && typeof raw === "object" && "settings" in raw ? raw.settings : null;
+      enabled = settings !== null && typeof settings === "object" && "persistentAgentsEnabled" in settings
+        && settings.persistentAgentsEnabled === true;
+    } else {
+      if (action !== "stop-all") checkAgentsGateEdit(override, action === "enable");
+      const lock = await acquireDataDirLockAsync(dataDir);
+      try {
+        const fresh = !fs.existsSync(file);
+        const registry = Registry.load(file);
+        if (action !== "enable") {
+          const stopped = stopOfflineAgents(dataDir, registry.getSetting("instanceId"));
+          if (action === "stop-all") {
+            if (!stopped) throw new Error("no initialized agent store on this host");
+            io.stdout("stop-all: accepted — daemon offline");
+            return LITE_EXIT.OK;
+          }
+        }
+        enabled = action === "enable";
+        if (enabled) seedMemberDefaults(registry, fresh);
+        registry.setSetting("persistentAgentsEnabled", enabled);
+        registry.flush();
+      } finally {
+        if (lock.releaseAsync) await lock.releaseAsync();
+        else lock.release();
+      }
+    }
+    const nextBoot = override === null ? "" : `; next boot override OMP_UI_LITE_AGENTS=${override}`;
+    io.stdout(`agents: ${enabled ? "enabled" : "disabled"} — daemon offline (persisted setting${nextBoot})`);
+    return LITE_EXIT.OK;
+  } catch (error) {
+    io.stderr(`omp-ui-lite agents ${action}: ${error instanceof Error ? error.message : String(error)}`);
+    return LITE_EXIT.OPERATIONAL;
+  }
 }
 
 /** Side-effect-free read of persisted routine settings from registry.json (never creates files). */

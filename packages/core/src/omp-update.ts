@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
+import { withoutAgentEnv } from "./child-env";
 import { downloadFileAtomically } from "./download";
 import { parseSha256Sums } from "./app-update";
 import { defaultDownloadFetch, defaultFetch, type DownloadFetchLike, type FetchLike } from "./fetch";
@@ -111,7 +112,7 @@ export type VersionRunner = (ompPath: string) => Promise<string>;
 
 export const execVersionRunner: VersionRunner = (ompPath) =>
   new Promise((resolve, reject) => {
-    execFile(ompPath, ["--version"], { timeout: 10_000 }, (err, stdout) => {
+    execFile(ompPath, ["--version"], { env: withoutAgentEnv(), timeout: 10_000 }, (err, stdout) => {
       if (err) reject(err);
       else resolve(stdout);
     });

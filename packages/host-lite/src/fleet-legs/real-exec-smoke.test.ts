@@ -47,20 +47,23 @@ describe("production exec adapter through the member wiring", () => {
       setSetting: <K extends FleetLegsSettingKey>(k: K, v: FleetLegsSettings[K]) => { store[k] = v; },
       projects: [],
     };
-    const legs = await createExecLegs({ commandDeps: { homeDir: () => "/tmp" }, bundlePath: smokeBundle });
+    const env = { ...process.env, OMP_UI_AGENT_KEY_TEST: "private", OMP_UI_AGENT_SOURCES: "private" };
+    const legs = await createExecLegs({ commandDeps: { homeDir: () => "/tmp", env }, bundlePath: smokeBundle });
     const table = registerFleetLegs({ registry: registry as never, host: {
       resources: async () => ({ cpuCount: 1, cpuUtilization: null, totalMemoryBytes: 1, availableMemoryBytes: 1 }),
       projects: async () => [], activity: () => ({ liveSessions: 0, runningTurns: 0 }),
     }, exec: legs }) as unknown as ChannelTable;
 
-    const bounded = await dispatchRequest(table, CH.fleetExec, [{ requester: WHO, command: "printf fleet-ok", cwd: null, timeoutMs: 5_000 }]) as { status: string; stdout?: string; exitCode?: number };
+    const guard = 'test -z "${OMP_UI_AGENT_KEY_TEST+x}${OMP_UI_AGENT_SOURCES+x}" || exit 42; ';
+    const bounded = await dispatchRequest(table, CH.fleetExec, [{ requester: WHO, command: guard + "printf fleet-ok", cwd: null, timeoutMs: 5_000 }]) as { status: string; stdout?: string; exitCode?: number };
     expect(bounded).toMatchObject({ status: "accepted", exitCode: 0, stdout: "fleet-ok" });
 
-    const started = await dispatchRequest(table, CH.fleetExecDetach, [{ requester: WHO, command: "printf slow; sleep 3", cwd: null, timeoutMs: null }]) as { status?: string; execId?: string };
+    const started = await dispatchRequest(table, CH.fleetExecDetach, [{ requester: WHO, command: guard + "printf slow; sleep 3", cwd: null, timeoutMs: null }]) as { status?: string; execId?: string };
     expect(started.status).toBe("accepted");
     const running = await dispatchRequest(table, CH.fleetExecPoll, [{ requester: WHO, execId: started.execId, waitMs: 300, cancel: false }]) as { state?: string; stdout?: string };
     expect(running.state).toBe("running");
     expect(running.stdout).toContain("slow");
+    expect(env.OMP_UI_AGENT_KEY_TEST).toBe("private");
     const cancelled = await dispatchRequest(table, CH.fleetExecPoll, [{ requester: WHO, execId: started.execId, waitMs: 1_000, cancel: true }]) as { state?: string };
     expect(cancelled.state).toBe("cancelled");
     // A different dispatcher cannot see it (seam ownership rule survives the wiring).

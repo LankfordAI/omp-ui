@@ -160,6 +160,19 @@ describe("FleetPeerStore", () => {
     expect(reloaded.getByInstanceId("dispatcher-1")).toEqual(created.peer);
   });
 
+  it("keeps the agent-only restriction across persistence, grant edits and revocation", () => {
+    const file = makeTempFile();
+    const request = { pairingCode: "once", instanceId: "host", label: "Agent", agentOnly: true };
+    expect(() => parseFleetPairRedeemRequest({ ...request, agentOnly: false })).toThrow();
+    expect(() => parseFleetPairRedeemRequest({ ...request, returnInvite: null })).toThrow();
+    const { peer, token } = new FleetPeerStore(file).createPeer(parseFleetPairRedeemRequest(request));
+    const store = new FleetPeerStore(file);
+    store.setRung(peer.peerId, "full");
+    expect(store.match(token)).toMatchObject({ agentOnly: true, peerId: peer.peerId });
+    store.revoke(peer.peerId);
+    expect(new FleetPeerStore(file).match(token)).toBeNull();
+  });
+
   it("matches valid tokens, throttles lastSeenAt writes, and rejects unknown or revoked tokens", () => {
     const file = makeTempFile();
     const store = new FleetPeerStore(file);

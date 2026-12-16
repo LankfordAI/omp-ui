@@ -12,6 +12,8 @@ import { canSettle, deriveSidebarSessionState, findOwner, findRecord, hasAnyRout
 import { parseTitleCard } from "@omp-ui/core/title-card";
 import { Dot, IconSearch, Kbd, Label, Modal, type Tone } from "./ui";
 import { SESSION_FACE } from "./SessionRow";
+import { primaryAgent } from "./sidebar-agent-attention";
+import { refOf } from "./agents/actions";
 import { PaletteEmpty, PaletteList, PaletteSearchHeader, usePaletteNav } from "./palette";
 
 /**
@@ -123,6 +125,9 @@ export function CommandPalette() {
   const openFleet = useStore((s) => s.openFleet);
   const openArtifacts = useStore((s) => s.openArtifacts);
   const openRoutines = useStore((s) => s.openRoutines);
+  const openAgents = useStore((s) => s.openAgents);
+  const agentsOpen = useStore((s) => s.agentsView !== null);
+  const primary = useStore(primaryAgent);
   const openNewSessionDialog = useStore((s) => s.openNewSessionDialog);
 
   useEffect(() => {
@@ -271,6 +276,22 @@ export function CommandPalette() {
       });
     }
     if (state?.artifactLibraryEnabled === true) out.push({ id: "app:artifacts", group: "App", name: "Artifacts", desc: "Browse kept artifacts, exact versions, and saved data", run: () => openArtifacts() });
+    if (state?.persistentAgentsEnabled) {
+      out.push({ id: "app:agents", group: "App", name: "Open Agents", run: () => openAgents() });
+      if (primary) {
+        out.push(
+          { id: "agents:briefing", group: "App", name: "Open Agents briefing", run: () => openAgents({ page: "briefing" }) },
+          {
+            id: "agents:primary", group: "App", name: `Message ${primary.name}`, desc: "Primary agent",
+            run: () => openAgents({ page: "team", ref: refOf(primary) }),
+          },
+        );
+      }
+      out.push(
+        { id: "agents:queue", group: "App", name: "Open Agents work queue", run: () => openAgents({ page: "queue" }) },
+        { id: "agents:team", group: "App", name: "Open Agents team", run: () => openAgents({ page: "team" }) },
+      );
+    }
     if (hasAnyRoutinesHost(state)) {
       out.push({
         id: "app:routines",
@@ -294,7 +315,7 @@ export function CommandPalette() {
       desc: "This app and every joined instance as places to start work",
       run: () => openFleet(),
     });
-    const tab = activeTabId === null ? undefined : tabs.find((t) => t.tabId === activeTabId);
+    const tab = agentsOpen || activeTabId === null ? undefined : tabs.find((t) => t.tabId === activeTabId);
     out.push({
       id: "app:fleetDispatch",
       group: "App",
@@ -514,7 +535,7 @@ export function CommandPalette() {
     });
 
     return out;
-  }, [state, rpcTabs, unread, tabs, activeTabId, openSession, newSession, newChat, openProjectPicker, openCapabilitiesViewer, openSessionTreeView, openLab, openStats, openFleet, openArtifacts, openRoutines, openNewSessionDialog, openExperimentDialog, settleSessions, openScheduleDialog, settleUndoCount, undoSettle, switchMode, regenerateSessionTitle, askAboutSession, toggleBrowserPane, toggleDevicePane, shareSession, anonymizeSession, ompInstalled, openShareLive, checkAppUpdate, checkOmpUpdate, openSettings, openDiagnosticsDialog, openGettingStarted, keybindings]);
+  }, [state, rpcTabs, unread, tabs, activeTabId, openSession, newSession, newChat, openProjectPicker, openCapabilitiesViewer, openSessionTreeView, openLab, openStats, openFleet, openArtifacts, openRoutines, openAgents, agentsOpen, primary, openNewSessionDialog, openExperimentDialog, settleSessions, openScheduleDialog, settleUndoCount, undoSettle, switchMode, regenerateSessionTitle, askAboutSession, toggleBrowserPane, toggleDevicePane, shareSession, anonymizeSession, ompInstalled, openShareLive, checkAppUpdate, checkOmpUpdate, openSettings, openDiagnosticsDialog, openGettingStarted, keybindings]);
 
   // Flat, already-ordered result list; group headers are derived from it so the
   // arrow-key index and the rendered rows can never disagree.

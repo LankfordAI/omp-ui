@@ -20,6 +20,7 @@ import type { BackendState } from "@omp-ui/core/types";
 import { backend, backendFor, displayMessage } from "../../backend";
 import { dropTuiHandoff, type GetState, type SetState } from "./shared";
 import { bumpNavigationGeneration } from "./view";
+import type { AgentsViewState } from "./agents";
 /** Populates `activeRunTabIds` from legacy `activeRunTabId` when talking to an older host (#1450). */
 function normalizeRoutinesState(state: RoutinesState): RoutinesState {
   if (Array.isArray(state.activeRunTabIds)) return state;
@@ -53,6 +54,7 @@ export interface RoutineDraftArtifactSeed {
   title: string;
 }
 export type PendingRoutineNavigation =
+  | { kind: "agents"; view?: Partial<AgentsViewState>; hostId?: string }
   | { kind: "close" }
   | { kind: "host"; instanceId: string | null }
   | { kind: "focus"; id: string; instanceId: string | null };
@@ -177,7 +179,9 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
       const pending = get().pendingRoutineDiscard;
       set({ pendingRoutineDiscard: null, routineEditorDirty: false });
       if (pending === null) return;
-      if (pending.kind === "close") {
+      if (pending.kind === "agents") {
+        get().openAgents(pending.view, pending.hostId);
+      } else if (pending.kind === "close") {
         get().closeRoutines();
       } else if (pending.kind === "host") {
         get().selectRoutinesHost(pending.instanceId);
@@ -207,6 +211,7 @@ export function createRoutinesSlice(set: SetState, get: GetState): RoutinesSlice
       if (get().lab !== null) get().closeLab();
       set({
         routinesOpen: true,
+        agentsView: null, agentsPage: null,
         routinesInstanceId: target,
         artifacts: null,
         stats: null,

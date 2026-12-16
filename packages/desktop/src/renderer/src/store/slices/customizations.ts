@@ -46,7 +46,7 @@ export function createCustomizationsSlice(set: SetState, get: GetState): Customi
         customizationsRoute: opts?.route ?? s.customizationsRoute,
         customizationsScope: opts?.scope ?? s.customizationsScope,
         artifacts: null,
-        routinesOpen: false,
+        routinesOpen: false, agentsView: null, agentsPage: null,
         lab: null,
         stats: null,
         fleet: null,

@@ -103,6 +103,7 @@ import type { ArtifactReference, ArtifactRefreshEntry, DraftArtifactReference } 
 import type { ArtifactReferencesSlice } from "./slices/artifact-references";
 import type { ArtifactsSlice } from "./slices/artifacts";
 import type { RoutinesSlice } from "./slices/routines";
+import type { AgentsSlice } from "./slices/agents";
 import type { CustomizationsSlice } from "./slices/customizations";
 import type { DocumentRef } from "../lib/document-context";
 import type {
@@ -943,6 +944,7 @@ export interface SettingsSlice {
   setAutoresearchEnabled(on: boolean): Promise<void>;
   /** Routines gate (ADR-0100); default off. Host-local, never proxied. */
   setRoutinesEnabled(on: boolean): Promise<void>;
+  setPersistentAgentsEnabled(on: boolean): Promise<void>;
   /** Experimental /swarm orchestration gate (ADR-0103, #1492); default off. Host-local, never proxied. */
   setSwarmEnabled(on: boolean): Promise<void>;
   /** Default spend cap in USD for new swarms; null = uncapped. Host-local, never proxied. */
@@ -1355,7 +1357,7 @@ export interface PromptAttachments {
   refreshes?: ArtifactRefreshEntry[];
 }
 
-export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, SwarmSlice, CustomizationsSlice {
+export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, SwarmSlice, CustomizationsSlice {
   /** Resolves a saved session and adds its reference chip to the target composer. */
   referenceSession(targetTabId: string, sourceTabId: string): Promise<void>;
   state: BackendState | null;

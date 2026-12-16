@@ -29,6 +29,7 @@ import {
 import { FLEET_RUNGS, type FleetRung } from "@omp-ui/core/fleet";
 import {
   createPinnedHttpsAgent,
+  isValidTlsFingerprint,
   pinnedHttpsRequest,
   probeTlsCertificate,
   TlsFingerprintMismatchError,
@@ -174,6 +175,14 @@ function tlsMismatchFailure(err: unknown): InstanceConnectFailure | null {
 
 const DEFAULT_CONNECT_TIMEOUT_MS = REMOTE_CONNECT_TIMEOUT_MS;
 
+/** No userinfo, subpath, URL credentials, HTTP fallback, shared token or password session. */
+export function isMachineEndpoint(origin: string, credential: string | null, pin?: string | null): credential is string {
+  return typeof origin === "string" && origin.startsWith("https://") && URL.canParse(origin) &&
+    new URL(origin).origin === origin && typeof pin === "string" && isValidTlsFingerprint(pin) &&
+    typeof credential === "string" && credential.startsWith(FLEET_PEER_TOKEN_PREFIX) &&
+    /^[A-Za-z0-9_-]{43}$/.test(credential.slice(FLEET_PEER_TOKEN_PREFIX.length));
+}
+
 /**
  * Dials the reliable and paired frame streams with `Authorization: Bearer credential`.
  * Resolves once both are open; rejects with InstanceConnectError. Never throws synchronously.
@@ -181,11 +190,26 @@ const DEFAULT_CONNECT_TIMEOUT_MS = REMOTE_CONNECT_TIMEOUT_MS;
 export function connectInstanceClient(
   origin: string,
   credential: string,
-  opts: { timeoutMs?: number; tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number } = {},
+  opts: {
+    timeoutMs?: number;
+    tlsFingerprint?: string | null;
+    tlsProbeTimeoutMs?: number;
+    machine?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<InstanceClient> {
   const probeTimeoutMs = opts.tlsProbeTimeoutMs ?? DEFAULT_TLS_PROBE_TIMEOUT_MS;
   return new Promise<InstanceClient>((resolve, reject) => {
-    const headers = { authorization: `Bearer ${credential}` };
+    if (opts.machine && !isMachineEndpoint(origin, credential, opts.tlsFingerprint)) {
+      reject(new InstanceConnectError({ kind: "unauthorized" }));
+      return;
+    }
+    if (opts.signal?.aborted) {
+      reject(new InstanceConnectError({ kind: "unreachable", message: "connection cancelled" }));
+      return;
+    }
+    const headers: Record<string, string> = { authorization: `Bearer ${credential}` };
+    if (opts.machine) headers["X-Omp-Agent-Peer"] = "1";
     const base = origin.replace(/^http/, "ws");
     const usePinnedTls =
       origin.startsWith("https://") &&
@@ -242,6 +266,7 @@ export function connectInstanceClient(
       failure = { kind: "unreachable", message: "timed out waiting for remote frame stream" };
       stop();
     }, opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
+    opts.signal?.addEventListener("abort", stop, { once: true });
 
     // Invoke local sinks together. Relay sinks hand off synchronously; each downstream
     // server pair owns its own credit, rather than lending it to this upstream socket.
@@ -406,12 +431,14 @@ export function connectInstanceClient(
     });
 
     ws.on("close", (code: number, reasonBuf: Buffer) => {
+      opts.signal?.removeEventListener("abort", stop);
       stopped = true;
       clearTimeout(timer);
       stopFrames();
       for (const [, entry] of pending) entry.reject(new Error("remote connection lost"));
       pending.clear();
       if (!opened) {
+        if (isCredentialClose(code)) failure = { kind: "unauthorized" };
         if (!timedOut && !userClosed && failure?.kind === "unreachable" && lastWsError !== null) {
           const fallback = failure;
           void classifyTlsUpgradeOrUntrusted(origin, usePinnedTls, lastWsError, probeTimeoutMs).then(
@@ -452,6 +479,7 @@ async function postToOrigin(
   contentType: string,
   body: string,
   tlsFingerprint?: string | null,
+  signal?: AbortSignal,
 ): Promise<HttpPostResult> {
   const fullUrl = `${origin}${urlPath}`;
   const usePinnedTls =
@@ -460,6 +488,8 @@ async function postToOrigin(
     tlsFingerprint.length > 0;
   if (usePinnedTls) {
     const res = await pinnedHttpsRequest(fullUrl, tlsFingerprint, {
+      signal,
+      timeoutMs: signal ? REMOTE_CONNECT_TIMEOUT_MS : undefined,
       method: "POST",
       headers: { "content-type": contentType },
       body,
@@ -564,7 +594,9 @@ function parseRedeemResponse(body: unknown): FleetPairRedeemResponse | null {
   if (typeof r.peerId !== "string" || r.peerId === "") return null;
   if (typeof r.memberInstanceId !== "string" || r.memberInstanceId === "") return null;
   if (!isFleetRung(r.effectiveRung) || !isFleetRung(r.ceiling)) return null;
+  if (r.agentOnly !== undefined && r.agentOnly !== true) return null;
   return {
+    ...(r.agentOnly ? { agentOnly: true } : {}),
     peerToken: r.peerToken,
     peerId: r.peerId,
     memberInstanceId: r.memberInstanceId,
@@ -593,8 +625,10 @@ function readErrorField(bodyText: string): string | null {
 export async function redeemFleetPairingCode(
   origin: string,
   req: FleetPairRedeemRequest,
-  opts: { tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number } = {},
+  opts: { tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<FleetPairRedeemResponse> {
+  if (req.agentOnly && (!origin.startsWith("https://") || URL.parse(origin)?.origin !== origin ||
+      !opts.tlsFingerprint || !isValidTlsFingerprint(opts.tlsFingerprint))) throw new Error("Pinned agent pairing required");
   let response: HttpPostResult;
   try {
     response = await postToOrigin(
@@ -603,8 +637,10 @@ export async function redeemFleetPairingCode(
       "application/json",
       JSON.stringify(req),
       opts.tlsFingerprint,
+      opts.signal,
     );
   } catch (err) {
+    opts.signal?.throwIfAborted();
     const mismatch = tlsMismatchFailure(err);
     if (mismatch !== null) throw new InstanceConnectError(mismatch);
     const classified = await classifyTlsUpgradeOrUntrusted(
@@ -651,7 +687,7 @@ export async function redeemFleetPairingCode(
     throw new Error("pairing failed: remote returned a malformed JSON response");
   }
   const parsed = parseRedeemResponse(body);
-  if (parsed === null) {
+  if (parsed === null || parsed.agentOnly !== req.agentOnly) {
     throw new Error("pairing failed: remote returned an unexpected pairing payload");
   }
   return parsed;

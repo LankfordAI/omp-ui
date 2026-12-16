@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPACT_SHELL_QUERY, DOCKED_SIDEBAR_QUERY } from "./lib/responsive";
+import { ANDROID_BACK_EVENT } from "./lib/android-back";
 import { emptySessionRuntime } from "./lib/rpc-types";
 import { backendState } from "./test/fixtures";
 import type { RpcTabState, UiStore } from "./store";
@@ -30,6 +31,7 @@ vi.mock("./components/ProjectPicker", () => ({ ProjectPicker: () => null }));
 vi.mock("./components/CapabilitiesViewer", () => ({ CapabilitiesViewer: () => null }));
 vi.mock("./components/Settings", () => ({ Settings: () => null }));
 vi.mock("./components/routines/RoutinesView", () => ({ RoutinesView: () => <section data-routines-view-mock /> }));
+vi.mock("./components/agents/AgentsView", () => ({ AgentsView: () => <button>Work queue</button> }));
 
 // Dynamic imports are the module-loading boundary under test: ./backend and
 // ./store capture window.ompBackend at evaluation, so the window stub above
@@ -98,8 +100,10 @@ function seed(): void {
     // The quick-open tests open the overlay; reset so a stale open never
     // satisfies the next test's `not.toBeNull()` by leakage.
     projectQuickOpen: null,
+    newSessionDialog: null,
     // Same leakage guard for the model-picker request (#1157).
     modelPickerTab: null,
+    agentsView: null,
     routinesOpen: false,
     customizationsOpen: false,
     routinesState: null,
@@ -689,6 +693,78 @@ describe("model picker hotkey (issue #1157)", () => {
     pressModShiftM();
 
     expect(useStore.getState().modelPickerTab).toBeNull();
+  });
+});
+
+describe("Agents workspace", () => {
+  const view = { page: "queue", ref: null, threadId: null, itemId: null } as const;
+  const enabled = backendState({ persistentAgentsEnabled: true });
+
+  it("keeps the same session mounted, suppresses its controls and shortcuts, and returns focus on close", async () => {
+    compact = false;
+    const { setPlanMode, toggleConsole, openSearch, openModelPicker } = useStore.getState();
+    const calls = { setPlanMode: vi.fn(async () => {}), toggleConsole: vi.fn(), openSearch: vi.fn(), openModelPicker: vi.fn() };
+    useStore.setState({ ...calls, state: enabled, exited: {}, rpc: { rpc: runtime({ availableModels: [{ id: "m", name: "M", provider: "p" }] }) } });
+    try {
+      renderApp();
+      await settleLazy();
+      const tab = document.querySelector<HTMLElement>('[data-tab-id="rpc"]')!;
+      const trigger = document.querySelector<HTMLButtonElement>('[aria-label="Collapse sidebar"]')!;
+      trigger.focus();
+      act(() => useStore.setState({ agentsView: view }));
+      await settleLazy();
+      expect(tab.style.display).toBe("none");
+      expect(document.querySelector("header")?.textContent).toContain("Agents");
+      expect(document.querySelector('header [aria-haspopup="menu"]')).toBeNull();
+      expect(document.body.textContent).toContain("Work queue");
+      expect(document.activeElement?.textContent).toBe("Work queue");
+      for (const key of ["f", "j", "P", "M"]) {
+        act(() => {
+          document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", {
+            key, ctrlKey: true, shiftKey: key === key.toUpperCase(), bubbles: true, cancelable: true,
+          }));
+        });
+      }
+      for (const call of Object.values(calls)) expect(call).not.toHaveBeenCalled();
+      act(() => useStore.getState().closeAgents());
+      expect(tab.isConnected).toBe(true);
+      expect(tab.style.display).toBe("block");
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      act(() => useStore.setState({ setPlanMode, toggleConsole, openSearch, openModelPicker }));
+    }
+  });
+
+  it("returns to the same compact browser pane on native Back", async () => {
+    const rpc = runtime();
+    rpc.browserPane.open = true;
+    useStore.setState({ state: enabled, rpc: { rpc } });
+    renderApp();
+    expect(useStore.getState().compactSurface).toBe("browser-pane");
+    act(() => useStore.setState({ agentsView: view }));
+    await settleLazy();
+    expect(useStore.getState().compactSurface).toBeNull();
+    const back = new Event(ANDROID_BACK_EVENT, { cancelable: true });
+    act(() => { window.dispatchEvent(back); });
+    expect(back.defaultPrevented).toBe(true);
+    expect(useStore.getState().agentsView).toBeNull();
+    expect(useStore.getState().compactSurface).toBe("browser-pane");
+  });
+
+  it("dismisses the compact drawer, hides Inspector, and cannot resurrect the view on re-enable", async () => {
+    useStore.setState({ state: enabled });
+    renderApp();
+    act(() => useStore.getState().showCompactSurface("sessions"));
+    act(() => useStore.setState({ agentsView: view }));
+    await settleLazy();
+    expect(useStore.getState().compactSurface).toBeNull();
+    expect(document.querySelector("nav")?.textContent).toContain("Agents");
+    expect(document.querySelector("nav")?.textContent).not.toContain("Inspector");
+    act(() => useStore.setState({ state: backendState({ persistentAgentsEnabled: false }) }));
+    expect(useStore.getState().agentsView).toBeNull();
+    act(() => useStore.setState({ state: enabled }));
+    expect(document.body.textContent).not.toContain("Work queue");
+    expect(document.querySelector("nav")?.textContent).toContain("Inspector");
   });
 });
 

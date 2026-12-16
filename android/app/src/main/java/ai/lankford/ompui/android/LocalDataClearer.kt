@@ -27,7 +27,7 @@ internal object LocalDataClearer {
         scope.launch {
             // Persist intent before asynchronous deletion; a killed process must resume it, not reconnect.
             val recorded = withContext(Dispatchers.IO) {
-                preferences.edit().putBoolean(PENDING, true).commit()
+                preferences.edit().putBoolean(PENDING, true).commit() && AgentAlerts(context).clear()
             }
             if (!recorded) {
                 mutableState.value = State.FAILED

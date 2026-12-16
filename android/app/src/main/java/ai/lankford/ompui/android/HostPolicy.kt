@@ -131,6 +131,13 @@ object HostPolicy {
     fun isTrustedBlob(url: String, trustedOrigin: String?): Boolean =
         url.startsWith("blob:") && isTrusted(url.removePrefix("blob:"), trustedOrigin)
 
+    internal const val AGENT_QUEUE = "/?agents=queue"
+
+    /** The renderer alone consumes the queue route. The upstream bootstrap remains GET /. */
+    internal fun pinnedViewTarget(path: String, rawQuery: String?, mainFrame: Boolean): String? =
+        if (mainFrame && path == "/" && rawQuery == AGENT_QUEUE.substringAfter('?')) "/"
+        else pinnedTarget(path, rawQuery)
+
     /** Shared virtual-origin target validation for intercepted assets and native HTTP downloads. */
     fun pinnedTarget(path: String, rawQuery: String?): String? {
         if (!path.startsWith("/") || path.startsWith("//") || path.contains("//")) return null

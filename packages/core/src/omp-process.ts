@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import * as path from "node:path";
 import { withoutAppImageRuntime } from "./appimage-env";
+import { addChildEnv, withoutAgentEnv } from "./child-env";
 import { prependEnvPath } from "./env-path";
 import { PROVIDER_ENV_NAMES, withoutProviderKeys } from "./provider-catalog";
 
@@ -33,7 +34,8 @@ export interface RunOmpOnceOptions {
 }
 
 /**
- * The launch environment (AppImage runtime edits removed) with the resolved
+ * The launch environment (owner-only agent variables, provider credentials
+ * and AppImage runtime edits removed) with the resolved
  * omp binary's directory first on PATH, so runtime shims also work from
  * desktop launches.
  */
@@ -73,7 +75,7 @@ export function spawnOmpOneShot(
   argv: string[],
   env: NodeJS.ProcessEnv,
 ): OmpOneShotProcess {
-  const child = spawn(ompPath, argv, { stdio: ["ignore", "pipe", "pipe"], env });
+  const child = spawn(ompPath, argv, { stdio: ["ignore", "pipe", "pipe"], env: withoutAgentEnv(env) });
   return {
     stdout: child.stdout,
     stderr: child.stderr,
@@ -87,8 +89,7 @@ export function spawnOmpOneShot(
 export async function runOmpOnce(opts: RunOmpOnceOptions): Promise<string | null> {
   let child: OmpOneShotProcess;
   try {
-    const env = ompChildEnv(opts.ompPath);
-    if (opts.providerEnv !== undefined) Object.assign(env, opts.providerEnv);
+    const env = addChildEnv(ompChildEnv(opts.ompPath), opts.providerEnv);
     child = (opts.spawn ?? spawnOmpOneShot)(opts.ompPath, opts.argv, env);
   } catch {
     return null;

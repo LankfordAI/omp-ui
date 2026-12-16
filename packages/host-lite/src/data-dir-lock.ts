@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { withoutAgentEnv } from "@omp-ui/core/child-env";
 import { ensureLiteHome } from "./config";
 
 /**
@@ -246,6 +247,7 @@ function acquireKernelFlock(
     // Closing stdin ends `cat` cleanly so `flock` releases the fd and exits; killing
     // the parent with SIGKILL closes the pipe, ending `cat` and releasing the lock.
     child = spawn("flock", ["-n", flockPath, "sh", "-c", "printf OK; exec cat"], {
+      env: withoutAgentEnv(),
       stdio: ["pipe", "pipe", "ignore"],
     });
   } catch {

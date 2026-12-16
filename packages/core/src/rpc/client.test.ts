@@ -105,6 +105,7 @@ function readyFrame(maxFrameBytes = 1_048_576): string {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   for (const dir of lineageDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -119,6 +120,15 @@ describe("RpcClient spawn", () => {
       h.lineageDir,
     ]);
     expect(readEnvPath(h.spawnEnv)?.startsWith(path.dirname("/opt/bun/bin/omp"))).toBe(true);
+  });
+
+  it("excludes agent credentials from inherited and session-specific RPC environments", () => {
+    vi.stubEnv("OMP_UI_AGENT_MCP_TEST", "owner-only");
+    const h = harness({ childEnv: { OMP_UI_AGENT_PEER_TEST: "private", TMPDIR: "/session" } });
+    expect(h.spawnEnv).not.toHaveProperty("OMP_UI_AGENT_MCP_TEST");
+    expect(h.spawnEnv).not.toHaveProperty("OMP_UI_AGENT_PEER_TEST");
+    expect(h.spawnEnv.TMPDIR).toBe("/session");
+    expect(process.env.OMP_UI_AGENT_MCP_TEST).toBe("owner-only");
   });
 
   it("merges the private session's child-env pin over the base env (#1094)", () => {

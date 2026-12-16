@@ -145,11 +145,36 @@ egress firewall, and the trusted host must not redirect credential POSTs to
 other origins. File, content, intent, and JavaScript navigation are refused.
 No callable Java bridge is exposed to transcript frames.
 
-The shell does not provide background push notifications or native microphone
-capture; it requests no notification, microphone, camera, or broad-storage
-permissions. Web content permissions are denied rather than silently granting
-native access. Secure-context browser microphone availability alone is not a
-promise of voice support in this app.
+The shell has no server push or native microphone capture. It can request
+notification permission for opt-in agent checks. It requests no microphone,
+camera or broad-storage permissions. Web content permissions are denied.
+
+### Agent notifications and access
+
+Foreground clients receive immediate invalidations and reload the queue on
+reconnect. In Team → Settings connect Android alerts, then enter the one-time
+code for that saved host in Android. The app stores an encrypted, revocable
+alert-only credential, not the WebView login. The host returns opaque item IDs,
+categories and sequence numbers only. Generic notifications open the saved
+host's authenticated queue. The 15-minute network-constrained checks are best
+effort, not instant push. Denied permission, force-stop, power saving or being
+offline can prevent notifications. Reconnect to see current work. Disable the
+checks or revoke the binding when retiring a device.
+
+Only the owner can enable Agents. A shared authenticated operator session can
+view and manage enabled owners. Machine pairing alone is not operator access.
+Direct agent peers use pinned TLS, explicit pairing on both hosts and independent
+directional grants. No recursive forwarding or inherited personal Fleet tools.
+
+Optional intake uses a distinct credential audience under `/agents/v1/`, TLS
+outside loopback and no ambient browser credentials. An event binding accepts
+one item: POST `events/<bindingId>` with UTF-8 JSON `{eventId,timestamp,text}`
+(timestamp in Unix milliseconds, within five minutes), signing the exact body
+with `X-Hub-Signature-256: sha256=<hex HMAC-SHA256>`. Limit 64 KiB, 60 events
+per binding per minute. The scoped `mcp` route offers only `agent_ask` and
+`agent_status` with client-owned request IDs. Telegram accepts text only from
+the configured bot, chat, sender and topic. None can approve work or configure
+the owner. These are not the general webhook, MCP or Fleet endpoints.
 
 ## Authentication
 

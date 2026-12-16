@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { withoutAppImageRuntime } from "./appimage-env";
 import { writeTextAtomic } from "./atomic-write";
+import { withoutAgentEnv } from "./child-env";
 import { PROVIDER_ENV_NAMES, PROVIDER_KEY_SPECS } from "./provider-catalog";
 import type { ProviderKeyStatus, ProviderKeySource } from "./types";
 
@@ -29,11 +30,8 @@ import type { ProviderKeyStatus, ProviderKeySource } from "./types";
  *    the variables it exports. This is what repairs the .desktop launch with no
  *    user action at all.
  *
- * Resolved values are installed into this process's own `process.env` rather
- * than threaded through each spawn site, because every launch path already
- * spreads `process.env`: the rpc client, the PTY, the title/branch model runs,
- * and the console-drawer shell all inherit the fix from one place, and none of
- * their signatures change.
+ * Model-calling omp launches receive resolved provider values via explicit
+ * per-spawn overlays, not by writing into the owner's `process.env`.
  *
  * Project `.env` / `.env.local` files are read for **reporting only**. omp
  * loads those itself (verified against v17.1.8: a key in the project `.env`
@@ -150,7 +148,7 @@ function defaultShellCapture(script: string, shell: string): Promise<string> {
       // keys. `-l` adds the profile files. Verified: `-lc` alone sees nothing.
       child = spawn(shell, ["-ilc", script], {
         stdio: ["ignore", "pipe", "ignore"],
-        env: withoutAppImageRuntime(),
+        env: withoutAgentEnv(withoutAppImageRuntime()),
       });
     } catch {
       resolve("");

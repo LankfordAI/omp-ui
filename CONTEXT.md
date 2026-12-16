@@ -1273,6 +1273,31 @@ it, and a client token never opens the app. Not the **MCP manager**, which
 lists the MCP servers omp itself connects to.
 _Avoid_: MCP server (ambiguous with omp's own), API, integration token
 
+**Persistent agent**:
+A named identity whose **Home host** owns its private knowledge, conversations,
+explicit grants, budget and commitments. Identified by host and agent UUIDs,
+not by name, Project or live session. Observe allows approved reads and
+private organization. Act can also perform individually granted operations.
+A **primary** agent selects the initial Briefing, never changes authority.
+_Avoid_: Chat, Private session, always-running session, unrestricted assistant
+
+**Home host**:
+The Desktop or Host Lite installation that records and advances a persistent
+agent’s work. Disconnecting a client doesn’t stop the owner; turning the feature
+off there stops work and retains records. **Home** is the agent’s continuing
+operator thread. A **topic** is a separate scoped conversation. Neither requires
+keeping a native session alive. A **worker** receives only the delegated task and
+a separately authorized checkout, never the operator’s general Fleet authority.
+
+**Commitment**:
+An accepted responsibility owned by a persistent agent. A suggestion isn’t one
+until accepted. Its schedule, if any, is an agent-owned row, not an independent
+Routine. Deleting the originating session doesn’t withdraw a commitment.
+An **agent decision** is a durable, expiring request for one exact effect. It can
+appear in the Attention stack, but viewing it neither answers nor dismisses it.
+The **Work queue** collects these records; **Briefing** starts with the primary;
+**Team** is the roster and each agent’s home, topics, activity and settings.
+
 **Routine**:
 A host-local definition of background work on a clock: instructions, a
 schedule (the same daily, weekdays, weekly, or five-field cron shape a

@@ -11,6 +11,7 @@ import { DEFAULT_ROW_LAYOUT, resetSidebarRowLayout, setSidebarRowLayout } from "
 import { SIDEBAR_DEFAULT_WIDTH } from "../lib/panel-layout";
 import { BOOK_POSTURE_QUERY, COMPACT_SHELL_QUERY, DOCKED_SIDEBAR_QUERY } from "../lib/responsive";
 import type { LiveSnapshot } from "@omp-ui/core/live-voice";
+import type { AgentDecision, AgentItem, AgentPage, AgentSummary } from "@omp-ui/core/agents/types";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLElement.prototype.setPointerCapture = vi.fn();
@@ -1901,6 +1902,99 @@ describe("Sidebar dispatch tethers (#1226)", () => {
     expect(rowOf("Owned session").className).not.toContain("ring-line-strong");
     // The pointer is still on the child row, so its own tether line lights.
     expect(lines()[0]!.className).toContain("bg-hover");
+  });
+});
+
+describe("Sidebar Agents navigation and Attention", () => {
+  const features = { hostId: "local", isolation: "verified", override: null, pendingStops: 0, reason: null } as const;
+  const ref = { hostId: "joined", agentId: "atlas" };
+  const agent: AgentSummary = {
+    ...ref, name: "Atlas", avatar: "", purpose: "Review", instructions: "", modelId: null, mode: "observe",
+    learning: true, discovery: true, vacation: true, timeZone: "UTC", frequencyMinutes: 60, startHour: 0,
+    endHour: 24, dailyMicroUsd: 0, dailyCalls: 0, dailyTokens: 0, timeoutSeconds: 60, state: "active",
+    revision: 1, epoch: 1, homeId: "home", updatedAt: 1,
+  };
+  const local: AgentPage = {
+    hostId: features.hostId, primary: ref, primaryRevision: 1, next: null, seq: 1, agents: [], items: [], decisions: [],
+    grants: [], schedules: [], threads: [], messages: [], knowledge: [], versions: [], activity: [], bindings: [], resources: [], models: [],
+  };
+  const decision: AgentDecision = {
+    id: "request", itemId: "work", agentId: ref.agentId, effect: "Publish report", evidence: [],
+    revision: 1, epoch: 1, digest: "a".repeat(64), verdict: null, expiresAt: Date.now() + 3_600_000,
+  };
+  const failure: AgentItem = {
+    id: "failure", agentId: ref.agentId, kind: "assignment", state: "unknown", summary: "Check delivery", urgent: true,
+    quote: "", dueAt: null, condition: null, evidence: [], revision: 1, nextCheck: null, result: null, updatedAt: 1,
+  };
+  const joined: AgentPage = {
+    ...local, primary: null, hostId: ref.hostId, agents: [agent],
+    decisions: [decision, { ...decision, id: "answered", verdict: "approve" }, { ...decision, id: "expired", expiresAt: 1 }],
+    items: [failure, { ...failure, id: "normal", urgent: false }, { ...failure, id: "done", state: "resolved" }],
+  };
+  const enabled = backendState({
+    persistentAgentsEnabled: true, agentsProtocol: 1, agentFeatures: features,
+    remoteInstances: [remoteInstance({ persistentAgentsEnabled: true, agentsProtocol: 1, agentFeatures: { ...features, hostId: ref.hostId } })],
+  });
+  const { refreshAgents, submitAgent } = useStore.getState();
+  afterEach(() => {
+    act(() => useStore.setState({ refreshAgents, submitAgent, agentsView: null, agentsPage: null, agentsByHost: {}, agentsHostId: null }));
+  });
+
+  it("hides cached work when disabled and opens the workspace or the primary's own Home across hosts", () => {
+    useStore.setState({ state: { ...enabled, persistentAgentsEnabled: false }, agentsByHost: { local, joined }, refreshAgents: vi.fn(async () => {}) });
+    renderSidebar();
+    expect(document.querySelector('button[aria-label^="Agents"]')).toBeNull();
+    expect(document.querySelector('button[aria-label*="Atlas"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("Check delivery");
+    act(() => useStore.setState({ state: enabled }));
+    const footer = button("Agents (2 pending)");
+    act(() => footer.click());
+    expect(useStore.getState().agentsView).toMatchObject({ page: "briefing", ref });
+    expect(footer.getAttribute("aria-pressed")).toBe("true");
+    act(() => footer.click());
+    expect(useStore.getState().agentsView).toBeNull();
+    act(() => button("Message Atlas (primary agent)").click());
+    expect(useStore.getState().agentsView).toMatchObject({ page: "team", ref });
+  });
+
+  it("drops expired requests from the count without dismissing urgent failures or waiting for a broadcast", () => {
+    vi.useFakeTimers();
+    try {
+      const pending = { ...decision, expiresAt: Date.now() + 500 };
+      useStore.setState({ state: enabled, agentsByHost: { local, joined: { ...joined, decisions: [pending] } } });
+      renderSidebar();
+      expect(button("Agents (2 pending)").querySelector("[data-agents-pending]")?.textContent).toBe("2");
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(button("Agents (1 pending)").querySelector("[data-agents-pending]")?.textContent).toBe("1");
+      expect(document.querySelector('[aria-label="Needs attention (1)"]')?.textContent).toContain("Check delivery");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps remote decisions and urgent failures through review without a primary, even on Vacation with no sessions", async () => {
+    const submit = vi.fn();
+    useStore.setState({ state: enabled, agentsByHost: { local: { ...local, primary: null }, joined },
+      refreshAgents: vi.fn(async () => {}), submitAgent: submit });
+    renderSidebar();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const stack = document.querySelector('[aria-label="Needs attention (2)"]')!;
+    expect(stack.querySelector('[data-agent-decision="request"]')?.textContent).toContain("Publish report");
+    expect(stack.textContent).toContain("Outcome unknown");
+    const controls = [...stack.querySelectorAll("button")];
+    act(() => button("Agents (2 pending)").click());
+    expect(useStore.getState().agentsView?.page).toBe("queue");
+    act(() => controls.find((b) => b.textContent?.includes("Open in work queue"))!.click());
+    expect(useStore.getState().agentsHostId).toBe(ref.hostId);
+    expect(useStore.getState().agentsView).toMatchObject({ page: "queue", ref: null, itemId: "work" });
+    act(() => controls.find((b) => b.textContent?.includes("Check delivery"))!.click());
+    expect(useStore.getState().agentsHostId).toBe(ref.hostId);
+    expect(useStore.getState().agentsView).toMatchObject({ page: "queue", ref: null, itemId: "failure" });
+    expect(submit).not.toHaveBeenCalled();
+    expect(button("Agents (2 pending)").querySelector("[data-agents-pending]")?.textContent).toBe("2");
+    act(() => useStore.setState({ agentsByHost: { local, joined: { ...joined, decisions: [{ ...decision, verdict: "decline" }], items: [] } } }));
+    expect(document.querySelector('[data-agent-decision]')).toBeNull();
+    expect(button("Agents").querySelector("[data-agents-pending]")).toBeNull();
   });
 });
 

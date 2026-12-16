@@ -95,8 +95,8 @@ if (!app.requestSingleInstanceLock()) {
   let stopFdWatchdog: (() => void) | null = null;
   let artifactBroker: ArtifactGuestBroker | null = null;
   let artifactCapturer: ArtifactThumbnailCapturer | null = null;
-  let artifactDrainStarted = false;
-  let artifactDrainComplete = false;
+  let quitDrainStarted = false;
+  let quitDrainComplete = false;
 
   // The userData path is pinned above, so the log dir and the breadcrumb sink
   // can exist before whenReady — process-error hooks registered here still
@@ -158,6 +158,7 @@ if (!app.requestSingleInstanceLock()) {
     // before-quit still reaps the sessions via backend.killAll().
     if (
       forceQuit ||
+      quitDrainStarted ||
       updateQuitAuthorized ||
       process.env.OMP_UI_HEADLESS === "1" ||
       !backend ||
@@ -575,14 +576,18 @@ if (!app.requestSingleInstanceLock()) {
       e.preventDefault();
       return;
     }
-    if (artifactBroker && !artifactDrainComplete) {
+    if ((backend || artifactBroker) && !quitDrainComplete) {
       e.preventDefault();
-      if (!artifactDrainStarted) {
-        artifactDrainStarted = true;
+      if (!quitDrainStarted) {
+        quitDrainStarted = true;
+        // Keep transports alive until owned work is fenced, stopped and durably drained.
+        const agents = backend?.drainAgents();
         artifactCapturer?.dispose();
         artifactCapturer = null;
-        void artifactBroker.dispose().then(() => {
-          artifactDrainComplete = true;
+        void Promise.allSettled([agents, artifactBroker?.dispose()]).then(([owner, artifacts]) => {
+          if (owner.status === "rejected") appendMainLog(logDir, "main.log", "[error] agent shutdown failed");
+          if (artifacts.status === "rejected") appendMainLog(logDir, "main.log", "[error] artifact shutdown failed");
+          quitDrainComplete = true;
           app.quit();
         });
       }

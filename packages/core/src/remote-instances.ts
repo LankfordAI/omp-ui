@@ -377,6 +377,10 @@ export const REMOTE_PROXY_CHANNELS: ReadonlySet<string> = new Set<string>([
   "session:ingest-finish",
   "auth:export-bundle",
   "auth:import-bundle",
+  // Human operator requests only. Enablement is local; machine work has its
+  // own authenticated transport and must never pass through this proxy.
+  "agents:get",
+  "agents:command",
   // Routines (ADR-0100 §8 amendment, issue #1306): view, edit, control, and
   // execute routines on a joined instance. Every routine, schedule, tool
   // catalog, and run stays owned by the target host; settings:setRoutinesEnabled

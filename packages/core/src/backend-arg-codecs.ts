@@ -1,5 +1,6 @@
 import { isObject } from "./guards";
 import { APPROVAL_MODES } from "./approval";
+import { parseAgentCommand, parseAgentQuery } from "./agents/parse";
 import {
   SETTLED_RETENTION_MAX_DAYS,
   SETTLED_RETENTION_MIN_DAYS,
@@ -1267,8 +1268,8 @@ export const scheduledPromptRequestCodec: ArgCodec<ScheduledPromptRequest> = {
   },
 };
 
-/** Wraps a throwing routine parser as a channel codec (ADR-0100 §10). */
-function routineCodec<T>(expected: string, parse: (value: unknown) => T): ArgCodec<T> {
+/** Wraps a throwing wire parser as a channel codec. */
+function parserCodec<T>(expected: string, parse: (value: unknown) => T): ArgCodec<T> {
   return {
     expected,
     decode(value, path) {
@@ -1280,11 +1281,13 @@ function routineCodec<T>(expected: string, parse: (value: unknown) => T): ArgCod
     },
   };
 }
-export const routineInputCodec = routineCodec<RoutineInput>("a valid routine", parseRoutineInput);
-export const routinePatchCodec = routineCodec<RoutinePatch>("a valid routine patch", parseRoutinePatch);
-export const routineDryRunRequestCodec = routineCodec<RoutineDryRunRequest>("a valid routine dry-run request", parseRoutineDryRunRequest);
-export const routineSpendDefaultsCodec = routineCodec<RoutineSpendDefaultsInput>("valid routine spend defaults", parseRoutineSpendDefaults);
-export const routineTestScriptRequestCodec = routineCodec<RoutineTestScriptRequest>("a valid routine script test", parseRoutineTestScriptRequest);
+export const agentQueryCodec = parserCodec("a valid agent query", parseAgentQuery);
+export const agentCommandCodec = parserCodec("a valid agent command", parseAgentCommand);
+export const routineInputCodec = parserCodec<RoutineInput>("a valid routine", parseRoutineInput);
+export const routinePatchCodec = parserCodec<RoutinePatch>("a valid routine patch", parseRoutinePatch);
+export const routineDryRunRequestCodec = parserCodec<RoutineDryRunRequest>("a valid routine dry-run request", parseRoutineDryRunRequest);
+export const routineSpendDefaultsCodec = parserCodec<RoutineSpendDefaultsInput>("valid routine spend defaults", parseRoutineSpendDefaults);
+export const routineTestScriptRequestCodec = parserCodec<RoutineTestScriptRequest>("a valid routine script test", parseRoutineTestScriptRequest);
 
 /** Fleet terminal open (issue #991): strict keys and cell bounds, via the shared parser. */
 export const fleetTerminalOpenRequestCodec: ArgCodec<FleetTerminalOpenRequest> = {

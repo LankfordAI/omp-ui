@@ -699,6 +699,11 @@ const VALID_ARGS = {
   setFleetProjectRoots: [["/srv/repos"]],
   setFleetMachineTags: [["gpu-box", "build"]],
   setRoutinesEnabled: [true],
+  setPersistentAgentsEnabled: [true],
+  getAgents: [{ page: "roster", limit: 50 }],
+  commandAgent: [{
+    requestId: "ab213a0a-0efc-4731-acf0-445da50dbad4", target: null, expectedRevision: 0, intent: { kind: "stopAll" },
+  }],
   setRoutineSpendDefaults: [{ warnUsd: 2, maxUsd: 5 }],
   getRoutinesState: [],
   createRoutine: [ROUTINE_INPUT],
@@ -850,6 +855,32 @@ describe("makeBackendClient", () => {
         expect(records.at(-1)).toEqual({ channel: descriptor.channel, args });
       }
     }
+  });
+});
+
+describe("persistent agent request contracts", () => {
+  it("limits invalidations to host identity and sequence, never page contents", () => {
+    type Invalidation = (listener: (id: string, seq: number) => void) => void;
+    expectTypeOf<OmpBackend["onAgentsChanged"]>().toEqualTypeOf<Invalidation>();
+    expectTypeOf<OmpBackend["onRemoteAgentsChanged"]>().toEqualTypeOf<Invalidation>();
+    expect(CH.onAgentsChanged).toBe("agents:changed");
+    expect(CH.onRemoteAgentsChanged).toBe("remote-agents:changed");
+  });
+
+  it("refuses a non-boolean gate, injected identities and overbroad queries before dispatch", async () => {
+    const { table, calls } = recordingTable();
+    const forged = { ...VALID_ARGS.commandAgent[0], actor: { kind: "operator", id: "do-not-echo" } };
+    await expect(dispatchRequest(table, CH.setPersistentAgentsEnabled, [1])).rejects.toThrow("boolean");
+    await expect(dispatchRequest(table, CH.commandAgent, [forged])).rejects.toThrow("agents:command");
+    await expect(dispatchRequest(table, CH.commandAgent, [forged])).rejects.not.toThrow("do-not-echo");
+    await expect(dispatchRequest(table, CH.getAgents, [{ page: "roster", limit: 101 }])).rejects.toThrow("agents:get");
+    expect(calls).toEqual([]);
+  });
+
+  it("passes a bounded page to handlers even when clients omit the limit", async () => {
+    const { table, calls } = recordingTable();
+    await dispatchRequest(table, CH.getAgents, [{ page: "roster" }]);
+    expect(calls).toEqual([{ channel: "agents:get", args: [expect.objectContaining({ page: "roster", limit: 50 })] }]);
   });
 });
 

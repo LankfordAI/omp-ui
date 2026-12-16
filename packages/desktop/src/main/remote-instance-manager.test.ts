@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CH,
+  FLEET_PEER_TOKEN_PREFIX,
   RemoteInstanceStore,
   type ChannelTable,
   type KeyCipher,
@@ -19,7 +21,9 @@ import {
   mintRemoteToken,
   passwordSessionCredential,
   startRemoteServer,
-  type connectInstanceClient,
+  withRemoteAuth,
+  type FleetPeerAuth,
+  connectInstanceClient,
   type redeemFleetPairingCode,
   type RemoteHost,
   type RemoteServerHandle,
@@ -85,6 +89,8 @@ interface FakeHost extends RemoteHost {
   nextSpawnTabId?: string;
   /** What `state:get` answers as `modelFavorites`; raw values exercise malformed input (#440). */
   favorites: unknown;
+  agentState?: Record<string, unknown>;
+  agentPage?: unknown;
   routinesEnabled: boolean;
   swarmEnabled: boolean;
   swarmModels: Record<string, string | null>;
@@ -157,10 +163,19 @@ function fakeHost(
             swarmEnabled: host.swarmEnabled,
             swarmModels: host.swarmModels,
             swarms: host.swarms,
+            ...host.agentState,
           };
         }
         holdStateGet = false;
         return new Promise<never>(() => {});
+      },
+      [CH.getAgents]: (query: unknown) => {
+        requests.push({ ch: CH.getAgents, args: [query] });
+        return host.agentPage;
+      },
+      [CH.commandAgent]: (command: unknown) => {
+        requests.push({ ch: CH.commandAgent, args: [command] });
+        return { status: "accepted" };
       },
       [CH.toggleFavorite]: (key: string) => {
         requests.push({ ch: CH.toggleFavorite, args: [key] });
@@ -200,6 +215,7 @@ async function serve(
     port?: number;
     password?: { salt: string; hash: string };
     tls?: { cert: string; key: string } | null;
+    fleetPeers?: FleetPeerAuth;
   } = {},
 ): Promise<RemoteServerHandle> {
   const handle = await startRemoteServer({
@@ -210,6 +226,7 @@ async function serve(
     webRoot: "/nonexistent-web-root",
     password: opts.password ?? null,
     tls: opts.tls ?? null,
+    fleetPeers: opts.fleetPeers ?? null,
   });
   servers.push(handle);
   return handle;
@@ -1235,6 +1252,150 @@ describe("state refresh (#658)", () => {
   it("unknown instance: rejects like every other admin channel", async () => {
     const h = harness();
     await expect(h.manager.refresh("nope")).rejects.toThrow("unknown instance nope");
+  });
+});
+
+describe("direct agent owners", () => {
+  const hostId = randomUUID();
+  const other = randomUUID();
+  const features = { hostId, isolation: "verified", override: null, reason: null, pendingStops: 0 };
+  const ready = { persistentAgentsEnabled: true, agentsProtocol: 1, agentFeatures: features };
+  const query = { page: "roster" };
+  const stop = { requestId: randomUUID(), target: { hostId, agentId: randomUUID() }, expectedRevision: 1, intent: { kind: "stop" } };
+  const peer = { peerId: "peer", instanceId: other, label: "machine" };
+
+  it("binds requests and returned rosters to the socket identity, not nested hosts or caller identities", async () => {
+    const host = fakeHost({ instanceId: hostId });
+    host.agentState = { ...ready, agentFeatures: { ...features, privateContent: "not public" },
+      remoteInstances: [{ ...ready, agentFeatures: { ...features, hostId: other } }] };
+    host.agentPage = { hostId, agents: [{ hostId }], seq: 1 };
+    const h = harness();
+    const joined = await join(h, (await serve(host)).port);
+    expect(joined).toMatchObject(ready);
+    expect(joined.agentFeatures).toEqual(features);
+    expect(h.manager.isAgentOwner(hostId)).toBe(true);
+    expect(h.manager.isAgentOwner(joined.id)).toBe(false);
+    expect(h.manager.isAgentOwner(other)).toBe(false);
+    await expect(h.manager.request(joined.id, CH.getAgents, [query])).resolves.toEqual(host.agentPage);
+    await expect(h.manager.request(joined.id, CH.commandAgent, [stop])).resolves.toMatchObject({ status: "accepted" });
+    host.requests.length = 0;
+    const ref = { ...stop.target, hostId: other };
+    await expect(h.manager.request(joined.id, CH.commandAgent, [{ ...stop, target: ref }])).rejects.toThrow(/owner/i);
+    await expect(h.manager.request(joined.id, CH.getAgents, [{ ...query, ref }])).rejects.toThrow(/owner/i);
+    await expect(h.manager.request(joined.id, CH.commandAgent, [{ ...stop, actor: peer }])).rejects.toThrow(/invalid/i);
+    await expect(h.manager.request(joined.id, CH.setPersistentAgentsEnabled, [true])).rejects.toThrow(/not proxied/);
+    for (const [ch, payload] of [[CH.getAgents, query], [CH.commandAgent, stop]] as const) {
+      await expect(withRemoteAuth({ ...peer, kind: "peer", credentialDigest: "machine" }, () =>
+        h.manager.request(joined.id, ch, [payload]))).rejects.toThrow(/operator/i);
+    }
+    expect(host.requests).toEqual([]);
+    host.agentPage = { hostId: other, agents: [] };
+    await expect(h.manager.request(joined.id, CH.getAgents, [query])).rejects.toThrow(/owner/i);
+    host.agentPage = { hostId, agents: [{ hostId: other }] };
+    await expect(h.manager.request(joined.id, CH.getAgents, [query])).rejects.toThrow(/owner/i);
+  });
+
+  it("withdraws mismatched, disabled and missing capabilities, including during an in-flight read", async () => {
+    const host = fakeHost({ instanceId: hostId });
+    host.agentState = { ...ready, agentFeatures: { ...features, hostId: other } };
+    const h = harness();
+    const { id } = await join(h, (await serve(host)).port);
+    expect(h.manager.isAgentOwner(other)).toBe(false);
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+    await expect(h.manager.request(id, CH.getAgents, [query])).rejects.toThrow(/unavailable/i);
+    host.agentState = ready;
+    await h.manager.refresh(id);
+    expect(h.manager.isAgentOwner(hostId)).toBe(true);
+    host.emit(CH.onStateChanged, [{ agentFeatures: { ...features, pendingStops: 2 } }]);
+    await h.until(([s]) => s?.agentFeatures?.pendingStops === 2);
+    expect(h.manager.isAgentOwner(hostId)).toBe(true);
+    const page = Promise.withResolvers<unknown>();
+    host.agentPage = page.promise;
+    const pending = h.manager.request(id, CH.getAgents, [query]);
+    host.emit(CH.onStateChanged, [{ persistentAgentsEnabled: false }]);
+    await h.until(([s]) => s?.persistentAgentsEnabled === false);
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+    await expect(h.manager.request(id, CH.commandAgent, [stop])).rejects.toThrow(/unavailable/i);
+    host.emit(CH.onStateChanged, [ready]);
+    await h.until(([s]) => s?.agentsProtocol === 1);
+    page.resolve({ hostId, agents: [] });
+    await expect(pending).rejects.toThrow(/disconnected/i);
+    host.emit(CH.onStateChanged, [{ agentsProtocol: 2 }]);
+    await h.until(([s]) => s?.agentsProtocol === undefined);
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+    await h.manager.refresh(id);
+    host.emit(CH.onStateChanged, [{ projects: [], remoteInstances: [], persistentAgentsEnabled: true, agentFeatures: features }]);
+    await h.until(([s]) => s?.agentsProtocol === undefined);
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+    await h.manager.refresh(id);
+    delete host.agentState;
+    await h.manager.refresh(id);
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+    expect(h.manager.summaries()[0]?.agentFeatures).toBeUndefined();
+  });
+
+  it("relays only direct invalidations and drops live availability on loss, reconnect and removal", async () => {
+    const host = fakeHost({ instanceId: hostId });
+    host.agentState = ready;
+    const server = await serve(host);
+    const h = harness();
+    const { id } = await join(h, server.port);
+    const event = h.nextSent(CH.onRemoteAgentsChanged);
+    host.emit(CH.onRemoteAgentsChanged, [hostId, 1]);
+    host.emit(CH.onAgentsChanged, [other, 2]);
+    host.emit(CH.onAgentsChanged, [hostId, -1]);
+    host.emit(CH.onAgentsChanged, [hostId, 1.5]);
+    host.emit(CH.onAgentsChanged, [hostId, 3, { message: "private" }]);
+    host.emit(CH.onAgentsChanged, [hostId, 4]);
+    expect(await event).toEqual([id, 4]);
+    expect(h.sent).toEqual([{ channel: CH.onRemoteAgentsChanged, args: [id, 4] }]);
+    await server.close();
+    servers.pop();
+    const [down] = await h.until(status("unreachable"));
+    expect(down?.agentsProtocol).toBeUndefined();
+    expect(down?.agentFeatures).toBeUndefined();
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+    await serve(host, { port: server.port });
+    h.fireTimer();
+    await h.until(status("joined"));
+    expect(h.manager.isAgentOwner(hostId)).toBe(true);
+    await h.manager.remove(id);
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+  });
+
+  it("never grants the operator proxy on a Fleet token, and treats revocation as terminal", async () => {
+    const host = fakeHost({ instanceId: hostId });
+    host.agentState = ready;
+    const token = `${FLEET_PEER_TOKEN_PREFIX}fixture`;
+    const server = await serve(host, { fleetPeers: {
+      verifyPeerToken: (value) => value === token ? peer : null,
+      redeemInvite: () => ({ status: 403, error: "disabled" }),
+    } });
+    // A machine bypassing the manager altogether still cannot reach the human handlers.
+    const url = `http://127.0.0.1:${server.port}`;
+    const machine = await connectInstanceClient(url, token);
+    try {
+      await expect(machine.request(CH.getAgents, [query])).rejects.toThrow(/unknown channel/);
+      await expect(machine.request(CH.commandAgent, [stop])).rejects.toThrow(/unknown channel/);
+    } finally {
+      machine.close();
+    }
+    expect(host.requests).toEqual([]);
+    const h = harness();
+    await h.manager.add({ url, nickname: "worker", secret: { kind: "token", value: token } });
+    const [joined] = await h.until(status("joined"));
+    expect(joined?.agentsProtocol).toBeUndefined();
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+    await expect(h.manager.request(joined!.id, CH.commandAgent, [stop])).rejects.toThrow(/unavailable/i);
+    await expect(h.manager.request(joined!.id, CH.getAgents, [query])).rejects.toThrow(/unavailable/i);
+    host.emit(CH.onStateChanged, [ready]);
+    host.emit(CH.onAgentsChanged, [hostId, 1]);
+    await h.manager.refresh(joined!.id);
+    expect(h.sent).toEqual([]);
+    expect(h.manager.isAgentOwner(hostId)).toBe(false);
+    server.disconnectPeer(peer.peerId);
+    await h.until(status("needs-sign-in"));
+    expect(h.timers.filter((t) => !t.cleared)).toEqual([]);
   });
 });
 

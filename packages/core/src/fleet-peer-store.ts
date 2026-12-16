@@ -50,6 +50,7 @@ export interface CreateFleetPeerInput {
   instanceId: string;
   label: string;
   rung?: FleetRung;
+  agentOnly?: true;
 }
 
 export class FleetPeerStore {
@@ -177,6 +178,7 @@ export class FleetPeerStore {
       instanceId,
       label,
       tokenHash: hash.toString("hex"),
+      ...(input.agentOnly ? { agentOnly: true } : {}),
       rung,
       createdAt: new Date(nowMs).toISOString(),
       lastSeenAt: null,
