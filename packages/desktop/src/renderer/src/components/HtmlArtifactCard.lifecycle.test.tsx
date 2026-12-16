@@ -109,6 +109,23 @@ describe("HtmlArtifactCard guest lifecycle", () => {
     act(() => { dismiss!.click(); });
     expect(host.querySelector("[data-artifact-script-error]")).toBeNull();
   });
+
+  it("ignores ERR_ABORTED (-3) and subframe did-fail-load events on plain guests", () => {
+    render(artifact({ title: "Chart", html: "<script>draw()</script>", height: 300 }));
+    const frame = host.querySelector("webview");
+    expect(frame).not.toBeNull();
+    act(() => {
+      frame!.dispatchEvent(Object.assign(new Event("did-fail-load"), { errorCode: -3, isMainFrame: true }));
+      frame!.dispatchEvent(Object.assign(new Event("did-fail-load"), { errorCode: -2, isMainFrame: false }));
+    });
+    expect(host.querySelector("webview")).not.toBeNull();
+    expect(host.querySelector("[role='alert']")).toBeNull();
+    act(() => {
+      frame!.dispatchEvent(Object.assign(new Event("did-fail-load"), { errorCode: -2, isMainFrame: true }));
+    });
+    expect(host.querySelector("webview")).toBeNull();
+    expect(host.querySelector("[role='alert']")?.textContent).toContain("This artifact failed to load.");
+  });
 });
 
 describe("HtmlArtifactCard scripts-off hint", () => {

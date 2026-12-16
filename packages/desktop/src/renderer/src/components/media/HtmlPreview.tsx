@@ -63,6 +63,11 @@ export function HtmlPreview({
     const el = webviewRef.current;
     if (el === null || src === null) return;
     const onGone = (): void => setFailed(true);
+    const onFailLoad = (event: Event): void => {
+      const isMainFrame = "isMainFrame" in event ? event.isMainFrame : true;
+      const errorCode = "errorCode" in event ? event.errorCode : undefined;
+      if (isMainFrame !== false && errorCode !== -3) setFailed(true);
+    };
     const onConsole = (event: Event): void => {
       const level = "level" in event ? event.level : undefined;
       const rawMessage = "message" in event ? event.message : undefined;
@@ -80,11 +85,11 @@ export function HtmlPreview({
       }
     };
     setScriptError(null);
-    el.addEventListener("did-fail-load", onGone);
+    el.addEventListener("did-fail-load", onFailLoad);
     el.addEventListener("render-process-gone", onGone);
     el.addEventListener("console-message", onConsole);
     return () => {
-      el.removeEventListener("did-fail-load", onGone);
+      el.removeEventListener("did-fail-load", onFailLoad);
       el.removeEventListener("render-process-gone", onGone);
       el.removeEventListener("console-message", onConsole);
     };
