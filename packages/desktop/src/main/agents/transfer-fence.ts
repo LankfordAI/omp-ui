@@ -29,7 +29,8 @@ function loadLinked(registryDir: string): Set<string> {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec("PRAGMA trusted_schema=OFF");
-    if (db.prepare("PRAGMA user_version").get()?.user_version !== 1 ||
+    const userVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+    if ((userVersion !== 1 && userVersion !== 2) ||
         db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw new Error("Agent storage unavailable");
     return new Set(db.prepare("SELECT routineId FROM schedules WHERE routineId IS NOT NULL").all().map(r => String(r.routineId)));
   } finally {
