@@ -4,6 +4,9 @@ import { activity, blocked, fence, hash, scanSecrets, type AgentStore } from "@o
 import type { AgentRef, Execution, Receipt } from "@omp-ui/core/agents/types";
 import { beginObservation, finishObservation, prepareChecks, type Snapshot } from "./coordinator-checks";
 import { deliver, record, type Result } from "./coordinator-delivery";
+import { parsePriceQuote } from "@omp-ui/core/agents/templates";
+import { parseInstallInputs } from "@omp-ui/core/agents/store-studio";
+import { loadRestrictedScope } from "./restricted-input";
 import { ingest, type AgentEvent } from "./coordinator-events";
 
 export type { AgentEvent } from "./coordinator-events";
@@ -18,6 +21,7 @@ interface Options {
   changed(): void;
   stopsChanged?(): void;
   pollAlerts?(): void;
+  onExchangeReady?(executionId: string): void;
   run(execution: Execution, signal: AbortSignal): Promise<Result>;
   read(agentId: string, grantId: string, signal: AbortSignal): Promise<Snapshot>;
   schedule(now: number): void;
@@ -134,6 +138,33 @@ export class AgentCoordinator {
         WHERE id=? AND state='waiting'`).run(now, row.itemId!);
       activity(db, String(row.agentId), now, "decision:expired", String(row.itemId));
     }
+    // Terminalize & purge expired prepared restricted scopes (participation / consult / trial / draftTemplate)
+    // so expired pending reviews don't linger forever blocking pending participant slots.
+    const expiredScopes = db.prepare(`SELECT sc.executionId,sc.kind,sc.agentId,sc.payload
+      FROM agent_execution_scope sc JOIN executions e ON e.id=sc.executionId
+      WHERE e.status='prepared' AND sc.expiresAt IS NOT NULL AND sc.expiresAt<=?`).all(now);
+    for (const sc of expiredScopes) {
+      const execId = String(sc.executionId);
+      db.prepare("UPDATE executions SET status='cancelled',leaseUntil=NULL WHERE id=? AND status='prepared'").run(execId);
+      if (sc.kind === "consult" || sc.kind === "participation") {
+        try {
+          const payload = JSON.parse(String(sc.payload)) as { exchangeId?: string };
+          if (typeof payload.exchangeId === "string") {
+            db.prepare("UPDATE agent_exchanges SET state='cancelled',revision=revision+1 WHERE id=? AND state='pending'")
+              .run(payload.exchangeId);
+          }
+        } catch { /* malformed payload */ }
+      } else if (sc.kind === "trial") {
+        const execRow = db.prepare("SELECT threadId,epoch FROM executions WHERE id=?").get(execId);
+        if (execRow) {
+          db.prepare(`INSERT INTO messages(id,threadId,role,text,at,epoch,sources,originSessionId)
+            VALUES(?,?,'system','Trial expired before execution. Refresh review and retry.',?,?,'[]',NULL) ON CONFLICT(id) DO NOTHING`)
+            .run(execId, execRow.threadId!, now, execRow.epoch!);
+        }
+      }
+      db.prepare("DELETE FROM agent_execution_scope WHERE executionId=?").run(execId);
+      activity(db, String(sc.agentId), now, `scope:expired:${String(sc.kind)}`, execId);
+    }
   }
 
   async reconcile(): Promise<void> {
@@ -170,7 +201,7 @@ export class AgentCoordinator {
     this.store.transaction(() => this.expire(now));
     deliver(this.store, now, this.options.routinesEnabled(), this.options.isPrivateSession, this.options.permits);
     this.options.schedule(now);
-    this.store.transaction(() => prepareChecks(this.store.db, now));
+    this.store.transaction(() => prepareChecks(this.store.db, now, this.options.routinesEnabled()));
     // An alert window can reopen without any journal change. Reuse the
     // owner minute timer, including its first wake after a cold start.
     if (this.seq === this.store.sequence()) this.options.pollAlerts?.();
@@ -284,16 +315,68 @@ export class AgentCoordinator {
     if (!this.current(run, now())) return this.abort(job, now());
     this.store.transaction(() => {
       const at = now();
-      record(db, run, result, at);
+      // For Price Watch (`threshold`) / Fare Watch (`maxFare`), evaluate deterministic parsePriceQuote
+      // against verified source texts (actual MCP lookup texts + signed source_events, NEVER model prose)
+      // BEFORE record(): quiet non-matches / unknown quotes emit no delivery, while a verified hit delivers
+      // once and retires the schedule WITHOUT bumping schedule.revision (so pending delivery remains authorized).
+      let finalResult: Result | null = result;
+      let stopAfterPriceHit = false;
+      let priceStatusNote: string | null = null;
+      if (run.itemId) {
+        const inst = db.prepare("SELECT templateId,inputs FROM agent_installs WHERE itemId=? AND stage='active' LIMIT 1").get(run.itemId);
+        if (inst && (String(inst.templateId) === "price-watch" || String(inst.templateId) === "trip-comparison-fare-watch")) {
+          const parsed = parseInstallInputs(String(inst.inputs));
+          const targetRaw = String(inst.templateId) === "price-watch" ? parsed.inputs.threshold : parsed.inputs.maxFare;
+          const currencyRaw = parsed.inputs.currency;
+          if (targetRaw !== undefined && String(targetRaw).trim() !== "" && currencyRaw !== undefined) {
+            const target = Number(String(targetRaw).replaceAll(",", ""));
+            const evidenceTexts: string[] = [...(result.verifiedTexts ?? [])];
+            const grantRes = db.prepare(`SELECT g.resourceId FROM agent_job_access ja JOIN grants g ON g.id=ja.grantId
+              WHERE ja.itemId=? AND g.revokedAt IS NULL`).all(run.itemId).map((r) => String(r.resourceId));
+            for (const rid of grantRes) {
+              const evRow = db.prepare("SELECT text FROM source_events WHERE resourceId=?").get(rid);
+              if (evRow) evidenceTexts.push(String(evRow.text));
+            }
+            let sawValidQuote = false;
+            let matchedQuote: { amount: number; currency: string } | null = null;
+            for (const txt of evidenceTexts) {
+              const quote = parsePriceQuote(txt, String(currencyRaw));
+              if (quote !== null) {
+                sawValidQuote = true;
+                if (Number.isFinite(target) && quote.amount <= target) {
+                  matchedQuote = quote;
+                  break;
+                }
+              }
+            }
+            if (matchedQuote) {
+              stopAfterPriceHit = true;
+              priceStatusNote = `Price matched ${matchedQuote.amount} ${matchedQuote.currency} (<= ${target})`;
+              // Disable schedule without incrementing revision so this matched run's outbox delivery stays authorized
+              db.prepare("UPDATE schedules SET enabled=0,nextAt=NULL WHERE itemId=?").run(run.itemId);
+              db.prepare("DELETE FROM agent_job_triggers WHERE itemId=?").run(run.itemId);
+            } else {
+              // Non-match or unknown currency/quote: keep silent (no Home message / alert) and continue watching
+              finalResult = null;
+              priceStatusNote = sawValidQuote ? "Checked: price above target" : "Checked: price/currency unknown";
+            }
+          }
+        }
+      }
+
+      record(db, run, finalResult, at);
       db.prepare(`UPDATE effects SET status='recorded',leaseUntil=NULL,resultRef=(SELECT resultRef FROM executions WHERE id=?)
         WHERE id=?`).run(run.id, dispatch);
       if (run.itemId) {
         db.prepare(`UPDATE items SET result=?,evidence=?,updatedAt=?,nextCheck=NULL,revision=revision+1,
-          state=CASE WHEN EXISTS (SELECT 1 FROM schedules WHERE itemId=items.id AND json_extract(schedule,'$.kind')='cron')
-          THEN 'active' ELSE 'resolved' END WHERE id=? AND state='active'`)
-          .run(result.reply, JSON.stringify(result.sources), at, run.itemId);
+          state=CASE WHEN ?=0 AND (
+            EXISTS (SELECT 1 FROM schedules WHERE itemId=items.id AND json_extract(schedule,'$.kind')='cron' AND enabled=1)
+            OR EXISTS (SELECT 1 FROM agent_job_triggers WHERE itemId=items.id)
+          ) THEN 'active' ELSE 'resolved' END WHERE id=? AND state='active'`)
+          .run(priceStatusNote ?? result.reply, JSON.stringify(result.sources), at, Number(stopAfterPriceHit), run.itemId);
       }
     });
+    this.options.onExchangeReady?.(run.id);
   }
 
   private fail(run: Execution, dispatch: string, known: boolean, now: number): void {
@@ -309,7 +392,23 @@ export class AgentCoordinator {
         .get(status, run.id);
       if (waiting || !failed) return;
       const reason = known ? "Agent unavailable. Review settings and retry." : "Outcome unknown. Reconcile before retrying.";
-      if (run.itemId) {
+      const scope = loadRestrictedScope(db, run.id);
+      if (scope && (scope.kind === "consult" || scope.kind === "participation")) {
+        const exchangeId = typeof scope.payload.exchangeId === "string" ? scope.payload.exchangeId : null;
+        if (exchangeId) {
+          db.prepare("UPDATE agent_exchanges SET state=?,revision=revision+1 WHERE id=? AND state='pending'")
+            .run(known ? "failed" : "unknown", exchangeId);
+        }
+        db.prepare("DELETE FROM agent_execution_scope WHERE executionId=?").run(run.id);
+      } else if (scope) {
+        // Record an explicit system failure message under run.id for failed/unknown trials so UI correlates terminal failure cleanly.
+        if (scope.kind === "trial") {
+          db.prepare(`INSERT INTO messages(id,threadId,role,text,at,epoch,sources,originSessionId)
+            VALUES(?,?,'system',?,?,?,'[]',NULL) ON CONFLICT(id) DO NOTHING`)
+            .run(run.id, run.threadId, reason, now, run.epoch);
+        }
+        db.prepare("DELETE FROM agent_execution_scope WHERE executionId=?").run(run.id);
+      } else if (run.itemId) {
         db.prepare(`UPDATE items SET state=?,result=?,nextCheck=NULL,updatedAt=?,revision=revision+1 WHERE id=? AND state='active'`)
           .run(status, reason, now, run.itemId);
       } else if (run.kind === "direct") {

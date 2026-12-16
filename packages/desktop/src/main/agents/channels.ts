@@ -95,10 +95,19 @@ export class AgentChannels {
     const duplicate = db.prepare("SELECT itemId FROM inbox WHERE source=? AND eventKey=?").get(source, eventId);
     if (duplicate) return String(duplicate.itemId);
     const prior = db.prepare("SELECT itemId FROM inbox WHERE source=? LIMIT 1").get(source);
-    const items = db.prepare(`SELECT i.id FROM items i JOIN grants g ON g.id=json_extract(i.condition,'$.grantId')
+    const resId = eventResourceId(binding);
+    const condItems = db.prepare(`SELECT i.id FROM items i JOIN grants g ON g.id=json_extract(i.condition,'$.grantId')
       WHERE i.agentId=? AND i.state='active' AND g.agentId=i.agentId AND g.source='event' AND g.resourceId=? LIMIT 2`)
-      .all(binding.agentId, eventResourceId(binding));
-    return items.length === 1 && (!prior || items[0]!.id === prior.itemId) ? String(items[0]!.id) : null;
+      .all(binding.agentId, resId);
+    const triggerItems = db.prepare(`SELECT i.id FROM agent_job_triggers tr
+      JOIN items i ON i.id=tr.itemId AND i.agentId=tr.agentId
+      JOIN agent_job_access ja ON ja.itemId=i.id AND ja.agentId=i.agentId
+      JOIN grants g ON g.id=ja.grantId AND g.agentId=i.agentId
+      WHERE i.agentId=? AND i.state='active' AND tr.resourceId=? AND g.source='event' AND g.resourceId=?
+        AND g.verb='read' AND g.effect='allow' AND g.revokedAt IS NULL LIMIT 2`)
+      .all(binding.agentId, resId, resId);
+    const allIds = [...new Set([...condItems, ...triggerItems].map((r) => String(r.id)))];
+    return allIds.length === 1 && (!prior || allIds[0]! === prior.itemId) ? allIds[0]! : null;
   }
 
   pair(bindingId: string): string {

@@ -1,7 +1,7 @@
 import { closeSync, existsSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { atomic, BACKUP } from "./store-schema";
+import { atomic, BACKUP, baseSchema, migrateSchema, v2Schema, verifySchemaObjects, VERSION } from "./store-schema";
 
 /** Maintenance API only. Requires the offline registry lock and a fresh staging
  * directory. Never overwrite the source database or automatically start it. */
@@ -24,11 +24,18 @@ export function stageAgentRestore(options: {
   const source = new DatabaseSync(backupFile, { readOnly: true });
   try {
     source.exec("PRAGMA trusted_schema=OFF");
+    const sourceVersion = Number(source.prepare("PRAGMA user_version").get()?.user_version);
     if (source.prepare("PRAGMA application_id").get()?.application_id !== BACKUP ||
-        source.prepare("PRAGMA user_version").get()?.user_version !== 1 ||
+        (sourceVersion !== 1 && sourceVersion !== VERSION) ||
         source.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
         source.prepare("PRAGMA foreign_key_check").get() ||
         source.prepare("SELECT hostId FROM owner WHERE singleton=1").get()?.hostId !== hostId) {
+      throw new Error("Invalid agent backup");
+    }
+    try {
+      verifySchemaObjects(source, baseSchema);
+      if (sourceVersion === VERSION) verifySchemaObjects(source, v2Schema);
+    } catch {
       throw new Error("Invalid agent backup");
     }
     closeSync(openSync(file, "wx", 0o600));
@@ -40,6 +47,8 @@ export function stageAgentRestore(options: {
   try {
     db.exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL");
     atomic(db, () => {
+      // Migrate staging copy before use; never touch the read-only source backup.
+      migrateSchema(db, hostId);
       // The world may have advanced since the backup. Neither pending work nor
       // pending delivery can safely be replayed from this snapshot.
       db.exec(`UPDATE owner SET pid=NULL,machine=NULL;
@@ -51,7 +60,15 @@ export function stageAgentRestore(options: {
         UPDATE items SET state='unknown',nextCheck=NULL,revision=revision+1 WHERE state IN ('active','waiting');
         UPDATE effects SET status='unknown',leaseUntil=NULL WHERE status NOT IN ('delivered','cancelled','recorded');
         UPDATE outbox SET status='unknown',retryAt=NULL,leaseUntil=NULL WHERE status NOT IN ('delivered','cancelled');
-        UPDATE allocations SET status='unknown' WHERE status='reserved';`);
+        UPDATE allocations SET status='unknown' WHERE status='reserved';
+        UPDATE agent_exchanges SET state='unknown',revision=revision+1 WHERE state='pending';
+        UPDATE agent_shares SET state='unknown' WHERE state='pending';
+        UPDATE agent_job_triggers SET nextAt=NULL,revision=revision+1;
+        UPDATE agent_handoffs SET status='closed' WHERE status IN ('open','running');
+        DELETE FROM agent_execution_scope;`);
+      db.prepare("UPDATE agent_participants SET endedAt=?,reason='restore-review',revision=revision+1 WHERE endedAt IS NULL").run(now);
+      db.prepare("UPDATE agent_connections SET disabledAt=?,revision=revision+1 WHERE disabledAt IS NULL").run(now);
+      db.prepare("UPDATE agent_resources SET disabledAt=?,revision=revision+1 WHERE disabledAt IS NULL").run(now);
       db.prepare("UPDATE grants SET revokedAt=?,revision=revision+1 WHERE revokedAt IS NULL").run(now);
       db.prepare("INSERT INTO activity(agentId,at,event) SELECT id,?,'restore-review' FROM agents").run(now);
       db.exec("PRAGMA application_id=0");

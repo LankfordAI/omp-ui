@@ -59,7 +59,8 @@ export class AgentBudget {
         AND e.parentId IS ? AND e.itemId IS ? AND json_extract(e.actor,'$.kind')=? AND json_extract(e.actor,'$.id')=?
         AND e.status='running' AND e.leaseUntil>? AND a.hostId=? AND a.modelId=? AND a.epoch=e.epoch AND t.epoch=e.epoch
         AND (a.state='active' OR (a.state='paused' AND ?)) AND (e.kind!='discovery' OR a.discovery=1)
-        AND (NOT ? OR (t.audience='operator' AND t.kind IN ('home','topic')))
+        AND (NOT ? OR (t.audience='operator' AND (t.kind IN ('home','topic') OR
+          (t.kind='background' AND EXISTS (SELECT 1 FROM agent_execution_scope sc WHERE sc.executionId=e.id AND sc.kind='consult')))))
         AND (e.itemId IS NULL OR EXISTS (SELECT 1 FROM items WHERE id=e.itemId AND agentId=a.id AND state='active'))`);
     const read = (at: number, grant?: Grant) => {
       if (grant && (grant.model !== modelName || grant.accountId !== account || grant.maxTokens > maxTokens ||

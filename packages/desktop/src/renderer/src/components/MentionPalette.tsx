@@ -12,6 +12,7 @@ import { PaletteList, usePaletteNav } from "./palette";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
 import type { AgentRef } from "@omp-ui/core/agents/types";
 import type { AgentAddress } from "./agents/AgentRecipientScope";
+import { AgentMark } from "./agents/AgentMark";
 
 /**
  * Inline file picker above the composer, opened by an `@`-word at the caret —
@@ -429,6 +430,15 @@ export function MentionPalette({
                 i === active ? "bg-hover" : "hover:bg-raised",
               )}
             >
+              {row.kind === "agent" && row.address.mark && row.address.accent && (
+                <AgentMark
+                  profile={{ mark: row.address.mark, accent: row.address.accent, imageDigest: row.address.imageDigest ?? null }}
+                  size={16}
+                  busy={false}
+                  decorative
+                  hostId={row.address.ref.hostId}
+                />
+              )}
               <span
                 className={cn(
                   "min-w-0 truncate text-xs text-ink",

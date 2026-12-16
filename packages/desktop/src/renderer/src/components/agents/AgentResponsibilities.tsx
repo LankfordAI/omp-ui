@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AgentCondition, AgentGrant, AgentIntent, AgentItem, ItemInput } from "@omp-ui/core/agents/types";
+import { isReadableTextSource, type AgentCondition, type AgentGrant, type AgentIntent, type AgentItem, type ItemInput } from "@omp-ui/core/agents/types";
 import { fromDateTimeLocal, toDateTimeLocal } from "../../lib/snooze-until";
 import { useStore } from "../../store";
 import { FIELD } from "../settings/rows";
@@ -19,7 +19,7 @@ function conditionSources({ agent, page }: WorkProps) {
   const sources = new Map<string, string>();
   for (const grant of page.grants) {
     if (!live(grant) || grant.effect !== "allow" || grant.actor.kind !== "operator" || grant.peer || grant.recipientId ||
-        !["project", "projectMemory", "globalMemory", "event", "vault", "mcp"].includes(grant.source) ||
+        !isReadableTextSource(grant.source) ||
         grant.fields.length !== 1 || grant.fields[0] !== "text") continue;
     const resource = page.resources.find(r => r.id === grant.resourceId && r.source === grant.source && r.fields.includes("text"));
     if (!resource || page.grants.some(g => live(g) && g.effect === "deny" && g.resourceId === resource.id && g.source === resource.source)) continue;

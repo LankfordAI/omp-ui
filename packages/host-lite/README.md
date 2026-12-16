@@ -101,6 +101,14 @@ origin and fingerprint, approved remote agent IDs and a protected credential
 reference. Pair explicitly at both ends. A peer token never authorizes a general
 Agents command. No automatic checkout transfer or machine provisioning.
 
+Host Lite runs the same `AgentService` (schema v2, `workspaceVersion: 1`),
+owner connections, one-time trials, and manual session participation as Desktop.
+Credentials stay local to the Lite host via its protected credentials store or
+environment configuration; remote clients cannot write credentials or toggle
+the local gate. Turning off Persistent Agents on either the controller or the
+Lite owner ends active participation leases and stops new admission without
+claiming unacknowledged remote stops.
+
 Use the protected pairing record, not a raw peer token. For Desktop, the
 outbound `credentialRef` is the UUID of the pinned joined instance. On Lite,
 place the other host’s single-use pinned HTTPS invite in the owner-only file

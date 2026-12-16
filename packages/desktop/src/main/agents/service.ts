@@ -17,6 +17,16 @@ import { AgentPeers, type PeerCredentials } from "./peer";
 import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
 import { AgentImports } from "./import";
 import { AgentChannels } from "./channels";
+import {
+  OwnerConnections,
+  type AgentAccountChoice,
+  type AgentConnectionHost,
+  type SealedCredentialBinding,
+  type WorkspaceProjectionProvider,
+} from "./connections";
+import { AgentJobs } from "./jobs";
+import { AgentParticipation, type AgentSessionHost } from "./participation";
+import type { RpcFrame } from "@omp-ui/core";
 
 export interface AgentServiceOptions {
   registryDir: string;
@@ -33,6 +43,13 @@ export interface AgentServiceOptions {
   isJoined?(hostId: string): boolean;
   peerCredentials?: PeerCredentials;
   promotionSource?(sessionId: string): { root: string; lineage: string } | null;
+  connections?: AgentConnectionHost;
+  resolveSealedCredential?(ref: string, purpose: "model" | "mcp", endpoint: string): string | null;
+  listSealedBindings?(): readonly SealedCredentialBinding[];
+  listProviderAccounts?(): AgentAccountChoice[];
+  isLocalOperator?(): boolean;
+  workspace?: WorkspaceProjectionProvider;
+  sessions?: AgentSessionHost;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
   probe?: typeof probeAgentIsolation;
@@ -61,6 +78,10 @@ export class AgentService {
   private schedules?: AgentSchedules;
   private sources?: AgentSources;
   private commitments?: Commitments;
+  private ownerConnections?: OwnerConnections;
+  private activeConnections?: AgentConnectionHost;
+  private jobs?: AgentJobs;
+  private participation?: AgentParticipation;
   private status: AgentFeatures;
   private readonly now: () => number;
   private readonly options: AgentServiceOptions;
@@ -109,7 +130,9 @@ export class AgentService {
   }
 
   features(): AgentFeatures {
-    return { ...this.status };
+    return this.admitted && this.wanted
+      ? { ...this.status, workspaceVersion: 1 }
+      : { ...this.status };
   }
 
   boot(): Promise<void> {
@@ -162,11 +185,34 @@ export class AgentService {
       if (ticket !== this.generation) return;
       const store = this.store;
       const env = options.env ?? process.env;
-      const catalog = new ModelCatalog(env);
-      const sources = new AgentSources({ store, env, projects: options.projects ?? (() => []) });
+      const ownerConnections = new OwnerConnections({
+        store,
+        resolveSealedCredential: options.resolveSealedCredential,
+        listSealedBindings: options.listSealedBindings,
+        listProviderAccounts: options.listProviderAccounts,
+        isLocalOperator: options.isLocalOperator,
+        workspace: options.workspace,
+        now: this.now,
+      });
+      this.ownerConnections = ownerConnections;
+      const connectionHost: AgentConnectionHost = options.connections ?? ownerConnections;
+      this.activeConnections = connectionHost;
+      const catalog = new ModelCatalog(env, connectionHost);
+      const sources = new AgentSources({ store, env, projects: options.projects ?? (() => []), connections: connectionHost });
       const commitments = new Commitments(store, this.now, options.routinesEnabled);
       const changed = () => this.invalidate(store);
       const enabled = () => this.admitted && ticket === this.generation;
+      const jobs = new AgentJobs({ store, catalog, sources, routinesEnabled: options.routinesEnabled, enabled, now: this.now });
+      this.jobs = jobs;
+      const participation = new AgentParticipation({
+        store,
+        sessions: options.sessions,
+        enabled,
+        now: this.now,
+        changed,
+        wakeCoordinator: () => this.coordinator?.wake(),
+      });
+      this.participation = participation;
       const workers = this.workers = new AgentWorkers({ store, env, catalog, changed, registryDir: options.registryDir,
         projects: options.projects ?? (() => []), ompPath: options.ompPath, now: this.now,
         probe: options.probe, broker: options.broker, turn: options.turn });
@@ -192,6 +238,7 @@ export class AgentService {
         changed,
         stopsChanged: () => this.publishStops(),
         pollAlerts: () => this.pollAlerts(),
+        onExchangeReady: (execId) => void this.participation?.onExchangeReady(execId),
         read: (agentId, grantId, signal) => runtime.read(agentId, grantId, signal),
         schedule: (now) => schedules.tick(now),
         permits: (itemId) => schedules.permits(itemId),
@@ -205,6 +252,19 @@ export class AgentService {
       });
       await coordinator.reconcile();
       if (ticket !== this.generation) { await coordinator.dispose(); return; }
+      // Purge any session participation records belonging to sessions deleted or marked Private
+      // while Persistent Agents was disabled (without ever opening storage while disabled).
+      if (options.isPrivateSession) {
+        const storedSessions = store.db.prepare(`
+          SELECT DISTINCT sessionId FROM agent_participants
+          UNION SELECT DISTINCT sessionId FROM agent_exchanges
+        `).all().map((r) => String(r.sessionId));
+        for (const sid of storedSessions) {
+          if (options.isPrivateSession(sid)) {
+            participation.purgeSession(sid);
+          }
+        }
+      }
       this.catalog = catalog;
       this.sources = sources;
       this.schedules = schedules;
@@ -245,26 +305,73 @@ export class AgentService {
     catch { throw new Error("Session cannot be previewed"); }
   }
 
+  onSessionFrame(tabId: string, frame: RpcFrame): void {
+    if (!this.admitted) return;
+    this.participation?.onFrame(tabId, frame);
+  }
+
+  onAdmittedClientPrompt(sessionId: string, tabId: string, message: string, cmdId: string | null): void {
+    if (!this.admitted) return;
+    this.participation?.onAdmittedClientPrompt(sessionId, tabId, message, cmdId);
+  }
+
+  onSessionExit(tabId: string, reason = "exit"): void {
+    if (!this.admitted) return;
+    this.participation?.onTabExit(tabId, reason);
+  }
+
+  endSessionParticipation(sessionId: string, reason: string): void {
+    if (!this.admitted) return;
+    this.participation?.endSession(sessionId, reason);
+  }
+
+  purgeSessionParticipation(sessionId: string): void {
+    if (!this.admitted) return;
+    this.participation?.purgeSession(sessionId);
+  }
+
   query(actor: Actor, q: AgentQuery): AgentPage {
     const store = this.owner(actor);
     const query = parseAgentQuery(q);
+    // Reject participation reads on private or missing sessions
+    if ((query.page === "participants" || query.page === "exchanges") && this.options.isPrivateSession?.(query.sessionId) === true) {
+      this.participation?.purgeSession(query.sessionId);
+      throw new Error("Private or missing session");
+    }
     const page = store.snapshot(actor, query);
-    if (query.promotionSessionId) {
+    if ("promotionSessionId" in query && query.promotionSessionId) {
       if (query.page !== "importPreview") throw new Error("Invalid preview request");
       page.promotion = this.preview(query.promotionSessionId);
     }
-    if (query.page === "importPreview" && !query.promotionSessionId) page.importPreview = this.imports?.preview(actor);
+    if (query.page === "importPreview" && !("promotionSessionId" in query && query.promotionSessionId)) {
+      page.importPreview = this.imports?.preview(actor);
+    }
     page.models = this.catalog?.available() ?? [];
-    if (query.page === "agent" || query.page === "roster") page.resources = [
-      ...this.sources?.list() ?? [], ...this.workers?.list() ?? [], ...this.peers?.list() ?? [],
-    ];
+    if (query.page === "agent" || query.page === "roster" || query.page === "catalog" || query.page === "connections") {
+      page.resources = [
+        ...this.sources?.list() ?? [], ...this.workers?.list() ?? [], ...this.peers?.list() ?? [],
+      ];
+    }
+    if (query.page === "connections" && page.connections && this.ownerConnections) {
+      page.connections = this.ownerConnections.enrichConnections(page.connections);
+    }
     if (query.page === "agent" && query.ref) page.workers = this.workers?.details(query.ref.agentId) ?? [];
     if (query.page === "agent") page.failedBindings = this.channels?.failedBindings(page.bindings) ?? [];
+    if (query.page === "context") {
+      if (!this.participation) throw new Error("Session participation unavailable");
+      page.contextPreview = this.participation.preview(query.ref, query.sessionId, query.scope, query.knowledgeIds ?? []);
+    }
+    if (query.page === "jobReview") {
+      if (!this.jobs) throw new Error("Job review unavailable");
+      page.jobReview = this.jobs.review(actor, query.ref.agentId, query.installId);
+    }
     return page;
   }
 
   async submit(actor: Actor, cmd: Command): Promise<Receipt> {
     const store = this.owner(actor);
+    const ticket = this.generation;
+    const isStillAdmitted = () => this.admitted && this.store === store && this.generation === ticket;
     const command = parseAgentCommand(cmd);
     const previous = store.previous(actor, command);
     if (previous) return previous;
@@ -287,6 +394,10 @@ export class AgentService {
         !["stop", "pause", "delete", "unlink"].includes(intent.action)) return blocked("Routines disabled");
     if (this.status.isolation !== "verified" && (intent.kind === "send" || intent.kind === "startTopic" ||
         intent.kind === "resume" || intent.kind === "decide" || intent.kind === "manageItem" ||
+        intent.kind === "draftTemplate" || intent.kind === "consult" || intent.kind === "invite" ||
+        (intent.kind === "job" && (intent.action === "trial" || intent.action === "activate")) ||
+        (intent.kind === "participant" && (intent.action === "ask" || intent.action === "revise")) ||
+        (intent.kind === "exchange" && intent.action === "share") ||
         (intent.kind === "manageSchedule" && !["pause", "stop", "delete"].includes(intent.action)))) {
       return blocked(this.status.reason ?? "Execution unavailable");
     }
@@ -321,6 +432,61 @@ export class AgentService {
     }
     if (intent.kind === "manageBinding" && !this.channels && ["connect", "rotate"].includes(intent.action)) {
       return blocked("Channel owner unavailable");
+    }
+    if (intent.kind === "configureConnection") {
+      if (!this.ownerConnections) return blocked("Connection host unavailable");
+      const conn = this.ownerConnections;
+      if (intent.action === "test") {
+        try {
+          const tested = await conn.testConnection(intent.id, this.lifetime?.signal ?? AbortSignal.timeout(10_000));
+          if (!isStillAdmitted()) throw new Error("Agent owner disabled");
+          return {
+            id: intent.id,
+            revision: command.expectedRevision,
+            status: tested.ok ? "accepted" : "blocked",
+            itemId: null,
+            reason: tested.detail,
+          };
+        } catch (err) {
+          if (!isStillAdmitted()) throw new Error("Agent owner disabled", { cause: err });
+          return blocked(err instanceof Error ? err.message : "Connection test failed");
+        }
+      }
+      try {
+        const res = store.prepared(actor, command, this.now(), () => {
+          if (intent.action === "save") {
+            const saved = conn.saveConnection(intent.id, intent.descriptor!, command.expectedRevision);
+            return { id: saved.id, revision: saved.revision, status: "accepted", itemId: null, reason: null };
+          }
+          const revoked = conn.revokeConnection(intent.id, command.expectedRevision);
+          return { id: revoked.id, revision: revoked.revision, status: "accepted", itemId: null, reason: null };
+        });
+        if (res.status === "accepted" && isStillAdmitted()) {
+          this.jobs?.clearReviews();
+          this.invalidate(store);
+        }
+        return res;
+      } catch (err) {
+        if (!isStillAdmitted()) throw new Error("Agent owner disabled", { cause: err });
+        return blocked(err instanceof Error ? err.message : "Connection update failed");
+      }
+    }
+    if (intent.kind === "prepareJob" || intent.kind === "job" || intent.kind === "draftTemplate") {
+      if (!this.jobs) return blocked("Job manager unavailable");
+      const receipt = await this.jobs.submit(actor, command);
+      if (!isStillAdmitted()) throw new Error("Agent owner disabled");
+      if (receipt.status === "accepted") {
+        this.invalidate(store);
+        this.coordinator?.wake();
+      }
+      return receipt;
+    }
+    if (intent.kind === "consult" || intent.kind === "invite" || intent.kind === "participant" ||
+        intent.kind === "exchange" || intent.kind === "humanTurn") {
+      if (!this.participation) return blocked("Session participation unavailable");
+      const receipt = await this.participation.submit(actor, command);
+      if (!isStillAdmitted()) throw new Error("Agent owner disabled");
+      return receipt;
     }
     const receipt = (intent.kind === "previewImport" || intent.kind === "confirmImport") && this.imports
       ? this.imports.submit(actor, command)
@@ -370,6 +536,13 @@ export class AgentService {
         await this.peers?.cancel(null);
       }
     } finally {
+      this.participation?.dispose();
+      this.participation = undefined;
+      this.jobs?.clearReviews();
+      this.jobs = undefined;
+      await this.activeConnections?.dispose();
+      this.activeConnections = undefined;
+      this.ownerConnections = undefined;
       await this.channels?.dispose();
       this.channels = undefined;
       this.imports = undefined;

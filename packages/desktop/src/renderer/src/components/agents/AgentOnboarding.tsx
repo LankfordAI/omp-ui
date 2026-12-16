@@ -9,11 +9,15 @@ const field = "mt-1 block w-full rounded-md border border-line bg-raised px-3 py
 const button = "min-h-10 rounded-md px-3 py-2 text-sm hover:bg-raised focus-visible:outline-signal disabled:opacity-50";
 type Selection = "message" | "fact" | "skill";
 
-export function AgentOnboarding({ onClose }: { onClose(): void }) {
+export function AgentOnboarding({ onClose, onKeepMounted }: { onClose(): void; onKeepMounted?: (keep: boolean) => void }) {
   const state = useStore((s) => s.state);
   const byHost = useStore((s) => s.agentsByHost);
   const selectedHost = useStore((s) => s.agentsHostId);
   const [mode, setMode] = useState<"Create" | "Promote" | "Import">("Create");
+  useEffect(() => {
+    onKeepMounted?.(mode === "Import");
+    return () => onKeepMounted?.(false);
+  }, [mode, onKeepMounted]);
   const [hostId, setHost] = useState(selectedHost ?? state?.agentFeatures?.hostId ?? "");
   const [sessionId, setSession] = useState("");
   const [entries, setEntries] = useState<PromotionEntry[]>([]);

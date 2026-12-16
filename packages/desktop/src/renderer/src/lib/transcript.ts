@@ -12,10 +12,13 @@ import { parseVaultDetails, type VaultToolDetails } from "@omp-ui/core/vault-sha
 import type { SessionReference } from "@omp-ui/core/types";
 import { parseProviderRetries, type ProviderRetryEntry } from "@omp-ui/core/request-telemetry";
 import {
+  AGENT_ADVICE_CUSTOM_TYPE,
   FLEET_WAKE_CUSTOM_TYPE,
   SWARM_WAKE_CUSTOM_TYPE,
+  parseAgentAdviceCard,
   parseFleetWakeCard,
   parseSwarmWakeCard,
+  type AgentAdviceCard,
   type FleetWakeCard,
 } from "@omp-ui/core/fleet-wake";
 import type { SwarmWakeCard } from "@omp-ui/core/swarm";
@@ -510,6 +513,14 @@ export interface PlanReviewWakeItem {
   text: string;
 }
 
+/** An explicitly shared or collaboratively delivered persistent-agent advisory note. */
+export interface AgentAdviceItem {
+  kind: "agentAdvice";
+  id: string;
+  card: AgentAdviceCard;
+  text: string;
+}
+
 /**
  * One omp 19 `async-notify` delivery (issue #1235): background output lines a
  * job or service was asked to report (`notify` on `bash`), rendered as a
@@ -550,6 +561,7 @@ export type RenderItem =
   | FleetWakeItem
   | SwarmWakeItem
   | PlanReviewWakeItem
+  | AgentAdviceItem
   | AsyncNotifyItem
   | CouncilLaunchItem;
 
@@ -758,6 +770,9 @@ export function itemSearchText(item: RenderItem): string {
       break;
     case "planReviewWake":
       fields.push(item.card.planTitle, item.card.kind, item.text);
+      break;
+    case "agentAdvice":
+      fields.push(item.card.name, item.text);
       break;
     case "asyncNotify":
       fields.push(...item.reports.flatMap((r) => [r.id, r.pattern, ...r.lines]));
@@ -1707,6 +1722,22 @@ function appendPlanReviewWake(items: RenderItem[], message: Record<string, unkno
   ];
 }
 
+function isAgentAdviceMessage(message: Record<string, unknown>): boolean {
+  return message.role === "custom" && message.customType === AGENT_ADVICE_CUSTOM_TYPE;
+}
+
+/** message_start and message_end both carry the agent advice — one attributed row per wakeId. */
+function appendAgentAdvice(items: RenderItem[], message: Record<string, unknown>): RenderItem[] {
+  if (!isAgentAdviceMessage(message)) return items;
+  const card = parseAgentAdviceCard(message.details);
+  if (card === null) return items;
+  if (items.some((i) => i.kind === "agentAdvice" && i.card.wakeId === card.wakeId)) return items;
+  return [
+    ...items,
+    { kind: "agentAdvice", id: `agent-advice-${++counter}`, card, text: textFromContent(message.content) },
+  ];
+}
+
 function isCouncilLaunchMessage(message: Record<string, unknown>): boolean {
   return message.role === "custom" && message.customType === COUNCIL_LAUNCH_TYPE;
 }
@@ -1955,6 +1986,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
       if (isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
       if (isPlanReviewWakeMessage(message)) return appendLivePlanReviewWake(items, message);
+      if (isAgentAdviceMessage(message)) return appendAgentAdvice(items, message);
       if (isCouncilLaunchMessage(message)) return appendCouncilLaunch(items, message);
       if (isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
       if (isHiddenAttachmentCustomMessage(message)) return items;
@@ -2060,6 +2092,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (message && isFleetWakeMessage(message)) return appendLiveFleetWake(items, message);
       if (message && isSwarmWakeMessage(message)) return appendLiveSwarmWake(items, message);
       if (message && isPlanReviewWakeMessage(message)) return appendLivePlanReviewWake(items, message);
+      if (message && isAgentAdviceMessage(message)) return appendAgentAdvice(items, message);
       if (message && isCouncilLaunchMessage(message)) return appendCouncilLaunch(items, message);
       // Before the assistant reconciliation: a notice's rendered <system-notice>
       // text must never flow into a streaming assistant item.
@@ -2464,6 +2497,11 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
     }
     if (isPlanReviewWakeMessage(raw)) {
       const next = appendPlanReviewWake(items, raw);
+      if (next !== items) items.push(next.at(-1)!);
+      continue;
+    }
+    if (isAgentAdviceMessage(raw)) {
+      const next = appendAgentAdvice(items, raw);
       if (next !== items) items.push(next.at(-1)!);
       continue;
     }

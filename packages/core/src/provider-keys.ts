@@ -87,9 +87,14 @@ function validateKey(value: string): string {
   return trimmed;
 }
 
-/** Only variables this feature knows about may be written or injected. */
+/** Only variables this feature knows about may be written or injected into omp spawns. */
 function knownEnvName(name: string): boolean {
   return PROVIDER_ENV_NAMES.includes(name);
+}
+
+/** Sealed agent-only alias names (stored encrypted in owner key file, NEVER injected into omp spawn env). */
+export function isAgentSealedAlias(name: string): boolean {
+  return /^OMP_UI_AGENT_(?:MCP|MODEL)_[A-Z0-9_]{1,48}$/.test(name);
 }
 
 /**
@@ -263,7 +268,7 @@ export class ProviderKeys {
     const keys = (parsed as KeyFile).keys;
     if (keys === null || typeof keys !== "object") return;
     for (const [name, blob] of Object.entries(keys)) {
-      if (!knownEnvName(name) || typeof blob !== "string") continue;
+      if ((!knownEnvName(name) && !isAgentSealedAlias(name)) || typeof blob !== "string") continue;
       this.encrypted.set(name, blob);
       try {
         const value = this.cipher.decrypt(Buffer.from(blob, "base64")).trim();
@@ -332,6 +337,48 @@ export class ProviderKeys {
   rolloutValue(envName: string): string | null {
     if (!knownEnvName(envName)) throw new Error(`unknown provider variable: ${envName}`);
     return this.stored.get(envName) ?? this.baseEnv[envName] ?? this.shellKeys[envName] ?? null;
+  }
+
+  /**
+   * Locally seals an agent-only credential alias (`OMP_UI_AGENT_MCP_*` or `OMP_UI_AGENT_MODEL_*`)
+   * in the encrypted key file without ever adding it to omp's global spawn overlay.
+   */
+  setAgentAlias(alias: string, value: string): void {
+    if (!isAgentSealedAlias(alias)) throw new Error(`invalid agent alias: ${alias}`);
+    if (!this.cipher.available) throw new Error(credentialStoreUnavailableMessage(this.platform));
+    const plain = validateKey(value);
+    const blob = this.cipher.encrypt(plain).toString("base64");
+    const candidate = new Map(this.encrypted);
+    candidate.set(alias, blob);
+    this.save(candidate);
+    this.encrypted = candidate;
+    this.stored.set(alias, plain);
+  }
+
+  /** Removes a sealed agent-only alias from the encrypted key file. */
+  clearAgentAlias(alias: string): void {
+    if (!isAgentSealedAlias(alias)) throw new Error(`invalid agent alias: ${alias}`);
+    if (!this.encrypted.has(alias)) return;
+    const candidate = new Map(this.encrypted);
+    candidate.delete(alias);
+    this.save(candidate);
+    this.encrypted = candidate;
+    this.stored.delete(alias);
+  }
+
+  /**
+   * Returns ONLY a credential explicitly sealed and stored in this owner's
+   * encrypted key file (never inherited process.env or login-shell captures).
+   * Supports standard provider keys and local agent-only sealed aliases.
+   */
+  storedValue(envName: string): string | null {
+    if (!knownEnvName(envName) && !isAgentSealedAlias(envName)) return null;
+    return this.stored.get(envName) ?? null;
+  }
+
+  /** Returns the known provider & agent-sealed env names currently present in the sealed store. */
+  storedEnvNames(): string[] {
+    return [...this.stored.keys()];
   }
 
   /** Where a variable's effective value comes from, in injection order. */

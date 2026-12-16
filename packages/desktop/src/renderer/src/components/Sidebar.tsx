@@ -24,8 +24,8 @@ import { formatSnoozeUntil, fromDateTimeLocal, snoozeDaysFromNow, snoozePresets,
 import { useShallow } from "zustand/react/shallow";
 import { canSettle, deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, isHomeView, supportsBulkAction, useStore } from "../store";
 import { AttentionStack } from "./AttentionStack";
-import { primaryAgent, useAgentAttention } from "./sidebar-agent-attention";
-import { refOf } from "./agents/actions";
+import { useAgentAttention } from "./sidebar-agent-attention";
+import { AgentSection } from "./agents/AgentSection";
 import { SessionRow } from "./SessionRow";
 import { useSplitSlot } from "./split-slot";
 import { Button, Chevron, Collapsible, ConfirmDialog, Empty, ICON_STROKE, IconArtifacts, IconButton, IconClose, IconCustomizations, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Menu, MenuItem, MenuSeparator, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
@@ -610,7 +610,6 @@ export function Sidebar() {
   const agentsOpen = useStore((st) => st.agentsView !== null);
   const openAgents = useStore((st) => st.openAgents);
   const closeAgents = useStore((st) => st.closeAgents);
-  const primary = useStore(primaryAgent);
   const agentAttention = useAgentAttention();
   const openCustomizations = useStore((st) => st.openCustomizations);
   const closeCustomizations = useStore((st) => st.closeCustomizations);
@@ -1042,21 +1041,6 @@ export function Sidebar() {
               </>
             )}
           </div>
-          {primary && (
-            <IconButton
-              label={`Message ${primary.name} (primary agent)`}
-              onClick={() => {
-                openAgents({ page: "team", ref: refOf(primary) });
-                closeCompactSurface();
-              }}
-              className={compact ? "size-11 rounded-md border border-line" : headerButton}
-            >
-              <svg viewBox="0 0 16 16" aria-hidden className="size-4" {...ICON_STROKE}>
-                <path d="M4 2.5h8a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7l-4.5 2.25V11A2 2 0 0 1 2 9.5v-5a2 2 0 0 1 2-2Z" />
-                <path d="M5 6h6M5 8.5h3" />
-              </svg>
-            </IconButton>
-          )}
           <IconButton
             label="New session — pick a project"
             keys={newSessionKeys}
@@ -1077,7 +1061,7 @@ export function Sidebar() {
             {/* The flagged-but-filtered / section-hidden case still owns the
                 scroll container (#1037): a non-empty stack renders even when
                 pinned and active are both empty. */}
-            {lists.pinned.length > 0 || lists.active.length > 0 || attention.length > 0 || agentAttention.length > 0 ? (
+            {lists.pinned.length > 0 || lists.active.length > 0 || attention.length > 0 || agentAttention.length > 0 || state?.persistentAgentsEnabled ? (
               /* The main list owns the free height, so Working and Settled
                  stay docked to the bottom edge of the sidebar whatever the
                  row count (issue #1044, restoring #937). */
@@ -1112,6 +1096,7 @@ export function Sidebar() {
                     });
                   }}
                 />
+                {state?.persistentAgentsEnabled && <AgentSection onActivate={closeCompactSurface} />}
                 {/* Pinned (#981) heads the main list in pin order; it never
                     collapses, since a pin means "keep this in view". */}
                 {lists.pinned.length > 0 && (

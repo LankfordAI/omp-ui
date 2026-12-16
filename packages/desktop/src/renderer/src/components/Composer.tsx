@@ -1213,10 +1213,30 @@ export const Composer = memo(function Composer({
       editor.current?.focus({ preventScroll: true });
       // A held prompt is main's from here; the transcript's pending card shows it.
       if (atReset) return;
+      // Arm human provenance strictly at the confirmed human Composer submit path,
+      // awaited before the RPC prompt goes out (no-op unless an automatic invite exists).
+      let armedHost: { hostId: string; sessionId: string; nonce: string } | null = null;
+      if (route !== "interrupt") {
+        const st = useStore.getState();
+        const owner = findOwner(st.state, tabId);
+        const agentHostId = owner
+          ? owner.instanceId === null
+            ? st.state?.agentFeatures?.hostId
+            : st.state?.remoteInstances.find((r) => r.id === owner.instanceId)?.agentFeatures?.hostId
+          : undefined;
+        if (owner && !owner.record.private && owner.record.sessionId && agentHostId) {
+          const nonce = await st.armHumanTurnForSession(agentHostId, owner.record.sessionId, draftText);
+          if (nonce) armedHost = { hostId: agentHostId, sessionId: owner.record.sessionId, nonce };
+        }
+      }
       const accepted =
         route === "interrupt"
           ? await abortAndPrompt(tabId, message, payload, docRefs, { annotations, references, artifactReferences, refreshes: artifactRefreshes })
           : await sendPrompt(tabId, message, route, payload, docRefs, { annotations, references, artifactReferences, refreshes: artifactRefreshes });
+      if (!accepted && armedHost) {
+        // Rejected submit: immediately disarm humanTurn bound to the exact original nonce.
+        void useStore.getState().disarmHumanTurnForSession(armedHost.hostId, armedHost.sessionId, armedHost.nonce);
+      }
       completeSubmission?.(accepted);
       if (!accepted) {
         // Refused or rejected (runCommand already reported why): the draft

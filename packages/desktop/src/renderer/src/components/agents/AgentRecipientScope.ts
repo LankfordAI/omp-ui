@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
-import type { AgentRef } from "@omp-ui/core/agents/types";
+import type { Accent, AgentRef, Mark } from "@omp-ui/core/agents/types";
+import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
 import { findInstance, findOwner, useStore, type UiStore } from "../../store";
 import { refOf } from "./actions";
 
@@ -38,6 +39,9 @@ export interface AgentAddress {
   homeId: string;
   name: string;
   detail: string;
+  mark?: Mark;
+  accent?: Accent;
+  imageDigest?: string | null;
 }
 
 const EMPTY: readonly AgentAddress[] = [];
@@ -55,11 +59,18 @@ export function useAgentAddresses(tabId: string, open: boolean): readonly AgentA
       if (suffixes.has(suffix)) { width = 36; break; }
       suffixes.add(suffix);
     }
-    return agents.map(agent => ({
-      tabId, sessionId, instanceId, ref: refOf(agent), homeId: agent.homeId,
-      epoch: agent.epoch, revision: agent.revision, name: agent.name,
-      detail: `${agent.agentId.slice(-width)} · ${machine}`,
-    }));
+    return agents.map(agent => {
+      const prof = page.profiles?.find((p) => p.agentId === agent.agentId);
+      const fallback = defaultMarkForAgent(agent.agentId, agent.name);
+      return {
+        tabId, sessionId, instanceId, ref: refOf(agent), homeId: agent.homeId,
+        epoch: agent.epoch, revision: agent.revision, name: agent.name,
+        detail: `${agent.agentId.slice(-width)} · ${machine}`,
+        mark: prof?.mark ?? fallback.mark,
+        accent: prof?.accent ?? fallback.accent,
+        imageDigest: prof?.imageDigest ?? null,
+      };
+    });
   }, [source, tabId]);
 }
 

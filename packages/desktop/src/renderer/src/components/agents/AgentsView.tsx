@@ -7,12 +7,18 @@ import { agentRoutes, type AgentsViewState } from "../../store/slices/agents";
 import { useAgentAttention } from "../sidebar-agent-attention";
 import { Button, ConfirmDialog, Empty, IconButton, IconClose, IconPlus } from "../ui";
 import { agentCommand, refOf } from "./actions";
+import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
+import { AgentCreate } from "./AgentCreate";
 import { AgentHome } from "./AgentHome";
 import { AgentOnboarding } from "./AgentOnboarding";
+import { AgentMark } from "./AgentMark";
+import { AgentWelcome } from "./AgentWelcome";
 import { BriefingView } from "./BriefingView";
+import { TemplateBrowser } from "./TemplateBrowser";
 import { allWork, ScrollPane, workFor, WorkQueue } from "./WorkQueue";
 
-const destinations = { briefing: "Briefing", queue: "Work queue", team: "Team" } as const;
+const destinations = { briefing: "Briefing", queue: "Work queue", team: "Team", catalog: "Templates", create: "Create" } as const;
+const navDestinations: Array<"briefing" | "queue" | "team" | "catalog"> = ["briefing", "queue", "team", "catalog"];
 
 export function AgentsView() {
   const view = useStore((s) => s.agentsView);
@@ -96,7 +102,7 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
   const open = useStore((s) => s.openAgents);
   const close = useStore((s) => s.closeAgents);
   const compact = useCompactShell();
-  const [adding, setAdding] = useState<AgentsViewState | null>(null);
+  const [createMode, setCreateMode] = useState<"scratch" | "learn" | "import">("scratch");
   const [positions] = useState(() => new Map<string, number>());
   const [filter, setFilter] = useState(allWork);
   const [trail, setTrail] = useState<AgentsViewState[]>([]);
@@ -114,28 +120,33 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
     if (view.page === "queue") setLastItem(view.itemId);
     if (view.page === "team") setLastAgent(view.ref);
   }, [view]);
+  const features = useStore((s) =>
+    s.state?.agentFeatures?.hostId === page.hostId
+      ? s.state.agentFeatures
+      : s.state?.remoteInstances.find((r) => r.agentFeatures?.hostId === page.hostId)?.agentFeatures,
+  );
+  const workspaceV1 = features?.workspaceVersion === 1;
   const primary = primaryRef?.hostId === page.hostId ? base.agents.find((a) => a.agentId === primaryRef.agentId && a.state !== "archived") : null;
   const agent = view.page === "team" && view.ref?.hostId === page.hostId ? page.agents.find((a) => a.agentId === view.ref?.agentId) : null;
   const empty = !base.agents.length;
-  // The first import refreshes the roster before its receipt arrives. Keep the
-  // same onboarding session (including Undo) until the user leaves this view.
-  useEffect(() => { if (empty) setAdding(view); }, [empty, view]);
-  const onboarding = adding === view || empty;
+  const [onboardingPinned, setOnboardingPinned] = useState(false);
+  const welcome = (empty || onboardingPinned) && view.page !== "catalog" && view.page !== "create";
   const detail = view.page === "team" ? !!view.ref : view.page === "queue" && !!view.itemId;
   const previous = trail.at(-1);
-  const needsBack = !onboarding && (previous || (compact && detail));
+  const needsBack = !welcome && (previous || (compact && detail));
   const shown = view.page === "briefing" && primary ? rows[0]?.pending?.itemId : view.itemId;
   const notice = rows.find((row) => row.id !== shown && row.urgent && (row.item?.state === "blocked" || row.item?.state === "unknown"))
     ?? rows.find((row) => row.id !== shown && (row.pending || row.urgent));
-  const showNotice = notice && !onboarding;
+  const showNotice = notice && !welcome;
 
   function navigate(destination: AgentsViewState["page"]) {
-    setAdding(null);
     setTrail([]);
     if (destination === "briefing") open({ page: destination }, primaryRef?.hostId ?? page.hostId);
     else if (destination === "team") {
       const ref = lastAgent ?? (!compact && base.agents[0] ? refOf(base.agents[0]) : null);
       open({ page: destination, ref }, page.hostId);
+    } else if (destination === "catalog" || destination === "create") {
+      open({ page: destination }, page.hostId);
     } else open({ page: destination, itemId: lastItem }, page.hostId);
   }
   function back() {
@@ -155,22 +166,25 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
       <ScrollPane positions={positions} name={rail ? "rail" : "roster"} label="Agent roster"
         className={cn("bg-sunken p-2", compact ? "flex-1" : rail ? "w-1/4 max-w-64 border-l border-line" : "w-[30%] max-w-xs border-r border-line")}>
         {rail && <h3 className="px-2 py-3 font-display text-base font-semibold">Team</h3>}
-        {base.agents.map((a) => (
-          <button type="button" key={a.agentId} onClick={() => openAgent(a)} aria-current={a.agentId === agent?.agentId ? "true" : undefined}
-            className={cn("flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-hover", a.agentId === agent?.agentId && "bg-raised")}>
-            <span aria-hidden className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-full bg-overlay font-semibold text-ink-mid">
-              {a.avatar || a.name.slice(0, 1)}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-semibold text-ink">{a.name}</span>
-              <span className="block text-xs text-ink-dim">
-                {primary === a && <span className="mr-2 text-signal">Primary</span>}
-                {a.state}{a.vacation && ", Vacation"}
+        {base.agents.map((a) => {
+          const prof = base.profiles?.find((p) => p.agentId === a.agentId);
+          const fallback = defaultMarkForAgent(a.agentId, a.name);
+          const markProfile = prof ?? { mark: fallback.mark, accent: fallback.accent, imageDigest: null };
+          return (
+            <button type="button" key={a.agentId} onClick={() => openAgent(a)} aria-current={a.agentId === agent?.agentId ? "true" : undefined}
+              className={cn("flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-hover", a.agentId === agent?.agentId && "bg-raised")}>
+              <AgentMark profile={markProfile} size={28} busy={false} decorative hostId={a.hostId} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold text-ink">{a.name}</span>
+                <span className="block text-xs text-ink-dim">
+                  {primary === a && <span className="mr-2 text-signal">Primary</span>}
+                  {a.state}{a.vacation && ", Vacation"}
+                </span>
+                {!rail && <span className="mt-1 line-clamp-2 text-xs text-ink-mid [overflow-wrap:anywhere]">{a.purpose}</span>}
               </span>
-              {!rail && <span className="mt-1 line-clamp-2 text-xs text-ink-mid [overflow-wrap:anywhere]">{a.purpose}</span>}
-            </span>
-          </button>
-        ))}
+            </button>
+          );
+        })}
       </ScrollPane>
     );
   }
@@ -179,13 +193,23 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
     <>
       {!empty && (
         <nav aria-label="Agents workspace" className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2">
-          {(Object.keys(destinations) as AgentsViewState["page"][]).map((key) => (
-            <button key={key} type="button" onClick={() => navigate(key)} aria-current={!onboarding && key === view.page ? "page" : undefined}
-              className={cn("border-b-2 px-2 py-2 font-medium hover:text-ink", !onboarding && view.page === key ? "border-signal text-ink" : "border-transparent text-ink-dim")}>
-              {destinations[key]}
-            </button>
-          ))}
-          <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => setAdding(view)}><IconPlus />{!compact && "Add agent"}</Button>
+          {navDestinations.map((key) => {
+            if (key === "catalog" && !workspaceV1) return null;
+            return (
+              <button key={key} type="button" onClick={() => navigate(key)} aria-current={key === view.page ? "page" : undefined}
+                className={cn("border-b-2 px-2 py-2 font-medium hover:text-ink", view.page === key ? "border-signal text-ink" : "border-transparent text-ink-dim")}>
+                {destinations[key]}
+              </button>
+            );
+          })}
+          {!workspaceV1 && (
+            <span className="ml-2 text-xs text-ink-dim">Update host for templates & workspace controls</span>
+          )}
+          {workspaceV1 ? (
+            <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => { setCreateMode("scratch"); navigate("create"); }}><IconPlus />{!compact && "Add agent"}</Button>
+          ) : (
+            <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => open({ page: "team", ref: null }, page.hostId)}><IconPlus />{!compact && "Add agent"}</Button>
+          )}
         </nav>
       )}
       {(needsBack || showNotice) && (
@@ -198,8 +222,37 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
           )}
         </div>
       )}
-      {onboarding ? (
-        <AgentOnboarding onClose={() => { if (empty) close(); else setAdding(null); }} />
+      {welcome && !workspaceV1 ? (
+        <AgentOnboarding onClose={() => { setOnboardingPinned(false); close(); }} onKeepMounted={setOnboardingPinned} />
+      ) : welcome ? (
+        <AgentWelcome
+          page={base}
+          onStartScratch={() => { setCreateMode("scratch"); navigate("create"); }}
+          onLearnAboutMe={() => { setCreateMode("learn"); navigate("create"); }}
+          onBrowseTemplates={() => navigate("catalog")}
+          onImport={() => { setCreateMode("import"); navigate("create"); }}
+          onSkip={close}
+        />
+      ) : view.page === "create" && workspaceV1 ? (
+        <AgentCreate
+          page={base}
+          initialMode={view.createMode ?? createMode}
+          initialSessionId={view.promoteSessionId ?? undefined}
+          onCancel={() => navigate("team")}
+        />
+      ) : view.page === "catalog" && workspaceV1 ? (
+        <TemplateBrowser
+          page={base}
+          initialTemplateId={view.templateId}
+          initialInstallId={view.installId}
+          defaultAgent={
+            (view.ref?.hostId === base.hostId ? base.agents.find((a) => a.agentId === view.ref?.agentId) : undefined) ??
+            agent ??
+            primary
+          }
+          onSelectBlank={() => { setCreateMode("scratch"); navigate("create"); }}
+          onFinished={(agentId) => open({ page: "team", ref: { hostId: base.hostId, agentId } }, base.hostId)}
+        />
       ) : view.page === "briefing" ? (
         primary ? (
           <BriefingView page={base} primary={primary} rows={rows} positions={positions} rail={!compact && roster(true)} openAgent={openAgent} openItem={openItem} />

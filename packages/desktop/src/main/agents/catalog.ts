@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { AgentModel } from "@omp-ui/core/agents/types";
+import type { AgentConnectionHost } from "./connections";
 
 const price = z.int().nonnegative().nullable();
 const model = z.strictObject({
@@ -21,7 +22,10 @@ const model = z.strictObject({
  * secret rotation under the same reference doesn't. Never enumerate environment keys. */
 export class ModelCatalog {
   private readonly entries = new Map<string, z.infer<typeof model>>();
-  constructor(private readonly env: NodeJS.ProcessEnv) {
+  constructor(
+    private readonly env: NodeJS.ProcessEnv,
+    private readonly connections?: AgentConnectionHost,
+  ) {
     const config = env.OMP_UI_AGENT_MODELS;
     if (!config) return;
     try {
@@ -37,19 +41,63 @@ export class ModelCatalog {
 
   available(): AgentModel[] {
     const models: AgentModel[] = [];
+    const ids = new Set<string>();
     for (const [id, entry] of this.entries) {
       if (!this.resolve(id)) continue;
       const { model, account, maxTokens, inputMicroUsdPerMillion, outputMicroUsdPerMillion } = entry;
       models.push({ id, model, account, maxTokens, inputMicroUsdPerMillion, outputMicroUsdPerMillion });
+      ids.add(id);
+    }
+    if (this.connections) {
+      for (const acc of this.connections.listAccounts()) {
+        if (!acc.compatible || ids.has(acc.id)) continue;
+        const resolvedCred = "resolveCredentialForAccount" in this.connections &&
+          typeof this.connections.resolveCredentialForAccount === "function"
+          ? (this.connections.resolveCredentialForAccount as (a: typeof acc) => string | null)(acc)
+          : this.connections.resolveCredential(acc.credentialRef);
+        if (!resolvedCred) continue;
+        models.push({
+          id: acc.id,
+          model: acc.model,
+          account: acc.account,
+          maxTokens: acc.maxTokens,
+          inputMicroUsdPerMillion: acc.inputMicroUsdPerMillion,
+          outputMicroUsdPerMillion: acc.outputMicroUsdPerMillion,
+        });
+        ids.add(acc.id);
+      }
     }
     return models;
   }
 
   resolve(id: string | null) {
-    const entry = id && this.entries.get(id);
-    if (!entry) return null;
-    const credential = this.env[entry.credentialRef];
-    if (!credential || !/^[\x21-\x7e]{1,4096}$/.test(credential)) return null;
-    return { ...entry, credential };
+    if (!id) return null;
+    const entry = this.entries.get(id);
+    if (entry) {
+      const credential = this.env[entry.credentialRef];
+      if (!credential || !/^[\x21-\x7e]{1,4096}$/.test(credential)) return null;
+      return { ...entry, credential };
+    }
+    if (this.connections) {
+      const matches = this.connections.listAccounts().filter((a) => a.id === id && a.compatible);
+      if (matches.length !== 1) return null; // Reject ambiguous IDs
+      const acc = matches[0]!;
+      const credential = "resolveCredentialForAccount" in this.connections &&
+        typeof this.connections.resolveCredentialForAccount === "function"
+        ? (this.connections.resolveCredentialForAccount as (a: typeof acc) => string | null)(acc)
+        : this.connections.resolveCredential(acc.credentialRef);
+      if (!credential) return null;
+      return {
+        model: acc.model,
+        account: acc.account,
+        endpoint: acc.endpoint,
+        credentialRef: acc.credentialRef,
+        inputMicroUsdPerMillion: acc.inputMicroUsdPerMillion,
+        outputMicroUsdPerMillion: acc.outputMicroUsdPerMillion,
+        maxTokens: acc.maxTokens,
+        credential,
+      };
+    }
+    return null;
   }
 }

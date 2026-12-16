@@ -1953,7 +1953,10 @@ describe("Sidebar Agents navigation and Attention", () => {
     expect(footer.getAttribute("aria-pressed")).toBe("true");
     act(() => footer.click());
     expect(useStore.getState().agentsView).toBeNull();
-    act(() => button("Message Atlas (primary agent)").click());
+    const atlasRow = Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="Agents"] button'))
+      .find((b) => b.textContent?.includes("Atlas") && b.textContent?.includes("Primary"));
+    expect(atlasRow).toBeTruthy();
+    act(() => atlasRow!.click());
     expect(useStore.getState().agentsView).toMatchObject({ page: "team", ref });
   });
 

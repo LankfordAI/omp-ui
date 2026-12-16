@@ -5,7 +5,7 @@ import { Button, Chip } from "../ui";
 import { BudgetSummary, byteLength, field, heading, hint, link, localZone, row, useHomeAction, when, type HomeProps } from "./HomeControls";
 
 const effects = { allow: "Allow", prompt: "Ask first", deny: "Deny" };
-const kinds = { project: "Project", vault: "Vault", projectMemory: "Project memory", globalMemory: "Global memory", mcp: "MCP", event: "Event", peer: "Peer", worker: "Worker", channel: "Channel" };
+const kinds = { project: "Project", vault: "Vault", projectMemory: "Project memory", globalMemory: "Global memory", workspace: "Workspace", mcp: "MCP", event: "Event", peer: "Peer", worker: "Worker", channel: "Channel" };
 
 function Grant({ agent, page, grant }: HomeProps & { grant: AgentGrant }) {
   const { disabled, feedback, run } = useHomeAction(agent);

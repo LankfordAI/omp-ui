@@ -92,7 +92,12 @@ export class AgentSchedules {
   permits(itemId: string): boolean {
     const { store, routines, sources } = this.options;
     const row = store.db.prepare("SELECT agentId,routineId FROM schedules WHERE itemId=?").get(itemId);
-    if (!row) return true;
+    if (!row) {
+      // Event / beforeEvent triggers also require the Routines gate to remain enabled through execution.
+      const trigger = store.db.prepare("SELECT 1 FROM agent_job_triggers WHERE itemId=? LIMIT 1").get(itemId);
+      if (trigger && !this.options.routinesEnabled()) return false;
+      return true;
+    }
     if (!this.options.routinesEnabled()) return false;
     if (!row.routineId) return true;
     if (!routines) return false;

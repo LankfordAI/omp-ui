@@ -7,6 +7,18 @@ import { readPage } from "./store-page";
 import { accepted, blocked, canonical, conflict, hash, replay } from "./store-receipt";
 import { atomic, openStore } from "./store-schema";
 import { decide, manageItem, manageSchedule, resumeSchedules, type AgentRow } from "./store-work";
+import { fenceAgentParticipants } from "./store-participation";
+import {
+  applyDeleteOutput,
+  applyLanding,
+  applyProfile,
+  applyRecordHandoff,
+  applyRemoveTemplate,
+  applyRestoreSuggestions,
+  applySaveOutput,
+  applySaveTemplate,
+  applySuppressSuggestion,
+} from "./store-studio";
 import type { Actor, AgentIntent, AgentPage, AgentQuery, AgentScheduleInput, AgentSettings, AgentState, Command, Execution, Receipt } from "./types";
 
 export { activity, enqueue, fence, accepted, blocked, canonical, conflict, hash, scanSecrets };
@@ -104,8 +116,23 @@ export class AgentStore {
     const db = this.db;
     if (actor.kind !== "operator") return blocked(requestId, 0, "Authenticated operator required");
     if (target && target.hostId !== this.hostId) return blocked(requestId, 0, "Wrong owner");
-    if (intent.kind === "previewImport" || intent.kind === "confirmImport" || intent.kind === "promote") {
+    if (intent.kind === "previewImport" || intent.kind === "confirmImport" || intent.kind === "promote" ||
+        intent.kind === "configureConnection" || intent.kind === "prepareJob" || intent.kind === "job" ||
+        intent.kind === "draftTemplate" || intent.kind === "consult" || intent.kind === "invite" ||
+        intent.kind === "participant" || intent.kind === "exchange" || intent.kind === "humanTurn") {
       return blocked(requestId, 0, "Authenticated source preparation required");
+    }
+    if (intent.kind === "landing") {
+      if (target) return blocked(requestId, 0, "Workspace command cannot target an agent");
+      return applyLanding(db, actor, expected, intent.value, requestId);
+    }
+    if (intent.kind === "saveTemplate") {
+      if (target) return blocked(requestId, 0, "Workspace command cannot target an agent");
+      return applySaveTemplate(db, expected, intent, now, requestId);
+    }
+    if (intent.kind === "removeTemplate") {
+      if (target) return blocked(requestId, 0, "Workspace command cannot target an agent");
+      return applyRemoveTemplate(db, expected, intent, requestId);
     }
     if (intent.kind === "create" || intent.kind === "stopAll" || intent.kind === "setPrimary") {
       if (target) return blocked(requestId, 0, "Workspace command cannot target an agent");
@@ -153,6 +180,12 @@ export class AgentStore {
       case "reconnectTelegram": return blocked(id, revision, "Channel owner required");
       case "manageBinding": return this.binding(agent, intent, expected, now);
       case "forget": case "editKnowledge": case "revert": return this.knowledge(agent, intent, expected, now);
+      case "profile": return applyProfile(db, id, expected, intent, now);
+      case "saveOutput": return applySaveOutput(db, id, intent, now, requestId);
+      case "deleteOutput": return applyDeleteOutput(db, id, intent.outputId);
+      case "suppressSuggestion": return applySuppressSuggestion(db, id, intent, now, requestId);
+      case "restoreSuggestions": return applyRestoreSuggestions(db, id, requestId);
+      case "recordHandoff": return applyRecordHandoff(db, id, intent, requestId);
       case "revoke": {
         const grant = db.prepare("SELECT revision,revokedAt FROM grants WHERE id=? AND agentId=?").get(intent.grantId, id);
         if (!grant) return blocked(intent.grantId, 0, "Grant not found");
@@ -191,8 +224,10 @@ export class AgentStore {
       case "pause": case "resume": {
         const pause = intent.kind === "pause";
         if (state !== (pause ? "active" : "paused")) return blocked(id, revision, "Invalid state transition");
-        if (pause) fence(db, id, now, undefined, true);
-        else resumeSchedules(db, id, now);
+        if (pause) {
+          fenceAgentParticipants(db, id, "agent-paused", now);
+          fence(db, id, now, undefined, true);
+        } else resumeSchedules(db, id, now);
         db.prepare("UPDATE agents SET state=?,revision=revision+1,updatedAt=? WHERE id=?").run(pause ? "paused" : "active", now, id);
         break;
       }
@@ -224,6 +259,7 @@ export class AgentStore {
   }
 
   private invalidate(id: string, now: number, state: AgentState): void {
+    fenceAgentParticipants(this.db, id, state === "archived" ? "agent-archived" : "agent-changed", now);
     fence(this.db, id, now);
     this.db.prepare("UPDATE agents SET epoch=epoch+1,revision=revision+1,updatedAt=?,state=? WHERE id=?").run(now, state, id);
     this.db.prepare("UPDATE threads SET epoch=(SELECT epoch FROM agents WHERE id=?),lineageId=NULL WHERE agentId=?").run(id, id);

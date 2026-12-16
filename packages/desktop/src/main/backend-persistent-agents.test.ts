@@ -203,4 +203,17 @@ describe("desktop persistent agent owner", () => {
       pending.resolve(proof);
     }
   });
+
+  it("refuses remoteInstanceRequest agent forwarding when local controller has Persistent Agents OFF", async () => {
+    const host = start();
+    const remote = host.handlers("remote");
+    const fakeInstanceId = randomUUID();
+    // Gate OFF on controller: both desktop IPC and authenticated remote clients MUST be rejected before forwarding
+    expect(Registry.load(file).getSetting("persistentAgentsEnabled")).toBe(false);
+    await expect(invoke(CH.remoteInstanceRequest, fakeInstanceId, CH.getAgents, [roster])).rejects.toThrow(/disabled/i);
+    await expect(invoke(CH.remoteInstanceRequest, fakeInstanceId, CH.commandAgent, [create()])).rejects.toThrow(/disabled/i);
+    await expect(
+      withRemoteAuth(shared, () => dispatchRequest(remote, CH.remoteInstanceRequest, [fakeInstanceId, CH.getAgents, [roster]])),
+    ).rejects.toThrow(/disabled/i);
+  });
 });

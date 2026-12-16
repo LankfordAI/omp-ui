@@ -241,6 +241,7 @@ export function isPinnedRow(
     case "fleetWake":
     case "swarmWake":
     case "planReviewWake":
+    case "agentAdvice":
     case "asyncNotify":
     case "irc":
     case "advisory":

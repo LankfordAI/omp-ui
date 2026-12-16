@@ -277,15 +277,67 @@ export function CommandPalette() {
     }
     if (state?.artifactLibraryEnabled === true) out.push({ id: "app:artifacts", group: "App", name: "Artifacts", desc: "Browse kept artifacts, exact versions, and saved data", run: () => openArtifacts() });
     if (state?.persistentAgentsEnabled) {
+      const localV1 = state.agentFeatures?.workspaceVersion === 1;
+      const activeSessionRecord = activeTabId ? findOwner(state, activeTabId)?.record : undefined;
+      const eligibleSession = activeSessionRecord && !activeSessionRecord.private && activeSessionRecord.live === "live" && activeSessionRecord.mode === "rpc-ui";
       out.push({ id: "app:agents", group: "App", name: "Open Agents", run: () => openAgents() });
       if (primary) {
         out.push(
           { id: "agents:briefing", group: "App", name: "Open Agents briefing", run: () => openAgents({ page: "briefing" }) },
           {
-            id: "agents:primary", group: "App", name: `Message ${primary.name}`, desc: "Primary agent",
+            id: "agents:primary", group: "App", name: `Ask ${primary.name}`, desc: "Primary agent",
+            run: () => openAgents({ page: "team", ref: refOf(primary) }),
+          },
+          {
+            id: "agents:assign", group: "App", name: `Assign to ${primary.name}`, desc: "Open responsibilities",
+            run: () => openAgents({ page: "team", ref: refOf(primary), panel: "overview" }),
+          },
+          {
+            id: "agents:remember", group: "App", name: `Remember with ${primary.name}`, desc: "Open private memory",
+            run: () => openAgents({ page: "team", ref: refOf(primary), panel: "memory" }),
+          },
+          {
+            id: "agents:followup", group: "App", name: `Follow up with ${primary.name}`, desc: "Open Home conversation",
             run: () => openAgents({ page: "team", ref: refOf(primary) }),
           },
         );
+      }
+      if (localV1) {
+        out.push(
+          { id: "agents:new", group: "App", name: "New agent", desc: "Create a personal assistant or specialist", run: () => openAgents({ page: "create" }) },
+          { id: "agents:templates", group: "App", name: "Browse templates", desc: "Explore starter jobs and kits", run: () => openAgents({ page: "catalog" }) },
+        );
+        if (eligibleSession) {
+          out.push(
+            {
+              id: "agents:fromSession",
+              group: "App",
+              name: "Create agent from session",
+              desc: "Promote reviewed non-private excerpts from this session into a new paused agent",
+              run: () => openAgents({ page: "create", createMode: "promote", promoteSessionId: activeSessionRecord?.sessionId ?? null }),
+            },
+            {
+              id: "agents:consult",
+              group: "App",
+              name: "Consult an agent about this session",
+              desc: "Type @ in the composer and choose Consult once",
+              run: () => {
+                const el = document.querySelector<HTMLElement>("[data-composer-input]");
+                el?.focus();
+              },
+            },
+            {
+              id: "agents:invite",
+              group: "App",
+              name: "Invite an agent to this session",
+              desc: "Type @ in the composer and choose Invite to session",
+              run: () => {
+                const el = document.querySelector<HTMLElement>("[data-composer-input]");
+                el?.focus();
+              },
+            },
+          );
+        }
       }
       out.push(
         { id: "agents:queue", group: "App", name: "Open Agents work queue", run: () => openAgents({ page: "queue" }) },

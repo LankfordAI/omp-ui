@@ -4,12 +4,12 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-const VERSION = 1;
+export const VERSION = 2;
 export const BACKUP = 0x4147424b;
 
 // Keep the owner in composite foreign keys as well as in lookup predicates. A
 // UUID from a different agent must never link a check, reply or decision to it.
-const schema = `
+export const baseSchema = `
 CREATE TABLE owner(singleton INTEGER PRIMARY KEY CHECK(singleton=1), hostId TEXT NOT NULL UNIQUE,
   machine TEXT, pid INTEGER) STRICT;
 CREATE TABLE settings(operator TEXT PRIMARY KEY, primaryHostId TEXT, primaryAgentId TEXT, revision INTEGER NOT NULL,
@@ -104,6 +104,243 @@ CREATE INDEX activity_owner ON activity(agentId,seq);
 CREATE INDEX activity_retention ON activity(at);
 `;
 
+// Additive v2 DDL: preserves all v1 SELECT and positional INSERT contracts.
+export const v2Schema = `
+CREATE TABLE agent_images(
+  digest TEXT PRIMARY KEY,
+  png BLOB NOT NULL
+) STRICT;
+CREATE TABLE agent_profiles(
+  agentId TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+  mark TEXT NOT NULL CHECK(mark IN ('apex','compass','shield','orbit','prism','stack','wave','knot','leaf','beacon','arch','grid')),
+  accent TEXT NOT NULL CHECK(accent IN ('signal','copper','iris','rose','cool','ink')),
+  imageDigest TEXT REFERENCES agent_images(digest) ON DELETE SET NULL,
+  style TEXT NOT NULL DEFAULT 'balanced' CHECK(style IN ('concise','balanced','detailed')),
+  initiative TEXT NOT NULL DEFAULT 'helpful' CHECK(initiative IN ('quiet','helpful','proactive')),
+  setupStage TEXT NOT NULL DEFAULT 'complete' CHECK(setupStage IN ('welcome','discover','trial','complete','skipped')),
+  pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
+  quietUntil INTEGER,
+  revision INTEGER NOT NULL DEFAULT 1
+) STRICT;
+CREATE INDEX agent_profile_pinned ON agent_profiles(pinned,agentId);
+CREATE TABLE agent_workspace(
+  operator TEXT PRIMARY KEY,
+  landing TEXT NOT NULL DEFAULT 'resume' CHECK(landing IN ('resume','briefing')),
+  revision INTEGER NOT NULL DEFAULT 1
+) STRICT;
+CREATE TABLE agent_templates(
+  id TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK(version>0),
+  digest TEXT NOT NULL,
+  origin TEXT NOT NULL CHECK(origin IN ('bundled','local','community')),
+  manifest TEXT NOT NULL,
+  createdAt INTEGER NOT NULL,
+  PRIMARY KEY(id,version)
+) STRICT;
+CREATE INDEX agent_template_origin ON agent_templates(origin,createdAt);
+CREATE TABLE agent_installs(
+  id TEXT PRIMARY KEY,
+  agentId TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  templateId TEXT NOT NULL,
+  version INTEGER NOT NULL CHECK(version>0),
+  digest TEXT NOT NULL,
+  ownerLabel TEXT NOT NULL DEFAULT '',
+  inputs TEXT NOT NULL DEFAULT '{}',
+  stage TEXT NOT NULL CHECK(stage IN ('draft','tried','active','discarded','removed')),
+  itemId TEXT,
+  revision INTEGER NOT NULL DEFAULT 1,
+  UNIQUE(agentId,id),
+  FOREIGN KEY(agentId,itemId) REFERENCES items(agentId,id) ON DELETE SET NULL
+) STRICT;
+CREATE INDEX agent_install_owner ON agent_installs(agentId,stage);
+CREATE INDEX agent_install_item ON agent_installs(itemId) WHERE itemId IS NOT NULL;
+CREATE TABLE agent_job_access(
+  agentId TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  itemId TEXT NOT NULL,
+  grantId TEXT NOT NULL,
+  createdForJob INTEGER NOT NULL DEFAULT 0 CHECK(createdForJob IN (0,1)),
+  PRIMARY KEY(itemId,grantId),
+  FOREIGN KEY(agentId,itemId) REFERENCES items(agentId,id) ON DELETE CASCADE,
+  FOREIGN KEY(agentId,grantId) REFERENCES grants(agentId,id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX agent_job_access_owner ON agent_job_access(agentId,grantId);
+CREATE TABLE agent_outputs(
+  id TEXT PRIMARY KEY,
+  agentId TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  executionId TEXT NOT NULL REFERENCES executions(id) ON DELETE CASCADE,
+  threadId TEXT NOT NULL,
+  itemId TEXT,
+  kind TEXT NOT NULL CHECK(kind IN ('text','markdown','csv')),
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  sources TEXT NOT NULL DEFAULT '[]',
+  at INTEGER NOT NULL,
+  UNIQUE(executionId,kind),
+  FOREIGN KEY(agentId,threadId) REFERENCES threads(agentId,id) ON DELETE CASCADE,
+  FOREIGN KEY(agentId,itemId) REFERENCES items(agentId,id) ON DELETE SET NULL
+) STRICT;
+CREATE INDEX agent_output_owner ON agent_outputs(agentId,at);
+CREATE TABLE agent_connections(
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  accountRef TEXT NOT NULL,
+  descriptor TEXT NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  disabledAt INTEGER
+) STRICT;
+CREATE INDEX agent_connection_kind ON agent_connections(kind,disabledAt);
+CREATE TABLE agent_resources(
+  id TEXT PRIMARY KEY,
+  connectionId TEXT NOT NULL REFERENCES agent_connections(id) ON DELETE CASCADE,
+  revision INTEGER NOT NULL DEFAULT 1,
+  label TEXT NOT NULL,
+  source TEXT NOT NULL,
+  selector TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  disabledAt INTEGER
+) STRICT;
+CREATE INDEX agent_resource_connection ON agent_resources(connectionId,disabledAt);
+CREATE TABLE agent_suggestion_keys(
+  agentId TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  sourceId TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  topicHash TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK(decision IN ('dismissed','not_interested','snoozed')),
+  untilMs INTEGER,
+  PRIMARY KEY(agentId,sourceId,digest,topicHash)
+) STRICT;
+CREATE INDEX agent_suggestion_until ON agent_suggestion_keys(agentId,untilMs) WHERE untilMs IS NOT NULL;
+CREATE TABLE agent_job_triggers(
+  itemId TEXT PRIMARY KEY,
+  agentId TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('event','beforeEvent')),
+  resourceId TEXT NOT NULL,
+  sourceRevision INTEGER NOT NULL DEFAULT 1,
+  lastEventKey TEXT,
+  nextAt INTEGER,
+  revision INTEGER NOT NULL DEFAULT 1,
+  FOREIGN KEY(agentId,itemId) REFERENCES items(agentId,id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX agent_job_trigger_due ON agent_job_triggers(nextAt) WHERE nextAt IS NOT NULL;
+CREATE INDEX agent_job_trigger_resource ON agent_job_triggers(resourceId,kind);
+CREATE TABLE agent_handoffs(
+  agentId TEXT NOT NULL,
+  itemId TEXT NOT NULL,
+  hostId TEXT NOT NULL,
+  tabId TEXT NOT NULL,
+  sessionId TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open','running','settled','closed','failed')),
+  PRIMARY KEY(itemId,hostId,tabId),
+  FOREIGN KEY(agentId,itemId) REFERENCES items(agentId,id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX agent_handoff_owner ON agent_handoffs(agentId,status);
+CREATE TABLE agent_participants(
+  id TEXT PRIMARY KEY,
+  agentId TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  sessionId TEXT NOT NULL,
+  tabId TEXT NOT NULL,
+  processKey TEXT NOT NULL,
+  agentEpoch INTEGER NOT NULL,
+  scope TEXT NOT NULL,
+  contextDigest TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK(mode IN ('requested','proactive','collaborative')),
+  followNew INTEGER NOT NULL DEFAULT 0 CHECK(followNew IN (0,1)),
+  autoShare INTEGER NOT NULL DEFAULT 0 CHECK(autoShare IN (0,1)),
+  knowledgeIds TEXT NOT NULL DEFAULT '[]',
+  expiresAt INTEGER NOT NULL,
+  turnsLeft INTEGER NOT NULL CHECK(turnsLeft>=0),
+  autoReviewsLeft INTEGER NOT NULL DEFAULT 5 CHECK(autoReviewsLeft>=0),
+  autoSharesLeft INTEGER NOT NULL DEFAULT 3 CHECK(autoSharesLeft>=0),
+  lastReviewAt INTEGER,
+  heartbeatAt INTEGER,
+  revision INTEGER NOT NULL DEFAULT 1,
+  endedAt INTEGER,
+  reason TEXT,
+  UNIQUE(agentId,id)
+) STRICT;
+CREATE UNIQUE INDEX agent_participant_active ON agent_participants(sessionId,agentId) WHERE endedAt IS NULL;
+CREATE INDEX agent_participant_session ON agent_participants(sessionId,endedAt);
+CREATE INDEX agent_participant_expires ON agent_participants(expiresAt) WHERE endedAt IS NULL;
+CREATE TABLE agent_exchanges(
+  id TEXT PRIMARY KEY,
+  agentId TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  sessionId TEXT NOT NULL,
+  participantId TEXT,
+  threadId TEXT NOT NULL,
+  executionId TEXT NOT NULL UNIQUE REFERENCES executions(id) ON DELETE CASCADE,
+  anchor TEXT NOT NULL,
+  question TEXT NOT NULL,
+  reply TEXT,
+  contextDigest TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending','ready','shared','dismissed','cancelled','failed','unknown')),
+  at INTEGER NOT NULL,
+  revision INTEGER NOT NULL DEFAULT 1,
+  FOREIGN KEY(agentId,threadId) REFERENCES threads(agentId,id) ON DELETE CASCADE,
+  FOREIGN KEY(agentId,participantId) REFERENCES agent_participants(agentId,id) ON DELETE SET NULL
+) STRICT;
+CREATE INDEX agent_exchange_session ON agent_exchanges(sessionId,at);
+CREATE INDEX agent_exchange_participant ON agent_exchanges(participantId) WHERE participantId IS NOT NULL;
+CREATE TABLE agent_shares(
+  exchangeId TEXT PRIMARY KEY REFERENCES agent_exchanges(id) ON DELETE CASCADE,
+  wakeId TEXT NOT NULL UNIQUE,
+  sessionId TEXT NOT NULL,
+  replyDigest TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('pending','delivered','unknown','failed')),
+  at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX agent_share_session ON agent_shares(sessionId,state);
+CREATE TABLE agent_execution_scope(
+  executionId TEXT PRIMARY KEY REFERENCES executions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK(kind IN ('trial','consult','participation','draftTemplate','summary')),
+  agentId TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  sessionId TEXT,
+  installId TEXT,
+  payload TEXT NOT NULL,
+  expiresAt INTEGER
+) STRICT;
+CREATE INDEX agent_execution_scope_owner ON agent_execution_scope(agentId,kind);
+CREATE TABLE agent_review_slots(
+  participantId TEXT NOT NULL REFERENCES agent_participants(id) ON DELETE CASCADE,
+  turnDigest TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY(participantId,turnDigest)
+) STRICT;
+CREATE INDEX agent_review_slots_at ON agent_review_slots(at);
+`;
+
+export function verifySchemaObjects(db: DatabaseSync, ddl: string): void {
+  const hasObject = db.prepare("SELECT 1 FROM sqlite_schema WHERE type=? AND name=?");
+  for (const [, type, name] of ddl.matchAll(/^CREATE (?:UNIQUE )?(TABLE|INDEX) (\w+)/gm)) {
+    if (!hasObject.get(type.toLowerCase(), name)) throw new Error("Incomplete agent schema");
+  }
+}
+
+export function migrateSchema(db: DatabaseSync, hostId?: string): void {
+  const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+  if (version < 0 || version > VERSION) throw new Error("Unsupported agent schema version");
+  if (version === 0) {
+    if (!hostId) throw new Error("Missing agent host");
+    db.exec(baseSchema);
+    db.exec(v2Schema);
+    db.prepare("INSERT INTO owner(singleton,hostId) VALUES(1,?)").run(hostId);
+    verifySchemaObjects(db, baseSchema);
+    verifySchemaObjects(db, v2Schema);
+    db.exec(`PRAGMA user_version=${VERSION}`);
+    return;
+  }
+  if (version === 1) {
+    verifySchemaObjects(db, baseSchema);
+    db.exec(v2Schema);
+    verifySchemaObjects(db, baseSchema);
+    verifySchemaObjects(db, v2Schema);
+    db.exec(`PRAGMA user_version=${VERSION}`);
+    return;
+  }
+  verifySchemaObjects(db, baseSchema);
+  verifySchemaObjects(db, v2Schema);
+}
+
 export function atomic<T>(db: DatabaseSync, fn: () => T): T {
   const nested = db.isTransaction;
   db.exec(nested ? "SAVEPOINT agent_write" : "BEGIN IMMEDIATE");
@@ -163,15 +400,9 @@ export function openStore(registryDir: string, hostId: string): DatabaseSync {
       throw new Error("Corrupt agent database");
     }
     if (version === 0 && db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get()) throw new Error("Unrecognized agent schema");
-    if (version === VERSION) {
-      // quick_check cannot tell if an entire required table or unique index
-      // has disappeared. Never admit a writer without its dedupe fences.
-      const hasObject = db.prepare("SELECT 1 FROM sqlite_schema WHERE type=? AND name=?");
-      for (const [, type, name] of schema.matchAll(/^CREATE (?:UNIQUE )?(TABLE|INDEX) (\w+)/gm)) {
-        if (!hasObject.get(type.toLowerCase(), name)) throw new Error("Incomplete agent schema");
-      }
-    }
-    if (existing && version < VERSION) {
+    if (version >= 1) verifySchemaObjects(db, baseSchema);
+    if (version === VERSION) verifySchemaObjects(db, v2Schema);
+    if (existing && version > 0 && version < VERSION) {
       // VACUUM INTO includes committed WAL frames. Mark copies non-executable;
       // offline restore must fence dispatches and reconcile before activation.
       const copy = `${file}.v${version}.${randomUUID()}.bak`;
@@ -182,11 +413,7 @@ export function openStore(registryDir: string, hostId: string): DatabaseSync {
     }
     db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
     atomic(db, () => {
-      if (version === 0) {
-        db.exec(schema);
-        db.prepare("INSERT INTO owner(singleton,hostId) VALUES(1,?)").run(hostId);
-        db.exec(`PRAGMA user_version=${VERSION}`);
-      }
+      migrateSchema(db, hostId);
       acquireWriter(db, hostId);
     });
     return db;

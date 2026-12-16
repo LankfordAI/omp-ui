@@ -47,6 +47,7 @@ import { createFleetSlice } from "./store/slices/fleet";
 import { createLabSlice } from "./store/slices/lab";
 import { createArtifactsSlice } from "./store/slices/artifacts";
 import { createAgentsSlice } from "./store/slices/agents";
+import { createAgentParticipationSlice } from "./store/slices/agent-participation";
 import {
   createRoutinesSlice,
   type PendingRoutineNavigation,
@@ -620,6 +621,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...createArtifactsSlice(set, get),
     ...createRoutinesSlice(set, get),
     ...createAgentsSlice(set, get),
+    ...createAgentParticipationSlice(set, get),
     ...createCustomizationsSlice(set, get),
     ...createSwarmSlice(set, get, m),
     worktreeSetupState: {},

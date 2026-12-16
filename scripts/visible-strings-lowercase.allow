@@ -22,6 +22,13 @@ components/OmpUpdateCard.tsx: omp is not installed
 components/ProjectSettings.tsx: modelRoles.advisor
 components/ProjectSettings.tsx: provider/model-id
 components/ProjectSettings.tsx: provider/model-id[:level]
+components/agents/AgentConnections.tsx: alerts@example.com
+components/agents/AgentConnections.tsx: gpt-4.1-mini
+components/agents/AgentConnections.tsx: https://api.openai.com/v1/chat/completions
+components/agents/AgentConnections.tsx: https://mcp.example.com
+components/agents/AgentConnections.tsx: inbound-slack
+components/agents/AgentConnections.tsx: list_issues
+components/agents/AgentConnections.tsx: work-account
 components/Settings.tsx: omp
 components/settings/ProjectWorkspaceSection.tsx: npm ci --prefer-offline
 components/ShareLiveConfirmDialog.tsx: omp opens a live Collab room. Before the first share:
