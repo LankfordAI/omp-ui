@@ -248,6 +248,15 @@ type ModelPaletteProps = {
       defaultHint: string;
       onPick(selector: string | null): void;
     }
+  | {
+      /** Persistent Agent model picker: null leaves the agent as an inactive draft. */
+      variant: "agent";
+      /** Stored modelId ("provider/id" or legacy broker UUID), or null for no model. */
+      current: string | null;
+      /** Optional hint under the "No model" row. */
+      emptyHint?: string;
+      onPick(selector: string | null): void;
+    }
 );
 
 type ModelPaletteRow =
@@ -256,6 +265,7 @@ type ModelPaletteRow =
   | { kind: "omp-default" }
   | { kind: "project-default" }
   | { kind: "swarm-role-default" }
+  | { kind: "agent-none" }
   | { kind: "model"; model: ModelInfo };
 
 function selectorFor(model: ModelInfo): string {
@@ -383,6 +393,21 @@ export function ModelPalette(props: ModelPaletteProps) {
       ]) !== null
     );
   }, [props.variant, query, swarmRoleDefaultLabel, swarmRoleDefaultHint]);
+  const agentEmptyHint =
+    props.variant === "agent"
+      ? (props.emptyHint ?? "Leave as an inactive draft with no inference")
+      : "";
+  const showAgentNone = useMemo(() => {
+    if (props.variant !== "agent") return false;
+    if (query.trim() === "") return true;
+    return (
+      fuzzyBest(query, [
+        { text: "No model", weight: 1 },
+        { text: "inactive draft", weight: 0.9 },
+        { text: agentEmptyHint, weight: 0.7 },
+      ]) !== null
+    );
+  }, [props.variant, query, agentEmptyHint]);
   const rows = useMemo<ModelPaletteRow[]>(() => {
     const modelRows: ModelPaletteRow[] = shown.map((model) => ({ kind: "model", model }));
     if (props.variant === "subagent") {
@@ -398,10 +423,13 @@ export function ModelPalette(props: ModelPaletteProps) {
     if (props.variant === "swarm-role") {
       return showSwarmRoleDefault ? [{ kind: "swarm-role-default" }, ...modelRows] : modelRows;
     }
+    if (props.variant === "agent") {
+      return showAgentNone ? [{ kind: "agent-none" }, ...modelRows] : modelRows;
+    }
     return props.variant === "advisor" && !isFavoritesTab
       ? [{ kind: "configured-advisor" }, ...modelRows]
       : modelRows;
-  }, [shown, props.variant, allowInherit, isFavoritesTab, showRoutineDefault, showSwarmRoleDefault]);
+  }, [shown, props.variant, allowInherit, isFavoritesTab, showRoutineDefault, showSwarmRoleDefault, showAgentNone]);
 
   const pickRow = (row: ModelPaletteRow) => {
     if (row.kind === "configured-advisor") {
@@ -422,6 +450,10 @@ export function ModelPalette(props: ModelPaletteProps) {
     }
     if (row.kind === "swarm-role-default") {
       if (props.variant === "swarm-role") props.onPick(null);
+      return;
+    }
+    if (row.kind === "agent-none") {
+      if (props.variant === "agent") props.onPick(null);
       return;
     }
     if (props.variant === "main") props.onPick(row.model);
@@ -526,7 +558,7 @@ export function ModelPalette(props: ModelPaletteProps) {
             {shown.length === 0 && tabTotal === 0 && !isFavoritesTab && (
               <p className="px-3 py-3 text-xs text-ink-dim">No models for this provider</p>
             )}
-            {shown.length === 0 && tabTotal > 0 && !showRoutineDefault && !showSwarmRoleDefault && (
+            {shown.length === 0 && tabTotal > 0 && !showRoutineDefault && !showSwarmRoleDefault && !showAgentNone && (
               <p className="px-3 py-3 text-xs text-ink-dim">Nothing matches that search</p>
             )}
 
@@ -654,6 +686,33 @@ export function ModelPalette(props: ModelPaletteProps) {
                 );
               }
 
+              if (row.kind === "agent-none") {
+                const isCurrent = props.variant === "agent" && props.current === null;
+                return (
+                  <button
+                    key="agent-none"
+                    type="button"
+                    ref={index === active ? activeRef : null}
+                    onMouseEnter={() => setActive(index)}
+                    onClick={() => pickRow(row)}
+                    className={cn(
+                      "flex w-full items-center gap-2 px-3 py-1.5 text-left",
+                      index === active ? "bg-hover" : isCurrent ? "bg-raised" : "hover:bg-raised",
+                    )}
+                  >
+                    <span className="grid w-2 shrink-0 place-items-center">
+                      {isCurrent && <Dot tone="signal" title="In use" />}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm text-ink">No model (inactive draft)</span>
+                      <span className="block truncate font-mono text-xs text-ink-faint">
+                        {agentEmptyHint}
+                      </span>
+                    </span>
+                  </button>
+                );
+              }
+
 
               const { model } = row;
               const modelKey = selectorFor(model);
@@ -696,13 +755,13 @@ export function ModelPalette(props: ModelPaletteProps) {
                     </span>
                     <span className="model-palette-chips flex shrink-0 items-center gap-1">
                       {model.reasoning === true && <Chip tone="iris">Reasoning</Chip>}
-                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role") &&
+                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role" || props.variant === "agent") &&
                         model.input?.includes("image") === true && <Chip tone="signal">Vision</Chip>}
-                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role") &&
+                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role" || props.variant === "agent") &&
                         window !== null && (
                           <Chip mono title={`${model.contextWindow ?? ""} token context window`}>{window}</Chip>
                         )}
-                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role") &&
+                      {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role" || props.variant === "agent") &&
                         price !== null && (
                           <Chip mono title="USD per million tokens (input/output)">{price}</Chip>
                         )}
@@ -727,6 +786,7 @@ export function ModelPalette(props: ModelPaletteProps) {
               props.variant !== "main" &&
                 props.variant !== "routine" &&
                 props.variant !== "swarm-role" &&
+                props.variant !== "agent" &&
                 "model-palette-kbd",
             )}
           >
@@ -757,7 +817,7 @@ export function ModelPalette(props: ModelPaletteProps) {
               <Kbd>{formatHotkey("arrowright")}</Kbd>
               Panes
             </span>
-            {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role") && (
+            {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role" || props.variant === "agent") && (
               <>
                 <span className="flex-1" />
                 {props.instanceId === null ? (

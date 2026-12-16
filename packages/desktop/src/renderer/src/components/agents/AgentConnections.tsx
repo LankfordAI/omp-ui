@@ -28,6 +28,8 @@ const PRESETS = [
 export function AgentConnections({ agent, page }: HomeProps) {
   const fetchAgentPage = useStore((s) => s.fetchAgentPage);
   const submitAgent = useStore((s) => s.submitAgent);
+  const openSettings = useStore((s) => s.openSettings);
+  const isLocalHost = useStore((s) => s.state?.agentFeatures?.hostId === page.hostId);
   const [connections, setConnections] = useState<AgentConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -209,25 +211,47 @@ export function AgentConnections({ agent, page }: HomeProps) {
         Connections bind accounts and read-only selectors on the owning host. Credentials stay sealed in the owner’s key store. A connection never grants agent access on its own.
       </p>
 
-      <div className="rounded-md border border-line bg-surface p-2.5 text-xs">
-        <div className="font-medium text-ink">Available models on this host ({page.models.length})</div>
-        {page.models.length === 0 ? (
-          <p className="mt-1 text-ink-dim">
-            No isolated agent models configured yet. Add an OpenAI-compatible account below using a sealed provider key reference (OAuth/CLI sessions are not exported to isolated agents).
-          </p>
-        ) : (
-          <ul className="mt-1 space-y-1 text-ink-mid">
-            {page.models.map((m) => (
-              <li key={m.id} className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium text-ink">{m.account} · {m.model}</span>
-                <span className="shrink-0 text-[11px] text-ink-dim">
-                  {m.inputMicroUsdPerMillion !== null ? "Priced" : "Price unknown"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      {(() => {
+        const brokerModels = page.models.filter((m) => m.source !== "omp");
+        const ompCount = page.ompModelCount ?? 0;
+        const totalCount = ompCount + brokerModels.length;
+        return (
+          <div className="rounded-md border border-line bg-surface p-2.5 text-xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-medium text-ink">Available models on this host ({totalCount})</div>
+              {isLocalHost && (
+                <button
+                  type="button"
+                  onClick={() => openSettings("providers")}
+                  className="text-signal underline decoration-dotted hover:text-ink"
+                >
+                  Settings → Providers
+                </button>
+              )}
+            </div>
+            <p className="text-ink-dim">
+              {ompCount > 0
+                ? `${ompCount} standard omp ${ompCount === 1 ? "model" : "models"} available from this host’s configured providers.`
+                : "No standard omp models configured on this host yet."}
+            </p>
+            {brokerModels.length > 0 && (
+              <div className="space-y-1 border-t border-line pt-2">
+                <div className="font-medium text-ink-mid">Optional isolated broker accounts ({brokerModels.length})</div>
+                <ul className="space-y-1 text-ink-mid">
+                  {brokerModels.map((m) => (
+                    <li key={m.id} className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium text-ink">{m.account} · {m.model}</span>
+                      <span className="shrink-0 text-[11px] text-ink-dim">
+                        {m.inputMicroUsdPerMillion !== null ? "Priced" : "Price unknown"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {adding && (
         <form onSubmit={(e) => void saveConnection(e)} className="space-y-2.5 rounded-md border border-line-strong bg-surface p-3 text-xs">

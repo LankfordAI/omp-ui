@@ -6,6 +6,12 @@ import { Button } from "../ui";
 import { agentCommand } from "./actions";
 import { AgentImport } from "./AgentImport";
 import { AgentMark, AgentMarkPicker } from "./AgentMark";
+import {
+  AgentModelControl,
+  pickDefaultAgentModel,
+  useAgentHostCatalog,
+  useAgentHostFavorites,
+} from "./AgentModelControl";
 import { field, localZone } from "./HomeControls";
 
 const INTEREST_OPTIONS = ["Work & projects", "Operations & monitoring", "Learning & reading", "Personal & household", "Other"] as const;
@@ -67,14 +73,24 @@ export function AgentCreate({
   const [desiredOutput, setDesiredOutput] = useState<AgentStyle>("balanced");
   const [quietNote, setQuietNote] = useState("Evenings after 20:00 and weekends");
 
+  const { models: catalogModels, instanceId } = useAgentHostCatalog(page.hostId, page.models);
+  const favorites = useAgentHostFavorites(instanceId);
   const [name, setName] = useState("Atlas");
   const [purpose, setPurpose] = useState("Help keep track of commitments, summaries, and follow-ups.");
   const [mark, setMark] = useState<Mark>("apex");
   const [accent, setAccent] = useState<Accent>("signal");
-  const [modelId, setModelId] = useState<string>(() => page.models[0]?.id ?? "");
+  const [modelId, setModelId] = useState<string | null>(() => page.models[0]?.id ?? null);
+  const [thinkingLevel, setThinkingLevel] = useState<string | null>(null);
+  const [modelTouched, setModelTouched] = useState(false);
   const [makePrimary, setMakePrimary] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (modelTouched || modelId !== null || catalogModels.length === 0) return;
+    const picked = pickDefaultAgentModel(catalogModels, favorites);
+    if (picked !== null) setModelId(picked);
+  }, [catalogModels, favorites, modelId, modelTouched]);
 
   function applyPreset(presetId: string) {
     const p = SPECIALIST_PRESETS.find((x) => x.id === presetId);
@@ -104,7 +120,8 @@ export function AgentCreate({
             name: name.trim(),
             avatar: "",
             purpose: fullPurpose,
-            modelId: modelId || null,
+            modelId,
+            thinkingLevel,
             timeZone: localZone,
           },
           0,
@@ -406,19 +423,23 @@ export function AgentCreate({
                     <option value="detailed">Detailed</option>
                   </select>
                 </label>
-                <label className="grid gap-1 text-xs text-ink-mid">
-                  Model & account
-                  <select
-                    value={modelId}
-                    onChange={(e) => setModelId(e.target.value)}
-                    className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
-                  >
-                    <option value="">Inactive draft (choose model later)</option>
-                    {page.models.map((m) => (
-                      <option key={m.id} value={m.id}>{m.account} · {m.model}</option>
-                    ))}
-                  </select>
-                </label>
+                <div className="grid gap-1 text-xs text-ink-mid">
+                  <span>Model &amp; thinking</span>
+                  <AgentModelControl
+                    hostId={page.hostId}
+                    pageModels={page.models}
+                    modelId={modelId}
+                    thinkingLevel={thinkingLevel}
+                    disabled={saving}
+                    label="Model"
+                    emptyHint="Inactive draft (choose model later)"
+                    onChange={(next) => {
+                      setModelTouched(true);
+                      setModelId(next.modelId);
+                      setThinkingLevel(next.thinkingLevel);
+                    }}
+                  />
+                </div>
               </div>
 
               <label className="flex min-h-9 cursor-pointer items-center gap-2 text-xs text-ink">

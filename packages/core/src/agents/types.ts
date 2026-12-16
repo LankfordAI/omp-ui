@@ -15,6 +15,7 @@ export interface AgentFeatures {
 }
 export interface AgentSettings {
   name: string; avatar: string; purpose: string; instructions: string; modelId: string | null;
+  thinkingLevel?: string | null;
   mode: AgentMode; learning: boolean; discovery: boolean; vacation: boolean; timeZone: string;
   frequencyMinutes: number; startHour: number; endHour: number; dailyMicroUsd: number; dailyCalls: number;
   dailyTokens: number; timeoutSeconds: number;
@@ -193,6 +194,7 @@ export interface JobReview {
   expiresAt: number;
   account: string | null;
   model: AgentModel | null;
+  thinkingLevel?: string | null;
   sourceLabels: string[];
   schedule: AgentScheduleInput | null;
   nextAt: number | null;
@@ -223,7 +225,7 @@ export type StudioIntent =
   | { kind: "configureConnection"; action: "save" | "test" | "revoke"; id: string; descriptor?: string }
   | { kind: "prepareJob"; installId?: string; templateId: string; version: number; digest: string; jobKey?: string;
       inputs: Record<string, string>; resourceIds: string[]; skillIds: string[]; schedule?: AgentScheduleInput;
-      identity?: { name: string; mark: Mark; accent: Accent; modelId: string | null; timeZone: string } }
+      identity?: { name: string; mark: Mark; accent: Accent; modelId: string | null; thinkingLevel?: string | null; timeZone: string } }
   | { kind: "job"; action: "trial" | "activate" | "discard" | "remove"; installId: string; digest: string }
   | { kind: "draftTemplate"; goal: string }
   | { kind: "saveOutput"; messageId: string; title: string; format: "text" | "markdown" | "csv" }
@@ -249,7 +251,20 @@ export interface AgentGrant extends GrantInput {
 }
 export interface AgentResource { id: string; label: string; source: SourceKind; fields: string[]; capability?: string; peer?: AgentRef; verb?: GrantInput["verb"] }
 export interface WorkerDetail { id: string; agentId: string; itemId: string | null; status: string; worktree: string; diff: string; transcript: string[] }
-export interface AgentModel { id: string; model: string; account: string; inputMicroUsdPerMillion: number | null; outputMicroUsdPerMillion: number | null; maxTokens: number }
+export interface AgentModel {
+  id: string;
+  model: string;
+  account: string;
+  inputMicroUsdPerMillion: number | null;
+  outputMicroUsdPerMillion: number | null;
+  maxTokens: number;
+  name?: string;
+  source?: "omp" | "broker";
+  contextWindow?: number;
+  reasoning?: boolean;
+  thinkingEfforts?: string[];
+  input?: string[];
+}
 export interface AgentThread { id: string; agentId: string; kind: "home" | "topic" | "worker" | "background"; title: string; audience: string; origin: string | null; epoch: number }
 export interface AgentMessage { id: string; threadId: string; seq: number; role: "operator" | "agent" | "system" | "external"; text: string; at: number; epoch: number; sources: string[]; originSessionId: string | null }
 export type KnowledgeKind = "fact" | "draft" | "skill" | "instruction";
@@ -267,7 +282,7 @@ export interface AgentDecision { id: string; agentId: string; itemId: string; re
 export interface AgentActivity { seq: number; agentId: string; at: number; event: string; itemId: string | null }
 export interface AgentBinding { id: string; agentId: string; kind: "telegram" | "event" | "mcp" | "alerts" | "peer"; accountId: string; recipientId: string; enabled: boolean; revision: number }
 export type AgentIntent =
-  | { kind: "create"; name: string; avatar: string; purpose: string; modelId: string | null; timeZone: string }
+  | { kind: "create"; name: string; avatar: string; purpose: string; modelId: string | null; thinkingLevel?: string | null; timeZone: string }
   | { kind: "edit"; patch: Partial<AgentSettings> }
   | { kind: "setPrimary"; ref: AgentRef | null }
   | { kind: "grant"; grant: GrantInput }
@@ -321,6 +336,7 @@ export interface AgentPage {
   agents: AgentSummary[]; grants: AgentGrant[]; items: AgentItem[]; schedules: AgentSchedule[]; decisions: AgentDecision[];
   threads: AgentThread[]; messages: AgentMessage[]; knowledge: Knowledge[]; versions: Knowledge[]; activity: AgentActivity[];
   bindings: AgentBinding[]; resources: AgentResource[]; models: AgentModel[];
+  ompModelCount?: number;
 }
 export interface Execution {
   id: string; agentId: string; threadId: string; epoch: number; itemId: string | null; rootId: string; parentId: string | null;

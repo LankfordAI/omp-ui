@@ -95,3 +95,46 @@ it.runIf(isolated)("rejects control inputs, runtime refresh and unregistered too
   expect(rail.receive({ type: "tools_changed" })).toBe(false);
   expect(fail).toHaveBeenCalledOnce();
 });
+
+it.runIf(isolated)("verifies omp-transport model provider and id on get_state and message_end", () => {
+  const launch = buildAgentLaunch(
+    { registryDir: root, agentId: randomUUID(), threadId: randomUUID(), epoch: 1 },
+    {
+      kind: "omp",
+      provider: "anthropic",
+      model: "claude-fable-5",
+      thinkingLevel: "high",
+      maxTokens: 4096,
+      ompPath: "/usr/local/bin/omp",
+    },
+  );
+  const sent: RpcFrame[] = [];
+  const fail = vi.fn();
+  const rail = new AgentRail(launch, (cmd) => { sent.push(cmd); return true; }, fail);
+  const ack = (data: unknown) => {
+    const cmd = sent.at(-1)!;
+    return rail.receive({ type: "response", id: cmd.id, command: cmd.type, data, success: true });
+  };
+  const roster = agentTools();
+  rail.start();
+  expect(ack({ protocolVersion: 2 })).toBe(true);
+  expect(ack({ toolNames: roster.map((t) => t.name) })).toBe(true);
+  expect(ack({
+    dumpTools: roster,
+    sessionFile: join(launch.lineageDir, "session.jsonl"),
+    messageCount: 0,
+    hasPendingAsyncWork: false,
+    queuedMessageCount: 0,
+    model: { provider: "anthropic", id: "claude-fable-5" },
+  })).toBe(true);
+  expect(rail.ready).toBe(true);
+  expect(rail.receive({
+    type: "message_end",
+    message: { role: "assistant", provider: "anthropic", model: "claude-fable-5" },
+  })).toBe(true);
+  expect(rail.receive({
+    type: "message_end",
+    message: { role: "assistant", provider: "openai", model: "gpt-other" },
+  })).toBe(false);
+  expect(fail).toHaveBeenCalledWith(expect.stringContaining("assistant identity changed"));
+});

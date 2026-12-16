@@ -679,7 +679,10 @@ export class MainBackend {
     this.providerOAuth = new ProviderOAuth({
       getOmpPath: () => this.ompPath,
       scratchDir: path.join(path.dirname(registryFile), "oauth-login"),
-      send: (state) => this.send(CH.onProviderOAuthState, state),
+      send: (state) => {
+        this.send(CH.onProviderOAuthState, state);
+        if (state.phase === "done") void this.agents?.refreshModels();
+      },
       onOpenUrl: openExternalSafe,
     });
     this.worktreesRoot =
@@ -1355,6 +1358,9 @@ export class MainBackend {
       hostId: this.registry.getSetting("instanceId"),
       enabled: this.registry.getSetting("persistentAgentsEnabled"),
       ompPath: () => this.ompPath,
+      readChatModels: () => readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() }),
+      providerEnv: () => this.providerKeyOverlay(),
+      hostEnv: () => process.env,
       routinesEnabled: () => this.registry.getSetting("routinesEnabled"),
       projects: () => this.registry.projects.map((project) => project.path).filter(path.isAbsolute),
       promotionSource: (sessionId) => {
@@ -2741,10 +2747,12 @@ export class MainBackend {
         [CH.readProviderKeys]: (projectCwd: string | null) => this.providerSnapshot(projectCwd),
         [CH.setProviderKey]: (projectCwd: string | null, envName: string, value: string) => {
           this.providerKeys.setKey(envName, value);
+          void this.agents?.refreshModels();
           return this.providerSnapshot(projectCwd);
         },
         [CH.clearProviderKey]: (projectCwd: string | null, envName: string) => {
           this.providerKeys.clearKey(envName);
+          void this.agents?.refreshModels();
           return this.providerSnapshot(projectCwd);
         },
         // Provider sign-ins (issues #368, #721): the flow state is pushed to
@@ -2760,8 +2768,11 @@ export class MainBackend {
         [CH.cancelProviderOAuth]: () => {
           this.providerOAuth.cancel();
         },
-        [CH.signOutProviderOAuth]: (id: string, credentialId: number) =>
-          this.providerOAuth.signOut(id, credentialId),
+        [CH.signOutProviderOAuth]: async (id: string, credentialId: number) => {
+          const result = await this.providerOAuth.signOut(id, credentialId);
+          void this.agents?.refreshModels();
+          return result;
+        },
         [CH.setWindowChrome]: (background: string, symbol: string) => {
           if (this.win.isDestroyed()) return;
           try {

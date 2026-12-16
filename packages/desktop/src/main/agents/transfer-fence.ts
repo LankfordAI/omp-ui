@@ -2,6 +2,7 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { canonicalCheckoutKey, type RoutineInput, type RoutineRecord } from "@omp-ui/core";
+import { AGENT_SCHEMA_VERSION } from "@omp-ui/core/agents/store";
 import type { RoutineServiceDeps } from "../routine-service";
 
 const linked = "Routine is linked to an agent";
@@ -30,7 +31,7 @@ function loadLinked(registryDir: string): Set<string> {
   try {
     db.exec("PRAGMA trusted_schema=OFF");
     const userVersion = Number(db.prepare("PRAGMA user_version").get()?.user_version);
-    if ((userVersion !== 1 && userVersion !== 2) ||
+    if (!Number.isInteger(userVersion) || userVersion < 1 || userVersion > AGENT_SCHEMA_VERSION ||
         db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw new Error("Agent storage unavailable");
     return new Set(db.prepare("SELECT routineId FROM schedules WHERE routineId IS NOT NULL").all().map(r => String(r.routineId)));
   } finally {

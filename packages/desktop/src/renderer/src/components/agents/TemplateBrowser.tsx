@@ -118,7 +118,7 @@ export function TemplateBrowser({
   }, [defaultAgent, fetchAgentPage, initialInstallId, page.hostId]);
 
   const entries = useMemo<CatalogEntry[]>(() => {
-    const hasModel = page.models.length > 0;
+    const hasModel = page.models.length > 0 || (page.ompModelCount ?? 0) > 0;
     const rawList: Array<{ template: AgentTemplate; digest: string; origin: "bundled" | "local" | "community" }> = [];
     if (records.length > 0) {
       for (const rec of records) {
@@ -135,7 +135,7 @@ export function TemplateBrowser({
       ...r,
       readiness: matchTemplate(r.template, catalogResources, { hasModel, routinesEnabled }),
     }));
-  }, [catalogResources, page.models.length, records, routinesEnabled]);
+  }, [catalogResources, page.models.length, page.ompModelCount, records, routinesEnabled]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

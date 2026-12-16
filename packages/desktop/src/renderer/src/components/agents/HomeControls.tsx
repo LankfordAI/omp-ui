@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { AgentIntent, AgentModel, AgentPage, AgentSettings, AgentSummary, Receipt } from "@omp-ui/core/agents/types";
+import { thinkingDisplayLabel } from "../../lib/thinking-labels";
 import { useStore } from "../../store";
 import { Button } from "../ui";
 import { agentCommand, refOf } from "./actions";
@@ -76,11 +77,12 @@ export function dollars(micro: number) {
 }
 
 export function BudgetSummary({ settings, model }: { settings: AgentSettings; model?: AgentModel }) {
-  const { dailyMicroUsd, dailyCalls, dailyTokens } = settings;
+  const { dailyMicroUsd, dailyCalls, dailyTokens, thinkingLevel } = settings;
   const known = model && priced(model);
   const blocked = !model || (known ? !dailyMicroUsd : dailyMicroUsd > 0 || !dailyCalls || !dailyTokens);
+  const thinkingText = thinkingLevel ? ` · ${thinkingDisplayLabel(thinkingLevel)} thinking` : "";
   return <div className={hint}>
-    {model ? <p>{model.model} ({model.account}). {known
+    {model ? <p>{model.name ?? model.model} ({model.account}){thinkingText}. {known
       ? `${dollars(model.inputMicroUsdPerMillion!)} input and ${dollars(model.outputMicroUsdPerMillion!)} output per million tokens.`
       : "Cost unknown. Dollar limits can’t be enforced. Set a call limit and a token limit, and leave the dollar limit at zero."}</p>
       : <p>Select an available model in Settings to get replies.</p>}

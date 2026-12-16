@@ -84,3 +84,74 @@ it("retains records but blocks execution on an unavailable runtime and rejects P
   expect((await service.submit(operator, promote)).reason).toMatch(/Private/);
   expect(service.query(operator, { page: "roster" }).agents).toHaveLength(1);
 });
+
+it("loads omp chat models, scopes page.models, validates thinkingLevel on create/edit, and refreshes on model changes", async () => {
+  let models = [
+    {
+      provider: "anthropic",
+      id: "claude-fable-5",
+      name: "Claude Fable 5",
+      maxTokens: 4096,
+      reasoning: true,
+      thinking: { efforts: ["low", "high"] },
+      cost: { input: 3, output: 15 },
+    },
+  ];
+  const svc = new AgentService({
+    ...options,
+    enabled: true,
+    readChatModels: async () => ({ discovered: true, error: null, models }),
+    providerEnv: () => ({ ANTHROPIC_API_KEY: "test" }),
+  });
+  try {
+    await svc.boot();
+    const initialPage = svc.query(operator, { page: "roster" });
+    expect(initialPage.ompModelCount).toBe(1);
+    expect(initialPage.models).toEqual([]);
+
+    const bad = await svc.submit(operator, {
+      requestId: randomUUID(),
+      expectedRevision: 0,
+      target: null,
+      intent: {
+        kind: "create",
+        name: "Bad",
+        avatar: "",
+        purpose: "Test",
+        modelId: "anthropic/claude-fable-5",
+        thinkingLevel: "max",
+        timeZone: "UTC",
+      },
+    });
+    expect(bad.status).toBe("blocked");
+    expect(bad.reason).toMatch(/not supported/);
+
+    const ok = await svc.submit(operator, {
+      requestId: randomUUID(),
+      expectedRevision: 0,
+      target: null,
+      intent: {
+        kind: "create",
+        name: "Good",
+        avatar: "",
+        purpose: "Test",
+        modelId: "anthropic/claude-fable-5",
+        thinkingLevel: "high",
+        timeZone: "UTC",
+      },
+    });
+    expect(ok.status).toBe("accepted");
+
+    const afterCreate = svc.query(operator, { page: "roster" });
+    expect(afterCreate.ompModelCount).toBe(1);
+    expect(afterCreate.models).toHaveLength(1);
+    expect(afterCreate.models[0]).toMatchObject({ id: "anthropic/claude-fable-5", source: "omp" });
+    expect(afterCreate.agents[0]).toMatchObject({ modelId: "anthropic/claude-fable-5", thinkingLevel: "high" });
+
+    models = [];
+    await svc.refreshModels();
+    expect(svc.query(operator, { page: "roster" }).ompModelCount).toBe(0);
+  } finally {
+    await svc.dispose();
+  }
+});

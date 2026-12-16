@@ -4,6 +4,7 @@ import { backendFor, displayMessage } from "../../backend";
 import { useStore } from "../../store";
 import { agentCommand } from "./actions";
 import { AgentImport } from "./AgentImport";
+import { AgentModelControl } from "./AgentModelControl";
 
 const field = "mt-1 block w-full rounded-md border border-line bg-raised px-3 py-2 text-sm text-ink focus:border-signal";
 const button = "min-h-10 rounded-md px-3 py-2 text-sm hover:bg-raised focus-visible:outline-signal disabled:opacity-50";
@@ -26,7 +27,8 @@ export function AgentOnboarding({ onClose, onKeepMounted }: { onClose(): void; o
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState("");
   const [purpose, setPurpose] = useState("");
-  const [modelId, setModel] = useState("");
+  const [modelId, setModel] = useState<string | null>(null);
+  const [thinkingLevel, setThinkingLevel] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const page = byHost[hostId];
@@ -56,7 +58,7 @@ export function AgentOnboarding({ onClose, onKeepMounted }: { onClose(): void; o
     const intent: AgentIntent = mode === "Promote" ? {
       kind: "promote", sessionId, name: name.trim(), messageIds: ids("message"), knowledgeIds: ids("fact"),
       skillIds: ids("skill"), suggestions: suggestion.trim() ? [suggestion.trim()] : [],
-    } : { kind: "create", name: name.trim(), avatar, purpose, timeZone: zone, modelId: modelId || null };
+    } : { kind: "create", name: name.trim(), avatar, purpose, timeZone: zone, modelId, thinkingLevel };
     setBusy(true); setError("");
     try {
       const result = await useStore.getState().submitAgent(agentCommand(null, intent, 0), hostId);
@@ -78,7 +80,7 @@ export function AgentOnboarding({ onClose, onKeepMounted }: { onClose(): void; o
       </div>
       <label className="text-sm text-ink-dim">Home host
         <select className={field} value={hostId} disabled={busy} onChange={(e) => {
-          setHost(e.target.value); setModel(""); setSession(""); setEntries([]); select({});
+          setHost(e.target.value); setModel(null); setThinkingLevel(null); setSession(""); setEntries([]); select({});
         }}>
           {Object.keys(byHost).map((id) => <option key={id} value={id}>{state?.agentFeatures?.hostId === id ? "This host" :
             state?.remoteInstances.find((r) => r.agentFeatures?.hostId === id)?.nickname ?? id.slice(0, 8)}</option>)}
@@ -92,10 +94,21 @@ export function AgentOnboarding({ onClose, onKeepMounted }: { onClose(): void; o
             <label>What should {name.trim() || "this agent"} look after?
               <textarea className={field} rows={3} maxLength={2000} value={purpose} onChange={(e) => setPurpose(e.target.value)} />
             </label>
-            <label>Model and account<select className={field} value={modelId} onChange={(e) => setModel(e.target.value)}>
-              <option value="">No model · no inference</option>
-              {page.models.map((m) => <option key={m.id} value={m.id}>{m.model} · {m.account}</option>)}
-            </select></label>
+            <div className="grid gap-1">
+              <span>Model &amp; thinking</span>
+              <AgentModelControl
+                hostId={hostId}
+                pageModels={page.models}
+                modelId={modelId}
+                thinkingLevel={thinkingLevel}
+                disabled={busy}
+                label="Model"
+                onChange={(next) => {
+                  setModel(next.modelId);
+                  setThinkingLevel(next.thinkingLevel);
+                }}
+              />
+            </div>
             <p>Observe only. Private learning and discovery are on, with no sources or destinations. Automated spending is blocked until you set an allowance.</p>
             <p>Weekdays, 08:00–20:00 in {zone}, every four hours. Five minutes per run. Choose a source and confirm a first task in Team.</p>
           </> : <>

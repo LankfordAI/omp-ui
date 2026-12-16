@@ -1,7 +1,7 @@
 import { closeSync, existsSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { atomic, BACKUP, baseSchema, migrateSchema, v2Schema, verifySchemaObjects, VERSION } from "./store-schema";
+import { atomic, BACKUP, baseSchema, migrateSchema, v2Schema, verifySchemaObjects, verifyV3Columns, VERSION } from "./store-schema";
 
 /** Maintenance API only. Requires the offline registry lock and a fresh staging
  * directory. Never overwrite the source database or automatically start it. */
@@ -26,7 +26,7 @@ export function stageAgentRestore(options: {
     source.exec("PRAGMA trusted_schema=OFF");
     const sourceVersion = Number(source.prepare("PRAGMA user_version").get()?.user_version);
     if (source.prepare("PRAGMA application_id").get()?.application_id !== BACKUP ||
-        (sourceVersion !== 1 && sourceVersion !== VERSION) ||
+        !Number.isInteger(sourceVersion) || sourceVersion < 1 || sourceVersion > VERSION ||
         source.prepare("PRAGMA integrity_check").get()?.integrity_check !== "ok" ||
         source.prepare("PRAGMA foreign_key_check").get() ||
         source.prepare("SELECT hostId FROM owner WHERE singleton=1").get()?.hostId !== hostId) {
@@ -34,7 +34,8 @@ export function stageAgentRestore(options: {
     }
     try {
       verifySchemaObjects(source, baseSchema);
-      if (sourceVersion === VERSION) verifySchemaObjects(source, v2Schema);
+      if (sourceVersion >= 2) verifySchemaObjects(source, v2Schema);
+      if (sourceVersion === VERSION) verifyV3Columns(source);
     } catch {
       throw new Error("Invalid agent backup");
     }

@@ -302,4 +302,54 @@ describe("Agents workspace", () => {
     expect(container.textContent).toContain("Snapshot format");
     expect(container.textContent).toContain("Hermes");
   });
+
+  it("lets Welcome pick an omp model and thinking level and shows Provider keys shortcut when catalog is empty", async () => {
+    const readChatModels = vi.fn(async () => ({
+      discovered: true,
+      error: null,
+      models: [
+        {
+          provider: "anthropic",
+          id: "claude-fable-5",
+          name: "Claude Fable 5",
+          reasoning: true,
+          thinking: { efforts: ["low", "high"] },
+        },
+      ],
+    }));
+    const openSettings = vi.fn();
+    useStore.setState({ readChatModels, openSettings });
+    await act(async () => {
+      mount({ ...snapshot(), agents: [], items: [], decisions: [], models: [], ompModelCount: 1 });
+    });
+
+    // Default pre-selection picks the first omp catalog model
+    expect(container.textContent).toContain("Claude Fable 5");
+    const thinkBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.getAttribute("aria-label")?.startsWith("Thinking level:"),
+    )!;
+    await act(async () => thinkBtn.click());
+    const highItem = Array.from(document.body.querySelectorAll('[role="menuitemradio"]')).find((b) =>
+      b.textContent?.includes("high"),
+    ) as HTMLButtonElement;
+    await act(async () => highItem.click());
+
+    submit.mockResolvedValueOnce({ status: "accepted", id: crypto.randomUUID(), revision: 1, itemId: null, reason: null });
+    await act(async () => button("Create and try once").click());
+    expect(submit.mock.calls[0]![0].intent).toMatchObject({
+      kind: "create",
+      modelId: "anthropic/claude-fable-5",
+      thinkingLevel: "high",
+    });
+
+    // Empty catalog shows Provider keys shortcut
+    readChatModels.mockResolvedValueOnce({ discovered: true, error: null, models: [] });
+    await act(async () => {
+      mount({ ...snapshot(), agents: [], items: [], decisions: [], models: [], ompModelCount: 0 });
+    });
+    const keysBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Provider keys");
+    expect(keysBtn).toBeTruthy();
+    act(() => keysBtn!.click());
+    expect(openSettings).toHaveBeenCalledWith("providers");
+  });
 });

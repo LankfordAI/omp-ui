@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { isValidTimeZone } from "../scheduled-prompt";
 import { scanSecrets } from "../vault-secret-shapes";
 import { activity, claim, enqueue, fence, reconcileStore } from "./store-execution";
 import { readPage } from "./store-page";
 import { accepted, blocked, canonical, conflict, hash, replay } from "./store-receipt";
-import { atomic, openStore } from "./store-schema";
+import { atomic, openStore, VERSION as AGENT_SCHEMA_VERSION } from "./store-schema";
 import { decide, manageItem, manageSchedule, resumeSchedules, type AgentRow } from "./store-work";
 import { fenceAgentParticipants } from "./store-participation";
 import {
@@ -21,7 +21,7 @@ import {
 } from "./store-studio";
 import type { Actor, AgentIntent, AgentPage, AgentQuery, AgentScheduleInput, AgentSettings, AgentState, Command, Execution, Receipt } from "./types";
 
-export { activity, enqueue, fence, accepted, blocked, canonical, conflict, hash, scanSecrets };
+export { AGENT_SCHEMA_VERSION, activity, enqueue, fence, accepted, blocked, canonical, conflict, hash, scanSecrets };
 export interface PreparedRoutine {
   routineId: string;
   value?: AgentScheduleInput;
@@ -29,7 +29,7 @@ export interface PreparedRoutine {
 }
 
 const settings: Record<keyof AgentSettings, true> = {
-  name: true, avatar: true, purpose: true, instructions: true, modelId: true, mode: true, learning: true, discovery: true,
+  name: true, avatar: true, purpose: true, instructions: true, modelId: true, thinkingLevel: true, mode: true, learning: true, discovery: true,
   vacation: true, timeZone: true, frequencyMinutes: true, startHour: true, endHour: true, dailyMicroUsd: true,
   dailyCalls: true, dailyTokens: true, timeoutSeconds: true,
 };
@@ -160,8 +160,8 @@ export class AgentStore {
       if (!isValidTimeZone(intent.timeZone)) return blocked(requestId, 0, "Invalid time zone");
       const id = randomUUID();
       const homeId = randomUUID();
-      db.prepare(`INSERT INTO agents(id,hostId,homeId,updatedAt,name,avatar,purpose,modelId,timeZone) VALUES(?,?,?,?,?,?,?,?,?)`)
-        .run(id, this.hostId, homeId, now, intent.name, intent.avatar, intent.purpose, intent.modelId, intent.timeZone);
+      db.prepare(`INSERT INTO agents(id,hostId,homeId,updatedAt,name,avatar,purpose,modelId,thinkingLevel,timeZone) VALUES(?,?,?,?,?,?,?,?,?,?)`)
+        .run(id, this.hostId, homeId, now, intent.name, intent.avatar, intent.purpose, intent.modelId, intent.thinkingLevel ?? null, intent.timeZone);
       db.prepare(`INSERT INTO threads(id,agentId,kind,title,audience,epoch) VALUES(?,?,'home','Home','operator',1)`).run(homeId, id);
       return accepted(id, 1);
     }
@@ -214,10 +214,17 @@ export class AgentStore {
         const entries = Object.entries(intent.patch);
         if (!entries.length || entries.some(([key]) => !Object.hasOwn(settings, key)) ||
           (intent.patch.timeZone !== undefined && !isValidTimeZone(intent.patch.timeZone))) return blocked(id, revision, "Invalid settings");
-        const columns = entries.map(([key]) => `${key}=?`).join(",");
+        const updates: Array<[string, SQLInputValue]> = entries.map(([key, value]) => [
+          key,
+          typeof value === "boolean" ? Number(value) : (value as SQLInputValue),
+        ]);
+        if (intent.patch.modelId === null && !Object.hasOwn(intent.patch, "thinkingLevel")) {
+          updates.push(["thinkingLevel", null]);
+        }
+        const columns = updates.map(([key]) => `${key}=?`).join(",");
         db.prepare(`UPDATE agents SET ${columns} WHERE id=?`)
-          .run(...entries.map(([, value]) => typeof value === "boolean" ? Number(value) : value), id);
-        if (entries.some(([key]) => !["name", "avatar", "vacation"].includes(key))) this.invalidate(id, now, state);
+          .run(...updates.map(([, value]) => value), id);
+        if (updates.some(([key]) => !["name", "avatar", "vacation"].includes(key))) this.invalidate(id, now, state);
         else db.prepare("UPDATE agents SET revision=revision+1,updatedAt=? WHERE id=?").run(now, id);
         break;
       }

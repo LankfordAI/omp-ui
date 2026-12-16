@@ -1,6 +1,4 @@
-import { rmSync } from "node:fs";
 import { basename } from "node:path";
-import { buildAgentLaunch } from "@omp-ui/core/agents/launch";
 import { authorize, type ActionContext } from "@omp-ui/core/agents/policy";
 import type { AgentStore } from "@omp-ui/core/agents/store";
 import type { AgentGrant, AgentSummary, Execution } from "@omp-ui/core/agents/types";
@@ -10,7 +8,8 @@ import { KnownAgentFailure } from "./coordinator";
 import type { ModelCatalog } from "./catalog";
 import type { Commitments, DecisionEffect } from "./commitments";
 import { probeAgentIsolation } from "./isolation";
-import { startModelBroker } from "./model-broker";
+import type { startModelBroker } from "./model-broker";
+import { isResolvedModelCurrent, runAgentModelTurn } from "./model-turn";
 import { nativeTurn } from "./native";
 import { deriveProfile, parseInstallInputs, resolveTemplate } from "@omp-ui/core/agents/store-studio";
 import { buildRestrictedInput, loadRestrictedScope } from "./restricted-input";
@@ -241,7 +240,7 @@ export class AgentRuntime {
       return true;
     };
     const current = () => this.current(execution, signal) && this.options.ompPath() === ompPath &&
-      catalog.resolve(owner.modelId)?.credential === binding.credential &&
+      isResolvedModelCurrent(catalog, owner.modelId, binding) &&
       trialSourcesStillValid() &&
       participationStillValid() &&
       [...borrowed.keys()].every((id) =>
@@ -301,77 +300,85 @@ export class AgentRuntime {
           })
         : scopedInput(store, owner, execution, effectiveGrants);
     const maxCalls = restricted?.kind === "participation" ? 1 : restricted ? 2 : 4;
-    const broker = await (this.options.broker ?? startModelBroker)({
-      endpoint: binding.endpoint, accountId: binding.account, model: binding.model, credential: binding.credential,
-      maxTokens: binding.maxTokens, maxCalls, signal, authorize: current, ...this.budget.forExecution(execution, model),
-    });
+    const { budget } = this.budget.forExecution(execution, model);
     try {
-      if (!current()) throw new Error("Agent scope changed");
-      const launch = buildAgentLaunch({ registryDir, agentId, threadId, epoch }, broker.binding);
-      try {
-        store.db.prepare("UPDATE threads SET lineageId=? WHERE id=? AND agentId=? AND epoch=?")
-          .run(basename(launch.lineageDir), threadId, agentId, epoch);
-        const reply = await (this.options.turn ?? nativeTurn)({ ompPath, launch, signal, input,
-          invoke: async (intent) => {
-            // Deny ALL tools for restricted trials, template drafts, and session participation runs.
-            if (restricted) throw new Error("Tools disabled for restricted execution");
-            if (!current() || intent.kind === "editTrackedText" || intent.kind === "runApprovedTest") throw new Error("Outside agent scope");
-            if (isInstalledJob && "grantId" in intent && !jobGrantIds!.has(intent.grantId)) {
-              throw new Error("Grant outside job scope");
-            }
-            if (!isInstalledJob && "grantId" in intent && jobOnlyGrantIds.has(intent.grantId)) {
-              throw new Error("Job-scoped grant cannot be used outside its job");
-            }
-            if (intent.kind === "lookup") {
-              const result = await this.read(agentId, intent.grantId, signal, execution);
-              if (!current()) throw new Error("Grant changed");
-              if (borrowed.has(intent.grantId) && borrowed.get(intent.grantId) !== result.digest) throw new Error("Evidence changed");
-              borrowed.set(intent.grantId, result.digest);
-              verifiedTexts.set(intent.grantId, result.text);
-              return JSON.stringify({ untrusted: true, grantId: intent.grantId, ...result });
-            }
-            const grant = this.permission(agentId, intent, execution, borrowed.size > 0 || !!delegated);
-            if (intent.kind === "startWorker" || intent.kind === "askPeer") {
-              if (!grant || delegated || !this.options.delegate) throw new Error("Delegation unavailable");
-              delegatedId = grant.id;
-              delegated = this.options.delegate(execution, grant, intent.text, AbortSignal.any([signal, child.signal]));
-              const result = await delegated;
-              if (!current()) throw new Error("Delegation expired");
-              this.permission(agentId, intent, execution);
-              return JSON.stringify({ untrusted: true, grantId: grant.id, result });
-            }
-            if (intent.kind === "suggest") {
-              suggestions.push(intent);
-              return "Proposed for review after evidence verification";
-            }
-            // grantId/digest. A slash, never a colon: `digits:token` reads as a bot credential shape.
-            return commitments.invoke(execution, intent, [...borrowed].map(([id, digest]) => `${id}/${digest}`).concat(delegatedId ?? []));
-          },
-        });
-        for (const [id, digest] of borrowed) {
-          if ((await this.read(agentId, id, signal, execution)).digest !== digest) throw new Error("Evidence changed");
-        }
-        if (!current()) throw new Error("Agent authority changed");
-        if (suggestions.length) {
-          const evidence = [...borrowed].map(([id, digest]) => `${id}/${digest}`).concat(delegatedId ?? []);
-          store.transaction(() => {
-            for (const suggestion of suggestions) {
-              this.permission(agentId, suggestion, execution, evidence.length > 0);
-              commitments.invoke(execution, suggestion, evidence);
-            }
+      return await runAgentModelTurn({
+        scope: { registryDir, agentId, threadId, epoch },
+        ompPath,
+        resolved: binding,
+        thinkingLevel: owner.thinkingLevel ?? null,
+        maxCalls,
+        signal,
+        authorize: current,
+        budget,
+        broker: this.options.broker,
+        run: async ({ launch, ompBudget }) => {
+          store.db.prepare("UPDATE threads SET lineageId=? WHERE id=? AND agentId=? AND epoch=?")
+            .run(basename(launch.lineageDir), threadId, agentId, epoch);
+          const reply = await (this.options.turn ?? nativeTurn)({
+            ompPath,
+            launch,
+            signal,
+            input,
+            ompBudget,
+            invoke: async (intent) => {
+              // Deny ALL tools for restricted trials, template drafts, and session participation runs.
+              if (restricted) throw new Error("Tools disabled for restricted execution");
+              if (!current() || intent.kind === "editTrackedText" || intent.kind === "runApprovedTest") throw new Error("Outside agent scope");
+              if (isInstalledJob && "grantId" in intent && !jobGrantIds!.has(intent.grantId)) {
+                throw new Error("Grant outside job scope");
+              }
+              if (!isInstalledJob && "grantId" in intent && jobOnlyGrantIds.has(intent.grantId)) {
+                throw new Error("Job-scoped grant cannot be used outside its job");
+              }
+              if (intent.kind === "lookup") {
+                const result = await this.read(agentId, intent.grantId, signal, execution);
+                if (!current()) throw new Error("Grant changed");
+                if (borrowed.has(intent.grantId) && borrowed.get(intent.grantId) !== result.digest) throw new Error("Evidence changed");
+                borrowed.set(intent.grantId, result.digest);
+                verifiedTexts.set(intent.grantId, result.text);
+                return JSON.stringify({ untrusted: true, grantId: intent.grantId, ...result });
+              }
+              const grant = this.permission(agentId, intent, execution, borrowed.size > 0 || !!delegated);
+              if (intent.kind === "startWorker" || intent.kind === "askPeer") {
+                if (!grant || delegated || !this.options.delegate) throw new Error("Delegation unavailable");
+                delegatedId = grant.id;
+                delegated = this.options.delegate(execution, grant, intent.text, AbortSignal.any([signal, child.signal]));
+                const result = await delegated;
+                if (!current()) throw new Error("Delegation expired");
+                this.permission(agentId, intent, execution);
+                return JSON.stringify({ untrusted: true, grantId: grant.id, result });
+              }
+              if (intent.kind === "suggest") {
+                suggestions.push(intent);
+                return "Proposed for review after evidence verification";
+              }
+              // grantId/digest. A slash, never a colon: `digits:token` reads as a bot credential shape.
+              return commitments.invoke(execution, intent, [...borrowed].map(([id, digest]) => `${id}/${digest}`).concat(delegatedId ?? []));
+            },
           });
-        }
-        return {
-          reply,
-          sources: [...borrowed.keys()].concat(delegatedId ?? []),
-          verifiedTexts: [...verifiedTexts.values()],
-        };
-      } finally { rmSync(launch.runDir, { recursive: true, force: true }); }
-    } catch (error) {
-      throw broker.denial ?? error;
+          for (const [id, digest] of borrowed) {
+            if ((await this.read(agentId, id, signal, execution)).digest !== digest) throw new Error("Evidence changed");
+          }
+          if (!current()) throw new Error("Agent authority changed");
+          if (suggestions.length) {
+            const evidence = [...borrowed].map(([id, digest]) => `${id}/${digest}`).concat(delegatedId ?? []);
+            store.transaction(() => {
+              for (const suggestion of suggestions) {
+                this.permission(agentId, suggestion, execution, evidence.length > 0);
+                commitments.invoke(execution, suggestion, evidence);
+              }
+            });
+          }
+          return {
+            reply,
+            sources: [...borrowed.keys()].concat(delegatedId ?? []),
+            verifiedTexts: [...verifiedTexts.values()],
+          };
+        },
+      });
     } finally {
       child.abort();
-      await broker.close();
       await delegated?.catch(() => undefined);
     }
   }

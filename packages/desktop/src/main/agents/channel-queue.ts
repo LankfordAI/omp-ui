@@ -54,7 +54,7 @@ export class ChannelQueue {
   claim(binding: AgentBinding) {
     const { db } = this.store;
     return this.store.transaction(() => {
-      const row = db.prepare(`SELECT e.id,e.epoch,e.threadId,e.input,e.dueAt,e.status,a.timeoutSeconds,a.modelId,
+      const row = db.prepare(`SELECT e.id,e.epoch,e.threadId,e.input,e.dueAt,e.status,a.timeoutSeconds,a.modelId,a.thinkingLevel,
         o.id AS deliveryId,r.reply FROM executions e JOIN threads t ON t.id=e.threadId AND t.agentId=e.agentId
         JOIN agents a ON a.id=e.agentId LEFT JOIN outbox o ON o.executionId=e.id AND o.status='pending'
         AND o.bindingId=? AND o.bindingRevision=? AND o.recipientId=?
@@ -79,7 +79,13 @@ export class ChannelQueue {
       const run: Execution = { id, agentId, epoch: Number(row.epoch), threadId: String(row.threadId), input: String(row.input),
         itemId: null, rootId: id, parentId: null, kind: "topic", actor: { kind: "channel", id: binding.id },
         dueAt: Number(row.dueAt), status: "running" };
-      return { kind: "turn" as const, run, timeout, modelId: String(row.modelId) };
+      return {
+        kind: "turn" as const,
+        run,
+        timeout,
+        modelId: typeof row.modelId === "string" ? row.modelId : null,
+        thinkingLevel: typeof row.thinkingLevel === "string" ? row.thinkingLevel : null,
+      };
     });
   }
 

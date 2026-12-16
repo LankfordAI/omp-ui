@@ -3,6 +3,7 @@ import type { AgentIntent, AgentItem, AgentPage, AgentSummary, Receipt } from "@
 import type { RoutinesState } from "@omp-ui/core/routine";
 import type { BackendState, RemoteInstanceSummary } from "@omp-ui/core/types";
 import { displayMessage } from "../../backend";
+import { thinkingDisplayLabel } from "../../lib/thinking-labels";
 import { useStore } from "../../store";
 import { agentCommand, refOf } from "./actions";
 
@@ -62,9 +63,11 @@ export function WorkLimits({ agent, page }: WorkProps) {
   const budget = agent.dailyMicroUsd > 0 ? `$${agent.dailyMicroUsd / 1_000_000}/day`
     : agent.dailyCalls && agent.dailyTokens ? `${agent.dailyCalls} calls and ${agent.dailyTokens} tokens/day, cost unknown`
     : "Automatic work blocked: set a daily allowance";
+  const modelLabel = model ? (model.name ?? model.model) : (agent.modelId ? "Model unavailable" : "No model selected");
+  const thinkingLabel = agent.thinkingLevel ? ` · ${thinkingDisplayLabel(agent.thinkingLevel)} thinking` : "";
   return (
     <p className="text-xs leading-relaxed text-ink-mid [overflow-wrap:anywhere]">
-      {model?.model ?? (agent.modelId ? "Model unavailable" : "No model selected")} · {agent.timeoutSeconds}s limit · {budget} ({agent.timeZone})
+      {modelLabel}{thinkingLabel} · {agent.timeoutSeconds}s limit · {budget} ({agent.timeZone})
       {agent.state !== "active" && ` · Agent ${agent.state}`}
     </p>
   );

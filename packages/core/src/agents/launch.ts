@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { addChildEnv } from "../child-env";
+import { ompChildEnv } from "../omp-process";
+import { AGENT_THINKING_LEVELS, isValidOmpModelSelector } from "./parse";
 import type { WorkerAuthority } from "./tools";
 
 export interface AgentScope {
@@ -19,15 +22,32 @@ export interface AgentModelBinding {
   maxTokens: number;
 }
 
+/** Standard omp catalog model launch binding using host provider credentials. */
+export interface AgentOmpModelBinding {
+  readonly kind: "omp";
+  readonly provider: string;
+  readonly model: string;
+  readonly thinkingLevel: string | null;
+  readonly maxTokens: number;
+  readonly ompPath: string;
+  readonly hostEnv?: NodeJS.ProcessEnv;
+  readonly providerEnv?: NodeJS.ProcessEnv;
+}
+
+export type AgentLaunchModel = AgentModelBinding | AgentOmpModelBinding;
+
 export interface AgentLaunch {
   readonly worker?: WorkerAuthority;
   readonly kind: "isolatedAgent";
+  readonly transport: "broker" | "omp";
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
   readonly lineageDir: string;
   readonly model: string;
+  readonly thinking?: string;
+  readonly expectedModel: Readonly<{ provider: string; id: string }>;
   readonly configOverlays: readonly string[];
-  readonly binding: AgentModelBinding;
+  readonly binding?: AgentModelBinding;
   readonly runDir: string;
 }
 
@@ -179,14 +199,41 @@ class LaunchStorage {
 
 const issued = new WeakMap<AgentLaunch, LaunchStorage>();
 
+interface CheckedOmpModel {
+  provider: string;
+  model: string;
+  selector: string;
+  thinkingLevel: string | null;
+  maxTokens: number;
+  ompPath: string;
+  hostEnv?: NodeJS.ProcessEnv;
+  providerEnv?: NodeJS.ProcessEnv;
+}
+
+function checkedOmpModel(input: AgentOmpModelBinding): CheckedOmpModel {
+  const { provider, model, thinkingLevel, maxTokens, ompPath, hostEnv, providerEnv } = input;
+  const selector = `${provider}/${model}`;
+  if (typeof provider !== "string" || typeof model !== "string" || provider.includes("/") ||
+      !isValidOmpModelSelector(selector) ||
+      (thinkingLevel !== null && (typeof thinkingLevel !== "string" || !(AGENT_THINKING_LEVELS as readonly string[]).includes(thinkingLevel))) ||
+      !Number.isSafeInteger(maxTokens) || maxTokens < 1 || maxTokens > CONTEXT_WINDOW ||
+      typeof ompPath !== "string" || !ompPath.trim() || ompPath.includes("\0")) {
+    throw new Error("Invalid isolated agent omp model binding");
+  }
+  return { provider, model, selector, thinkingLevel, maxTokens, ompPath, hostEnv, providerEnv };
+}
+
 /** Host-only. The knowledge workspace is never a launch cwd, home or session root. */
-export function buildAgentLaunch(scope: AgentScope, model: AgentModelBinding): AgentLaunch {
+export function buildAgentLaunch(scope: AgentScope, model: AgentLaunchModel): AgentLaunch {
   const { registryDir, agentId, threadId, epoch } = scope;
   if (typeof registryDir !== "string" || !path.isAbsolute(registryDir) || path.resolve(registryDir) !== registryDir ||
       registryDir === path.parse(registryDir).root || registryDir.includes("\0") ||
       typeof agentId !== "string" || !UUID.test(agentId) || typeof threadId !== "string" || !UUID.test(threadId) ||
       !Number.isSafeInteger(epoch) || epoch < 0) throw new Error("Invalid isolated agent scope");
-  const binding = checkedBinding(model);
+  let ompModel: CheckedOmpModel | null = null;
+  let binding: AgentModelBinding | null = null;
+  if ("kind" in model) ompModel = checkedOmpModel(model);
+  else binding = checkedBinding(model);
   const grants = scope.worker;
   if (grants && (!grants.current() || ![...grants.sources, ...Object.keys(grants.files), ...grants.tests].every((id) => UUID.test(id)))) {
     throw new Error("Invalid worker authority");
@@ -206,9 +253,42 @@ export function buildAgentLaunch(scope: AgentScope, model: AgentModelBinding): A
   const id = randomUUID();
   const runDir = storage.directory(runs, id, true);
   const lineageDir = storage.directory(generation, id, true);
-  const home = storage.directory(runDir, "home", true);
   const cwd = storage.directory(runDir, "cwd", true);
   const temp = storage.directory(runDir, "tmp", true);
+
+  if (ompModel) {
+    const overlay = storage.directory(runDir, "overlay", true);
+    const config = storage.file(overlay, "config.yml", CONFIG);
+    const env: NodeJS.ProcessEnv = {
+      ...addChildEnv(ompChildEnv(ompModel.ompPath, ompModel.hostEnv), ompModel.providerEnv),
+      TMPDIR: temp,
+      TMP: temp,
+      TEMP: temp,
+      HINDSIGHT_AUTO_RETAIN: "false",
+      HINDSIGHT_AUTO_RECALL: "false",
+    };
+    Object.setPrototypeOf(env, null);
+    Object.freeze(env);
+    storage.verify();
+    const launch: AgentLaunch = Object.freeze({
+      kind: "isolatedAgent",
+      transport: "omp",
+      worker,
+      env,
+      cwd,
+      lineageDir,
+      model: ompModel.selector,
+      ...(ompModel.thinkingLevel !== null ? { thinking: ompModel.thinkingLevel } : {}),
+      expectedModel: Object.freeze({ provider: ompModel.provider, id: ompModel.model }),
+      configOverlays: Object.freeze([config]),
+      runDir,
+    });
+    issued.set(launch, storage);
+    return launch;
+  }
+
+  const brokerBinding = binding!;
+  const home = storage.directory(runDir, "home", true);
   // No env merge, not even locale or PATH from the owner process. Hindsight's
   // switches are env-backed and take precedence over all configuration layers.
   const env: NodeJS.ProcessEnv = {
@@ -234,7 +314,7 @@ export function buildAgentLaunch(scope: AgentScope, model: AgentModelBinding): A
   const omp = storage.directory(home, ".omp", true);
   const agent = storage.directory(omp, "agent", true);
   const config = storage.file(agent, "config.yml", CONFIG);
-  const { baseUrl, capability, maxTokens, model: idInProvider } = binding;
+  const { baseUrl, capability, maxTokens, model: idInProvider } = brokerBinding;
   storage.file(agent, "models.yml", JSON.stringify({
     providers: {
       isolated: {
@@ -249,8 +329,17 @@ export function buildAgentLaunch(scope: AgentScope, model: AgentModelBinding): A
   // Deep freeze all issued fields, including the copied binding. Only this
   // exact object (never a clone, wire record or caller proxy) is redeemable.
   const launch: AgentLaunch = Object.freeze({
-    kind: "isolatedAgent", worker, env, cwd, lineageDir, model: `isolated/${binding.model}`,
-    configOverlays: Object.freeze([config]), binding, runDir,
+    kind: "isolatedAgent",
+    transport: "broker",
+    worker,
+    env,
+    cwd,
+    lineageDir,
+    model: `isolated/${brokerBinding.model}`,
+    expectedModel: Object.freeze({ provider: "isolated", id: brokerBinding.model }),
+    configOverlays: Object.freeze([config]),
+    binding: brokerBinding,
+    runDir,
   });
   issued.set(launch, storage);
   return launch;

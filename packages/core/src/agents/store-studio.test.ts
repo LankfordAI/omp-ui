@@ -300,7 +300,7 @@ describe("schema v1 -> v2 migration, studio writes, and session prose", () => {
         target: { hostId, agentId },
         expectedRevision: 1,
         intent: intentA,
-      }, intentA, 101, () => true);
+      }, intentA, 101, () => null);
       expect(prepA.status).toBe("accepted");
       const actA = applyActivateJob(store.db, operator, agentId, prepA.id, 1, "d", "d", [{ id: resId, source: "vault", fields: ["text"] }], null, 102);
       expect(actA.status).toBe("accepted");
@@ -311,7 +311,7 @@ describe("schema v1 -> v2 migration, studio writes, and session prose", () => {
         target: { hostId, agentId },
         expectedRevision: 1,
         intent: intentA,
-      }, intentA, 103, () => true);
+      }, intentA, 103, () => null);
       expect(prepB.status).toBe("accepted");
       const actB = applyActivateJob(store.db, operator, agentId, prepB.id, 1, "d", "d", [{ id: resId, source: "vault", fields: ["text"] }], null, 104);
       expect(actB.status).toBe("accepted");

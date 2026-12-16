@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AgentInstall, AgentPage, AgentScheduleInput, AgentSummary, JobReview } from "@omp-ui/core/agents/types";
 import type { AgentTemplate } from "@omp-ui/core/agents/templates";
+import { thinkingDisplayLabel } from "../../lib/thinking-labels";
 import { useStore } from "../../store";
 import { Button, Chip } from "../ui";
 import { agentCommand, refOf } from "./actions";
 import { AgentMark } from "./AgentMark";
+import {
+  AgentModelControl,
+  pickDefaultAgentModel,
+  useAgentHostCatalog,
+  useAgentHostFavorites,
+} from "./AgentModelControl";
 import { BudgetSummary, field, heading, hint, localZone, row, when } from "./HomeControls";
 
 /**
@@ -49,8 +56,18 @@ export function JobSetup({
   const [selectedAgentId, setSelectedAgentId] = useState<string>(
     defaultAgent?.agentId ?? activeAgents[0]?.agentId ?? "",
   );
+  const { models: catalogModels, instanceId } = useAgentHostCatalog(page.hostId, page.models);
+  const favorites = useAgentHostFavorites(instanceId);
   const [specialistName, setSpecialistName] = useState(template.name);
-  const [specialistModelId, setSpecialistModelId] = useState<string>(page.models[0]?.id ?? "");
+  const [specialistModelId, setSpecialistModelId] = useState<string | null>(page.models[0]?.id ?? null);
+  const [specialistThinkingLevel, setSpecialistThinkingLevel] = useState<string | null>(null);
+  const [specialistModelTouched, setSpecialistModelTouched] = useState(false);
+
+  useEffect(() => {
+    if (specialistModelTouched || specialistModelId !== null || catalogModels.length === 0) return;
+    const picked = pickDefaultAgentModel(catalogModels, favorites);
+    if (picked !== null) setSpecialistModelId(picked);
+  }, [catalogModels, favorites, specialistModelId, specialistModelTouched]);
 
   const [inputs, setInputs] = useState<Record<string, string>>(() => ({
     ...Object.fromEntries(job.inputs.map((f) => [f.key, ""])),
@@ -188,7 +205,8 @@ export function JobSetup({
                   name: specialistName.trim() || template.name,
                   mark: template.mark,
                   accent: template.accent,
-                  modelId: specialistModelId || null,
+                  modelId: specialistModelId,
+                  thinkingLevel: specialistThinkingLevel,
                   timeZone: localZone,
                 },
               }
@@ -326,13 +344,22 @@ export function JobSetup({
                     Specialist name
                     <input className={field} value={specialistName} onChange={(e) => setSpecialistName(e.target.value)} />
                   </label>
-                  <label className="grid gap-1 text-xs">
-                    Model & account
-                    <select className={field} value={specialistModelId} onChange={(e) => setSpecialistModelId(e.target.value)}>
-                      <option value="">Inactive draft (no model)</option>
-                      {page.models.map((m) => <option key={m.id} value={m.id}>{m.account} · {m.model}</option>)}
-                    </select>
-                  </label>
+                  <div className="grid gap-1 text-xs">
+                    <span>Model &amp; thinking</span>
+                    <AgentModelControl
+                      hostId={page.hostId}
+                      pageModels={page.models}
+                      modelId={specialistModelId}
+                      thinkingLevel={specialistThinkingLevel}
+                      disabled={busy}
+                      label="Specialist model"
+                      onChange={(next) => {
+                        setSpecialistModelTouched(true);
+                        setSpecialistModelId(next.modelId);
+                        setSpecialistThinkingLevel(next.thinkingLevel);
+                      }}
+                    />
+                  </div>
                 </div>
               )}
             </fieldset>
@@ -449,7 +476,13 @@ export function JobSetup({
           <div className="space-y-2 rounded-md border border-line bg-sunken p-3">
             <h4 className="font-semibold text-ink">Review before running</h4>
             <p className="text-ink-mid">
-              Account & model: <strong>{review.model ? `${review.model.account} · ${review.model.model}` : "None selected"}</strong>
+              Model:{" "}
+              <strong>
+                {review.model ? `${review.model.name ?? review.model.model} (${review.model.account})` : "None selected"}
+              </strong>
+              {review.thinkingLevel && (
+                <span> · {thinkingDisplayLabel(review.thinkingLevel)} thinking</span>
+              )}
             </p>
             <p className="text-ink-mid">
               Sources: {review.sourceLabels.length > 0 ? review.sourceLabels.join(", ") : "None (provided inputs / sample only)"}

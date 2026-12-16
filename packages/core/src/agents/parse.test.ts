@@ -84,7 +84,7 @@ describe("agent commands", () => {
       { target: null }, { target: { ...ref, agentId: "name" } }, { target: { ...ref, role: "operator" } }]) {
       expect(() => parseAgentCommand({ ...command, ...fields })).toThrow();
     }
-    for (const intent of [create, { kind: "stopAll" }, { kind: "edit", patch: { modelId: "provider/model" } },
+    for (const intent of [create, { kind: "stopAll" }, { kind: "edit", patch: { modelId: "../bad/model" } },
       { kind: "edit", patch: { mode: "observe", epoch: 2 } }, { kind: "send", text: "ok", cwd: "/private" },
       { kind: "grant", grant: { ...grant, resourceId: "../project" } }, { kind: "grant", grant: { ...grant, actor: "operator" } },
       { kind: "grant", grant: { ...grant, fields: ["__proto__"] } }, { kind: "revoke", grantId: "invalid" },
@@ -118,6 +118,40 @@ describe("agent commands", () => {
     expect(() => submit({ kind: "edit", patch: { instructions: instructions + "a" } })).toThrow();
     for (const bad of [text + "!", "文".repeat(22_000), "\ud800", "a\0b", "   "]) {
       expect(() => submit({ kind: "send", text: bad })).toThrow();
+    }
+  });
+
+  it("accepts canonical omp model selectors and valid thinking levels, and rejects malformed ones", () => {
+    for (const selector of [
+      "anthropic/claude-fable-5",
+      "openrouter/google/gemini-4-neon",
+      "openrouter/openai/gpt-5:exacto",
+      "local.vllm/org/model@v2",
+    ]) {
+      expect(submit({ ...create, modelId: selector, thinkingLevel: "high" }, null).intent)
+        .toMatchObject({ modelId: selector, thinkingLevel: "high" });
+      expect(submit({ kind: "edit", patch: { modelId: selector, thinkingLevel: "auto" } }).intent)
+        .toMatchObject({ patch: { modelId: selector, thinkingLevel: "auto" } });
+    }
+    expect(submit({ ...create, modelId: null, thinkingLevel: null }, null).intent)
+      .toMatchObject({ modelId: null, thinkingLevel: null });
+    for (const badSelector of [
+      "",
+      "bare-model",
+      "provider/",
+      "/model",
+      "provider/model/",
+      "provider/model:",
+      "provider/bad space",
+      "provider/a..b",
+      " provider/model",
+      "provider/model\n",
+      "-provider/model",
+    ]) {
+      expect(() => submit({ kind: "edit", patch: { modelId: badSelector } })).toThrow(/^invalid agent/);
+    }
+    for (const badThinking of ["High", "ultra", "", "none"]) {
+      expect(() => submit({ kind: "edit", patch: { thinkingLevel: badThinking } })).toThrow(/^invalid agent/);
     }
   });
 

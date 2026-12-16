@@ -8,6 +8,7 @@ import { useAgentAttention } from "../sidebar-agent-attention";
 import { Button, ConfirmDialog, Empty, IconButton, IconClose, IconPlus } from "../ui";
 import { agentCommand, refOf } from "./actions";
 import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
+import { AgentCatalogProvider } from "./AgentModelControl";
 import { AgentCreate } from "./AgentCreate";
 import { AgentHome } from "./AgentHome";
 import { AgentOnboarding } from "./AgentOnboarding";
@@ -84,7 +85,9 @@ export function AgentsView() {
         </button>
       )}
       {ready ? (
-        <Workspace key={hostId} view={view} page={page} base={base} primaryRef={primary} />
+        <AgentCatalogProvider key={hostId} hostId={hostId} ompModelCount={base.ompModelCount}>
+          <Workspace view={view} page={page} base={base} primaryRef={primary} />
+        </AgentCatalogProvider>
       ) : (
         <div className="grid min-h-0 flex-1 place-items-center overflow-auto" role="status">
           {loading && !error ? <p>Loading agents…</p> : (

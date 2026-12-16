@@ -179,7 +179,7 @@ export function readPage(db: DatabaseSync, hostId: string, seq: number, actor: A
   }
   if (page === "context" || page === "jobReview") {
     // Populated by AgentService after owner-side verification / pricing computation.
-    const columns = `id AS agentId,hostId,name,avatar,purpose,instructions,modelId,mode,learning,discovery,vacation,timeZone,
+    const columns = `id AS agentId,hostId,name,avatar,purpose,instructions,modelId,thinkingLevel,mode,learning,discovery,vacation,timeZone,
       frequencyMinutes,startHour,endHour,dailyMicroUsd,dailyCalls,dailyTokens,timeoutSeconds,state,revision,epoch,homeId,updatedAt`;
     const agent = db.prepare(`SELECT ${columns} FROM agents WHERE id=?`).get(ref!.agentId);
     if (!agent) throw new Error("Agent unavailable");
@@ -193,7 +193,7 @@ export function readPage(db: DatabaseSync, hostId: string, seq: number, actor: A
   const item = owner + (itemId ? " AND itemId=?" : "");
   const itemArgs = itemId ? [...args, itemId] : args;
   if (page === "roster" || page === "briefing" || page === "queue" || ref) {
-    const columns = `id AS agentId,hostId,name,avatar,purpose,instructions,modelId,mode,learning,discovery,vacation,timeZone,
+    const columns = `id AS agentId,hostId,name,avatar,purpose,instructions,modelId,thinkingLevel,mode,learning,discovery,vacation,timeZone,
       frequencyMinutes,startHour,endHour,dailyMicroUsd,dailyCalls,dailyTokens,timeoutSeconds,state,revision,epoch,homeId,updatedAt`;
     if (ref) {
       const agent = db.prepare(`SELECT ${columns} FROM agents WHERE id=?`).get(ref.agentId);

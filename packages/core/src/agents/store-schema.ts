@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export const VERSION = 2;
+export const VERSION = 3;
 export const BACKUP = 0x4147424b;
 
 // Keep the owner in composite foreign keys as well as in lookup predicates. A
@@ -309,11 +309,19 @@ CREATE TABLE agent_review_slots(
 CREATE INDEX agent_review_slots_at ON agent_review_slots(at);
 `;
 
+// Additive v3 DDL: preserves all v1/v2 SELECT and positional INSERT contracts.
+export const v3Schema = "ALTER TABLE agents ADD COLUMN thinkingLevel TEXT;";
+
 export function verifySchemaObjects(db: DatabaseSync, ddl: string): void {
   const hasObject = db.prepare("SELECT 1 FROM sqlite_schema WHERE type=? AND name=?");
   for (const [, type, name] of ddl.matchAll(/^CREATE (?:UNIQUE )?(TABLE|INDEX) (\w+)/gm)) {
     if (!hasObject.get(type.toLowerCase(), name)) throw new Error("Incomplete agent schema");
   }
+}
+
+export function verifyV3Columns(db: DatabaseSync): void {
+  const cols = db.prepare("PRAGMA table_info(agents)").all() as Array<{ name?: unknown }>;
+  if (!cols.some((c) => c.name === "thinkingLevel")) throw new Error("Incomplete agent schema");
 }
 
 export function migrateSchema(db: DatabaseSync, hostId?: string): void {
@@ -323,22 +331,35 @@ export function migrateSchema(db: DatabaseSync, hostId?: string): void {
     if (!hostId) throw new Error("Missing agent host");
     db.exec(baseSchema);
     db.exec(v2Schema);
+    db.exec(v3Schema);
     db.prepare("INSERT INTO owner(singleton,hostId) VALUES(1,?)").run(hostId);
     verifySchemaObjects(db, baseSchema);
     verifySchemaObjects(db, v2Schema);
+    verifyV3Columns(db);
     db.exec(`PRAGMA user_version=${VERSION}`);
     return;
   }
   if (version === 1) {
     verifySchemaObjects(db, baseSchema);
     db.exec(v2Schema);
+    db.exec(v3Schema);
     verifySchemaObjects(db, baseSchema);
     verifySchemaObjects(db, v2Schema);
+    verifyV3Columns(db);
+    db.exec(`PRAGMA user_version=${VERSION}`);
+    return;
+  }
+  if (version === 2) {
+    verifySchemaObjects(db, baseSchema);
+    verifySchemaObjects(db, v2Schema);
+    db.exec(v3Schema);
+    verifyV3Columns(db);
     db.exec(`PRAGMA user_version=${VERSION}`);
     return;
   }
   verifySchemaObjects(db, baseSchema);
   verifySchemaObjects(db, v2Schema);
+  verifyV3Columns(db);
 }
 
 export function atomic<T>(db: DatabaseSync, fn: () => T): T {
@@ -401,7 +422,8 @@ export function openStore(registryDir: string, hostId: string): DatabaseSync {
     }
     if (version === 0 && db.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get()) throw new Error("Unrecognized agent schema");
     if (version >= 1) verifySchemaObjects(db, baseSchema);
-    if (version === VERSION) verifySchemaObjects(db, v2Schema);
+    if (version >= 2) verifySchemaObjects(db, v2Schema);
+    if (version === VERSION) verifyV3Columns(db);
     if (existing && version > 0 && version < VERSION) {
       // VACUUM INTO includes committed WAL frames. Mark copies non-executable;
       // offline restore must fence dispatches and reconcile before activation.
