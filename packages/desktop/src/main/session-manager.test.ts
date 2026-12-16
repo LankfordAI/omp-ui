@@ -772,6 +772,176 @@ describe("spill reads (issue #1236)", () => {
   });
 });
 
+// Issue #1757: local:// Editor files and link candidates resolve only inside
+// the owning session's transcript-sibling `local/` directory.
+describe("local file reads (issue #1757)", () => {
+  const SESSION_ID = "019ffc67-522c-7000-95a3-01eca0266c04";
+  const STEM = `2026-08-13T00-00-00-000Z_${SESSION_ID}`;
+  const PNG_LOCAL = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0,
+  ]);
+
+  function transcriptText(runtimeVersion: string): string {
+    return [
+      `${JSON.stringify({ type: "session", id: SESSION_ID, cwd: PROJECT })}\n`,
+      `${JSON.stringify({ type: "model_change", id: "x", runtime: { version: runtimeVersion } })}\n`,
+    ].join("");
+  }
+
+  function writeLocalFiles(localDir: string, files: Record<string, string | Buffer>): void {
+    fs.mkdirSync(localDir, { recursive: true });
+    for (const [rel, data] of Object.entries(files)) {
+      const target = path.join(localDir, ...rel.split("/"));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, data);
+    }
+  }
+
+  function seedActive(
+    sessionsRoot: string,
+    runtimeVersion: string,
+    files: Record<string, string | Buffer> = {},
+  ): string {
+    const stemDir = path.join(sessionsRoot, LINEAGE, STEM);
+    fs.mkdirSync(stemDir, { recursive: true });
+    fs.writeFileSync(path.join(sessionsRoot, LINEAGE, `${STEM}.jsonl`), transcriptText(runtimeVersion));
+    const localDir = path.join(stemDir, "local");
+    if (Object.keys(files).length > 0) writeLocalFiles(localDir, files);
+    return localDir;
+  }
+
+  function seedArchived(
+    archiveRoot: string,
+    runtimeVersion: string,
+    files: Record<string, string | Buffer> = {},
+  ): string {
+    const stemDir = path.join(archiveRoot, LINEAGE, STEM);
+    fs.mkdirSync(stemDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(archiveRoot, LINEAGE, `${STEM}.jsonl.gz`),
+      zlib.gzipSync(transcriptText(runtimeVersion)),
+    );
+    const localDir = path.join(stemDir, "local");
+    if (Object.keys(files).length > 0) writeLocalFiles(localDir, files);
+    return localDir;
+  }
+
+  it("reads active-session local text/media and checks local candidates", async () => {
+    const { manager, registry, sessionsRoot } = setup();
+    seedActive(sessionsRoot, "19.0.0", {
+      "assets/hero.png": PNG_LOCAL,
+      "assets/README.md": "# local\n",
+      "notes.txt": "local text\n",
+    });
+    registry.updateSession(TAB, { sessionId: SESSION_ID });
+
+    const png = await manager.readLocalFile(TAB, "assets/hero.png");
+    expect(png).toMatchObject({
+      ok: true,
+      kind: "bytes",
+      path: "local://assets/hero.png",
+      metadata: { previewKind: "image", mime: "image/png", data: PNG_LOCAL.toString("base64") },
+    });
+
+    const md = await manager.readLocalFile(TAB, "assets/README.md");
+    expect(md).toMatchObject({
+      ok: true,
+      kind: "text",
+      path: "local://assets/README.md",
+      content: "# local\n",
+    });
+
+    expect(
+      await manager.checkLocalFiles(TAB, [
+        "assets/hero.png",
+        "missing.png",
+        "assets/README.md",
+        "assets/hero.png",
+      ]),
+    ).toEqual(["assets/hero.png", "assets/README.md"]);
+  });
+
+  it("rejects unknown tabs and returns not-found for an unmaterialized session", async () => {
+    const { manager, registry } = setup();
+    await expect(manager.readLocalFile("nope", "hero.png")).rejects.toThrow(/unknown session tab/);
+    await expect(manager.checkLocalFiles("nope", ["hero.png"])).rejects.toThrow(/unknown session tab/);
+    registry.updateSession(TAB, { sessionId: null });
+    await expect(manager.readLocalFile(TAB, "hero.png")).resolves.toEqual({
+      ok: false,
+      reason: "not-found",
+    });
+    await expect(manager.checkLocalFiles(TAB, ["hero.png"])).resolves.toEqual([]);
+  });
+
+  it("reports legacy for a pre-19 transcript without local files, but keeps resumed local reads", async () => {
+    const { manager, registry, sessionsRoot } = setup();
+    seedActive(sessionsRoot, "18.22.2");
+    registry.updateSession(TAB, { sessionId: SESSION_ID });
+    await expect(manager.readLocalFile(TAB, "notes.txt")).resolves.toEqual({
+      ok: false,
+      reason: "legacy",
+    });
+    await expect(manager.checkLocalFiles(TAB, ["notes.txt"])).resolves.toEqual([]);
+
+    seedActive(sessionsRoot, "18.22.2", { "notes.txt": "resumed\n" });
+    await expect(manager.readLocalFile(TAB, "notes.txt")).resolves.toMatchObject({
+      ok: true,
+      kind: "text",
+      content: "resumed\n",
+    });
+    await expect(manager.checkLocalFiles(TAB, ["notes.txt"])).resolves.toEqual(["notes.txt"]);
+  });
+
+  it("resolves archived transcripts into their archive-lineage local directory", async () => {
+    const { manager, registry, tempBaseDir } = setup();
+    const archiveRoot = path.join(path.dirname(tempBaseDir), "archive", "sessions");
+    seedArchived(archiveRoot, "19.0.0", { "assets/archived.png": PNG_LOCAL });
+    registry.updateSession(TAB, { sessionId: SESSION_ID });
+
+    await expect(manager.readLocalFile(TAB, "assets/archived.png")).resolves.toMatchObject({
+      ok: true,
+      kind: "bytes",
+      path: "local://assets/archived.png",
+      metadata: { previewKind: "image", mime: "image/png" },
+    });
+    await expect(manager.checkLocalFiles(TAB, ["assets/archived.png", "missing.png"])).resolves.toEqual([
+      "assets/archived.png",
+    ]);
+  });
+
+  it("refuses invalid local names and symlink escapes as outside", async () => {
+    const { manager, registry, sessionsRoot } = setup();
+    const localDir = seedActive(sessionsRoot, "19.0.0", {
+      "assets/hero.png": PNG_LOCAL,
+    });
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "omp-local-outside-"));
+    try {
+      fs.writeFileSync(path.join(outside, "secret.png"), PNG_LOCAL);
+      fs.symlinkSync(path.join(outside, "secret.png"), path.join(localDir, "escape.png"));
+      registry.updateSession(TAB, { sessionId: SESSION_ID });
+
+      await expect(manager.readLocalFile(TAB, "../secret.png")).resolves.toEqual({
+        ok: false,
+        reason: "outside",
+      });
+      await expect(manager.readLocalFile(TAB, "/etc/passwd")).resolves.toEqual({
+        ok: false,
+        reason: "outside",
+      });
+      await expect(manager.readLocalFile(TAB, "escape.png")).resolves.toEqual({
+        ok: false,
+        reason: "outside",
+      });
+      await expect(
+        manager.checkLocalFiles(TAB, ["../secret.png", "a\\b.png", "escape.png"]),
+      ).resolves.toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("MCP runtime status bridge", () => {
   it.each([
     ["ordinary", false],

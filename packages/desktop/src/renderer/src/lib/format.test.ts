@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { compactNum, exactNum, formatBytes, formatCost, shortBase, tokenCount } from "./format";
+import {
+  compactNum,
+  exactNum,
+  formatBytes,
+  formatCost,
+  formatMediaDuration,
+  shortBase,
+  tokenCount,
+} from "./format";
 
 describe("shortBase", () => {
   it("shortens a 40-hex commit to 8 chars and leaves refs verbatim", () => {
@@ -33,6 +41,19 @@ describe("exactNum", () => {
 describe("formatCost", () => {
   it("shows cost at four decimals", () => {
     expect(formatCost(1.5)).toBe("$1.5000");
+  });
+});
+
+describe("formatMediaDuration", () => {
+  it("formats finite non-negative seconds as M:SS and returns empty otherwise", () => {
+    expect(formatMediaDuration(42)).toBe("0:42");
+    expect(formatMediaDuration(42.9)).toBe("0:42");
+    expect(formatMediaDuration(125)).toBe("2:05");
+    expect(formatMediaDuration(0)).toBe("0:00");
+    expect(formatMediaDuration(undefined)).toBe("");
+    expect(formatMediaDuration(Number.NaN)).toBe("");
+    expect(formatMediaDuration(Number.POSITIVE_INFINITY)).toBe("");
+    expect(formatMediaDuration(-1)).toBe("");
   });
 });
 

@@ -9,8 +9,13 @@ import { rpcTabState } from "../test/fixtures";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const checkProjectFilesMock = vi.fn<(cwd: string, paths: string[]) => Promise<string[]>>();
-const backendForMock = vi.fn<(instanceId: string | null) => { checkProjectFiles: typeof checkProjectFilesMock }>(
-  () => ({ checkProjectFiles: checkProjectFilesMock }),
+const checkLocalFilesMock = vi.fn<(tabId: string, values: string[]) => Promise<string[]>>();
+interface BackendMock {
+  checkProjectFiles?: typeof checkProjectFilesMock;
+  checkLocalFiles?: typeof checkLocalFilesMock;
+}
+const backendForMock = vi.fn<(instanceId: string | null) => BackendMock>(
+  () => ({ checkProjectFiles: checkProjectFilesMock, checkLocalFiles: checkLocalFilesMock }),
 );
 
 vi.mock("../backend", () => ({
@@ -92,6 +97,7 @@ async function flushMicrotasks(turns = 4): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   checkProjectFilesMock.mockReset();
+  checkLocalFilesMock.mockReset();
   backendForMock.mockClear();
   seedStore();
 });
@@ -439,6 +445,156 @@ describe("MarkdownFileLinkProvider (#1538)", () => {
     });
     await flushMicrotasks();
     expect(checkProjectFilesMock).toHaveBeenCalledTimes(3);
+    expect(el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
+  });
+
+  it("checks local candidates via checkLocalFiles and keeps project/local keys distinct", async () => {
+    checkProjectFilesMock.mockResolvedValue(["assets/hero.png"]);
+    checkLocalFilesMock.mockResolvedValue(["assets/hero.png"]);
+
+    const el = renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="Files `assets/hero.png` and `local://assets/hero.png`." />
+      </MarkdownFileLinkProvider>,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+
+    expect(checkProjectFilesMock).toHaveBeenCalledTimes(1);
+    expect(checkProjectFilesMock).toHaveBeenCalledWith(CWD, ["assets/hero.png"]);
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(1);
+    expect(checkLocalFilesMock).toHaveBeenCalledWith(TAB, ["assets/hero.png"]);
+    expect(Array.from(el.querySelectorAll("a[data-file-link]")).map((a) => a.textContent)).toEqual([
+      "assets/hero.png",
+      "local://assets/hero.png",
+    ]);
+  });
+
+  it("fails closed without hiding project links when checkLocalFiles is rejected or absent", async () => {
+    checkProjectFilesMock.mockResolvedValue(["src/project.png"]);
+    checkLocalFilesMock.mockRejectedValue(new Error("unknown channel session:checkLocalFiles"));
+
+    const el = renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="Files `src/project.png` and `local://assets/hero.png`." />
+      </MarkdownFileLinkProvider>,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(1);
+    expect(Array.from(el.querySelectorAll("a[data-file-link]")).map((a) => a.textContent)).toEqual([
+      "src/project.png",
+    ]);
+    expect(Array.from(el.querySelectorAll("code")).map((c) => c.textContent)).toEqual([
+      "local://assets/hero.png",
+    ]);
+
+    // A repeated reference after rejection stays cached false (no retry storm).
+    renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="Again `local://assets/hero.png`." />
+      </MarkdownFileLinkProvider>,
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(64);
+    });
+    await flushMicrotasks();
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(1);
+    expect(el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
+
+    // Absent method also fails closed while project candidates still resolve.
+    checkProjectFilesMock.mockReset();
+    checkLocalFilesMock.mockReset();
+    backendForMock.mockReturnValueOnce({ checkProjectFiles: checkProjectFilesMock });
+    checkProjectFilesMock.mockResolvedValue(["src/project.png"]);
+    renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="Files `src/project.png` and `local://hero.png`." />
+      </MarkdownFileLinkProvider>,
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkLocalFilesMock).not.toHaveBeenCalled();
+    expect(Array.from(el.querySelectorAll("a[data-file-link]")).map((a) => a.textContent)).toEqual([
+      "src/project.png",
+    ]);
+  });
+
+  it("fails closed without hiding local links when checkProjectFiles is absent", async () => {
+    backendForMock.mockReturnValueOnce({ checkLocalFiles: checkLocalFilesMock });
+    checkLocalFilesMock.mockResolvedValue(["hero.png"]);
+
+    const el = renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="Files `src/project.png` and `local://hero.png`." />
+      </MarkdownFileLinkProvider>,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkProjectFilesMock).not.toHaveBeenCalled();
+    expect(checkLocalFilesMock).toHaveBeenCalledWith(TAB, ["hero.png"]);
+    expect(Array.from(el.querySelectorAll("a[data-file-link]")).map((a) => a.textContent)).toEqual([
+      "local://hero.png",
+    ]);
+  });
+
+  it("re-probes known local candidates on item growth and branchDiffRevision", async () => {
+    checkLocalFilesMock.mockResolvedValueOnce([]);
+
+    const el = renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="File `local://hero.png`." />
+      </MarkdownFileLinkProvider>,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(1);
+    expect(el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
+
+    checkLocalFilesMock.mockResolvedValueOnce(["hero.png"]);
+    act(() => {
+      useStore.setState({
+        rpc: {
+          [TAB]: rpcTabState({
+            items: [{ kind: "assistant", id: "a1", text: "settled" }] as RenderItem[],
+          }),
+        },
+      });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(2);
+    expect(checkLocalFilesMock).toHaveBeenLastCalledWith(TAB, ["hero.png"]);
+    expect(Array.from(el.querySelectorAll("a[data-file-link]")).map((a) => a.textContent)).toEqual([
+      "local://hero.png",
+    ]);
+
+    checkLocalFilesMock.mockResolvedValueOnce([]);
+    const key = projectKey(null, CWD);
+    act(() => {
+      useStore.setState({ branchDiffRevision: { [key]: 1 } });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(3);
     expect(el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
   });
 });

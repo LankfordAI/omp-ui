@@ -1,15 +1,29 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
+import type * as NodeFs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PREVIEW_CAPS } from "./file-preview";
 import {
   checkProjectFiles,
   MAX_CHECK_PROJECT_FILES,
   MAX_EDITOR_FILE_BYTES,
   readProjectFile,
+  readProjectFileBytes,
   writeProjectFile,
 } from "./project-file-io";
+
+const fsMock = vi.hoisted(() => ({ stats: null as unknown }));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFs>();
+  return {
+    ...actual,
+    fstatSync: ((fd: number, options?: unknown) =>
+      fsMock.stats ?? actual.fstatSync(fd, options as never)) as unknown as typeof actual.fstatSync,
+  };
+});
 
 const tempDirs: string[] = [];
 
@@ -525,5 +539,236 @@ describe("checkProjectFiles", () => {
       "in.ts",
       outFile,
     ]);
+  });
+});
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function pngChunk(type: string, payloadLength = 0): Buffer {
+  const out = Buffer.alloc(12 + payloadLength);
+  out.writeUInt32BE(payloadLength, 0);
+  out.write(type, 4, "ascii");
+  return out;
+}
+
+const PNG_PREVIEW = Buffer.concat([PNG_SIG, pngChunk("IHDR", 13), pngChunk("IDAT")]);
+const APNG_PREVIEW = Buffer.concat([PNG_SIG, pngChunk("acTL", 8), pngChunk("IDAT")]);
+
+function mp4Preview(): Buffer {
+  const out = Buffer.alloc(16);
+  out.writeUInt32BE(16, 0);
+  out.write("ftyp", 4, "ascii");
+  out.write("isom", 8, "ascii");
+  return out;
+}
+
+describe("readProjectFileBytes", () => {
+  it("reads static and animated images, video, and audio as base64 metadata", async () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, "hero.png"), PNG_PREVIEW);
+    fs.writeFileSync(path.join(dir, "anim.apng"), APNG_PREVIEW);
+    fs.writeFileSync(path.join(dir, "demo.mp4"), mp4Preview());
+    fs.writeFileSync(path.join(dir, "chime.mp3"), Buffer.from("ID3chime", "ascii"));
+
+    const png = await readProjectFileBytes(dir, "hero.png");
+    expect(png.ok).toBe(true);
+    if (png.ok) {
+      expect(png.path).toBe("hero.png");
+      expect(png.outsideProject).toBe(false);
+      expect(png.metadata).toMatchObject({
+        previewKind: "image",
+        mime: "image/png",
+        animated: false,
+        data: PNG_PREVIEW.toString("base64"),
+        size: PNG_PREVIEW.length,
+      });
+      expect(png.metadata.mtimeMs).toBeGreaterThan(0);
+    }
+
+    const apng = await readProjectFileBytes(dir, "anim.apng");
+    expect(apng.ok).toBe(true);
+    if (apng.ok) {
+      expect(apng.metadata).toMatchObject({
+        previewKind: "image",
+        mime: "image/apng",
+        animated: true,
+      });
+    }
+
+    const video = await readProjectFileBytes(dir, "demo.mp4");
+    expect(video.ok).toBe(true);
+    if (video.ok) {
+      expect(video.metadata).toMatchObject({
+        previewKind: "video",
+        mime: "video/mp4",
+        animated: false,
+        data: mp4Preview().toString("base64"),
+      });
+    }
+
+    const audio = await readProjectFileBytes(dir, "chime.mp3");
+    expect(audio.ok).toBe(true);
+    if (audio.ok) {
+      expect(audio.metadata).toMatchObject({
+        previewKind: "audio",
+        mime: "audio/mpeg",
+        data: Buffer.from("ID3chime", "ascii").toString("base64"),
+      });
+    }
+  });
+
+  it("returns unsupported for wrong magic, unknown binary, and text-preview extensions", async () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, "fake.png"), "plain text", "utf8");
+    fs.writeFileSync(path.join(dir, "blob.bin"), Buffer.from([1, 2, 3]));
+    fs.writeFileSync(path.join(dir, "diagram.svg"), "<svg/>", "utf8");
+    fs.writeFileSync(path.join(dir, "README.md"), "# hi\n", "utf8");
+
+    expect(await readProjectFileBytes(dir, "fake.png")).toMatchObject({
+      ok: false,
+      reason: "unsupported",
+    });
+    expect(await readProjectFileBytes(dir, "blob.bin")).toEqual({
+      ok: false,
+      reason: "unsupported",
+    });
+    expect(await readProjectFileBytes(dir, "diagram.svg")).toEqual({
+      ok: false,
+      reason: "unsupported",
+    });
+    expect(await readProjectFileBytes(dir, "README.md")).toEqual({
+      ok: false,
+      reason: "unsupported",
+    });
+  });
+
+  it("returns not-found, not-file, and refuses non-regular files without hanging", async () => {
+    const dir = makeTempDir();
+    fs.mkdirSync(path.join(dir, "folder.png"));
+
+    expect(await readProjectFileBytes(dir, "missing.png")).toEqual({
+      ok: false,
+      reason: "not-found",
+    });
+    expect(await readProjectFileBytes(dir, "folder.png")).toEqual({
+      ok: false,
+      reason: "not-file",
+    });
+
+    if (process.platform !== "win32") {
+      const fifo = path.join(dir, "pipe.png");
+      execFileSync("mkfifo", [fifo]);
+      expect(await readProjectFileBytes(dir, "pipe.png")).toEqual({
+        ok: false,
+        reason: "not-file",
+      });
+    }
+  });
+
+  it("confines reads, refuses symlink escapes, and allows outside only when opted in", async () => {
+    const dir = makeTempDir();
+    const outside = makeTempDir();
+    const outsidePng = path.join(outside, "hero.png");
+    fs.writeFileSync(outsidePng, PNG_PREVIEW);
+    fs.symlinkSync(outsidePng, path.join(dir, "escape.png"));
+
+    expect(await readProjectFileBytes(dir, outsidePng)).toEqual({ ok: false, reason: "outside" });
+    expect(await readProjectFileBytes(dir, "escape.png")).toEqual({ ok: false, reason: "outside" });
+
+    const direct = await readProjectFileBytes(dir, outsidePng, { allowOutside: true });
+    expect(direct.ok).toBe(true);
+    if (direct.ok) {
+      expect(direct.outsideProject).toBe(true);
+      expect(direct.absPath).toBe(fs.realpathSync.native(outsidePng));
+      expect(direct.path).toBe(
+        fs.realpathSync.native(outsidePng).split(path.sep).join("/"),
+      );
+      expect(direct.metadata.data).toBe(PNG_PREVIEW.toString("base64"));
+    }
+
+    const linked = await readProjectFileBytes(dir, "escape.png", { allowOutside: true });
+    expect(linked.ok).toBe(true);
+    if (linked.ok) expect(linked.outsideProject).toBe(true);
+  });
+
+  it("refuses .git segments and forbidden roots before reading", async () => {
+    const dir = makeTempDir();
+    const protectedRoot = path.join(dir, "protected");
+    fs.mkdirSync(path.join(dir, ".git"));
+    fs.writeFileSync(path.join(dir, ".git", "head.png"), PNG_PREVIEW);
+    fs.mkdirSync(protectedRoot);
+    fs.writeFileSync(path.join(protectedRoot, "secret.png"), PNG_PREVIEW);
+
+    expect(await readProjectFileBytes(dir, ".git/head.png")).toEqual({
+      ok: false,
+      reason: "forbidden",
+    });
+    expect(
+      await readProjectFileBytes(dir, "protected/secret.png", { forbiddenRoots: [protectedRoot] }),
+    ).toEqual({ ok: false, reason: "forbidden" });
+    expect(
+      await readProjectFileBytes(dir, "protected/secret.png", {
+        allowOutside: true,
+        forbiddenRoots: [dir],
+      }),
+    ).toMatchObject({ ok: true, outsideProject: false });
+
+    const outside = makeTempDir();
+    const protectedOutside = path.join(outside, "protected");
+    const outsideFile = path.join(protectedOutside, "secret.png");
+    fs.mkdirSync(protectedOutside);
+    fs.writeFileSync(outsideFile, PNG_PREVIEW);
+    expect(
+      await readProjectFileBytes(dir, outsideFile, {
+        allowOutside: true,
+        forbiddenRoots: [protectedOutside],
+      }),
+    ).toEqual({ ok: false, reason: "forbidden" });
+  });
+
+  it("enforces each media-kind cap with size, maxBytes, and previewKind", async () => {
+    const dir = makeTempDir();
+    const cases = [
+      { name: "big.png", kind: "image" as const, seed: PNG_PREVIEW },
+      { name: "big.mp4", kind: "video" as const, seed: mp4Preview() },
+      { name: "big.mp3", kind: "audio" as const, seed: Buffer.from("ID3", "ascii") },
+    ];
+    for (const entry of cases) {
+      const file = path.join(dir, entry.name);
+      fs.writeFileSync(file, entry.seed);
+      const fd = fs.openSync(file, "r+");
+      fs.ftruncateSync(fd, PREVIEW_CAPS[entry.kind] + 1);
+      fs.closeSync(fd);
+      expect(await readProjectFileBytes(dir, entry.name)).toEqual({
+        ok: false,
+        reason: "too-large",
+        size: PREVIEW_CAPS[entry.kind] + 1,
+        maxBytes: PREVIEW_CAPS[entry.kind],
+        previewKind: entry.kind,
+      });
+    }
+  });
+
+  it("returns too-large when the file grows past cap between stat and read", async () => {
+    const dir = makeTempDir();
+    const file = path.join(dir, "grow.mp3");
+    const cap = PREVIEW_CAPS.audio;
+    fs.writeFileSync(file, "");
+    const fd = fs.openSync(file, "r+");
+    fs.ftruncateSync(fd, cap + 1);
+    fs.closeSync(fd);
+
+    fsMock.stats = { isFile: () => true, size: 3, mtimeMs: 1 };
+    try {
+      expect(await readProjectFileBytes(dir, "grow.mp3")).toEqual({
+        ok: false,
+        reason: "too-large",
+        size: cap + 1,
+        maxBytes: cap,
+        previewKind: "audio",
+      });
+    } finally {
+      fsMock.stats = null;
+    }
   });
 });

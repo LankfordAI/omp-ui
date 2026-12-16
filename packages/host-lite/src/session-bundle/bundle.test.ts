@@ -1376,6 +1376,130 @@ describe("session bundle", () => {
       fs.rmSync(base, { recursive: true, force: true });
     }
   });
+
+  it("serves confined project media bytes and session-local reads/checks through the new channels (#1756/#1757)", async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-media-"));
+    try {
+      const { deps, registry } = fakeDeps(bundle, base);
+      registry.setSetting("editorAllowOutsideProject", true);
+      const project = path.join(base, "proj");
+      const outsideDir = path.join(base, "outside");
+      const agentDir = path.join(project, "nested-agent");
+      fs.mkdirSync(outsideDir, { recursive: true });
+      fs.mkdirSync(agentDir, { recursive: true });
+      const preview = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0,
+      ]);
+      fs.writeFileSync(path.join(project, "hero.png"), preview);
+      fs.writeFileSync(path.join(project, "only-project.png"), preview);
+      fs.writeFileSync(path.join(outsideDir, "hero.png"), preview);
+      fs.writeFileSync(path.join(agentDir, "secret.png"), preview);
+
+      const SESSION_ID = "01931d8a-6f7e-7000-8000-0000000000aa";
+      const LINEAGE = "omp-ui--proj--11111111-2222-3333-4444-555555555555";
+      const localRoot = path.join(
+        base,
+        "sessions",
+        LINEAGE,
+        `2026-07-29T10-00-00-000Z_${SESSION_ID}`,
+        "local",
+      );
+      fs.mkdirSync(path.join(localRoot, "assets"), { recursive: true });
+      fs.writeFileSync(path.join(localRoot, "hero.png"), preview);
+      fs.writeFileSync(path.join(localRoot, "assets", "only-local.png"), preview);
+
+      const lite = bundle.createSessionBundle({
+        ...deps,
+        env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+        pullRequestsEnabled: false,
+      });
+      const call = <T = unknown>(key: string, ...args: unknown[]): Promise<T> =>
+        Promise.resolve(
+          (lite.handlers[bundle.CH[key] as string] as (...a: unknown[]) => T | Promise<T>)(...args),
+        );
+
+      const state = await lite.state();
+      expect(state.editorAllowOutsideProject).toBe(false);
+
+      expect(await call("readProjectFileBytes", project, "hero.png")).toMatchObject({
+        ok: true,
+        path: "hero.png",
+        outsideProject: false,
+        metadata: {
+          previewKind: "image",
+          mime: "image/png",
+          data: preview.toString("base64"),
+        },
+      });
+      expect(await call("readProjectFileBytes", project, path.join(outsideDir, "hero.png"))).toEqual({
+        ok: false,
+        reason: "outside",
+      });
+      expect(await call("readProjectFileBytes", project, "nested-agent/secret.png")).toEqual({
+        ok: false,
+        reason: "forbidden",
+      });
+
+      expect(await call("readLocalFile", "tab-1", "hero.png")).toMatchObject({
+        ok: true,
+        kind: "bytes",
+        path: "local://hero.png",
+        metadata: {
+          previewKind: "image",
+          mime: "image/png",
+          data: preview.toString("base64"),
+        },
+      });
+      expect(await call("readLocalFile", "tab-1", "missing.png")).toEqual({
+        ok: false,
+        reason: "not-found",
+      });
+      expect(await call("readLocalFile", "tab-1", "../hero.png")).toEqual({
+        ok: false,
+        reason: "outside",
+      });
+      expect(await call("readLocalFile", "tab-1", "/etc/passwd")).toEqual({
+        ok: false,
+        reason: "outside",
+      });
+
+      expect(
+        await call("checkLocalFiles", "tab-1", [
+          "hero.png",
+          "assets/only-local.png",
+          "hero.png",
+          "missing.png",
+          "../hero.png",
+          "a\\b.png",
+        ]),
+      ).toEqual(["hero.png", "assets/only-local.png"]);
+
+      // Same-name project and local files stay independent through both channels.
+      expect(
+        await call("checkProjectFiles", project, [
+          "hero.png",
+          "only-project.png",
+          "assets/only-local.png",
+        ]),
+      ).toEqual(["hero.png", "only-project.png"]);
+      expect(
+        await call("checkLocalFiles", "tab-1", [
+          "hero.png",
+          "only-project.png",
+          "assets/only-local.png",
+        ]),
+      ).toEqual(["hero.png", "assets/only-local.png"]);
+      const projectRead = await call<Record<string, unknown>>("readProjectFileBytes", project, "hero.png");
+      const localRead = await call<Record<string, unknown>>("readLocalFile", "tab-1", "hero.png");
+      expect(projectRead.path).toBe("hero.png");
+      expect(localRead.path).toBe("local://hero.png");
+
+      await lite.dispose();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });
 
 /** Fake deps copied from packages/desktop/src/main/session-manager.test.ts setup(): the same seams lite ships without a real omp or window. */

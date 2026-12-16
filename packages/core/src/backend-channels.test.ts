@@ -204,6 +204,9 @@ const VALID_ARGS = {
   listLiveAudio: ["tab-1"],
   listProjectFiles: ["/project"],
   readProjectFile: ["/project", "src/app.ts"],
+  readProjectFileBytes: ["/project", "assets/hero.png"],
+  readLocalFile: ["tab-1", "assets/hero.png"],
+  checkLocalFiles: ["tab-1", ["assets/hero.png", "assets/missing.png"]],
   writeProjectFile: ["/project", "src/app.ts", "export const x = 1;\n", 12345],
   checkProjectFiles: ["/project", ["src/app.ts", "README.md"]],
   memoryOverview: ["/project"],
@@ -1154,6 +1157,45 @@ describe("MCP preference channels (#1567)", () => {
     await expect(
       dispatchRequest(table, CH.setProjectMcpServerOverride, ["/repo", "github", "invalid"]),
     ).rejects.toThrow("argument 2");
+  });
+});
+
+describe("Editor media preview channels (#1756/#1757)", () => {
+  it("accepts project bytes reads and tab-routed local reads/checks", async () => {
+    const { table, calls } = recordingTable();
+    await dispatchRequest(table, CH.readProjectFileBytes, ["/project", "assets/hero.png"]);
+    await dispatchRequest(table, CH.readLocalFile, ["tab-1", "assets/hero.png"]);
+    await dispatchRequest(table, CH.checkLocalFiles, [
+      "tab-1",
+      ["assets/hero.png", "assets/missing.png"],
+    ]);
+    expect(calls).toEqual([
+      { channel: "project-files:readBytes", args: ["/project", "assets/hero.png"] },
+      { channel: "session:readLocalFile", args: ["tab-1", "assets/hero.png"] },
+      {
+        channel: "session:checkLocalFiles",
+        args: ["tab-1", ["assets/hero.png", "assets/missing.png"]],
+      },
+    ]);
+  });
+
+  it("rejects malformed argument positions and types", async () => {
+    const { table } = recordingTable();
+    await expect(
+      dispatchRequest(table, CH.readProjectFileBytes, ["/project", null as unknown as string]),
+    ).rejects.toThrow("argument 1");
+    await expect(
+      dispatchRequest(table, CH.readLocalFile, ["tab-1", 42 as unknown as string]),
+    ).rejects.toThrow("argument 1");
+    await expect(
+      dispatchRequest(table, CH.readLocalFile, ["tab-1"]),
+    ).rejects.toThrow("argument 1");
+    await expect(
+      dispatchRequest(table, CH.checkLocalFiles, [
+        "tab-1",
+        ["assets/hero.png", 42 as unknown as string],
+      ]),
+    ).rejects.toThrow("argument 1");
   });
 });
 

@@ -327,6 +327,19 @@ describe("Editor pane outside-project opt-in boundary (#1693)", () => {
       fs.writeFileSync(agentFile, "theme: dark\n", "utf8");
       fs.writeFileSync(xdgFile, "{}\n", "utf8");
       fs.writeFileSync(sessionFile, "{}\n", "utf8");
+      const previewBytes = Buffer.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        0, 0, 0, 0, 0x49, 0x44, 0x41, 0x54, 0, 0, 0, 0,
+      ]);
+      const projectPng = path.join(projectDir, "hero.png");
+      const outsidePng = path.join(outsideDir, "hero.png");
+      const gitPng = path.join(projectDir, ".git", "head.png");
+      const agentPng = path.join(agentDir, "secret.png");
+      fs.mkdirSync(path.join(projectDir, ".git"), { recursive: true });
+      fs.writeFileSync(projectPng, previewBytes);
+      fs.writeFileSync(outsidePng, previewBytes);
+      fs.writeFileSync(gitPng, previewBytes);
+      fs.writeFileSync(agentPng, previewBytes);
 
       vi.stubEnv("XDG_DATA_HOME", path.join(base, "xdg-data"));
       seedRegistry(registryFile, {
@@ -427,6 +440,50 @@ describe("Editor pane outside-project opt-in boundary (#1693)", () => {
         protectedPath,
       ).toEqual({ ok: false, reason: "forbidden" });
     }
+
+    // Media bytes use the same opt-in gate and forbidden-root fences (#1756).
+    expect(await remote[CH.readProjectFileBytes](projectDir, outsidePng)).toEqual({
+      ok: false,
+      reason: "outside",
+    });
+    expect(await remote[CH.readProjectFileBytes](projectDir, "hero.png")).toMatchObject({
+      ok: true,
+      path: "hero.png",
+      outsideProject: false,
+      metadata: { previewKind: "image", mime: "image/png", data: previewBytes.toString("base64") },
+    });
+    expect(await desktop[CH.readProjectFileBytes](projectDir, "hero.png")).toMatchObject({
+      ok: true,
+      path: "hero.png",
+      outsideProject: false,
+    });
+
+    const desktopOutsideMedia = await desktop[CH.readProjectFileBytes](projectDir, outsidePng);
+    expect(desktopOutsideMedia).toMatchObject({
+      ok: true,
+      outsideProject: true,
+      metadata: { previewKind: "image", mime: "image/png" },
+    });
+    expect(await remote[CH.readProjectFileBytes](projectDir, outsidePng)).toEqual({
+      ok: false,
+      reason: "outside",
+    });
+    expect(await desktop[CH.readProjectFileBytes](projectDir, ".git/head.png")).toEqual({
+      ok: false,
+      reason: "forbidden",
+    });
+    expect(await remote[CH.readProjectFileBytes](projectDir, ".git/head.png")).toEqual({
+      ok: false,
+      reason: "forbidden",
+    });
+    expect(await desktop[CH.readProjectFileBytes](projectDir, agentPng)).toEqual({
+      ok: false,
+      reason: "forbidden",
+    });
+    expect(await remote[CH.readProjectFileBytes](projectDir, agentPng)).toEqual({
+      ok: false,
+      reason: "outside",
+    });
     } finally {
       fs.rmSync(outsideDir, { recursive: true, force: true });
     }

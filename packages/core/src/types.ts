@@ -1,6 +1,7 @@
 // Pure types, zero runtime imports — the renderer imports these type-only via
 // the @omp-ui/core/types subpath.
 import type { BrowserPaneAgentState } from "./browser-pane";
+import type { MediaPreviewKind, PreviewKind } from "./file-preview";
 import type { DevicePaneState } from "./device-pane";
 import type { RpcFrame } from "./rpc/codec";
 import type { PlanStatus } from "./plan";
@@ -1176,6 +1177,41 @@ export type ProjectFileWriteResult =
   | { ok: false; reason: "too-large"; maxBytes: number }
   | { ok: false; reason: "conflict"; mtimeMs: number }
   | { ok: false; reason: "write-error"; message: string };
+
+/** Media payload shared by confined project and local readers. data is bare base64. */
+export interface MediaBytesPayload {
+  previewKind: MediaPreviewKind;
+  mime: string;
+  animated: boolean;
+  data: string;
+  size: number;
+  mtimeMs: number;
+}
+
+/** Confined media preview bytes read for the built-in Editor pane and transcript cards. */
+export type ProjectFileBytesResult =
+  | {
+      ok: true;
+      /** Display path: project/git-root relative when confined, POSIX realpath when outsideProject. */
+      path: string;
+      /** Resolved real absolute path on the owning host. */
+      absPath: string;
+      outsideProject?: boolean;
+      metadata: MediaBytesPayload;
+    }
+  | { ok: false; reason: "outside" | "forbidden" | "not-found" | "not-file" }
+  | { ok: false; reason: "too-large"; size: number; maxBytes: number; previewKind: MediaPreviewKind }
+  | { ok: false; reason: "unsupported"; size?: number }
+  | { ok: false; reason: "read-error"; message: string };
+
+/** Session-local read result for `local://<value>` Editor pane files and transcript cards. */
+export type LocalFileReadResult =
+  | { ok: true; kind: "text"; path: string; content: string; size: number; mtimeMs: number }
+  | { ok: true; kind: "bytes"; path: string; metadata: MediaBytesPayload }
+  | { ok: false; reason: "outside" | "not-found" | "not-file" | "legacy" }
+  | { ok: false; reason: "too-large"; size: number; maxBytes: number; previewKind: PreviewKind | "text" }
+  | { ok: false; reason: "unsupported"; size?: number }
+  | { ok: false; reason: "read-error"; message: string };
 
 /**
  * Controls whether listBranches may refresh the current branch's configured

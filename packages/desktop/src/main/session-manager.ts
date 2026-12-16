@@ -166,6 +166,7 @@ import {
   resolveFleetModelChoice,
   validateFleetModel,
   type OwnedSessionRecord,
+  type LocalFileReadResult,
   type FleetAgentUpdateAnswer,
   type FleetDispatchRequest,
   type FleetDispatchResult,
@@ -246,6 +247,7 @@ import {
   SWARM_READ_TOOL_NAME,
 } from "@omp-ui/core";
 import { CollabTracker } from "./collab-tracker";
+import { checkLocalFilesAtRoot, readLocalFileAtRoot } from "./local-file-io";
 import type { Attention } from "./desktop-notifier";
 import { BrowserPaneHost, type BrowserPaneHostDeps } from "./browser-pane-host";
 import { DevicePaneHost, type DevicePaneHostDeps } from "./device-pane-host";
@@ -4477,6 +4479,48 @@ export class SessionManager {
       throw new Error(`unknown session tab ${tabId}`);
     }
     return readScratchDocument(file);
+  }
+
+  /**
+   * Reads or existence-checks one session-local file (`local://<value>`) whose
+   * root is derived from the owning transcript (#1757). Legacy pre-19 sessions
+   * report legacy unless a non-empty resumed `local/` dir exists; no host
+   * absolute root crosses to the renderer.
+   */
+  async readLocalFile(tabId: string, value: string): Promise<LocalFileReadResult> {
+    const resolved = await this.resolveLocalRootForTab(tabId);
+    if (resolved.status === "missing") return { ok: false, reason: "not-found" };
+    if (resolved.status === "legacy") return { ok: false, reason: "legacy" };
+    return readLocalFileAtRoot(resolved.root, value);
+  }
+
+  async checkLocalFiles(tabId: string, values: readonly string[]): Promise<string[]> {
+    const resolved = await this.resolveLocalRootForTab(tabId);
+    if (resolved.status !== "ok") return [];
+    return checkLocalFilesAtRoot(resolved.root, values);
+  }
+
+  private async resolveLocalRootForTab(
+    tabId: string,
+  ): Promise<{ status: "ok"; root: string } | { status: "missing" } | { status: "legacy" }> {
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!record) throw new Error(`unknown session tab ${tabId}`);
+    if (record.sessionId === null) return { status: "missing" };
+    const loc = await resolveSessionLocation(
+      this.deps.getSessionsRoot(),
+      this.deps.getArchiveRoot(),
+      record.lineageDir,
+      record.sessionId,
+    );
+    if (loc.where === "missing") return { status: "missing" };
+    const localRoot = spillRootForTranscript(loc.filePath);
+    if (localRoot === "") return { status: "missing" };
+    const runtime = await transcriptSpillCapable(loc.filePath);
+    if (!runtime.capable) {
+      const entries = await fs.promises.readdir(localRoot).catch(() => null);
+      if (entries === null || entries.length === 0) return { status: "legacy" };
+    }
+    return { status: "ok", root: localRoot };
   }
 
   /**

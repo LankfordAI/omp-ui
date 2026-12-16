@@ -93,6 +93,7 @@ import {
   isInChatsRoot,
   listProjectFiles,
   readProjectFile,
+  readProjectFileBytes,
   writeProjectFile,
   checkProjectFiles,
   resolveFileMentions,
@@ -2747,6 +2748,15 @@ export class MainBackend {
             scope === "desktop" && this.registry.getSetting("editorAllowOutsideProject");
           return readProjectFile(projectCwd, filePath, { allowOutside });
         },
+        [CH.readProjectFileBytes]: (projectCwd: string, filePath: string) => {
+          this.registeredSessionCwd(projectCwd);
+          const allowOutside =
+            scope === "desktop" && this.registry.getSetting("editorAllowOutsideProject");
+          return readProjectFileBytes(projectCwd, filePath, {
+            allowOutside,
+            forbiddenRoots: this.editorForbiddenWriteRoots(),
+          });
+        },
         [CH.writeProjectFile]: (
           projectCwd: string,
           filePath: string,
@@ -2780,6 +2790,9 @@ export class MainBackend {
         [CH.attachImage]: (tabId: string, image: ImageAttachment) => this.sessions.attachImage(tabId, image),
         [CH.readDocument]: (tabId: string, file: string) => this.sessions.readDocument(tabId, file),
         [CH.readSpill]: (tabId: string, spillId: number) => this.sessions.readSpill(tabId, spillId),
+        [CH.readLocalFile]: (tabId: string, value: string) => this.sessions.readLocalFile(tabId, value),
+        [CH.checkLocalFiles]: (tabId: string, values: string[]) =>
+          this.sessions.checkLocalFiles(tabId, values),
         [CH.ptyPasteDocument]: (tabId: string, document: DocumentAttachment) =>
           this.sessions.ptyPasteDocument(tabId, document),
         [CH.shellSpawn]: (

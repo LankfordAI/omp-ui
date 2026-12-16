@@ -68,22 +68,62 @@ describe("file-links", () => {
         "/repo",
       ),
     ).toEqual({
+      scope: "project",
       path: "packages/desktop/src/DiffViewer.tsx",
       line: 10,
       endLine: 24,
     });
 
     expect(parseFileLinkHref("src/components/DiffPane.tsx#L5", "/repo")).toEqual({
+      scope: "project",
       path: "src/components/DiffPane.tsx",
       line: 5,
     });
 
     expect(parseFileLinkHref("https://example.com/a.ts", "/repo")).toBeNull();
+    expect(parseFileLinkHref("mailto:user@example.com", "/repo")).toBeNull();
     expect(parseFileLinkHref("obsidian://open?vault=x", "/repo")).toBeNull();
     expect(parseFileLinkHref("out://reply.md", "/repo")).toBeNull();
+    expect(parseFileLinkHref("artifact://artifact-id", "/repo")).toBeNull();
     expect(parseFileLinkHref("javascript:alert(1)", "/repo")).toBeNull();
     expect(parseFileLinkHref("src/**/*.ts", "/repo")).toBeNull();
     expect(parseFileLinkHref("#section-heading", "/repo")).toBeNull();
+  });
+
+  it("parses canonical local:// links with valid line fragments and rejects malformed names or fragments", () => {
+    expect(parseFileLinkHref("local://assets/hero.png", "/repo")).toEqual({
+      scope: "local",
+      path: "local://assets/hero.png",
+    });
+    expect(parseFileLinkHref("LOCAL://assets/hero.png#L10-L20", "/repo")).toEqual({
+      scope: "local",
+      path: "local://assets/hero.png",
+      line: 10,
+      endLine: 20,
+    });
+    expect(parseFileLinkHref("local://hero.png#10-20", "/repo")).toEqual({
+      scope: "local",
+      path: "local://hero.png",
+      line: 10,
+      endLine: 20,
+    });
+
+    for (const invalid of [
+      "local://",
+      "local:///etc/passwd",
+      "local://C:secret.png",
+      "local://assets\\hero.png",
+      "local://assets//hero.png",
+      "local://assets/../hero.png",
+      "local://./hero.png",
+      "local://hero.png?raw=1",
+      "local://hero.png#section",
+      "local://hero.png#",
+      "local://hero.png#L0",
+      "local://hero.png\u0000",
+    ]) {
+      expect(parseFileLinkHref(invalid, "/repo"), invalid).toBeNull();
+    }
   });
 
   it("collects session-touched files with edit precedence and resolves inline refs without false positives", () => {
@@ -96,17 +136,19 @@ describe("file-links", () => {
     ];
 
     const index = collectSessionFiles(items, "/repo");
-    expect(index.files.map((f) => [f.path, f.kind])).toEqual([
-      ["packages/desktop/src/index.ts", "read"],
-      ["packages/core/src/index.ts", "read"],
-      ["packages/desktop/src/DiffViewer.tsx", "edit"],
+    expect(index.files.map((f) => [f.path, f.kind, f.scope])).toEqual([
+      ["packages/desktop/src/index.ts", "read", "project"],
+      ["packages/core/src/index.ts", "read", "project"],
+      ["packages/desktop/src/DiffViewer.tsx", "edit", "project"],
     ]);
 
     // Unique basename resolves directly to the session-touched path.
     expect(resolveInlineFileRef("DiffViewer.tsx", index, "/repo")).toEqual({
+      scope: "project",
       path: "packages/desktop/src/DiffViewer.tsx",
     });
     expect(resolveInlineFileRef("DiffViewer.tsx:120-140", index, "/repo")).toEqual({
+      scope: "project",
       path: "packages/desktop/src/DiffViewer.tsx",
       line: 120,
       endLine: 140,
@@ -115,6 +157,7 @@ describe("file-links", () => {
     // Ambiguous bare basename refuses to guess; disambiguating suffix resolves.
     expect(resolveInlineFileRef("index.ts", index, "/repo")).toBeNull();
     expect(resolveInlineFileRef("core/src/index.ts", index, "/repo")).toEqual({
+      scope: "project",
       path: "packages/core/src/index.ts",
     });
 
@@ -128,6 +171,7 @@ describe("file-links", () => {
         new Set(["src/lib/new-file.ts"]),
       ),
     ).toEqual({
+      scope: "project",
       path: "src/lib/new-file.ts",
       line: 8,
     });
@@ -158,26 +202,26 @@ describe("file-links", () => {
         "/repo",
         new Set(["assets/icon@2x.png"]),
       ),
-    ).toEqual({ path: "assets/icon@2x.png" });
+    ).toEqual({ scope: "project", path: "assets/icon@2x.png" });
 
     // file:// inline code classifies as session when indexed, else candidate.
     expect(
       classifyInlineFileRef("file:///repo/packages/desktop/src/DiffViewer.tsx#L5", index, "/repo"),
     ).toEqual({
-      target: { path: "packages/desktop/src/DiffViewer.tsx", line: 5 },
+      target: { scope: "project", path: "packages/desktop/src/DiffViewer.tsx", line: 5 },
       source: "session",
     });
     expect(
       classifyInlineFileRef("file:///repo/src/unseen.ts#L5", index, "/repo"),
     ).toEqual({
-      target: { path: "src/unseen.ts", line: 5 },
+      target: { scope: "project", path: "src/unseen.ts", line: 5 },
       source: "candidate",
     });
     // Explicit file:// URI must require exact path match, not unique basename match.
     expect(
       classifyInlineFileRef("file:///repo/DiffViewer.tsx", index, "/repo"),
     ).toEqual({
-      target: { path: "DiffViewer.tsx" },
+      target: { scope: "project", path: "DiffViewer.tsx" },
       source: "candidate",
     });
 
@@ -198,6 +242,75 @@ describe("file-links", () => {
     }
   });
 
+  it("keeps same-name project and local session files separate", () => {
+    const items: RenderItem[] = [
+      toolItem("t1", "read", { path: "hero.png" }),
+      toolItem("t2", "edit", { path: "local://hero.png" }),
+      toolItem("t3", "write", { path: "LOCAL://assets/hero.png" }),
+    ];
+    const index = collectSessionFiles(items, "/repo");
+    expect(index.files.map((f) => [f.scope, f.path, f.base, f.kind])).toEqual([
+      ["local", "local://assets/hero.png", "hero.png", "edit"],
+      ["local", "local://hero.png", "hero.png", "edit"],
+      ["project", "hero.png", "hero.png", "read"],
+    ]);
+    expect(index.byPath.get("hero.png")).toBe("hero.png");
+    expect(index.byPath.get("local://hero.png")).toBe("local://hero.png");
+    expect(index.byBasename.get("hero.png")).toEqual([
+      "local://assets/hero.png",
+      "local://hero.png",
+      "hero.png",
+    ]);
+
+    expect(resolveInlineFileRef("hero.png", index, "/repo")).toEqual({
+      scope: "project",
+      path: "hero.png",
+    });
+    expect(resolveInlineFileRef("local://hero.png", index, "/repo")).toEqual({
+      scope: "local",
+      path: "local://hero.png",
+    });
+  });
+
+  it("classifies local inline refs as session or fail-closed candidates", () => {
+    const index = collectSessionFiles(
+      [toolItem("t1", "read", { path: "local://assets/hero.png" })],
+      "/repo",
+    );
+    expect(
+      classifyInlineFileRef("local://assets/hero.png#L2", index, "/repo"),
+    ).toEqual({
+      target: { scope: "local", path: "local://assets/hero.png", line: 2 },
+      source: "session",
+    });
+    expect(
+      classifyInlineFileRef("LOCAL://assets/hero.png", EMPTY_SESSION_FILE_INDEX, "/repo"),
+    ).toEqual({
+      target: { scope: "local", path: "local://assets/hero.png" },
+      source: "candidate",
+    });
+    expect(resolveInlineFileRef("local://assets/hero.png", EMPTY_SESSION_FILE_INDEX, "/repo")).toBeNull();
+    expect(
+      resolveInlineFileRef(
+        "local://assets/hero.png",
+        EMPTY_SESSION_FILE_INDEX,
+        "/repo",
+        new Set(["local://assets/hero.png"]),
+      ),
+    ).toEqual({
+      scope: "local",
+      path: "local://assets/hero.png",
+    });
+    expect(
+      resolveInlineFileRef(
+        "local://assets/hero.png",
+        EMPTY_SESSION_FILE_INDEX,
+        "/repo",
+        new Set(["assets/hero.png"]),
+      ),
+    ).toBeNull();
+  });
+
   it("excludes errored tool calls from sessionFiles", () => {
     const items: RenderItem[] = [
       toolItem("t1", "read", { path: "src/exists.ts" }, "src/exists.ts", "done"),
@@ -207,12 +320,15 @@ describe("file-links", () => {
 
     const index = collectSessionFiles(items, "/repo");
     expect(index.files.map((f) => f.path)).toEqual(["src/exists.ts"]);
-    expect(resolveInlineFileRef("exists.ts", index, "/repo")).toEqual({ path: "src/exists.ts" });
+    expect(resolveInlineFileRef("exists.ts", index, "/repo")).toEqual({
+      scope: "project",
+      path: "src/exists.ts",
+    });
     expect(resolveInlineFileRef("missing.ts", index, "/repo")).toBeNull();
     expect(resolveInlineFileRef("src/missing.ts", index, "/repo")).toBeNull();
   });
 
-  it("collects unique candidate paths across markdown blocks while skipping fences, links, and session files", () => {
+  it("collects unique scoped candidate paths across markdown blocks while skipping fences, links, and session files", () => {
     const index = collectSessionFiles(
       [toolItem("t1", "read", { path: "src/indexed.ts" }, "src/indexed.ts")],
       "/repo",
@@ -241,16 +357,30 @@ describe("file-links", () => {
 
     const candidates = collectCandidateFilePaths(parseMarkdownCached(md), index, "/repo");
     expect(candidates).toEqual([
-      "src/in-heading.ts",
-      "src/in-strong.ts",
-      "src/in-em.ts",
-      "src/in-list.ts",
-      "src/in-nested-list.ts",
-      "src/in-quote.ts",
-      "src/in-quote-header.ts",
-      "src/in-quote-cell.ts",
-      "src/in-table-header.ts",
-      "src/in-table-cell.ts",
+      { scope: "project", path: "src/in-heading.ts" },
+      { scope: "project", path: "src/in-strong.ts" },
+      { scope: "project", path: "src/in-em.ts" },
+      { scope: "project", path: "src/in-list.ts" },
+      { scope: "project", path: "src/in-nested-list.ts" },
+      { scope: "project", path: "src/in-quote.ts" },
+      { scope: "project", path: "src/in-quote-header.ts" },
+      { scope: "project", path: "src/in-quote-cell.ts" },
+      { scope: "project", path: "src/in-table-header.ts" },
+      { scope: "project", path: "src/in-table-cell.ts" },
+    ]);
+  });
+
+  it("returns deduped scoped candidates for local and project inline refs", () => {
+    const md = [
+      "Check `src/new.ts`, `local://assets/new.png#L1`, `LOCAL://assets/new.png`, and `local://hero.png`.",
+      "Also `src/new.ts:8`.",
+    ].join("\n");
+    expect(
+      collectCandidateFilePaths(parseMarkdownCached(md), EMPTY_SESSION_FILE_INDEX, "/repo"),
+    ).toEqual([
+      { scope: "project", path: "src/new.ts" },
+      { scope: "local", path: "local://assets/new.png" },
+      { scope: "local", path: "local://hero.png" },
     ]);
   });
 
@@ -272,9 +402,9 @@ describe("file-links", () => {
       ":::",
     ].join("\n");
     expect(collectCandidateFilePaths(parseMarkdownCached(md), index, "/repo")).toEqual([
-      "src/in-title.ts",
-      "src/bare-loc.ts",
-      "src/in-directive.ts",
+      { scope: "project", path: "src/in-title.ts" },
+      { scope: "project", path: "src/bare-loc.ts" },
+      { scope: "project", path: "src/in-directive.ts" },
     ]);
   });
 });

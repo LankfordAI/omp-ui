@@ -2,7 +2,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { expandHomePath } from "./dir-browse";
 import { git } from "./git";
-import type { ProjectFileReadResult, ProjectFileWriteResult } from "./types";
+import {
+  confirmMediaHeader,
+  isMediaPreviewKind,
+  PREVIEW_CAPS,
+  previewKindForPath,
+} from "./file-preview";
+import type {
+  ProjectFileBytesResult,
+  ProjectFileReadResult,
+  ProjectFileWriteResult,
+} from "./types";
 import { MAX_CHECK_PROJECT_FILES } from "./project-files-limit";
 export { MAX_CHECK_PROJECT_FILES } from "./project-files-limit";
 
@@ -12,6 +22,11 @@ export const MAX_EDITOR_FILE_BYTES = 2 * 1024 * 1024;
 export interface ProjectFileIoOptions {
   /** Allow accessing existing regular files outside projectCwd / enclosing git root. Default false. */
   allowOutside?: boolean;
+}
+
+export interface ProjectFileBytesOptions extends ProjectFileIoOptions {
+  /** Roots refused for preview reads, mirroring write's forbiddenWriteRoots. */
+  forbiddenRoots?: readonly string[];
 }
 
 export interface ProjectFileWriteOptions extends ProjectFileIoOptions {
@@ -229,6 +244,55 @@ export async function checkProjectFiles(
   return existing;
 }
 
+function readFdUpTo(fd: number, stat: fs.Stats, limit: number): { buf: Buffer; total: number } {
+  let buf: Buffer;
+  let total = 0;
+  if (stat.size > 0) {
+    const firstCap = Math.min(stat.size + 1, limit);
+    const first = Buffer.allocUnsafe(firstCap);
+    let eof = false;
+    while (total < firstCap) {
+      const n = fs.readSync(fd, first, total, firstCap - total, null);
+      if (n === 0) {
+        eof = true;
+        break;
+      }
+      total += n;
+    }
+    if (eof || total >= limit) {
+      buf = first.subarray(0, total);
+    } else {
+      const chunks: Buffer[] = [first];
+      while (total < limit) {
+        const want = Math.min(64 * 1024, limit - total);
+        const chunk = Buffer.allocUnsafe(want);
+        const n = fs.readSync(fd, chunk, 0, want, null);
+        if (n === 0) break;
+        chunks.push(n === want ? chunk : chunk.subarray(0, n));
+        total += n;
+      }
+      buf = Buffer.concat(chunks, total);
+    }
+  } else {
+    const chunks: Buffer[] = [];
+    while (total < limit) {
+      const want = Math.min(total === 0 ? 4096 : 64 * 1024, limit - total);
+      const chunk = Buffer.allocUnsafe(want);
+      const n = fs.readSync(fd, chunk, 0, want, null);
+      if (n === 0) break;
+      chunks.push(n === want ? chunk : chunk.subarray(0, n));
+      total += n;
+    }
+    buf =
+      chunks.length === 0
+        ? Buffer.alloc(0)
+        : chunks.length === 1
+          ? chunks[0]
+          : Buffer.concat(chunks, total);
+  }
+  return { buf, total };
+}
+
 /**
  * Reads a UTF-8 text file confined to `projectCwd` (or its enclosing git repo
  * root) for the built-in Editor pane (#1437), or an existing regular text file
@@ -256,52 +320,7 @@ export async function readProjectFile(
       return { ok: false, reason: "too-large", size: stat.size, maxBytes: MAX_EDITOR_FILE_BYTES };
     }
 
-    const limit = MAX_EDITOR_FILE_BYTES + 1;
-    let buf: Buffer;
-    let total = 0;
-    if (stat.size > 0) {
-      const firstCap = Math.min(stat.size + 1, limit);
-      const first = Buffer.allocUnsafe(firstCap);
-      let eof = false;
-      while (total < firstCap) {
-        const n = fs.readSync(fd, first, total, firstCap - total, null);
-        if (n === 0) {
-          eof = true;
-          break;
-        }
-        total += n;
-      }
-      if (eof || total >= limit) {
-        buf = first.subarray(0, total);
-      } else {
-        const chunks: Buffer[] = [first];
-        while (total < limit) {
-          const want = Math.min(64 * 1024, limit - total);
-          const chunk = Buffer.allocUnsafe(want);
-          const n = fs.readSync(fd, chunk, 0, want, null);
-          if (n === 0) break;
-          chunks.push(n === want ? chunk : chunk.subarray(0, n));
-          total += n;
-        }
-        buf = Buffer.concat(chunks, total);
-      }
-    } else {
-      const chunks: Buffer[] = [];
-      while (total < limit) {
-        const want = Math.min(total === 0 ? 4096 : 64 * 1024, limit - total);
-        const chunk = Buffer.allocUnsafe(want);
-        const n = fs.readSync(fd, chunk, 0, want, null);
-        if (n === 0) break;
-        chunks.push(n === want ? chunk : chunk.subarray(0, n));
-        total += n;
-      }
-      buf =
-        chunks.length === 0
-          ? Buffer.alloc(0)
-          : chunks.length === 1
-            ? chunks[0]
-            : Buffer.concat(chunks, total);
-    }
+    const { buf, total } = readFdUpTo(fd, stat, MAX_EDITOR_FILE_BYTES + 1);
 
     if (total > MAX_EDITOR_FILE_BYTES) {
       return {
@@ -320,6 +339,97 @@ export async function readProjectFile(
       content: buf.toString("utf8"),
       mtimeMs: stat.mtimeMs,
       size: total,
+    };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { ok: false, reason: "not-found" };
+    if (code === "ELOOP") return { ok: false, reason: "outside" };
+    if (code === "EISDIR") return { ok: false, reason: "not-file" };
+    return { ok: false, reason: "read-error", message: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+}
+
+/**
+ * Reads raster image, video, or audio bytes confined to `projectCwd` (or its
+ * enclosing git repo root), with optional outside-project opt-in (#1756).
+ * Refuses `.git` segments and `forbiddenRoots`; enforces extension+magic and
+ * per-kind caps; returns base64 payload metadata on success.
+ */
+export async function readProjectFileBytes(
+  projectCwd: string,
+  filePath: string,
+  opts?: ProjectFileBytesOptions,
+): Promise<ProjectFileBytesResult> {
+  const target = await resolveConfinedTarget(projectCwd, filePath, opts?.allowOutside === true);
+  if (!target.ok) return { ok: false, reason: target.reason };
+
+  if (target.outsideProject) {
+    if (touchesGitDirAbsolute(target.absPath)) return { ok: false, reason: "forbidden" };
+  } else if (touchesGitDirRelative(target.relToAllowed)) {
+    return { ok: false, reason: "forbidden" };
+  }
+  if (
+    isBlockedByForbiddenRoots(
+      target.absPath,
+      target.allowedRoot,
+      target.outsideProject,
+      opts?.forbiddenRoots,
+    )
+  ) {
+    return { ok: false, reason: "forbidden" };
+  }
+
+  const previewKind = previewKindForPath(target.displayPath);
+  if (!isMediaPreviewKind(previewKind)) return { ok: false, reason: "unsupported" };
+  const maxBytes = PREVIEW_CAPS[previewKind];
+
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(
+      target.absPath,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
+    );
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return { ok: false, reason: "not-file" };
+    if (stat.size > maxBytes) {
+      return { ok: false, reason: "too-large", size: stat.size, maxBytes, previewKind };
+    }
+
+    const { buf, total } = readFdUpTo(fd, stat, maxBytes + 1);
+    if (total > maxBytes) {
+      return {
+        ok: false,
+        reason: "too-large",
+        size: Math.max(stat.size, total),
+        maxBytes,
+        previewKind,
+      };
+    }
+    const confirmed = confirmMediaHeader(filePath, buf);
+    if (confirmed === null || confirmed.previewKind !== previewKind) {
+      return { ok: false, reason: "unsupported", size: total };
+    }
+    return {
+      ok: true,
+      path: target.displayPath,
+      absPath: target.absPath,
+      outsideProject: target.outsideProject,
+      metadata: {
+        previewKind,
+        mime: confirmed.mime,
+        animated: confirmed.animated,
+        data: buf.toString("base64"),
+        size: total,
+        mtimeMs: stat.mtimeMs,
+      },
     };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
