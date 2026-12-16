@@ -413,6 +413,18 @@ describe("HostBridge render_ui and omp-ui://openui/spec (issue #1584)", () => {
     });
     expect(String((af.sent[2] as Record<string, unknown>).error)).toContain('unknown omp-ui resource "artifacts/unknown"');
   });
+
+  it("preserves colons in session summary URIs without applying doc line-selector splitting", async () => {
+    const f = fixture();
+    f.bridge.route("t1", uriRequestFrame("sess-colon", "omp-ui://sessions/a:b/summary", "read"), f.send);
+    await settled();
+    expect(f.sent[0]).toMatchObject({
+      type: "host_uri_result",
+      id: "sess-colon",
+      isError: true,
+    });
+    expect(String((f.sent[0] as Record<string, unknown>).error)).not.toContain("unknown omp-ui resource");
+  });
 });
 
 const artifactCleanups: (() => void)[] = [];

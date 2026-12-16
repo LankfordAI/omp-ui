@@ -1722,12 +1722,11 @@ export class HostBridge {
     const queryAt = parsed.resource.indexOf("?");
     const rawResourcePath = queryAt === -1 ? parsed.resource : parsed.resource.slice(0, queryAt);
     const query = queryAt === -1 ? "" : parsed.resource.slice(queryAt + 1);
-    const { resourcePath, lineRange, invalidSelector } = splitDocLineSelector(rawResourcePath);
-    if (resourcePath === "sessions" || SESSION_SUMMARY_RESOURCE.test(resourcePath)) {
-      await this.answerSessions(request.id, resourcePath, query, send);
+    if (rawResourcePath === "sessions" || SESSION_SUMMARY_RESOURCE.test(rawResourcePath)) {
+      await this.answerSessions(request.id, rawResourcePath, query, send);
       return;
     }
-    if (resourcePath.startsWith("artifacts/reference/")) {
+    if (rawResourcePath.startsWith("artifacts/reference/")) {
       try {
         if (this.deps.artifacts === undefined) throw new Error("Artifact library is unavailable");
         const content = this.deps.artifacts.readHostUri({ tabId, url: request.url });
@@ -1737,6 +1736,7 @@ export class HostBridge {
       }
       return;
     }
+    const { resourcePath, lineRange, invalidSelector } = splitDocLineSelector(rawResourcePath);
     const answerMarkdownDoc = (doc: string): void => {
       if (invalidSelector !== null) {
         this.answer(request.id, hostUriErrorResult(request.id, invalidSelector), send);

@@ -243,7 +243,7 @@ function ArtifactActions({
         const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(artifactCanonicalJson(hashableArgs)));
         sourceHash = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
       }
-      if (!ownerPresent) return;
+      if (canceled || generation !== resolution.current || !ownerPresent) return;
       const next = await backend.artifactResolveSource({ tabId, sessionId, toolCallId: item.toolCallId || null, sourceHash, ...(item.artifactDraft ? { draftId: item.artifactDraft.draftId } : {}) });
       if (canceled || generation !== resolution.current) return;
       setLookup(next); setError(null);
