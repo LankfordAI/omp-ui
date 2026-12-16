@@ -12,6 +12,7 @@ import { lookupStepSummary } from "@omp-ui/core/step-summaries";
 import { backend } from "../backend";
 import { cn } from "../lib/cn";
 import { copyFallback } from "../lib/clipboard";
+import { markdownForSelection } from "../lib/selection-markdown";
 import { isAndroidShell } from "../lib/android-shell";
 import { formatDuration, formatRelativeTime } from "../lib/duration";
 import { summarizeExchanges } from "../lib/exchange-changes";
@@ -872,21 +873,13 @@ function ToolReplies({ replies }: { replies: readonly string[] }) {
  * right-click must not clear the selection before the action reads it, and
  * holding the string makes the action immune even if it does.
  */
-type TranscriptMenuState = { x: number; y: number; text: string; markdown: string | null };
-
 /**
- * The message's raw markdown when the selection starts inside prose that
- * carries `data-markdown-source` — assistant turns and user prompts. Tool
- * cards, code blocks, and thinking yield null, so "Copy as Markdown" hides
- * there; that is the issue's "where the selection maps cleanly onto a render
- * item's source".
+ * Captured right-click selection menu state: `text` is the plain selection
+ * string; `markdown` is the Markdown serialized from the highlighted DOM range
+ * inside `[data-markdown-root]` subtrees, or null when the selection is not
+ * Markdown prose.
  */
-function markdownSourceForSelection(sel: Selection): string | null {
-  if (sel.rangeCount === 0 || sel.isCollapsed) return null;
-  const node = sel.getRangeAt(0).startContainer;
-  const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
-  return el?.closest("[data-markdown-source]")?.getAttribute("data-markdown-source") ?? null;
-}
+type TranscriptMenuState = { x: number; y: number; text: string; markdown: string | null };
 
 /* ------------------------------------------------------------ small kinds */
 
@@ -3231,7 +3224,7 @@ export function TranscriptView({
             x: event.clientX,
             y: event.clientY,
             text,
-            markdown: markdownSourceForSelection(sel),
+            markdown: markdownForSelection(sel),
           });
         }}
         onScroll={() => {

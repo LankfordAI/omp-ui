@@ -162,10 +162,10 @@ function CalloutDirective({
       )}
     >
       <div className={cn("flex items-center gap-1.5 text-sm font-semibold", style.header)}>
-        <span aria-hidden className="select-none text-xs">
+        <span aria-hidden data-md-skip="" className="select-none text-xs">
           {style.glyph}
         </span>
-        <span className="min-w-0 break-words">
+        <span data-md-directive-title="" className="min-w-0 break-words">
           {title.length > 0 ? cb.renderSpans(title) : style.defaultLabel}
         </span>
       </div>
@@ -205,7 +205,7 @@ function DetailsDirective({
       <Disclosure
         defaultOpen={open === true}
         summary={
-          <span className="min-w-0 break-words text-sm font-medium text-ink">
+          <span data-md-directive-title="" className="min-w-0 break-words text-sm font-medium text-ink">
             {title.length > 0 ? cb.renderSpans(title) : "Details"}
           </span>
         }
@@ -261,6 +261,7 @@ function TabsDirective({
       <div
         role="tablist"
         aria-label="Tabs"
+        data-md-skip=""
         className="flex flex-wrap items-center gap-1 border-b border-line bg-raised/60 px-2 py-1.5"
       >
         {panels.map((panel, i) => {
@@ -332,7 +333,7 @@ function ColumnsDirective({
           className="min-w-0 space-y-2 rounded-md border border-line-soft bg-sunken/30 p-3"
         >
           {col.title.length > 0 && (
-            <div className="border-b border-line-soft pb-1 text-xs font-semibold text-ink-mid">
+            <div data-md-directive-title="" className="border-b border-line-soft pb-1 text-xs font-semibold text-ink-mid">
               {cb.renderSpans(col.title)}
             </div>
           )}
@@ -378,7 +379,7 @@ function CardsDirective({
           className="min-w-0 space-y-1.5 rounded-md border border-line bg-raised/50 p-3"
         >
           {card.title.length > 0 && (
-            <div className="text-sm font-semibold text-ink">{cb.renderSpans(card.title)}</div>
+            <div data-md-directive-title="" className="text-sm font-semibold text-ink">{cb.renderSpans(card.title)}</div>
           )}
           <div className="min-w-0 space-y-2">
             {cb.renderBlocks(card.blocks, i === cards.length - 1 ? trailing : undefined)}
@@ -438,7 +439,7 @@ function StepsDirective({
   if (items.length === 0) {
     return (
       <div data-directive="steps" className={cn("min-w-0 space-y-2", !cb.compact && MEASURE)}>
-        {title.length > 0 && <div className="text-sm font-semibold text-ink">{cb.renderSpans(title)}</div>}
+        {title.length > 0 && <div data-md-directive-title="" className="text-sm font-semibold text-ink">{cb.renderSpans(title)}</div>}
         {cb.renderBlocks(blocks, trailing)}
       </div>
     );
@@ -446,7 +447,7 @@ function StepsDirective({
 
   return (
     <div data-directive="steps" className={cn("min-w-0 space-y-2", !cb.compact && MEASURE)}>
-      {title.length > 0 && <div className="text-sm font-semibold text-ink">{cb.renderSpans(title)}</div>}
+      {title.length > 0 && <div data-md-directive-title="" className="text-sm font-semibold text-ink">{cb.renderSpans(title)}</div>}
       <ol className="space-y-0">
         {items.map((rawItem, idx) => {
           const parsed = parseStepItem(rawItem);
@@ -471,7 +472,7 @@ function StepsDirective({
           ];
           return (
             <li key={idx} className="relative flex gap-3 pb-3 last:pb-0">
-              <div className="flex flex-col items-center">
+              <div data-md-skip="" className="flex flex-col items-center">
                 <span
                   data-step-status={parsed.status}
                   className={cn(
@@ -564,7 +565,7 @@ function StatsDirective({
 
   return (
     <div data-directive="stats" className={cn("min-w-0 space-y-2", !cb.compact && COLUMN)}>
-      {title.length > 0 && <div className="text-sm font-semibold text-ink">{cb.renderSpans(title)}</div>}
+      {title.length > 0 && <div data-md-directive-title="" className="text-sm font-semibold text-ink">{cb.renderSpans(title)}</div>}
       <div className="flex flex-wrap gap-2">
         {items.map((item, idx) => {
           const first = item.blocks[0];
@@ -633,7 +634,7 @@ function TreeNodes({
         return (
           <Fragment key={idx}>
             <div className="flex whitespace-pre font-mono text-xs leading-6">
-              <span aria-hidden className="select-none text-ink-faint">
+              <span aria-hidden data-md-skip="" className="select-none text-ink-faint">
                 {prefix}
                 {branch}
               </span>
@@ -673,7 +674,7 @@ function TreeDirective({
       )}
     >
       {title.length > 0 && (
-        <div className="mb-1 text-xs font-semibold text-ink">{cb.renderSpans(title)}</div>
+        <div data-md-directive-title="" className="mb-1 text-xs font-semibold text-ink">{cb.renderSpans(title)}</div>
       )}
       {items.length > 0 ? (
         <TreeNodes items={items} prefix="" cb={cb} />
@@ -745,9 +746,11 @@ export function DiffFenceBlock({
   return (
     <div
       data-diff-fence
+      data-md-code-block=""
+      data-md-code-lang="diff"
       className={cn("min-w-0 overflow-hidden rounded-md border border-line bg-sunken", COLUMN)}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-line-soft px-2.5 py-1">
+      <div data-md-skip="" className="flex items-center justify-between gap-2 border-b border-line-soft px-2.5 py-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate">
             {sections.length > 1 ? (
@@ -790,7 +793,7 @@ export function DiffFenceBlock({
           {sections.map((section, si) => (
             <div key={si}>
               {sections.length > 1 && (
-                <div className="flex items-center justify-between gap-2 bg-raised/50 px-2.5 py-1">
+                <div data-md-skip="" className="flex items-center justify-between gap-2 bg-raised/50 px-2.5 py-1">
                   <span className="min-w-0 truncate">{renderSectionPath(section.path)}</span>
                   <span className="shrink-0 font-mono text-[11px] tabular-nums">
                     {section.counts.added > 0 && (
@@ -821,12 +824,12 @@ export function DiffFenceBlock({
                       )}
                     >
                       {row.lineNum !== undefined && (
-                        <span className="mr-2 w-8 shrink-0 select-none text-right tabular-nums opacity-55">
+                        <span data-md-skip="" className="mr-2 w-8 shrink-0 select-none text-right tabular-nums opacity-55">
                           {row.lineNum}
                         </span>
                       )}
                       {row.kind !== "meta" && (
-                        <span aria-hidden className="mr-1.5 w-3 shrink-0 select-none opacity-75">
+                        <span aria-hidden data-md-skip="" className="mr-1.5 w-3 shrink-0 select-none opacity-75">
                           {DIFF_SIGN[row.kind]}
                         </span>
                       )}
@@ -932,7 +935,7 @@ export function DirectiveBlock({
           )}
         >
           {block.title.length > 0 && (
-            <div className="text-sm font-semibold text-ink">{cb.renderSpans(block.title)}</div>
+            <div data-md-directive-title="" className="text-sm font-semibold text-ink">{cb.renderSpans(block.title)}</div>
           )}
           <div className="min-w-0 space-y-2">{cb.renderBlocks(block.blocks, trailing)}</div>
         </div>

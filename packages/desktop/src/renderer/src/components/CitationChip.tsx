@@ -341,6 +341,7 @@ export function CitationChip({
           type="button"
           data-citation-chip={resolved.kind}
           data-citation-ref={resolved.n}
+          data-md-raw={span.raw}
           onClick={handleImageClick}
           className={baseClasses}
           {...sharedEvents}
@@ -356,6 +357,7 @@ export function CitationChip({
           tabIndex={inLink ? undefined : 0}
           data-citation-chip={resolved.kind}
           data-citation-ref={resolved.n}
+          data-md-raw={span.raw}
           className={baseClasses}
           {...sharedEvents}
         >

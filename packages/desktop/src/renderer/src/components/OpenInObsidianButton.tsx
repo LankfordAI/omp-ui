@@ -180,11 +180,11 @@ export function OpenInObsidianLink({
       >
         {children}
       </a>
-      <span role="status" aria-live="polite" className="ml-1 text-[0.85em] text-ink-mid">
+      <span role="status" aria-live="polite" data-md-skip="" className="ml-1 text-[0.85em] text-ink-mid">
         {copied ? "Link copied" : null}
       </span>
       {failedUri !== null && (
-        <span data-selectable className="ml-1 max-w-full select-all break-all font-mono text-[0.85em] text-ink-mid">
+        <span data-selectable data-md-skip="" className="ml-1 max-w-full select-all break-all font-mono text-[0.85em] text-ink-mid">
           {failedUri}
         </span>
       )}

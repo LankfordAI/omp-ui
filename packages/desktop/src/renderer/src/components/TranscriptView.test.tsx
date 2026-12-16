@@ -4646,4 +4646,125 @@ describe("Inline media asset cards integration (#1756/#1757)", () => {
       previewBackendMocks.readLocalFile = undefined;
     }
   });
+
+  it("Copy as Markdown copies only the highlighted range, not the entire assistant item", () => {
+    let copiedText: string | null = null;
+    const prevExecCommand = document.execCommand;
+    document.execCommand = vi.fn((cmd: string) => {
+      if (cmd === "copy") {
+        const ta = document.body.querySelector("textarea");
+        copiedText = ta?.value ?? null;
+        return true;
+      }
+      return false;
+    });
+
+    const fullText = [
+      "Intro paragraph that should not be copied.",
+      "",
+      "### Findings",
+      "",
+      "1. Check `desired_count` drift",
+      "   - Nested **bullet** item",
+      "2. Second item",
+      "",
+      "Outro paragraph that should not be copied.",
+    ].join("\n");
+
+    const item: RenderItem = {
+      kind: "assistant",
+      id: "a-copy-sel",
+      narration: "",
+      text: fullText,
+      thinking: "",
+      streaming: false,
+    };
+
+    const { el, root } = render([item], "tab-copy-sel");
+    try {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let startNode: Text | null = null;
+      let endNode: Text | null = null;
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const t = node as Text;
+        if (!startNode && t.data.includes("Findings")) startNode = t;
+        if (t.data.includes("bullet")) endNode = t;
+      }
+      expect(startNode).not.toBeNull();
+      expect(endNode).not.toBeNull();
+
+      const range = document.createRange();
+      range.setStart(startNode!, startNode!.data.indexOf("Findings"));
+      range.setEnd(endNode!, endNode!.data.indexOf("bullet") + "bullet".length);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      const scrollEl = el.querySelector<HTMLElement>("[data-transcript-scroll]") ?? el.firstElementChild?.firstElementChild as HTMLElement;
+      act(() => {
+        scrollEl.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+      });
+
+      const menuItems = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+      const copyMdBtn = menuItems.find((m) => m.textContent?.includes("Copy as Markdown"));
+      expect(copyMdBtn).toBeDefined();
+
+      act(() => {
+        copyMdBtn!.click();
+      });
+
+      expect(copiedText).toBe(
+        "### Findings\n\n1. Check `desired_count` drift\n   - Nested **bullet**",
+      );
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      act(() => root.unmount());
+      el.remove();
+      document.execCommand = prevExecCommand;
+    }
+  });
+
+  it("hides Copy as Markdown when selection is confined to a non-markdown notice item", () => {
+    const noticeItem: RenderItem = {
+      kind: "notice",
+      id: "n-copy-sel",
+      text: "Session compacted cleanly",
+    };
+
+    const { el, root } = render([noticeItem], "tab-copy-sel-notice");
+    try {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let target: Text | null = null;
+      let node: Node | null;
+      while ((node = walker.nextNode())) {
+        const t = node as Text;
+        if (t.data.includes("Session compacted")) {
+          target = t;
+          break;
+        }
+      }
+      expect(target).not.toBeNull();
+
+      const range = document.createRange();
+      range.setStart(target!, 0);
+      range.setEnd(target!, target!.data.length);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+
+      const scrollEl = el.querySelector<HTMLElement>("[data-transcript-scroll]") ?? el.firstElementChild?.firstElementChild as HTMLElement;
+      act(() => {
+        scrollEl.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+      });
+
+      const menuItems = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+      expect(menuItems.some((m) => m.textContent?.includes("Copy"))).toBe(true);
+      expect(menuItems.some((m) => m.textContent?.includes("Copy as Markdown"))).toBe(false);
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
 });

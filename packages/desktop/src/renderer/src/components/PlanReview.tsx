@@ -14,6 +14,7 @@ import { cn } from "../lib/cn";
 import { thinkingDisplayLabel, thinkingLevelTitle } from "../lib/thinking-labels";
 import { useAndroidBack } from "../lib/android-back";
 import { copyFallback } from "../lib/clipboard";
+import { markdownForSelection } from "../lib/selection-markdown";
 import { normalizeAnnotationQuote } from "../lib/annotations";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { DocumentRef } from "../lib/document-context";
@@ -274,7 +275,7 @@ export function PlanReview({
       onPlanFrameChange?.(null);
     };
   }, [onPlanFrameChange, planFrame, reviewActive]);
-  const [planMenu, setPlanMenu] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [planMenu, setPlanMenu] = useState<{ x: number; y: number; text: string; markdown: string | null } | null>(null);
   const [planComment, setPlanComment] = useState<SelectionAnchor | null>(null);
   const surfaceIdle = planMenu === null && planComment === null;
   const markdownButton = useSelectionCommentButton(planDocRef, surfaceIdle && review != null && !deferred);
@@ -290,7 +291,12 @@ export function PlanReview({
     if (planDocRef.current === null || sel === null || !selectionInside(planDocRef.current, sel)) return;
     event.preventDefault();
     markdownButton.clear();
-    setPlanMenu({ x: event.clientX, y: event.clientY, text: sel.toString() });
+    setPlanMenu({
+      x: event.clientX,
+      y: event.clientY,
+      text: sel.toString(),
+      markdown: markdownForSelection(sel),
+    });
   };
   /**
    * Fold the advisor's review of the plan turn (it lands only after an execute
@@ -1828,9 +1834,9 @@ export function PlanReview({
       <SelectionContextMenu
         x={activeMenu.x}
         y={activeMenu.y}
-        markdown={null}
+        markdown={planMenu?.markdown ?? null}
         onCopy={() => void copyFallback(activeMenu.text)}
-        onCopyMarkdown={null}
+        onCopyMarkdown={planMenu?.markdown ? () => void copyFallback(planMenu.markdown!) : null}
         onComment={
           normalizeAnnotationQuote(activeMenu.text) === ""
             ? null
