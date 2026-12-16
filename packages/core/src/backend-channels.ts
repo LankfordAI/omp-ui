@@ -11,8 +11,10 @@ import type {
   BackendState,
   BranchDiff,
   BranchFileLines,
+  ProjectFileBytesResult,
   ProjectFileReadResult,
   ProjectFileWriteResult,
+  LocalFileReadResult,
   BranchList,
   BranchListOptions,
   CheckoutReservationResult,
@@ -2403,6 +2405,15 @@ export const BACKEND_CHANNELS = {
     ...request<[projectCwd: string, filePath: string], ProjectFileReadResult>([str(), str()]),
   },
   /**
+   * Confined media-bytes read for raster/video/audio previews (#1756): equal
+   * project confinement plus `.git` and forbidden-root refusals, per-kind caps,
+   * and extension+magic confirmation.
+   */
+  readProjectFileBytes: {
+    channel: "project-files:readBytes",
+    ...request<[projectCwd: string, filePath: string], ProjectFileBytesResult>([str(), str()]),
+  },
+  /**
    * Confined UTF-8 write to an existing project/worktree/chat file for the
    * built-in Editor pane (#1437), with optional optimistic mtime conflict check.
    */
@@ -2491,6 +2502,24 @@ export const BACKEND_CHANNELS = {
   readSpill: {
     channel: "session:readSpill",
     ...request<[tabId: string, spillId: number], SpillReadResult>([str(), spillIdCodec]),
+  },
+  /**
+   * Reads one session-local file (`local://<value>`) confined to the owning
+   * session lineage's `local/` directory (#1757). Main derives the root; no
+   * host absolute path crosses from the renderer.
+   */
+  readLocalFile: {
+    channel: "session:readLocalFile",
+    ...request<[tabId: string, value: string], LocalFileReadResult>([str(), str()]),
+  },
+  /**
+   * Batched existence check for local `local://<value>` link candidates. Returns
+   * the subset of input values that resolve to existing regular files confined
+   * to the owning session's local directory.
+   */
+  checkLocalFiles: {
+    channel: "session:checkLocalFiles",
+    ...request<[tabId: string, values: string[]], string[]>([str(), arrayOf(str())]),
   },
   /**
    * Terminal-tab twin of attachDocument: writes the scratch file on the

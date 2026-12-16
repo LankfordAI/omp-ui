@@ -8,12 +8,19 @@ import {
   type ReactNode,
 } from "react";
 import { useShallow } from "zustand/react/shallow";
+import {
+  isLocalUri,
+  isValidLocalRelativeName,
+  localUriForValue,
+  localValueFromUri,
+} from "@omp-ui/core/local-uri";
 import { MAX_CHECK_PROJECT_FILES } from "@omp-ui/core/project-files-limit";
 import { backendFor } from "../backend";
 import {
   collectSessionFiles,
   EMPTY_SESSION_FILE_INDEX,
   type FileLinkTarget,
+  type LinkCandidate,
   type SessionFileIndex,
 } from "../lib/file-links";
 import { projectKey } from "../lib/project-key";
@@ -31,18 +38,28 @@ const MAX_KNOWN_CANDIDATES = 1024;
 function sameSessionFileIndex(a: SessionFileIndex, b: SessionFileIndex): boolean {
   if (a.files.length !== b.files.length) return false;
   for (let i = 0; i < a.files.length; i++) {
-    if (a.files[i]!.path !== b.files[i]!.path || a.files[i]!.kind !== b.files[i]!.kind) {
+    if (
+      a.files[i]!.path !== b.files[i]!.path ||
+      a.files[i]!.kind !== b.files[i]!.kind ||
+      a.files[i]!.scope !== b.files[i]!.scope
+    ) {
       return false;
     }
   }
   return true;
 }
 
+function candidateForCanonicalKey(path: string): LinkCandidate | null {
+  if (!path) return null;
+  if (isLocalUri(path)) return { scope: "local", path };
+  return { scope: "project", path };
+}
+
 /**
  * Provides session-scoped file link resolution, coalesced host disk
- * verification for unindexed inline-code candidates (#1538), and editor-pane
- * opening for every Markdown transcript surface and tool card inside one
- * rpc-ui tab (#1436).
+ * verification for unindexed inline-code candidates (#1538, #1757), and
+ * editor-pane opening for every Markdown transcript surface and tool card
+ * inside one rpc-ui tab (#1436).
  */
 export function MarkdownFileLinkProvider({
   tabId,
@@ -81,8 +98,8 @@ export function MarkdownFileLinkProvider({
   const existingFilesRef = useRef<ReadonlySet<string>>(EMPTY_EXISTING_FILES);
   const cacheRef = useRef<Map<string, boolean>>(new Map());
   const inFlightRef = useRef<Set<string>>(new Set());
-  const pendingRef = useRef<Set<string>>(new Set());
-  const knownCandidatesRef = useRef<Set<string>>(new Set());
+  const pendingRef = useRef<Map<string, LinkCandidate>>(new Map());
+  const knownCandidatesRef = useRef<Map<string, LinkCandidate>>(new Map());
   const epochRef = useRef(0);
   const flushTimerRef = useRef<number | null>(null);
   const prevOwnerRef = useRef<{ projectCwd: string | undefined; instanceId: string | null }>({
@@ -91,6 +108,7 @@ export function MarkdownFileLinkProvider({
   });
   const prevRevisionRef = useRef<number>(branchDiffRevision);
   const prevAllowOutsideRef = useRef<boolean>(allowOutside);
+  const prevItemsLengthRef = useRef<number>(items.length);
 
   const clearTimer = useCallback(() => {
     if (flushTimerRef.current !== null) {
@@ -101,83 +119,130 @@ export function MarkdownFileLinkProvider({
 
   const flush = useCallback(() => {
     clearTimer();
-    if (!projectCwd || pendingRef.current.size === 0) return;
+    if (pendingRef.current.size === 0) return;
 
-    const host = backendFor(instanceId);
-    if (typeof host.checkProjectFiles !== "function") {
-      pendingRef.current.clear();
-      return;
-    }
-
-    const allPending = [...pendingRef.current];
+    const allPending = [...pendingRef.current.values()];
     pendingRef.current.clear();
     const epoch = epochRef.current;
+    const host = backendFor(instanceId);
 
-    const failChunk = (chunk: readonly string[]) => {
-      for (const p of chunk) {
-        inFlightRef.current.delete(p);
-        cacheRef.current.set(p, false);
+    const failChunk = (keys: readonly string[]) => {
+      for (const key of keys) {
+        inFlightRef.current.delete(key);
+        cacheRef.current.set(key, false);
       }
       setExistingFiles((prev) => {
         let changed = false;
-        for (const p of chunk) {
-          if (prev.has(p)) {
+        for (const key of keys) {
+          if (prev.has(key)) {
             changed = true;
             break;
           }
         }
         if (!changed) return prev;
         const next = new Set(prev);
-        for (const p of chunk) next.delete(p);
+        for (const key of keys) next.delete(key);
         return next;
       });
     };
 
-    for (let i = 0; i < allPending.length; i += MAX_CHECK_PROJECT_FILES) {
-      const chunk = allPending.slice(i, i + MAX_CHECK_PROJECT_FILES);
-      for (const p of chunk) inFlightRef.current.add(p);
-
-      let promise: Promise<string[]>;
-      try {
-        promise = host.checkProjectFiles(projectCwd, chunk);
-      } catch {
-        failChunk(chunk);
-        continue;
+    const succeedChunk = (keys: readonly string[], found: ReadonlySet<string>) => {
+      if (epochRef.current !== epoch) return;
+      for (const key of keys) {
+        inFlightRef.current.delete(key);
+        cacheRef.current.set(key, found.has(key));
       }
-
-      void promise.then(
-        (existing) => {
-          if (epochRef.current !== epoch) return;
-          const found = new Set(existing);
-          for (const p of chunk) {
-            inFlightRef.current.delete(p);
-            cacheRef.current.set(p, found.has(p));
+      setExistingFiles((prev) => {
+        let changed = false;
+        for (const key of keys) {
+          const exists = found.has(key);
+          if (exists ? !prev.has(key) : prev.has(key)) {
+            changed = true;
+            break;
           }
-          setExistingFiles((prev) => {
-            let changed = false;
-            for (const p of chunk) {
-              const exists = found.has(p);
-              if (exists ? !prev.has(p) : prev.has(p)) {
-                changed = true;
-                break;
-              }
-            }
-            if (!changed) return prev;
-            const next = new Set(prev);
-            for (const p of chunk) {
-              if (found.has(p)) next.add(p);
-              else next.delete(p);
-            }
-            return next;
-          });
-        },
-        () => {
-          if (epochRef.current !== epoch) return;
-          failChunk(chunk);
-        },
-      );
+        }
+        if (!changed) return prev;
+        const next = new Set(prev);
+        for (const key of keys) {
+          if (found.has(key)) next.add(key);
+          else next.delete(key);
+        }
+        return next;
+      });
+    };
+
+    const projectCandidates = allPending.filter((candidate) => candidate.scope === "project");
+    if (projectCandidates.length > 0) {
+      if (!projectCwd || typeof host.checkProjectFiles !== "function") {
+        failChunk(projectCandidates.map((candidate) => candidate.path));
+      } else {
+        for (let i = 0; i < projectCandidates.length; i += MAX_CHECK_PROJECT_FILES) {
+          const chunk = projectCandidates.slice(i, i + MAX_CHECK_PROJECT_FILES);
+          const keys = chunk.map((candidate) => candidate.path);
+          for (const key of keys) inFlightRef.current.add(key);
+
+          let promise: Promise<string[]>;
+          try {
+            promise = host.checkProjectFiles(
+              projectCwd,
+              chunk.map((candidate) => candidate.path),
+            );
+          } catch {
+            failChunk(keys);
+            continue;
+          }
+
+          void promise.then(
+            (existing) => {
+              if (epochRef.current !== epoch) return;
+              succeedChunk(keys, new Set(existing));
+            },
+            () => {
+              if (epochRef.current !== epoch) return;
+              failChunk(keys);
+            },
+          );
+        }
+      }
     }
-  }, [clearTimer, instanceId, projectCwd]);
+
+    const localCandidates = allPending.filter((candidate) => candidate.scope === "local");
+    if (localCandidates.length > 0) {
+      if (typeof host.checkLocalFiles !== "function") {
+        failChunk(localCandidates.map((candidate) => candidate.path));
+      } else {
+        for (let i = 0; i < localCandidates.length; i += MAX_CHECK_PROJECT_FILES) {
+          const chunk = localCandidates.slice(i, i + MAX_CHECK_PROJECT_FILES);
+          const keys = chunk.map((candidate) => candidate.path);
+          const values = chunk.map((candidate) => localValueFromUri(candidate.path) ?? "");
+          for (const key of keys) inFlightRef.current.add(key);
+
+          let promise: Promise<string[]>;
+          try {
+            promise = host.checkLocalFiles(tabId, values);
+          } catch {
+            failChunk(keys);
+            continue;
+          }
+
+          void promise.then(
+            (existing) => {
+              if (epochRef.current !== epoch) return;
+              const found = new Set<string>();
+              for (const value of existing) {
+                if (isValidLocalRelativeName(value)) found.add(localUriForValue(value));
+              }
+              succeedChunk(keys, found);
+            },
+            () => {
+              if (epochRef.current !== epoch) return;
+              failChunk(keys);
+            },
+          );
+        }
+      }
+    }
+  }, [clearTimer, instanceId, projectCwd, tabId]);
 
   const scheduleFlush = useCallback(() => {
     if (flushTimerRef.current === null) {
@@ -189,31 +254,32 @@ export function MarkdownFileLinkProvider({
   }, [flush]);
 
   const requestVerify = useCallback(
-    (paths: readonly string[]) => {
-      if (!projectCwd || paths.length === 0) return;
+    (candidates: readonly LinkCandidate[]) => {
+      if (candidates.length === 0) return;
       let queued = false;
-      for (const p of paths) {
-        if (!p) continue;
-        if (!knownCandidatesRef.current.has(p)) {
+      for (const candidate of candidates) {
+        if (!candidate.path) continue;
+        if (candidate.scope === "local" && localValueFromUri(candidate.path) === null) continue;
+        if (!knownCandidatesRef.current.has(candidate.path)) {
           if (knownCandidatesRef.current.size >= MAX_KNOWN_CANDIDATES) {
-            const oldest = knownCandidatesRef.current.values().next().value;
+            const oldest = knownCandidatesRef.current.keys().next().value;
             if (oldest !== undefined) knownCandidatesRef.current.delete(oldest);
           }
-          knownCandidatesRef.current.add(p);
         }
+        knownCandidatesRef.current.set(candidate.path, candidate);
         if (
-          cacheRef.current.has(p) ||
-          inFlightRef.current.has(p) ||
-          pendingRef.current.has(p)
+          cacheRef.current.has(candidate.path) ||
+          inFlightRef.current.has(candidate.path) ||
+          pendingRef.current.has(candidate.path)
         ) {
           continue;
         }
-        pendingRef.current.add(p);
+        pendingRef.current.set(candidate.path, candidate);
         queued = true;
       }
       if (queued) scheduleFlush();
     },
-    [projectCwd, scheduleFlush],
+    [scheduleFlush],
   );
 
   // Reset caches before child passive effects run whenever the owning project
@@ -224,6 +290,7 @@ export function MarkdownFileLinkProvider({
     prevOwnerRef.current = { projectCwd, instanceId };
     prevRevisionRef.current = branchDiffRevision;
     prevAllowOutsideRef.current = allowOutside;
+    prevItemsLengthRef.current = items.length;
     epochRef.current += 1;
     clearTimer();
     cacheRef.current.clear();
@@ -231,36 +298,40 @@ export function MarkdownFileLinkProvider({
     pendingRef.current.clear();
     knownCandidatesRef.current.clear();
     setExistingFiles(EMPTY_EXISTING_FILES);
-  }, [allowOutside, branchDiffRevision, clearTimer, instanceId, projectCwd]);
+  }, [allowOutside, branchDiffRevision, clearTimer, instanceId, items.length, projectCwd]);
 
   useLayoutEffect(() => {
     existingFilesRef.current = existingFiles;
   }, [existingFiles]);
 
-  // Re-probe known candidates on branchDiffRevision bumps or outside-project opt-in
-  // toggles without clearing existingFiles synchronously so still-existing links never flicker.
+  // Re-probe known candidates on branchDiffRevision bumps, outside-project
+  // opt-in toggles, or newly settled transcript items without clearing
+  // existingFiles synchronously so still-existing links never flicker.
   useLayoutEffect(() => {
     if (
       prevRevisionRef.current === branchDiffRevision &&
-      prevAllowOutsideRef.current === allowOutside
+      prevAllowOutsideRef.current === allowOutside &&
+      prevItemsLengthRef.current === items.length
     ) {
       return;
     }
     prevRevisionRef.current = branchDiffRevision;
     prevAllowOutsideRef.current = allowOutside;
+    prevItemsLengthRef.current = items.length;
     epochRef.current += 1;
     clearTimer();
     cacheRef.current.clear();
     inFlightRef.current.clear();
-    if (!projectCwd) return;
-    for (const p of knownCandidatesRef.current) {
-      pendingRef.current.add(p);
+    pendingRef.current.clear();
+    for (const candidate of knownCandidatesRef.current.values()) {
+      pendingRef.current.set(candidate.path, candidate);
     }
-    for (const p of existingFilesRef.current) {
-      pendingRef.current.add(p);
+    for (const key of existingFilesRef.current) {
+      const candidate = candidateForCanonicalKey(key);
+      if (candidate !== null) pendingRef.current.set(candidate.path, candidate);
     }
     if (pendingRef.current.size > 0) scheduleFlush();
-  }, [allowOutside, branchDiffRevision, clearTimer, projectCwd, scheduleFlush]);
+  }, [allowOutside, branchDiffRevision, clearTimer, items.length, scheduleFlush]);
 
   useEffect(() => {
     return () => {

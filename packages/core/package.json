@@ -14,6 +14,8 @@
     "./plan": "./src/plan.ts",
     "./plan-review": "./src/plan-review.ts",
     "./project-files-limit": "./src/project-files-limit.ts",
+    "./file-preview": "./src/file-preview.ts",
+    "./local-uri": "./src/local-uri.ts",
     "./compaction-threshold": "./src/compaction-threshold.ts",
     "./advisor-stats": "./src/advisor-stats.ts",
     "./watchdog": "./src/watchdog.ts",

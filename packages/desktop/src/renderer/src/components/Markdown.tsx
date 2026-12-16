@@ -29,6 +29,7 @@ import {
   parseFileLinkHref,
   resolveInlineFileRef,
   type FileLinkTarget,
+  type LinkCandidate,
 } from "../lib/file-links";
 import { FileIcon } from "./FileIcon";
 import { HIGHLIGHT_CHAR_CAP, useHighlightTokens } from "../lib/highlight";
@@ -1183,7 +1184,7 @@ const Block = memo(function Block({
   }
 });
 
-const EMPTY_CANDIDATE_PATHS: readonly string[] = [];
+const EMPTY_CANDIDATE_PATHS: readonly LinkCandidate[] = [];
 
 export const Markdown = memo(function Markdown({
   text,

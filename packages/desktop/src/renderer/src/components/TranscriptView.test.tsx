@@ -69,6 +69,12 @@ class ResizeObserverStub {
 }
 (globalThis as Record<string, unknown>).ResizeObserver = ResizeObserverStub;
 
+const previewBackendMocks = vi.hoisted(() => ({
+  readProjectFile: undefined as unknown,
+  readProjectFileBytes: undefined as unknown,
+  readLocalFile: undefined as unknown,
+}));
+
 // NoticeLine's open/reveal actions call the bridge directly; the module reads
 // window.ompBackend at load, so mock the module instead of the global.
 vi.mock("../backend", () => ({
@@ -76,6 +82,7 @@ vi.mock("../backend", () => ({
     openPath: vi.fn(async () => {}),
     showPathInFolder: vi.fn(async () => {}),
   },
+  backendFor: () => previewBackendMocks,
 }));
 
 // The mcpMount branch reaches for the real store action; the summary test
@@ -4550,5 +4557,93 @@ describe("TranscriptView step summaries (#1689)", () => {
     el.remove();
     HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
     applyTranscriptStyle(DEFAULT_TRANSCRIPT_STYLE_ID);
+  });
+});
+
+describe("Inline media asset cards integration (#1756/#1757)", () => {
+  it("renders cards only after assistant prose settles and loads references on the owning tab", async () => {
+    const TAB = "tab-inline-integration";
+    useStore.setState({ state: backendState(), rpc: {} });
+    const readLocalFile = vi.fn(async () => ({
+      ok: true,
+      kind: "bytes",
+      path: "local://hero.png",
+      metadata: {
+        previewKind: "image",
+        mime: "image/png",
+        animated: false,
+        data: "cHJldmlldw==",
+        size: 8,
+        mtimeMs: 1000,
+      },
+    }));
+    previewBackendMocks.readLocalFile = readLocalFile;
+    const createDescriptor = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+    const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+    let urlSeq = 0;
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      writable: true,
+      value: () => {
+        urlSeq += 1;
+        return `blob:inline-${urlSeq}`;
+      },
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      writable: true,
+      value: revokeObjectURL,
+    });
+    const streaming: RenderItem = {
+      kind: "assistant",
+      id: "a-inline",
+      text: "Saved [hero](local://hero.png).",
+      thinking: "",
+      narration: "",
+      streaming: true,
+    };
+    const settled: RenderItem = { ...streaming, streaming: false };
+    const { el, root } = render([streaming], TAB);
+    try {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(el.querySelector("[data-inline-media]")).toBeNull();
+      expect(readLocalFile).not.toHaveBeenCalled();
+
+      act(() => {
+        root.render(<TranscriptView items={[settled]} tabId={TAB} />);
+      });
+      for (let i = 0; i < 6; i += 1) {
+        await act(async () => {
+          await Promise.resolve();
+        });
+      }
+
+      expect(el.querySelector("[data-inline-media]")).not.toBeNull();
+      const card = el.querySelector<HTMLElement>('[data-inline-media-card="image"]');
+      expect(card).not.toBeNull();
+      expect(readLocalFile).toHaveBeenCalledWith(TAB, "hero.png");
+      expect(card?.querySelector<HTMLImageElement>(".preview-checker img")?.getAttribute("src")).toBe(
+        "blob:inline-1",
+      );
+      expect(card?.textContent).toContain("hero.png");
+      expect(card?.querySelector('button[aria-label="Open viewer for hero.png"]')).not.toBeNull();
+    } finally {
+      act(() => root.unmount());
+      el.remove();
+      if (createDescriptor === undefined) {
+        Reflect.deleteProperty(URL, "createObjectURL");
+      } else {
+        Object.defineProperty(URL, "createObjectURL", createDescriptor);
+      }
+      if (revokeDescriptor === undefined) {
+        Reflect.deleteProperty(URL, "revokeObjectURL");
+      } else {
+        Object.defineProperty(URL, "revokeObjectURL", revokeDescriptor);
+      }
+      previewBackendMocks.readLocalFile = undefined;
+    }
   });
 });

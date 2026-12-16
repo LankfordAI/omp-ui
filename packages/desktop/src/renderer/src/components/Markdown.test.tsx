@@ -7,7 +7,7 @@ import { linkify, Markdown, ObsidianNoteLinkContext } from "./Markdown";
 import { MarkdownFileLinkContext } from "./MarkdownFileLinkContext";
 import { MarkdownCitationContext } from "./MarkdownCitationContext";
 import { buildSessionCitationIndex } from "../lib/citations";
-import { collectSessionFiles } from "../lib/file-links";
+import { collectSessionFiles, type LinkCandidate } from "../lib/file-links";
 import { TabMachineContext } from "./MarkdownMachineContext";
 import { RoutineFocusContext } from "./MarkdownRoutineContext";
 import { TabPaintingContext } from "./TabPaintingContext";
@@ -1216,7 +1216,10 @@ describe("Markdown routine review links (ADR-0100 amendment)", () => {
 describe("Markdown file links (#1436)", () => {
   function scoped(
     text: string,
-    opts?: { existingFiles?: ReadonlySet<string>; requestVerify?: (paths: readonly string[]) => void },
+    opts?: {
+      existingFiles?: ReadonlySet<string>;
+      requestVerify?: (candidates: readonly LinkCandidate[]) => void;
+    },
   ) {
     const el = document.createElement("div");
     document.body.appendChild(el);
@@ -1268,6 +1271,7 @@ describe("Markdown file links (#1436)", () => {
       links[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(openFile).toHaveBeenCalledWith({
+      scope: "project",
       path: "packages/desktop/src/DiffViewer.tsx",
       line: 10,
       endLine: 24,
@@ -1277,6 +1281,7 @@ describe("Markdown file links (#1436)", () => {
       links[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(openFile).toHaveBeenCalledWith({
+      scope: "project",
       path: "packages/core/src/types.ts",
       line: 5,
     });
@@ -1300,6 +1305,7 @@ describe("Markdown file links (#1436)", () => {
       links[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(openFile).toHaveBeenCalledWith({
+      scope: "project",
       path: "packages/desktop/src/DiffViewer.tsx",
       line: 42,
     });
@@ -1321,9 +1327,12 @@ describe("Markdown file links (#1436)", () => {
       "AWSReservedSSO_TechOPS_769b38b516a4f502/alankford@insiderealestate.com",
     ]);
     expect(requestVerify).toHaveBeenCalledWith([
-      "src/unseen.ts",
-      "assets/icon@2x.png",
-      "AWSReservedSSO_TechOPS_769b38b516a4f502/alankford@insiderealestate.com",
+      { scope: "project", path: "src/unseen.ts" },
+      { scope: "project", path: "assets/icon@2x.png" },
+      {
+        scope: "project",
+        path: "AWSReservedSSO_TechOPS_769b38b516a4f502/alankford@insiderealestate.com",
+      },
     ]);
     act(() => first.root.unmount());
     first.el.remove();
@@ -1343,7 +1352,11 @@ describe("Markdown file links (#1436)", () => {
     act(() => {
       links[0]!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(second.openFile).toHaveBeenCalledWith({ path: "src/unseen.ts", line: 12 });
+    expect(second.openFile).toHaveBeenCalledWith({
+      scope: "project",
+      path: "src/unseen.ts",
+      line: 12,
+    });
 
     act(() => second.root.unmount());
     second.el.remove();
@@ -1601,7 +1614,7 @@ describe("rich markdown replies (#1752)", () => {
     expect(links).toHaveLength(1);
     expect(links[0]!.dataset.fileLink).toBe("src/verified.ts");
     act(() => links[0]!.click());
-    expect(openFile).toHaveBeenCalledWith({ path: "src/verified.ts", line: 42 });
+    expect(openFile).toHaveBeenCalledWith({ scope: "project", path: "src/verified.ts", line: 42 });
     expect(el.textContent).toContain("src/missing.ts:9");
 
     act(() => root.unmount());

@@ -5,6 +5,15 @@ import type { WorktreeReleaseResult } from "@omp-ui/core/types";
  * cost strings (ADR-0004: a formatter two components need lives here).
  */
 
+/** Media duration as `0:42` or `12:08`; empty when the metadata has no finite duration. */
+export function formatMediaDuration(seconds: number | undefined): string {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "";
+  const total = Math.floor(seconds);
+  const minutes = Math.floor(total / 60);
+  const rest = total % 60;
+  return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
 /** `34900` → `34.9K`, `1000000` → `1M`. Exact values belong in `title=`. */
 export function compactNum(value: number): string {
   const abs = Math.abs(value);

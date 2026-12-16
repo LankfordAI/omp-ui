@@ -73,6 +73,64 @@
   display: block;
 }
 
+.preview-checker {
+  background-color: var(--color-sunken);
+  background-image: conic-gradient(
+    color-mix(in srgb, var(--color-ink) 11%, transparent) 25%,
+    transparent 0 50%,
+    color-mix(in srgb, var(--color-ink) 11%, transparent) 0 75%,
+    transparent 0
+  );
+  background-size: 20px 20px;
+}
+
+.preview-media-center {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.preview-media-fill {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.img-preview-svg {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin: auto;
+  padding: 0;
+  overflow: visible;
+}
+
+.inline-media-fade::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 24px;
+  background: linear-gradient(to top, var(--color-surface), transparent);
+  pointer-events: none;
+}
+
+.inline-media-container {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+@container (max-width: 520px) {
+  [data-inline-media] {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Find wash (issue #270): quiet copper on matched rows, a stronger ring on the
    active match. The wrapper div carries the classes; rows inside keep their
    own surfaces. */

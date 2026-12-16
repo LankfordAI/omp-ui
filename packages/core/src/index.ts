@@ -99,6 +99,8 @@ export * from "./project-icon";
 export * from "./theme";
 export * from "./vscode-theme";
 export * from "./theme-backdrop";
+export * from "./file-preview";
+export * from "./local-uri";
 export * from "./theme-seeds";
 export * from "./theme-file";
 export * from "./theme-tool";
@@ -151,7 +153,9 @@ export {
   MAX_CHECK_PROJECT_FILES,
   MAX_EDITOR_FILE_BYTES,
   readProjectFile,
+  readProjectFileBytes,
   writeProjectFile,
+  type ProjectFileBytesOptions,
   type ProjectFileIoOptions,
   type ProjectFileWriteOptions,
 } from "./project-file-io";

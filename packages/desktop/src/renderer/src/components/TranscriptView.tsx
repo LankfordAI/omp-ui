@@ -62,6 +62,10 @@ import {
   type SessionCitationIndex,
 } from "../lib/citations";
 import { MarkdownCitationContext } from "./MarkdownCitationContext";
+import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
+import { EMPTY_SESSION_FILE_INDEX } from "../lib/file-links";
+import { collectInlineMediaTargets } from "../lib/inline-media";
+import { InlineMediaCards } from "./media/InlineMediaCards";
 import { onTranscriptReveal } from "../lib/transcript-reveal";
 import { toolGroupCategory } from "../lib/tool-groups";
 import { buildToolNesting, EMPTY_TOOL_NESTING } from "../lib/tool-nesting";
@@ -689,6 +693,7 @@ function AssistantBlock({
   // omp 18.12+ tags between-tool narration (issue #884): it reads as reply
   // prose and leaves the thinking pane. On older or unknown harnesses the
   // flag may exist on a binary that never meant it, so it stays folded in.
+  const fileLinkCtx = useMarkdownFileLink();
   const gated = useStore((s) =>
     tabId !== undefined && supportsNarration(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
   );
@@ -698,6 +703,15 @@ function AssistantBlock({
   // Reasoning is the only visible progress before the first token of prose.
   const working = item.streaming && item.text === "";
   const markdownSource = [gated ? item.narration : "", item.text].filter(Boolean).join("\n\n");
+  const inlineTargets = useMemo(() => {
+    if (item.streaming || tabId === undefined) return [];
+    return collectInlineMediaTargets(
+      markdownSource,
+      fileLinkCtx?.sessionFiles ?? EMPTY_SESSION_FILE_INDEX,
+      fileLinkCtx?.projectCwd,
+      fileLinkCtx?.existingFiles,
+    );
+  }, [fileLinkCtx, item.streaming, markdownSource, tabId]);
 
   const showCopy = !item.streaming && markdownSource !== "";
   const abortReason = !item.streaming ? item.abortReason : undefined;
@@ -779,6 +793,9 @@ function AssistantBlock({
         <p data-assistant-abort-reason data-selectable className="text-xs text-rose">
           {abortReason}
         </p>
+      )}
+      {inlineTargets.length > 0 && tabId !== undefined && (
+        <InlineMediaCards tabId={tabId} targets={inlineTargets} />
       )}
       {requestNote !== undefined && (
         <RequestNoteRow note={requestNote} retries={noteRetries} />

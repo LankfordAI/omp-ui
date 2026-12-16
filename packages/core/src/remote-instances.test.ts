@@ -333,6 +333,17 @@ describe("routines channels (ADR-0100 §8 amendment, #1306)", () => {
   });
 });
 
+describe("editor media preview routing (#1756/#1757)", () => {
+  it("proxies project media bytes and tab-routed session-local reads/checks", () => {
+    expect(REMOTE_PROXY_CHANNELS.has("project-files:readBytes")).toBe(true);
+    expect(TAB_ROUTED_REQUESTS.has("project-files:readBytes")).toBe(false);
+    for (const channel of ["session:readLocalFile", "session:checkLocalFiles"]) {
+      expect(TAB_ROUTED_REQUESTS.has(channel), channel).toBe(true);
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(true);
+    }
+  });
+});
+
 describe("swarm role models proxy channels (#1495)", () => {
   it("proxies project:setSwarmModels while keeping global settings:setSwarmModels host-local", () => {
     expect(REMOTE_PROXY_CHANNELS.has("project:setSwarmModels")).toBe(true);

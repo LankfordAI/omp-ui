@@ -67,6 +67,7 @@ import {
   readOmpModelRole,
   readProjectConfigMap,
   readProjectFile,
+  readProjectFileBytes,
   writeProjectFile,
   checkProjectFiles,
   reclaimCheckouts,
@@ -311,6 +312,22 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       return cwd;
     }
     throw new Error("that project is not registered here");
+  };
+
+  const editorForbiddenRoots = (): string[] => {
+    const env = input.env ?? process.env;
+    return Array.from(
+      new Set(
+        [
+          input.registryFile ? path.dirname(input.registryFile) : undefined,
+          getOmpAgentDir(env),
+          getOmpDataRoot(env),
+          path.dirname(getMarketplacesRegistryPath(env)),
+          sessionsRoot,
+          archiveRoot,
+        ].filter((root): root is string => Boolean(root)),
+      ),
+    );
   };
 
   const headWatchers = new HeadWatcherHub({
@@ -1191,6 +1208,8 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.attachDocument]: (tabId: string, documents: DocumentAttachment[]) => manager.attachDocument(tabId, documents),
     [CH.readDocument]: (tabId: string, file: string) => manager.readDocument(tabId, file),
     [CH.readSpill]: (tabId: string, spillId: number) => manager.readSpill(tabId, spillId),
+    [CH.readLocalFile]: (tabId: string, value: string) => manager.readLocalFile(tabId, value),
+    [CH.checkLocalFiles]: (tabId: string, values: string[]) => manager.checkLocalFiles(tabId, values),
     [CH.ptyPasteImage]: (tabId: string, image: ImageAttachment) => manager.ptyPasteImage(tabId, image),
     [CH.ptyPasteDocument]: (tabId: string, document: DocumentAttachment) =>
       manager.ptyPasteDocument(tabId, document),
@@ -1236,6 +1255,13 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       registeredSessionCwd(projectCwd);
       return readProjectFile(projectCwd, filePath, { allowOutside: false });
     },
+    [CH.readProjectFileBytes]: (projectCwd: string, filePath: string) => {
+      registeredSessionCwd(projectCwd);
+      return readProjectFileBytes(projectCwd, filePath, {
+        allowOutside: false,
+        forbiddenRoots: editorForbiddenRoots(),
+      });
+    },
     [CH.writeProjectFile]: (
       projectCwd: string,
       filePath: string,
@@ -1243,22 +1269,9 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       expectedMtimeMs?: number | null,
     ) => {
       registeredSessionCwd(projectCwd);
-      const env = input.env ?? process.env;
-      const forbiddenWriteRoots = Array.from(
-        new Set(
-          [
-            input.registryFile ? path.dirname(input.registryFile) : undefined,
-            getOmpAgentDir(env),
-            getOmpDataRoot(env),
-            path.dirname(getMarketplacesRegistryPath(env)),
-            sessionsRoot,
-            archiveRoot,
-          ].filter((root): root is string => Boolean(root)),
-        ),
-      );
       return writeProjectFile(projectCwd, filePath, content, expectedMtimeMs, {
         allowOutside: false,
-        forbiddenWriteRoots,
+        forbiddenWriteRoots: editorForbiddenRoots(),
       });
     },
     [CH.checkProjectFiles]: (projectCwd: string, filePaths: string[]) => {

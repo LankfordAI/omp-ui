@@ -1,9 +1,17 @@
+import {
+  isValidLocalRelativeName,
+  localUriForValue,
+  localValueFromUri,
+} from "@omp-ui/core/local-uri";
 import type { MdBlock, MdList, MdSpan, MdTableTail } from "./markdown";
 import { pathFromArgs } from "./tool-groups";
 import type { RenderItem, ToolItem } from "./transcript";
 
+export type FileScope = "project" | "local";
+
 export interface FileLinkTarget {
-  /** Normalized file path (relative to session cwd when inside it, else absolute/original). */
+  scope: FileScope;
+  /** project: normalized path relative to projectCwd or absolute; local: canonical local://<value>. */
   path: string;
   /** Optional 1-based start line. */
   line?: number;
@@ -12,12 +20,19 @@ export interface FileLinkTarget {
 }
 
 export interface SessionFileRef {
-  /** Canonical normalized path (POSIX slashes; relative to projectCwd when inside it). */
+  scope: FileScope;
+  /** Canonical key: project path or `local://<value>`. */
   path: string;
   /** Basename of the file (e.g. `DiffViewer.tsx`). */
   base: string;
   /** Whether the file was edited/written or only read in the session. */
   kind: "edit" | "read";
+}
+
+export interface LinkCandidate {
+  scope: FileScope;
+  /** project: normalized path; local: canonical `local://<value>`. */
+  path: string;
 }
 
 export interface SessionFileIndex {
@@ -94,7 +109,13 @@ function extractToolPaths(item: ToolItem): string[] {
     if (typeof value !== "string") return;
     const trimmed = value.trim();
     if (!trimmed) return;
-    if (VIRTUAL_URI_RE.test(trimmed) && !trimmed.toLowerCase().startsWith("file://")) return;
+    if (
+      VIRTUAL_URI_RE.test(trimmed) &&
+      !trimmed.toLowerCase().startsWith("file://") &&
+      !trimmed.toLowerCase().startsWith("local://")
+    ) {
+      return;
+    }
     out.push(trimmed);
   };
   push(item.path);
@@ -109,6 +130,13 @@ function extractToolPaths(item: ToolItem): string[] {
   return out;
 }
 
+function sessionBaseName(filePath: string, scope: FileScope): string {
+  if (scope === "local") {
+    const value = localValueFromUri(filePath);
+    if (value !== null) return value.split("/").pop() ?? filePath;
+  }
+  return filePath.split("/").pop() ?? filePath;
+}
 /**
  * Collects unique files read, edited, or written by tool calls in the native
  * transcript so inline mentions in assistant prose can auto-link to the exact
@@ -118,7 +146,10 @@ export function collectSessionFiles(
   items: readonly RenderItem[],
   projectCwd?: string,
 ): SessionFileIndex {
-  const byCanonical = new Map<string, { kind: "edit" | "read"; order: number }>();
+  const byCanonical = new Map<
+    string,
+    { kind: "edit" | "read"; order: number; scope: FileScope }
+  >();
   let seq = 0;
 
   for (const item of items) {
@@ -126,14 +157,24 @@ export function collectSessionFiles(
     const toolKind = classifyFileTool(item.name);
     if (toolKind === null) continue;
     for (const raw of extractToolPaths(item)) {
-      const unwrapped = raw.toLowerCase().startsWith("file://")
-        ? decodeFileUriPath(raw) ?? raw
-        : raw;
-      const canonical = normalizeSessionFilePath(unwrapped, projectCwd);
+      let canonical: string;
+      let scope: FileScope;
+      if (raw.toLowerCase().startsWith("local://")) {
+        const local = parseLocalHref(raw);
+        if (local === null) continue;
+        canonical = local.path;
+        scope = "local";
+      } else {
+        const unwrapped = raw.toLowerCase().startsWith("file://")
+          ? decodeFileUriPath(raw) ?? raw
+          : raw;
+        canonical = normalizeSessionFilePath(unwrapped, projectCwd);
+        scope = "project";
+      }
       if (!canonical || canonical.endsWith("/")) continue;
       const existing = byCanonical.get(canonical);
       if (existing === undefined) {
-        byCanonical.set(canonical, { kind: toolKind, order: ++seq });
+        byCanonical.set(canonical, { kind: toolKind, order: ++seq, scope });
       } else {
         existing.order = ++seq;
         if (toolKind === "edit") existing.kind = "edit";
@@ -144,8 +185,9 @@ export function collectSessionFiles(
   const files: SessionFileRef[] = [...byCanonical.entries()]
     .sort((a, b) => b[1].order - a[1].order)
     .map(([filePath, meta]) => ({
+      scope: meta.scope,
       path: filePath,
-      base: filePath.split("/").pop() ?? filePath,
+      base: sessionBaseName(filePath, meta.scope),
       kind: meta.kind,
     }));
 
@@ -204,6 +246,34 @@ function parseLineFragment(fragment: string): { line?: number; endLine?: number 
   return { line };
 }
 
+interface ParsedLocalHref {
+  path: string;
+  line?: number;
+  endLine?: number;
+}
+
+function parseLocalHref(raw: string): ParsedLocalHref | null {
+  if (!raw.toLowerCase().startsWith("local://")) return null;
+  const after = raw.slice("local://".length);
+  const hashIdx = after.indexOf("#");
+  let value = after;
+  let line: number | undefined;
+  let endLine: number | undefined;
+  if (hashIdx >= 0) {
+    const parsed = parseLineFragment(after.slice(hashIdx + 1));
+    if (parsed.line === undefined) return null;
+    line = parsed.line;
+    endLine = parsed.endLine;
+    value = after.slice(0, hashIdx);
+  }
+  if (!isValidLocalRelativeName(value)) return null;
+  return {
+    path: localUriForValue(value),
+    ...(line !== undefined ? { line } : {}),
+    ...(endLine !== undefined ? { endLine } : {}),
+  };
+}
+
 /** Splits optional `:line`, `:line:col`, `:line-end`, or `#Lline-Lend` suffix off a path. */
 export function splitPathAndLines(raw: string): {
   pathPart: string;
@@ -244,9 +314,9 @@ function looksLikeFilename(segment: string): boolean {
 }
 
 /**
- * Parses an explicit Markdown link destination (`file://...` or relative
- * project path like `src/foo.ts#L10-L20`) into a `FileLinkTarget`, or `null`
- * for non-file destinations (#1436).
+ * Parses an explicit Markdown link destination (`local://...`, `file://...`, or
+ * relative project path like `src/foo.ts#L10-L20`) into a `FileLinkTarget`, or
+ * `null` for non-file destinations (#1436, #1757).
  */
 export function parseFileLinkHref(
   href: string,
@@ -256,6 +326,17 @@ export function parseFileLinkHref(
   const trimmed = href.trim();
   if (!trimmed || trimmed.startsWith("#")) return null;
 
+  if (trimmed.toLowerCase().startsWith("local://")) {
+    const local = parseLocalHref(trimmed);
+    if (local === null) return null;
+    return {
+      scope: "local",
+      path: local.path,
+      ...(local.line !== undefined ? { line: local.line } : {}),
+      ...(local.endLine !== undefined ? { endLine: local.endLine } : {}),
+    };
+  }
+
   if (trimmed.toLowerCase().startsWith("file://")) {
     const hashIdx = trimmed.indexOf("#");
     const baseUri = hashIdx === -1 ? trimmed : trimmed.slice(0, hashIdx);
@@ -264,7 +345,12 @@ export function parseFileLinkHref(
     if (!decoded || decoded.endsWith("/")) return null;
     const normalized = normalizeSessionFilePath(decoded, projectCwd);
     if (!normalized) return null;
-    return { path: normalized, ...lines };
+    return {
+      scope: "project",
+      path: normalized,
+      ...(lines.line !== undefined ? { line: lines.line } : {}),
+      ...(lines.endLine !== undefined ? { endLine: lines.endLine } : {}),
+    };
   }
 
   // Reject every other URI scheme (`http:`, `https:`, `mailto:`, `obsidian:`, `omp-ui:`, `out:`, etc.).
@@ -279,9 +365,10 @@ export function parseFileLinkHref(
 
   // Resolve against session index when available (handles basename/suffix links).
   if (index) {
-    const resolved = matchInSessionIndex(normalized, index);
+    const resolved = matchInSessionIndex(normalized, index, "project");
     if (resolved !== null) {
       return {
+        scope: "project",
         path: resolved,
         ...(line !== undefined ? { line } : {}),
         ...(endLine !== undefined ? { endLine } : {}),
@@ -297,30 +384,45 @@ export function parseFileLinkHref(
   }
 
   return {
+    scope: "project",
     path: normalized,
     ...(line !== undefined ? { line } : {}),
     ...(endLine !== undefined ? { endLine } : {}),
   };
 }
 
-function matchInSessionIndex(normalized: string, index: SessionFileIndex): string | null {
+function matchInSessionIndex(
+  normalized: string,
+  index: SessionFileIndex,
+  scope: FileScope,
+): string | null {
   const lower = normalized.toLowerCase();
   const exact = index.byPath.get(lower);
-  if (exact !== undefined) return exact;
+  if (
+    exact !== undefined &&
+    index.files.some((entry) => entry.path === exact && entry.scope === scope)
+  ) {
+    return exact;
+  }
 
   if (lower.includes("/")) {
     const suffix = `/${lower}`;
     const matches: string[] = [];
     for (const entry of index.files) {
-      if (entry.path.toLowerCase().endsWith(suffix)) matches.push(entry.path);
+      if (entry.scope === scope && entry.path.toLowerCase().endsWith(suffix)) {
+        matches.push(entry.path);
+      }
     }
     if (matches.length === 1) return matches[0]!;
     return null;
   }
 
   const baseMatches = index.byBasename.get(lower);
-  if (baseMatches !== undefined && baseMatches.length === 1) {
-    return baseMatches[0]!;
+  if (baseMatches !== undefined) {
+    const scoped = baseMatches.filter((candidate) =>
+      index.files.some((entry) => entry.path === candidate && entry.scope === scope),
+    );
+    if (scoped.length === 1) return scoped[0]!;
   }
   return null;
 }
@@ -351,7 +453,8 @@ export function classifyInlineFileRef(
   if (DISALLOWED_INLINE_CHARS.test(trimmed)) return null;
   if (trimmed.startsWith("-") || trimmed.startsWith("#") || trimmed.startsWith("//")) return null;
   if (VIRTUAL_URI_RE.test(trimmed)) {
-    if (!trimmed.toLowerCase().startsWith("file://")) return null;
+    const lower = trimmed.toLowerCase();
+    if (!lower.startsWith("file://") && !lower.startsWith("local://")) return null;
     const target = parseFileLinkHref(trimmed, projectCwd, index);
     if (target === null) return null;
     const source = index.byPath.has(target.path.toLowerCase()) ? "session" : "candidate";
@@ -366,10 +469,11 @@ export function classifyInlineFileRef(
   const base = normalized.split("/").pop() ?? "";
   if (!looksLikeFilename(base)) return null;
 
-  const indexed = matchInSessionIndex(normalized, index);
+  const indexed = matchInSessionIndex(normalized, index, "project");
   if (indexed !== null) {
     return {
       target: {
+        scope: "project",
         path: indexed,
         ...(line !== undefined ? { line } : {}),
         ...(endLine !== undefined ? { endLine } : {}),
@@ -392,6 +496,7 @@ export function classifyInlineFileRef(
     if (!/^\d+$/.test(ext)) {
       return {
         target: {
+          scope: "project",
           path: normalized,
           ...(line !== undefined ? { line } : {}),
           ...(endLine !== undefined ? { endLine } : {}),
@@ -430,9 +535,9 @@ export function collectCandidateFilePaths(
   blocks: readonly MdBlock[],
   index: SessionFileIndex,
   projectCwd?: string,
-): string[] {
+): LinkCandidate[] {
   const seen = new Set<string>();
-  const out: string[] = [];
+  const out: LinkCandidate[] = [];
 
   const visitSpans = (spans: readonly MdSpan[]) => {
     for (const span of spans) {
@@ -440,9 +545,12 @@ export function collectCandidateFilePaths(
         case "code":
         case "location": {
           const res = classifyInlineFileRef(span.text, index, projectCwd);
-          if (res?.source === "candidate" && !seen.has(res.target.path)) {
-            seen.add(res.target.path);
-            out.push(res.target.path);
+          if (res?.source === "candidate") {
+            const key = `${res.target.scope}:${res.target.path}`;
+            if (!seen.has(key)) {
+              seen.add(key);
+              out.push({ scope: res.target.scope, path: res.target.path });
+            }
           }
           break;
         }
