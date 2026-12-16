@@ -79,6 +79,10 @@ export async function runAgentModelTurn<T>(req: ModelTurnRequest<T>): Promise<T>
   }
 
   if (!req.authorize()) throw new Error("Agent scope changed");
+  const providerEnv = req.resolved.providerEnv();
+  const redactSecrets = Object.values(providerEnv).filter(
+    (value): value is string => typeof value === "string" && value.length >= 8,
+  );
   const launch = buildAgentLaunch(req.scope, {
     kind: "omp",
     provider: req.resolved.provider,
@@ -87,7 +91,7 @@ export async function runAgentModelTurn<T>(req: ModelTurnRequest<T>): Promise<T>
     maxTokens,
     ompPath: req.ompPath,
     hostEnv: req.resolved.hostEnv(),
-    providerEnv: req.resolved.providerEnv(),
+    providerEnv,
   });
   try {
     return await req.run({
@@ -104,7 +108,7 @@ export async function runAgentModelTurn<T>(req: ModelTurnRequest<T>): Promise<T>
         authorize: req.authorize,
         onUsage: req.onUsage,
       },
-      redactSecrets: [],
+      redactSecrets,
     });
   } finally {
     rmSync(launch.runDir, { recursive: true, force: true });
