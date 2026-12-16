@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentIntent, AgentRef } from "@omp-ui/core/agents/types";
@@ -29,7 +29,8 @@ async function submit(intent: AgentIntent, expectedRevision: number) {
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: noon });
-  registryDir = mkdtempSync(join(tmpdir(), "agents-offline-"));
+  // A short (8.3) temp spelling never equals realpathSync.native on Windows.
+  registryDir = realpathSync(mkdtempSync(join(tmpdir(), "agents-offline-")));
   mkdirSync(join(registryDir, "notes"), { mode: 0o700 });
   source = join(registryDir, "notes/replies.md");
   writeFileSync(source, "No updates");

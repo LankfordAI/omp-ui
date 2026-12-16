@@ -34,7 +34,10 @@ export async function tracked(project: string, path: string, signal: AbortSignal
   const { stdout } = await run("git", ["--no-optional-locks", "--literal-pathspecs", `--git-dir=${git}`, `--work-tree=${project}`,
     "-c", "core.fsmonitor=false", "-c", `core.hooksPath=${devNull}`, "ls-files", "--stage", "-z", "--", path], {
     env: { PATH: process.platform === "win32" ? "C:\\Program Files\\Git\\cmd" : "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
-      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+      // Windows git cannot start without the system root; Linux needs no such pin.
+      ...(process.platform === "win32" && process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "",
+    },
     cwd: project, signal, timeout: 5000, maxBuffer: 8192, encoding: "utf8", windowsHide: true,
   });
   const tab = stdout.indexOf("\t");

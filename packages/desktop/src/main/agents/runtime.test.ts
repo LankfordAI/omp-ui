@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -14,7 +14,8 @@ import { AgentSources } from "./sources";
 const isolated = supportsIsolatedAgentStorage();
 
 function fixture() {
-  const registryDir = mkdtempSync(join(tmpdir(), "agent-runtime-"));
+  // A short (8.3) temp spelling never equals realpathSync.native on Windows.
+  const registryDir = realpathSync(mkdtempSync(join(tmpdir(), "agent-runtime-")));
   const hostId = randomUUID();
   const store = new AgentStore({ registryDir, hostId });
   onTestFinished(() => {
