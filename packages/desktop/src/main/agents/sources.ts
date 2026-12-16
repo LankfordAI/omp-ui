@@ -67,7 +67,12 @@ export class AgentSources {
     const row = db.prepare(`SELECT d.parameters FROM effects f JOIN executions e ON e.id=f.executionId
       JOIN decisions d ON d.id=f.decisionId AND d.agentId=e.agentId AND d.itemId=e.itemId
       JOIN items i ON i.id=e.itemId AND i.agentId=e.agentId JOIN threads t ON t.id=e.threadId AND t.agentId=e.agentId
-      WHERE f.id=? AND f.status=? AND e.agentId=? AND e.status='running' AND e.epoch=? AND e.kind='check'
+      WHERE f.id=? AND f.status=? AND e.agentId=? AND e.status='running' AND e.epoch=?
+        AND (e.kind='check' OR (e.kind='direct' AND json_extract(e.actor,'$.kind')='operator'
+          AND t.audience='operator' AND EXISTS (SELECT 1 FROM executions parent
+            WHERE parent.id=e.parentId AND parent.agentId=e.agentId AND parent.threadId=e.threadId
+              AND parent.kind='direct' AND parent.rootId=e.rootId AND parent.status='blocked'
+              AND parent.epoch=e.epoch AND parent.actor=e.actor AND parent.input=e.input)))
         AND e.leaseUntil>? AND d.epoch=e.epoch AND d.actor=e.actor AND d.audience=t.audience AND t.epoch=e.epoch
         AND d.verdict='approve' AND d.expiresAt>? AND d.digest=f.digest AND d.resourceRevision=? AND d.evidence=?
         AND i.state='active' AND i.revision=json_extract(d.parameters,'$.itemRevision')

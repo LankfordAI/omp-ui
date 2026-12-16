@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -52,6 +52,34 @@ it("limits Home context to the newest eligible messages and keeps new topics cle
   expect(input).not.toMatch(/borrowed-secret|new-topic|queued-later/);
   expect(JSON.parse(input).history.map((row: { text: string }) => row.text)).toEqual(Array.from({ length: 20 }, (_, i) => `message-${i + 4}`));
   expect(scopedInput(store, owner, topic, [])).not.toContain("message-");
+});
+
+it("redeems a direct operator read once, without a second inference or autonomous allowance", async () => {
+  vi.useFakeTimers({ now: 100 });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { options, apply, store, operator, ref } = fixture();
+  const root = join(options.registryDir, "notes");
+  mkdirSync(root);
+  writeFileSync(join(root, "status.md"), "Approved answer");
+  const sources = new AgentSources({ store, projects: () => [], env: {
+    OMP_UI_AGENT_SOURCES: JSON.stringify([{ source: "vault", label: "fixture", root, path: "status.md" }]),
+  } });
+  const resourceId = sources.list()[0].id;
+  const grant = apply({ kind: "grant", grant: { source: "vault", resourceId, fields: ["text"], verb: "read",
+    effect: "prompt", expiresAt: null } });
+  apply({ kind: "send", text: "Check the selected source" }, 2);
+  const [run] = store.claimDue(100, 1);
+  const decision = options.commitments.createDecision(run, { intent: { kind: "lookup", grantId: grant.id },
+    evidence: [grant.id], resourceId, resourceRevision: 1 });
+  const approve = () => options.commitments.submit(operator, { requestId: randomUUID(), target: ref, expectedRevision: 1,
+    intent: { kind: "decide", decisionId: decision.id, digest: decision.digest, verdict: "approve" } });
+  expect(approve().status).toBe("accepted");
+  expect(approve().status).toBe("duplicate");
+  const [next] = store.claimDue(100, 1);
+  const runtime = new AgentRuntime({ ...options, sources });
+  await expect(runtime.run(next, new AbortController().signal)).resolves.toEqual({ reply: "Approved answer", sources: [grant.id] });
+  await expect(runtime.run(next, new AbortController().signal)).rejects.toThrow(/Approval unavailable/);
+  expect(store.db.prepare("SELECT count(*) AS n FROM effects WHERE decisionId=?").get(decision.id)?.n).toBe(1);
 });
 
 it("does not open a broker if the epoch changes during binary revalidation", async () => {

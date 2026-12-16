@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { Actor, Execution } from "./types";
+import { canonical } from "./store-receipt";
 
 export function activity(db: DatabaseSync, agentId: string | null, at: number, event: string, itemId: string | null = null): void {
   db.prepare("INSERT INTO activity(agentId,at,event,itemId) VALUES(?,?,?,?)").run(agentId, at, event, itemId);
@@ -11,7 +12,7 @@ export function enqueue(db: DatabaseSync, actor: Actor, agentId: string, epoch: 
   const id = randomUUID();
   db.prepare(`INSERT INTO executions(id,agentId,threadId,epoch,itemId,rootId,kind,dueAt,actor,input,status,messageId,originSessionId)
     VALUES(?,?,?,?,?,?,?,?,?,?,'prepared',?,?)`).run(id, agentId, threadId, epoch, itemId, id,
-      itemId ? "check" : "direct", now, JSON.stringify(actor), input, messageId, originSessionId);
+      itemId ? "check" : "direct", now, canonical(actor), input, messageId, originSessionId);
   return id;
 }
 
