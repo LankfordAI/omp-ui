@@ -1,3 +1,7 @@
+export type * from "./agents/types";
+export type { AgentMode as PersistentAgentMode } from "./agents/types";
+export type { AgentMode } from "./types";
+export { parseAgentQuery, parseAgentCommand } from "./agents/parse";
 export * from "./artifacts";
 export * from "./artifact-references";
 export { ArtifactStore } from "./artifact-store";

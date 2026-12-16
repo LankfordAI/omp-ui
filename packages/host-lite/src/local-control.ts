@@ -13,12 +13,12 @@ import {
   type RoutinesState,
 } from "@omp-ui/core";
 import { ensureLiteHome } from "./config";
-import type { LiteAccessControl, LiteAccessStatus, LiteRoutinesControl } from "./seams";
+import type { LiteAccessControl, LiteAccessStatus, LiteAgentsControl, LiteAgentsStatus, LiteRoutinesControl } from "./seams";
 
 /**
  * OS-user-protected local control endpoint (issue #1368, ADR-0100).
  *
- * Host-local Routines mutations (`enable`, `disable`, `spend`) NEVER sit on
+ * Persistent Agent gate changes and host-local Routines mutations NEVER sit on
  * `LiteBackend`'s LAN WebSocket table. Instead, `omp-ui-lite serve` listens
  * on an OS-user-only local endpoint inside the 0700 data dir:
  *  - POSIX: Unix domain socket `<dataDir>/control.sock` chmodded `0600`.
@@ -236,6 +236,7 @@ function verifySecret(header: string | undefined, expected: string): boolean {
 export async function startLocalControlServer(opts: {
   dataDir: string;
   routinesControl?: LiteRoutinesControl;
+  agentsControl?: LiteAgentsControl;
   accessControl?: LiteAccessControl;
   platform?: NodeJS.Platform;
 }): Promise<LocalControlServer> {
@@ -251,6 +252,25 @@ export async function startLocalControlServer(opts: {
         }
         const method = req.method ?? "GET";
         const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+
+        if (pathname.startsWith("/agents/")) {
+          const control = opts.agentsControl;
+          if (!control) throw new LocalControlHttpError(501, "agents control is not available on this host");
+          if (method === "GET" && pathname === "/agents/status") {
+            sendJson(res, 200, control.state());
+            return;
+          }
+          if (method === "POST") {
+            const body = parseJsonObject(await readJsonBody(req));
+            if (Object.keys(body).length !== 0) throw new LocalControlHttpError(400, "agent controls take no arguments");
+            switch (pathname) {
+              case "/agents/enable": return sendJson(res, 200, await control.enable());
+              case "/agents/disable": return sendJson(res, 200, await control.disable());
+              case "/agents/stop-all": return sendJson(res, 200, await control.stopAll());
+            }
+          }
+          throw new LocalControlHttpError(404, `unknown control route ${method} ${pathname}`);
+        }
 
         if (pathname.startsWith("/routines/")) {
           const control = opts.routinesControl;
@@ -343,7 +363,7 @@ export async function startLocalControlServer(opts: {
           sendJson(res, err.statusCode, { error: err.message });
           return;
         }
-        if (isDisabledError(err)) {
+        if (isDisabledError(err) || (err instanceof Error && err.message.includes("OMP_UI_LITE_AGENTS"))) {
           sendJson(res, 409, { error: err instanceof Error ? err.message : String(err) });
           return;
         }
@@ -548,6 +568,21 @@ export async function requestLocalControl<T>(opts: LocalControlRequestOptions): 
   if (payload !== null) req.write(payload);
   req.end();
   return settled.promise;
+}
+
+export function requestLocalAgents(
+  dataDir: string,
+  action: "status" | "enable" | "disable" | "stop-all",
+  platform?: NodeJS.Platform,
+): Promise<LiteAgentsStatus> {
+  return requestLocalControl<LiteAgentsStatus>({
+    dataDir,
+    method: action === "status" ? "GET" : "POST",
+    path: `/agents/${action}`,
+    // A cold native probe can perform three bounded 90s turns before settling.
+    timeoutMs: action === "enable" ? 300_000 : CLIENT_TIMEOUT_MS,
+    platform,
+  });
 }
 
 export function fetchLocalRoutinesStatus(dataDir: string, platform?: NodeJS.Platform): Promise<RoutinesState> {

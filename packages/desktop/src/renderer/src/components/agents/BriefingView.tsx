@@ -1,0 +1,147 @@
+import { useEffect, useState, type ReactNode } from "react";
+import type { AgentPage, AgentSummary } from "@omp-ui/core/agents/types";
+import { useStore } from "../../store";
+import { Button } from "../ui";
+import { byteLength, useHomeAction } from "./HomeControls";
+import { AgentDecision } from "./AgentDecision";
+import { Freshness, ScrollPane, type Work } from "./WorkQueue";
+
+export function BriefingView({ page, primary, rows, rail, positions, openAgent, openItem }: {
+  page: AgentPage;
+  primary: AgentSummary;
+  rows: Work[];
+  rail: ReactNode;
+  positions: Map<string, number>;
+  openAgent: (agent: AgentSummary) => void;
+  openItem: (id: string) => void;
+}) {
+  const first = rows.find((row) => row.pending);
+  const [lastRequest, setLastRequest] = useState(first?.pending?.id);
+  // Leave the winning answer visible even if the queue immediately reorders.
+  const [lastAnswer, setLastAnswer] = useState<string>();
+  const answered = page.decisions.find((d) => d.id === lastRequest && d.verdict);
+  const result = answered ?? page.decisions.find((d) => d.id === lastAnswer && d.verdict);
+  useEffect(() => {
+    if (answered) setLastAnswer(answered.id);
+    setLastRequest(first?.pending?.id);
+  }, [answered, first?.pending?.id]);
+  const open = rows.filter((row) => !row.closed);
+  const urgent = open.filter((row) => row.urgent).length;
+  const lead = first ?? open[0];
+  const decisions = page.decisions.filter((d) => !d.verdict && d.expiresAt > Date.now()).length;
+  const upcoming = open.filter((row) => row.next !== null && row.item?.state === "active")
+    .sort((a, b) => a.next! - b.next!).slice(0, 4);
+  const changes = rows.filter((row) => row.item && row !== first && !upcoming.includes(row))
+    .sort((a, b) => Number(b.urgent) - Number(a.urgent) || b.item!.updatedAt - a.item!.updatedAt).slice(0, 5);
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1">
+      <ScrollPane positions={positions} name="briefing" label="Briefing" className="flex-1">
+        <div className="mx-auto max-w-2xl space-y-6 px-4 py-5 [overflow-wrap:anywhere] sm:px-7 sm:py-8">
+          <header className="space-y-2">
+            <button type="button" className="text-left font-medium text-signal hover:underline" onClick={() => openAgent(primary)}>
+              Open {primary.name}
+            </button>
+            <h2 className="font-display text-2xl leading-tight font-semibold text-ink">
+              {decisions ? (decisions === 1 ? "One decision needs you" : `${decisions} decisions need you`)
+                : urgent ? "Urgent work needs attention" : "No decisions waiting"}
+            </h2>
+            <p className="text-base leading-relaxed text-ink-mid">
+              {lead?.item && (
+                <span className="mb-1 block">
+                  <bdi>{lead.owner?.name ?? "An agent"}</bdi>{lead.pending ? " is waiting for your decision on " : lead.item.state === "blocked" ? " is blocked on " : " has an update on "}
+                  <button type="button" className="inline text-left text-signal hover:underline" onClick={() => openItem(lead.id)}><bdi>{lead.summary}</bdi></button>.
+                </span>
+              )}
+              {open.length === 0 ? "No open work on this host. Open a conversation to start a task."
+                : `${open.length} open ${open.length === 1 ? "item" : "items"} on this host${urgent ? `, ${urgent} urgent` : ""}.`}
+              {primary.state === "paused" && " Automatic work is paused. You can still send a message."}
+              {primary.vacation && " Vacation defers routine notices, not decisions or urgent work."}
+            </p>
+          </header>
+          {result && (
+            <button type="button" className="block w-full text-left text-ink-mid hover:underline" onClick={() => openItem(result.itemId)}>
+              <span role="status">{result.verdict === "approve" ? "Approved" : result.verdict === "decline" ? "Declined" : "Expired"}: {result.effect}</span>
+            </button>
+          )}
+          {first?.pending && (
+            <div className="space-y-2">
+              <AgentDecision decision={first.pending} hostId={page.hostId} />
+              <button type="button" className="text-left text-sm text-signal hover:underline" onClick={() => openItem(first.id)}>
+                Review source and evidence{first.item && <> · <Freshness at={first.item.updatedAt} /></>}
+              </button>
+            </div>
+          )}
+          <PrimaryMessage key={`${primary.agentId}:${primary.epoch}`} primary={primary} page={page} openAgent={openAgent} />
+          {changes.length > 0 && (
+            <section>
+              <h3 className="font-display text-lg font-semibold text-ink">What changed</h3>
+              {changes.map(({ id, owner, item, urgent }) => (
+                <button type="button" key={id} className="group block w-full space-y-1 border-b border-line py-3 text-left" onClick={() => openItem(id)}>
+                  <span className="flex flex-wrap justify-between gap-x-3 text-xs text-ink-dim">
+                    <span className={urgent ? "text-rose" : "text-ink-mid"}>{owner?.name ?? "Agent"}: {item!.state}</span>
+                    <Freshness at={item!.updatedAt} />
+                  </span>
+                  <span dir="auto" className="line-clamp-2 font-medium text-ink group-hover:underline">{item!.summary}</span>
+                  {item!.result && <span dir="auto" className="line-clamp-3 text-ink-mid">{item!.result}</span>}
+                  <span className="block truncate text-xs text-signal">{item!.evidence[0] ?? (item!.quote || "Review item")}</span>
+                </button>
+              ))}
+            </section>
+          )}
+          <section>
+            <h3 className="font-display text-lg font-semibold text-ink">Upcoming work</h3>
+            {!upcoming.length && <p className="mt-2 text-ink-dim">No checks scheduled.</p>}
+            {upcoming.map((row) => (
+              <button key={row.id} type="button" className="block w-full border-b border-line py-3 text-left hover:underline" onClick={() => openItem(row.id)}>
+                <span className="block text-xs text-ink-dim">{new Date(row.next!).toLocaleString()} · {row.owner?.name}</span>
+                <span className="line-clamp-2 text-ink" dir="auto">{row.summary}</span>
+              </button>
+            ))}
+          </section>
+        </div>
+      </ScrollPane>
+      {rail}
+    </div>
+  );
+}
+
+function PrimaryMessage({ primary, page, openAgent }: { primary: AgentSummary; page: AgentPage; openAgent: (agent: AgentSummary) => void }) {
+  const features = useStore((s) => s.state?.agentFeatures?.hostId === primary.hostId ? s.state.agentFeatures
+    : s.state?.remoteInstances.find((r) => r.agentFeatures?.hostId === primary.hostId)?.agentFeatures);
+  const blocked = features?.isolation !== "verified" ? features?.reason || "The host hasn’t verified agent isolation."
+    : !page.models.some((m) => m.id === primary.modelId) ? "Choose an available model in the agent’s settings to send messages." : null;
+  const { run, busy: pending, feedback } = useHomeAction(primary);
+  const [text, setText] = useState("");
+  const [sent, setSent] = useState(false);
+  const tooLong = byteLength(text) > 64 * 1024;
+  async function send() {
+    if (!text.trim() || tooLong || pending || blocked) return;
+    setSent(false);
+    if (await run({ kind: "send", text, threadId: primary.homeId })) {
+      setText("");
+      setSent(true);
+    }
+  }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void send(); }} className="space-y-2 rounded-lg border border-line-strong bg-surface p-3">
+      {blocked && <p role="status" className="text-copper">{blocked}</p>}
+      <textarea rows={2} disabled={!!blocked} readOnly={pending} value={text} placeholder={`Message ${primary.name}`} aria-label={`Message ${primary.name}`}
+        className="block max-h-64 w-full resize-y rounded bg-transparent p-1 text-ink placeholder:text-ink-dim"
+        onChange={(e) => { setSent(false); setText(e.target.value); }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void send();
+          }
+        }} />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {sent && <span role="status" className="mr-auto text-signal">Message sent</span>}
+        <Button variant="ghost" onClick={() => openAgent(primary)}>Open conversation</Button>
+        <Button type="submit" variant="solid" disabled={!!blocked || pending || tooLong || !text.trim()}>{pending ? "Sending…" : "Send"}</Button>
+      </div>
+      {tooLong && <p role="alert" className="text-rose">Shorten your message to 64 KiB or less.</p>}
+      {!pending && feedback}
+    </form>
+  );
+}

@@ -10,6 +10,16 @@ import {
 } from "./remote-instances";
 import { BACKEND_CHANNELS } from "./backend-channels";
 
+it("keeps agent consent, machine work and invalidations off the operator proxy", () => {
+  expect([...REMOTE_PROXY_CHANNELS].filter((ch) => ch.startsWith("agents:"))).toEqual([
+    "agents:get", "agents:command",
+  ]);
+  for (const ch of ["settings:setPersistentAgentsEnabled", "agents:changed", "remote-agents:changed", "remote-instance:request"]) {
+    expect(REMOTE_PROXY_CHANNELS.has(ch), ch).toBe(false);
+    expect(REMOTE_TAB_EVENTS.has(ch), ch).toBe(false);
+  }
+});
+
 // The browser pane rides the remote-instance relay (#532, ADR-0028): every
 // renderer-to-main pane channel is tab-routed and proxied, and both pane events
 // are mirrored, so a joined instance's pane streams with one relay hop.

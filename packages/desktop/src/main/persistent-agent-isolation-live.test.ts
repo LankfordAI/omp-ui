@@ -13,8 +13,10 @@ import { agentTools } from "@omp-ui/core/agents/tools";
 import { probeAgentIsolation } from "./agents/isolation";
 import { nativeTurn } from "./agents/native";
 import { startModelBroker } from "./agents/model-broker";
+import { AgentService } from "./agents/service";
+import type { AgentIntent, AgentRef } from "@omp-ui/core/agents/types";
 
-const desktop = { probeAgentIsolation, buildAgentLaunch, nativeTurn, startModelBroker };
+const desktop = { probeAgentIsolation, buildAgentLaunch, nativeTurn, startModelBroker, AgentService };
 let lite: typeof desktop;
 let ompPath: string;
 let bundleDir: string;
@@ -243,6 +245,55 @@ for (const host of ["desktop", "bundled Lite"]) {
           await broker.close();
         }
       }
+      const hostId = randomUUID();
+      const operator = { kind: "operator", id: "operator" } as const;
+      let ref: AgentRef | null = null;
+      let changed = Promise.withResolvers<void>();
+      const service = new lane.AgentService({ enabled: true, registryDir, hostId, ompPath: () => ompPath,
+        now: Date.now, routinesEnabled: () => false, onStatus: () => {}, onChange() { changed.resolve(); },
+        env: { OMP_UI_AGENT_MODELS: JSON.stringify([{ model: "inert", account: "synthetic", maxTokens: 512,
+          endpoint: `${baseUrl}/chat/completions`, credentialRef: "OMP_UI_AGENT_KEY_PROBE" }]), OMP_UI_AGENT_KEY_PROBE: credential,
+          OMP_UI_AGENT_SOURCES: JSON.stringify([{ source: "vault", label: "Private proof note", root: projectB, path: "private.md" }]) } });
+      const submit = async (intent: AgentIntent, expectedRevision: number) => {
+        const response = await service.submit(operator, { intent, requestId: randomUUID(), target: ref, expectedRevision });
+        expect(response.status, response.reason ?? intent.kind).toBe("accepted");
+        return response.id;
+      };
+      try {
+        await service.boot();
+        expect(service.features().isolation).toBe("verified");
+        const { models, resources } = service.query(operator, { page: "roster" });
+        const agentId = await submit({ kind: "create", name: "Atlas", avatar: "A", purpose: "Proof", timeZone: "UTC", modelId: models[0].id }, 0);
+        ref = { hostId, agentId };
+        const grantId = await submit({ kind: "grant", grant: { effect: "allow", source: "vault", verb: "read", fields: ["text"],
+          resourceId: resources[0].id, expiresAt: null } }, 1);
+        const history = randomUUID();
+        for (const [topic, revision] of [[false, 2], [true, 2], [false, 3]] as const) {
+          if (revision === 3) await submit({ kind: "revoke", grantId }, 1);
+          const before = requests.length;
+          const text = revision === 2 && !topic ? history : randomUUID();
+          const id = await submit(topic ? { kind: "startTopic", title: "New scope", text } : { kind: "send", text }, revision);
+          for (;;) {
+            changed = Promise.withResolvers<void>();
+            const page = service.query(operator, { page: "thread", ref, ...(topic ? { threadId: id } : {}) });
+            if (page.messages.at(-1)?.text === "complete") break;
+            const failure = service.query(operator, { page: "activity", ref }).activity.find((event) => /blocked|unknown/.test(event.event));
+            if (failure) throw new Error(`Owner execution ${failure.event}`);
+            const deadline = () => changed.reject(new Error("No durable reply before RPC deadline"));
+            signal.throwIfAborted();
+            signal.addEventListener("abort", deadline, { once: true });
+            try { await changed.promise; } finally { signal.removeEventListener("abort", deadline); }
+          }
+          expect(requests.length - before).toBe(2);
+          for (const request of requests.slice(before)) {
+            expect(request.raw).toContain(text);
+            if (text !== history) expect(request.raw).not.toContain(history);
+            if (revision === 3) expect(request.raw).not.toContain(grantId);
+            else expect(request.raw).toContain(grantId);
+            expect(request.raw).not.toContain(other);
+          }
+        }
+      } finally { await service.dispose(); }
     } finally {
       vi.unstubAllEnvs();
       server.close();

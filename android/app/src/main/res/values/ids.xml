@@ -13,4 +13,5 @@
     <item name="manage_hosts" type="id" />
     <item name="save_host_name" type="id" />
     <item name="sign_in_password" type="id" />
+    <item name="agent_alert_code" type="id" />
 </resources>

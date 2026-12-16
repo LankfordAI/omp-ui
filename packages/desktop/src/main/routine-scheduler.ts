@@ -47,6 +47,8 @@ export interface RoutineSchedulerDeps {
   store: RoutineStore;
   history: RoutineRunHistory;
   isEnabled: () => boolean;
+  /** Agent-owned sources are never eligible, including for Run now. */
+  isTransferred?: (id: string) => boolean;
   defaultWarnCostUsd: () => number;
   defaultMaxCostUsd: () => number;
   hasProject: (projectCwd: string) => boolean;
@@ -252,6 +254,18 @@ export class RoutineScheduler {
     return routine.lastRunTabId !== null && this.inRun(routine.lastRunTabId);
   }
 
+  /** Check every historical tab, not just the last scheduled fire. */
+  transferBusy(routine: RoutineRecord): boolean {
+    return this.isRoutineOpen(routine) ||
+      this.deps.sessions().some(s => s.routine?.id === routine.id && this.inRun(s.tabId)) ||
+      this.deps.history.list(routine.id).some(r => r.outcome === "running" || r.outcome === "waiting-approval" ||
+        (r.tabId !== null && this.deps.postRunning(r.tabId)));
+  }
+
+  private withdrawn(id: string): boolean {
+    return this.disposed || !this.deps.isEnabled() || !!this.deps.isTransferred?.(id) || this.deps.store.get(id) === null;
+  }
+
   /** Evaluates due routines and arms the next bounded timer (<= 60 s). No-op while gate is off. */
   sync(): void {
     if (this.disposed) return;
@@ -266,7 +280,7 @@ export class RoutineScheduler {
     };
 
     for (const routine of this.deps.store.list()) {
-      if (!routine.enabled || routine.nextRunAtMs === null) continue;
+      if (!routine.enabled || routine.nextRunAtMs === null || this.deps.isTransferred?.(routine.id)) continue;
       if (routine.nextRunAtMs > nowMs) {
         wake(routine.nextRunAtMs);
         continue;
@@ -310,6 +324,7 @@ export class RoutineScheduler {
     if (!this.deps.isEnabled()) {
       throw new Error(ROUTINES_DISABLED_ERROR);
     }
+    if (this.deps.isTransferred?.(id)) throw new Error("Routine is linked to an agent");
     const routine = this.deps.store.get(id);
     if (routine === null) {
       throw new Error(`unknown routine ${id}`);
@@ -496,6 +511,9 @@ export class RoutineScheduler {
     missed: number,
     throwOnFailure: boolean,
   ): Promise<{ tabId: string; runId: string }> {
+    // Publishing the advance can synchronously withdraw this fire before
+    // we reserve it. Do not even start a pre-hook in that case.
+    if (this.withdrawn(routine.id)) return { tabId: "", runId: "" };
     this.inFlight.set(routine.id, {
       routineId: routine.id,
       projectKey: canonicalCheckoutKey(routine.destination.projectCwd),
@@ -540,7 +558,7 @@ export class RoutineScheduler {
         // Re-check admission after the await: "gate off fires nothing"
         // (ADR-0100 §1) outranks an in-flight pre hook; a deleted routine
         // dispatches nothing either.
-        if (this.disposed || !this.deps.isEnabled() || this.deps.store.get(routine.id) === null) {
+        if (this.withdrawn(routine.id)) {
           return { tabId: "", runId: "" };
         }
         if (result.kind === "skip") {
@@ -589,7 +607,7 @@ export class RoutineScheduler {
       staleCatalog = catalog.staleServers.length > 0 || catalog.enumerationError !== null;
       // Re-check admission after the catalog probe (up to 15 s): shutdown,
       // gate-off, or deletion during the probe must never dispatch a session.
-      if (this.disposed || !this.deps.isEnabled() || this.deps.store.get(routine.id) === null) {
+      if (this.withdrawn(routine.id)) {
         return { tabId: "", runId: "" };
       }
 

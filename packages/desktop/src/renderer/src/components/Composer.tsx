@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -86,6 +87,9 @@ import { ComposerSheet } from "./ComposerSheet";
 import type { BranchChipExternalRequest } from "./BranchChip";
 import { answerPendingQuestion, freeTextTarget, skipPendingQuestion } from "./ExtensionDialogHost";
 import { MentionPalette, type MentionPaletteHandle, type MentionSession } from "./MentionPalette";
+import { AgentRecipient } from "./agents/AgentRecipient";
+import { currentAgent, useAgentAddresses, type AgentAddress } from "./agents/AgentRecipientScope";
+import { AgentSidecar } from "./agents/AgentSidecar";
 import { LiveVoiceControl } from "./LiveVoiceControl";
 import { LiveVoiceStrip } from "./LiveVoiceStrip";
 import type { SelectableHost } from "../lib/repository-members";
@@ -439,6 +443,17 @@ export const Composer = memo(function Composer({
    * the same per-word dismissal contract as `dismissedFor`.
    */
   const [mentionDismissedFor, setMentionDismissedFor] = useState<string | null>(null);
+  // Only edits made in this non-Private session can offer a recipient. A
+  // promotion or fork must not activate an @word carried over in the draft.
+  const [mentionOrigin, setMentionOrigin] = useState<string | null>(null);
+  const [recipient, setRecipient] = useState<{ address: AgentAddress; initialText: string } | null>(null);
+  const [sidecars, setSidecars] = useState<AgentAddress[]>([]);
+  const addressLive = useStore(s => !recipient || (recipient.address.tabId === tabId && currentAgent(s, recipient.address) !== null));
+  const sequences = useStore(useShallow(s => sidecars.length === 0 ? NO_AGENT_SEQUENCES : sidecars.map(address =>
+    address.tabId === tabId ? currentAgent(s, address)?.seq : undefined)));
+  // Do not re-arm a draft or reply after a fork, promotion, revocation or reconnect.
+  if (!addressLive) setRecipient(null);
+  if (sequences.includes(undefined)) setSidecars(sidecars.filter((_, i) => sequences[i] !== undefined));
   /** Caret offset in the draft; tracked so the @-word under it can be found. */
   const [caret, setCaret] = useState(0);
   /** Whether the selection is collapsed — ghost completion needs a bare caret (#715). */
@@ -654,6 +669,8 @@ export const Composer = memo(function Composer({
   const atQuery = inCode ? null : detectAtQuery(text, caret);
   const mentionKey = atQuery === null ? null : `${atQuery.start}:${atQuery.query}`;
   const mentionOpen = !unavailable && mentionKey !== null && mentionKey !== mentionDismissedFor;
+  const agentAddresses = useAgentAddresses(tabId, active && mentionOpen && mentionOrigin !== null &&
+    mentionOrigin === recordSessionId && !literal && !pendingAsk && !converting && moving === null && !recipient && !suspended);
   /**
    * The next-message prediction (issues #1239, #1030): a completed turn's
    * single billed side turn. Over the empty draft it paints choices[0] as the
@@ -831,6 +848,12 @@ export const Composer = memo(function Composer({
   useEffect(() => {
     if (!unavailable && !pendingAsk) editor.current?.focus({ preventScroll: true });
   }, [unavailable, pendingAsk]);
+  const restoreDraftFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (recipient || !restoreDraftFocus.current) return;
+    restoreDraftFocus.current = false;
+    if (active) editor.current?.focus({ preventScroll: true });
+  }, [active, recipient]);
 
 
   useEffect(() => {
@@ -1581,14 +1604,14 @@ export const Composer = memo(function Composer({
     void stashOrPick();
   };
   // hotkeys.ts folds macOS's Option glyphs (Option+S reports `ß`) back to the key.
-  useActionHotkeys(activeHere ? { stashDraft: stashKey } : {});
+  useActionHotkeys(activeHere && !recipient ? { stashDraft: stashKey } : {});
   const backgroundChord = useKeybinding("sendInBackground");
 
   /** A drained take hands the caret back to the draft. */
   const focusDraft = useCallback(() => editor.current?.focus({ preventScroll: true }), []);
 
   const voice = useDictation({ insert: insertAtCaret, focus: focusDraft });
-  useDictationHotkey(tabId, voice, liveActive || suspended);
+  useDictationHotkey(tabId, voice, liveActive || suspended || recipient !== null);
   const dictationActive = voice.phase === "recording" || voice.phase === "requesting";
   useEffect(() => {
     onDictationActiveChange?.(dictationActive);
@@ -1657,6 +1680,11 @@ export const Composer = memo(function Composer({
       if (voice.phase === "recording" || voice.phase === "requesting") {
         e.preventDefault();
         voice.cancel();
+        return;
+      }
+      if (!running && draftEmpty && sidecars.length > 0) {
+        e.preventDefault();
+        setSidecars(previous => previous.slice(1));
         return;
       }
       // Escape only means something when there is a turn to stop; otherwise it
@@ -1799,6 +1827,35 @@ export const Composer = memo(function Composer({
     />
   );
 
+  // Mirror the transcript's gutter on both the coding and recipient surfaces.
+  const composerClass = cn("relative shrink-0", compact
+    ? "ambient border-t border-line bg-sunken px-4 py-3 compact-composer"
+    : "px-[calc(1rem+var(--scrollbar-w,10px))] pb-3 pt-1.5");
+  const columnClass = cn("relative pointer-events-auto", !compact && "mx-auto w-full max-w-[var(--transcript-max)]");
+  if (recipient) {
+    const { address, initialText } = recipient;
+    return (
+      <div ref={composer} className={composerClass}>
+        <div className={columnClass}>
+          <AgentRecipient address={address} initialText={initialText} compact={compact}
+            active={active && !unavailable && !suspended}
+            hasAttachments={!!(images.length || documents.length || annotations.length || references.length || artifactReferences.length || artifactRefreshes.length)}
+            onClose={sent => {
+              if (!currentAgent(useStore.getState(), address)) return;
+              if (sent) {
+                setSidecars(previous => [address, ...previous.filter(entry => entry.ref.agentId !== address.ref.agentId)]);
+              } else if (initialText) {
+                // Only restore what was already here, never edits or context made for the agent.
+                setText(current => current ? `${initialText}\n${current}` : initialText);
+              }
+              restoreDraftFocus.current = active;
+              setRecipient(null);
+            }} />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={composer}
@@ -1845,18 +1902,7 @@ export const Composer = memo(function Composer({
         void referenceSession(tabId, source);
         editor.current?.focus({ preventScroll: true });
       }}
-      className={cn(
-        "relative shrink-0",
-        compact
-          ? "ambient border-t border-line bg-sunken px-4 py-3 compact-composer"
-          // Round-4 judge, Spacing 1: the transcript column centres inside the
-          // scroller's padding box minus its `scrollbar-gutter: stable
-          // both-edges` reservation; the float spans the full pane, so both
-          // sides pad past the hairline by that same gutter. The card's edges
-          // land exactly on the prose edges, with or without an active
-          // scrollbar.
-          : "px-[calc(1rem+var(--scrollbar-w,10px))] pb-3 pt-1.5",
-      )}
+      className={composerClass}
     >
       {dropping && (
         <div className="pointer-events-none absolute inset-1 z-30 flex items-center justify-center rounded-md border border-dashed border-iris bg-iris-wash/60 text-xs text-iris">
@@ -1874,7 +1920,7 @@ export const Composer = memo(function Composer({
               mirrors the scroller's padding + scrollbar gutter, so the edges
               match at every step and every text scale. The float plane behind
               still spans the full pane. */}
-      <div className={cn("relative pointer-events-auto", !compact && "mx-auto w-full max-w-[var(--transcript-max)]")}>
+      <div className={columnClass}>
         <div className="w-full">
         {prediction.listOpen && (
           <PredictionPickList
@@ -1905,6 +1951,20 @@ export const Composer = memo(function Composer({
             files={files?.list ?? NO_FILES}
             truncated={files?.truncated ?? false}
             sessions={mentionSessions}
+            agents={agentAddresses}
+            compact={compact}
+            onPickAgent={ref => {
+              const address = agentAddresses.find(a => a.ref.hostId === ref.hostId && a.ref.agentId === ref.agentId);
+              const snapshot = editor.current?.read();
+              if (!address || currentAgent(useStore.getState(), address)?.agent.revision !== address.revision ||
+                  !snapshot || snapshot.text !== text || snapshot.from !== caret || snapshot.composing) return;
+              const initialText = text.slice(0, atQuery.start) + text.slice(caret);
+              setRecipient({ address, initialText });
+              setText("");
+              setFocused(false);
+              recall.current = null;
+              setMentionDismissedFor(null);
+            }}
             artifacts={mentionArtifacts}
             integrations={mentionIntegrations}
             onPickArtifact={(artifactId) => {
@@ -1969,6 +2029,18 @@ export const Composer = memo(function Composer({
             unavailable && "opacity-50",
           )}
         >
+          {active && sidecars.length > 0 && (
+            <div className="max-h-[min(16rem,calc(var(--app-viewport-height,100dvh)*0.3))] overflow-y-auto">
+              {sidecars.map((address, i) => (
+                <AgentSidecar key={`${address.ref.hostId}:${address.ref.agentId}:${address.sessionId}`}
+                  address={address} seq={sequences[i]!} compact={compact}
+                  onDismiss={() => {
+                    setSidecars(previous => previous.filter(entry => entry !== address));
+                    editor.current?.focus({ preventScroll: true });
+                  }} />
+              ))}
+            </div>
+          )}
           {/* Exactly one border effect: active keyword, ordinary running sweep,
               idle draft keyword, then the non-running busy signal. */}
           {borderPalette !== null ? (
@@ -2072,7 +2144,8 @@ export const Composer = memo(function Composer({
               ghostHint={inCode || prediction.ghostSuffix !== null ? null : prediction.hintMore === null ? null : ` · tab ${prediction.hintMore} more`}
               recall={recall.current !== null}
               onCodeChange={setCode}
-              onEdit={(draft, from, to, noteEdit = true) => {
+              onEdit={(draft, from, to, noteEdit = true, pasted = false) => {
+                setMentionOrigin(pasted || recordPrivate ? null : recordSessionId);
                 if (noteEdit) {
                   wordGhost.noteEdit(draft, from);
                   // A user edit closes the alternatives list and ends any
@@ -2594,4 +2667,5 @@ const UI_SWARM_COMMAND: SlashCommandInfo = {
 const NO_COMMANDS: never[] = [];
 const NO_FILES: never[] = [];
 const NO_SESSIONS: MentionSession[] = [];
+const NO_AGENT_SEQUENCES: (number | undefined)[] = [];
 const NO_KEYWORDS: readonly MagicKeyword[] = [];

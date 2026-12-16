@@ -1,0 +1,364 @@
+import { randomUUID } from "node:crypto";
+import { AgentStore } from "@omp-ui/core/agents/store";
+import { parseAgentCommand, parseAgentQuery } from "@omp-ui/core/agents/parse";
+import type { Actor, AgentFeatures, AgentPage, AgentQuery, Command, Receipt } from "@omp-ui/core/agents/types";
+import { ModelCatalog } from "./catalog";
+import { probeAgentIsolation } from "./isolation";
+import type { RoutineService } from "../routine-service";
+import { AgentCoordinator, KnownAgentFailure } from "./coordinator";
+import { AgentSchedules } from "./schedules";
+import { AgentRuntime, type RuntimeOptions } from "./runtime";
+import { AgentSources } from "./sources";
+import { Commitments } from "./commitments";
+import { BudgetDenied } from "./budget";
+import { promote, promotionEntries } from "./promotion";
+import { AgentWorkers } from "./worker";
+import { AgentPeers } from "./peer";
+import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
+import { AgentImports } from "./import";
+import { AgentChannels } from "./channels";
+
+export interface AgentServiceOptions {
+  registryDir: string;
+  hostId: string;
+  enabled: boolean;
+  override?: boolean | null;
+  ompPath(): string | null;
+  routinesEnabled(): boolean;
+  onChange(hostId: string, seq: number): void;
+  onStatus(): void;
+  onAlert?(event: { id: string; category: string; seq: number }): void;
+  projects?(): readonly string[];
+  isPrivateSession?(sessionId: string): boolean;
+  isJoined?(hostId: string): boolean;
+  promotionSource?(sessionId: string): { root: string; lineage: string } | null;
+  now?: () => number;
+  env?: NodeJS.ProcessEnv;
+  probe?: typeof probeAgentIsolation;
+  routines?: RoutineService;
+  broker?: RuntimeOptions["broker"];
+  turn?: RuntimeOptions["turn"];
+}
+
+const operator: Actor = { kind: "operator", id: "operator" };
+
+/** One owner per registry. Closing the UI doesn't call dispose. Gate changes
+ * invalidate admission synchronously, even behind a slow boot or shutdown. */
+export class AgentService {
+  private store?: AgentStore;
+  private catalog?: ModelCatalog;
+  private coordinator?: AgentCoordinator;
+  private imports?: AgentImports;
+  private channels?: AgentChannels;
+  private lastAlert = 0;
+  private workers?: AgentWorkers;
+  private peers?: AgentPeers;
+  readonly handlePeer: AgentPeerHandler = async (auth, args) => {
+    if (!this.admitted || !this.peers) throw new Error("Agent peer unavailable");
+    return this.peers.handle(auth, args);
+  };
+  private schedules?: AgentSchedules;
+  private sources?: AgentSources;
+  private commitments?: Commitments;
+  private status: AgentFeatures;
+  private readonly now: () => number;
+  private readonly options: AgentServiceOptions;
+  private generation = 0;
+  private lifetime?: AbortController;
+  private admitted = false;
+  private wanted = false;
+  private disposed = false;
+  private transition = Promise.resolve();
+
+  constructor(options: AgentServiceOptions) {
+    this.options = options;
+    this.now = options.now ?? Date.now;
+    this.status = { hostId: options.hostId, override: options.override ?? null, isolation: "blocked",
+      reason: "Persistent Agents disabled", pendingStops: 0 };
+  }
+
+  isReady(): boolean {
+    return this.admitted;
+  }
+
+  intake() {
+    return this.admitted ? this.channels?.intake : undefined;
+  }
+
+  private invalidate(store: AgentStore): void {
+    if (this.store !== store) return;
+    this.options.onChange(this.options.hostId, store.sequence());
+    if (this.options.onAlert && this.admitted && this.channels) {
+      const events = this.channels.alerts(this.lastAlert);
+      this.lastAlert = events.seq;
+      for (const event of events.items) this.options.onAlert(event);
+    }
+  }
+
+  features(): AgentFeatures {
+    return { ...this.status, pendingStops: this.status.pendingStops + (this.peers?.pendingStops() ?? 0) };
+  }
+
+  boot(): Promise<void> {
+    if (this.generation !== 0 || this.disposed) return this.transition;
+    return this.setEnabled(this.status.override ?? this.options.enabled);
+  }
+
+  setEnabled(on: boolean): Promise<void> {
+    if (this.disposed) throw new Error("Agent owner closed");
+    if (this.status.override !== null && this.status.override !== on) throw new Error("Agent gate fixed by boot override");
+    if (on === this.wanted) return this.transition;
+    this.wanted = on;
+    this.admitted = false;
+    this.lifetime?.abort();
+    const ticket = ++this.generation;
+    this.transition = this.transition.then(async () => {
+      if (!on) {
+        await this.close(true);
+        this.status = { ...this.status, isolation: "blocked", reason: "Persistent Agents disabled" };
+        this.options.onStatus();
+      } else if (ticket === this.generation) {
+        await this.open(ticket);
+      }
+    });
+    return this.transition;
+  }
+
+  private async open(ticket: number): Promise<void> {
+    const options = this.options;
+    this.lifetime = new AbortController();
+    this.status = { ...this.status, isolation: "checking", reason: null };
+    options.onStatus();
+    try {
+      const store = new AgentStore({ registryDir: options.registryDir, hostId: options.hostId });
+      this.store = store;
+      store.reconcile(this.now());
+      this.imports = new AgentImports(store, this.now);
+      this.lastAlert = store.sequence();
+    } catch {
+      this.store?.close();
+      this.store = undefined;
+      this.status = { ...this.status, isolation: "blocked", reason: "Agent database unavailable; check schema and integrity" };
+      options.onStatus();
+      return;
+    }
+    try {
+      const binary = options.ompPath();
+      if (!binary) throw new Error("Missing binary");
+      await (options.probe ?? probeAgentIsolation)(binary, this.lifetime.signal);
+      if (ticket !== this.generation) return;
+      const store = this.store;
+      const env = options.env ?? process.env;
+      const catalog = new ModelCatalog(env);
+      const sources = new AgentSources({ store, env, projects: options.projects ?? (() => []) });
+      const commitments = new Commitments(store, this.now);
+      const changed = () => this.invalidate(store);
+      const enabled = () => this.admitted && ticket === this.generation;
+      const workers = this.workers = new AgentWorkers({ store, env, catalog, changed, registryDir: options.registryDir,
+        projects: options.projects ?? (() => []), ompPath: options.ompPath, now: this.now });
+      const peers = this.peers = new AgentPeers({ store, hostId: options.hostId, env, now: this.now, changed, enabled,
+        runtime: { registryDir: options.registryDir, ompPath: options.ompPath, catalog, probe: options.probe,
+          broker: options.broker, turn: options.turn } });
+      const schedules = new AgentSchedules({ store, now: this.now, routines: options.routines,
+        routinesEnabled: options.routinesEnabled, sources });
+      const runtime = new AgentRuntime({ store, sources, catalog, commitments, now: this.now,
+        registryDir: options.registryDir, ompPath: options.ompPath, probe: options.probe,
+        broker: options.broker, turn: options.turn, enabled,
+        delegate: (run, grant, text, signal) => grant.source === "worker"
+          ? workers.invoke(run, grant, text, signal) : peers.invoke(run, grant, text, signal),
+        routinesEnabled: options.routinesEnabled, permits: (itemId) => schedules.permits(itemId) });
+      const coordinator = new AgentCoordinator({ store, now: this.now, routinesEnabled: options.routinesEnabled,
+        isPrivateSession: options.isPrivateSession,
+        changed,
+        read: (agentId, grantId, signal) => runtime.read(agentId, grantId, signal),
+        schedule: (now) => schedules.tick(now),
+        permits: (itemId) => schedules.permits(itemId),
+        run: async (execution, signal) => {
+          try { return await runtime.run(execution, signal); }
+          catch (error) {
+            if (error instanceof BudgetDenied) throw new KnownAgentFailure("Agent spending allowance exhausted");
+            throw error;
+          }
+        },
+      });
+      await coordinator.reconcile();
+      if (ticket !== this.generation) { await coordinator.dispose(); return; }
+      this.catalog = catalog;
+      this.sources = sources;
+      this.schedules = schedules;
+      this.commitments = commitments;
+      this.channels = new AgentChannels({ store, env, now: this.now, enabled, changed,
+        accept: (event) => coordinator.accept(event), runtime: { registryDir: options.registryDir, ompPath: options.ompPath,
+          catalog, probe: options.probe, broker: options.broker, turn: options.turn } });
+      this.coordinator = coordinator;
+      this.status = { ...this.status, isolation: "verified", reason: null };
+    } catch {
+      if (ticket !== this.generation) return;
+      await this.peers?.dispose();
+      await this.workers?.dispose();
+      this.peers = undefined;
+      this.workers = undefined;
+      if (ticket !== this.generation) return;
+      this.status = { ...this.status, isolation: "blocked", reason: "Agent isolation or model configuration could not be verified" };
+    }
+    this.admitted = true;
+    this.coordinator?.start();
+    this.channels?.start();
+    options.onStatus();
+  }
+
+  private owner(actor: Actor): AgentStore {
+    if (actor.kind !== "operator" || !actor.id) throw new Error("Authenticated operator required");
+    if (!this.admitted || !this.store) throw new Error(this.status.reason ?? "Agent owner not ready");
+    return this.store;
+  }
+
+  private preview(sessionId: string) {
+    const source = this.options.promotionSource?.(sessionId);
+    if (!source || this.options.isPrivateSession?.(sessionId) !== false) throw new Error("Private or missing session");
+    try { return promotionEntries(source.root, source.lineage, sessionId); }
+    catch { throw new Error("Session cannot be previewed"); }
+  }
+
+  query(actor: Actor, q: AgentQuery): AgentPage {
+    const store = this.owner(actor);
+    const query = parseAgentQuery(q);
+    const page = store.snapshot(actor, query);
+    if (query.promotionSessionId) {
+      if (query.page !== "importPreview") throw new Error("Invalid preview request");
+      page.promotion = this.preview(query.promotionSessionId);
+    }
+    if (query.page === "importPreview" && !query.promotionSessionId) page.importPreview = this.imports?.preview(actor);
+    page.models = this.catalog?.available() ?? [];
+    if (query.page === "agent" || query.page === "roster") page.resources = [
+      ...this.sources?.list() ?? [], ...this.workers?.list() ?? [], ...this.peers?.list() ?? [],
+    ];
+    if (query.page === "agent" && query.ref) page.workers = this.workers?.details(query.ref.agentId) ?? [];
+    return page;
+  }
+
+  async submit(actor: Actor, cmd: Command): Promise<Receipt> {
+    const store = this.owner(actor);
+    const command = parseAgentCommand(cmd);
+    const previous = store.previous(actor, command);
+    if (previous) return previous;
+    const { intent } = command;
+    const blocked = (reason: string): Receipt => store.reject(actor, command, this.now(), reason);
+    if (command.target && command.target.hostId !== this.options.hostId) return blocked("Wrong home host");
+    if (intent.kind === "send" && intent.originSessionId && this.options.isPrivateSession?.(intent.originSessionId) !== false) {
+      return blocked("Cannot attach to a Private or missing session");
+    }
+    if (intent.kind === "setPrimary" && intent.ref && intent.ref.hostId !== this.options.hostId && !this.options.isJoined?.(intent.ref.hostId)) {
+      return blocked("Primary must be available on a directly joined owner");
+    }
+    if (intent.kind === "promote" && this.options.isPrivateSession?.(intent.sessionId) !== false) {
+      return blocked("Private or missing session");
+    }
+    const modelId = intent.kind === "create" ? intent.modelId : intent.kind === "edit" ? intent.patch.modelId : null;
+    if (modelId && !this.catalog?.resolve(modelId)) return blocked("Selected model unavailable");
+    if (intent.kind === "manageSchedule" && !this.options.routinesEnabled() &&
+        !["stop", "pause", "delete", "unlink"].includes(intent.action)) return blocked("Routines disabled");
+    if (this.status.isolation !== "verified" && (intent.kind === "send" || intent.kind === "startTopic" ||
+        intent.kind === "resume" || intent.kind === "decide" || intent.kind === "manageItem" ||
+        (intent.kind === "manageSchedule" && !["pause", "stop", "delete"].includes(intent.action)))) {
+      return blocked(this.status.reason ?? "Execution unavailable");
+    }
+    if (intent.kind === "grant" && intent.grant.effect !== "deny") {
+      const grant = intent.grant;
+      const resource = this.query(actor, { page: "roster" }).resources.find((r) => r.id === grant.resourceId && r.source === grant.source);
+      if (!resource || grant.verb !== (resource.verb ?? "read") || grant.fields.length === 0 ||
+          !grant.fields.every((f) => resource.fields.includes(f)) || grant.recipientId ||
+          (grant.source === "peer" ? !this.peers?.allows(grant) : grant.peer !== undefined) ||
+          (grant.source === "worker" && grant.effect !== "allow")) return blocked("Resource or capability unavailable");
+    }
+    if (intent.kind === "stopWorker" && command.target) {
+      const agentId = command.target.agentId;
+      if (!this.workers?.details(agentId).some((w) => w.id === intent.workerId)) return blocked("Worker unavailable");
+      const revision = store.db.prepare("SELECT revision FROM agents WHERE id=?").get(agentId)?.revision;
+      if (command.expectedRevision !== revision) return blocked("Worker scope changed");
+      await this.workers.stop(intent.workerId);
+      return this.owner(actor).prepared(actor, command, this.now(), () => ({ id: intent.workerId, status: "accepted",
+        revision: command.expectedRevision, itemId: null, reason: null }));
+    }
+    if (intent.kind === "manageBinding" && !this.channels && ["connect", "rotate"].includes(intent.action)) {
+      return blocked("Channel owner unavailable");
+    }
+    const receipt = (intent.kind === "previewImport" || intent.kind === "confirmImport") && this.imports
+      ? this.imports.submit(actor, command)
+      : intent.kind === "promote" ? promote(store, actor, command, this.preview(intent.sessionId), this.now())
+      : intent.kind === "manageSchedule" && this.schedules
+      ? await this.schedules.submit(actor, command)
+      : (intent.kind === "send" || intent.kind === "decide" ||
+          (intent.kind === "manageItem" && intent.action === "assign")) && this.commitments
+        ? this.commitments.submit(actor, command)
+        : store.apply(actor, command, this.now());
+    if (receipt.status === "accepted" && this.store === store) {
+      this.invalidate(store);
+      this.channels?.changed();
+      if (intent.kind === "manageBinding" && this.channels) {
+        if (intent.binding.kind === "alerts" && (intent.action === "connect" || intent.action === "rotate")) {
+          // Return the single-use code once, never persist it in the receipt or history.
+          return { ...receipt, reason: this.channels.pair(receipt.id) };
+        }
+      }
+      if (this.coordinator && (intent.kind === "stop" || intent.kind === "stopAll" || intent.kind === "archive")) {
+        const report = await this.coordinator.cancel(command.target);
+        await this.peers?.cancel(command.target?.agentId ?? null);
+        this.status = { ...this.status, pendingStops: report.pending };
+        this.options.onStatus();
+      }
+      if (this.admitted) this.coordinator?.wake();
+    }
+    return receipt;
+  }
+
+  routinesChanged(): void {
+    if (!this.admitted) return;
+    if (!this.options.routinesEnabled()) this.schedules?.tick(this.now());
+    this.coordinator?.wake();
+  }
+
+  stopAll(): Promise<Receipt> {
+    return this.submit(operator, { requestId: randomUUID(), target: null, expectedRevision: 0, intent: { kind: "stopAll" } });
+  }
+
+  private async close(disable: boolean): Promise<void> {
+    const store = this.store;
+    if (!store) return;
+    try {
+      if (disable) {
+        store.apply(operator, { requestId: randomUUID(), target: null, expectedRevision: 0, intent: { kind: "stopAll" } }, this.now());
+        this.options.onChange(this.options.hostId, store.sequence());
+        if (this.coordinator) this.status.pendingStops = (await this.coordinator.cancel(null)).pending;
+        await this.peers?.cancel(null);
+      }
+    } finally {
+      await this.channels?.dispose();
+      this.channels = undefined;
+      this.imports = undefined;
+      await this.coordinator?.dispose();
+      await this.workers?.dispose();
+      await this.peers?.dispose();
+      this.workers = undefined;
+      this.peers = undefined;
+      this.coordinator = undefined;
+      this.schedules = undefined;
+      this.commitments = undefined;
+      this.sources = undefined;
+      store.close();
+      this.store = undefined;
+      this.catalog = undefined;
+      this.lifetime = undefined;
+    }
+  }
+
+  dispose(): Promise<void> {
+    if (this.disposed) return this.transition;
+    this.disposed = true;
+    this.admitted = false;
+    this.generation++;
+    this.lifetime?.abort();
+    this.transition = this.transition.then(() => this.close(false));
+    return this.transition;
+  }
+}

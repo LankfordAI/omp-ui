@@ -6,8 +6,38 @@ import {
   PLAN_REVIEW_MIN_EXCHANGES,
 } from "@omp-ui/core/plan-review";
 import { useStore } from "../../store";
-import { ChoiceCapsule, Switch } from "../ui";
+import { IS_ELECTRON } from "../../lib/platform";
+import { agentCommand } from "../agents/actions";
+import { Button, ChoiceCapsule, Switch } from "../ui";
 import { Row } from "./rows";
+
+function StopAgents({ hostId }: { hostId: string }) {
+  const submitAgent = useStore((s) => s.submitAgent);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+
+  async function stopAll() {
+    setBusy(true);
+    setStatus("Requesting stop…");
+    try {
+      const receipt = await submitAgent(agentCommand(null, { kind: "stopAll" }, 0), hostId);
+      setStatus(receipt.status === "blocked" || receipt.status === "conflict"
+        ? receipt.reason ?? "Stop request refused."
+        : "Stop requested.");
+    } catch {
+      setStatus("Could not confirm the stop request. Check the host connection.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="xs" disabled={busy} onClick={() => void stopAll()}>Stop all agents</Button>
+      <span role="status" className="text-xs text-ink-mid">{status}</span>
+    </div>
+  );
+}
 
 /**
  * Settings → Experimental: independent app-global gates. Lab and the
@@ -16,6 +46,11 @@ import { Row } from "./rows";
  */
 export function ExperimentalPage() {
   const state = useStore((s) => s.state);
+  const setAgentsEnabled = useStore((s) => s.setPersistentAgentsEnabled);
+  const features = state?.agentFeatures;
+  const agentsOn = features?.override ?? state?.persistentAgentsEnabled === true;
+  const [saving, setSaving] = useState(false);
+  const local = IS_ELECTRON && !!features;
   const setExperimentsEnabled = useStore((s) => s.setExperimentsEnabled);
   const setAutoresearchEnabled = useStore((s) => s.setAutoresearchEnabled);
   const setPlanReviewLoopMode = useStore((s) => s.setPlanReviewLoopMode);
@@ -60,6 +95,32 @@ export function ExperimentalPage() {
           label="Autoresearch bridge (beta)"
         />
       </Row>
+      <Row
+        title="Persistent Agents"
+        hint="Agents can remember context and run scheduled work in the background with your permissions. Turning this off stops local work and hides agents without deleting their data."
+      >
+        <Switch
+          label="Persistent Agents"
+          on={agentsOn}
+          disabled={!local || features.override !== null || saving}
+          onChange={(next) => {
+            setSaving(true);
+            void setAgentsEnabled(next).finally(() => setSaving(false));
+          }}
+        />
+      </Row>
+      <div className="space-y-1 text-xs text-ink-mid" role="status">
+        {!local && <p>Change this setting in the local desktop app.</p>}
+        {features?.override != null && <p>Boot override: locked {features.override ? "on" : "off"}.</p>}
+        {agentsOn && features?.isolation === "checking" && <p>Checking runtime isolation…</p>}
+        {agentsOn && features?.isolation === "blocked" && (
+          <p>Runtime blocked: {features.reason ?? "Isolation could not be verified."}</p>
+        )}
+        {features && features.pendingStops > 0 && <p>Pending stops: {features.pendingStops}</p>}
+      </div>
+      {local && agentsOn && state?.agentsProtocol === 1 && (
+        <StopAgents key={features.hostId} hostId={features.hostId} />
+      )}
       <Row
         title="Linked Plan → Build review (beta)"
         hint="Launches the fresh or worktree builder as the main session with its planning session nested underneath in read-only Plan mode so the builder can ask questions and the planner verifies the finished diff automatically."

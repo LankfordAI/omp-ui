@@ -32,6 +32,7 @@ interface RegistrySettings {
   experimentsEnabled: boolean;
   autoresearchEnabled: boolean;
   routinesEnabled: boolean;
+  persistentAgentsEnabled: boolean;
   swarmEnabled: boolean;
   swarmModels: SwarmRoleModels;
   swarmDefaultSpendCapUsd: number | null;
@@ -195,6 +196,7 @@ export function seedRegistry(file: string, patch: RegistrySeedPatch = {}): void 
     experimentsEnabled: false,
     autoresearchEnabled: false,
     routinesEnabled: false,
+    persistentAgentsEnabled: false,
     swarmEnabled: true,
     swarmModels: { coordinator: null, worker: null, verifier: null },
     swarmDefaultSpendCapUsd: null,

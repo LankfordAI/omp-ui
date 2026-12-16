@@ -72,6 +72,7 @@ internal class TestPinnedTlsHost(
     val responseDelayMs = AtomicLong(0)
     val extraHeadHtml = AtomicReference("")
     val extraBodyHtml = AtomicReference("")
+    val alertHandler = AtomicReference<((RecordedCall) -> MockResponse)?>(null)
     val assetScript = AtomicReference("window.pinnedAssetLoaded = true;")
     val downloadPayload = AtomicReference(DEFAULT_DOWNLOAD_PAYLOAD)
 
@@ -201,7 +202,9 @@ internal class TestPinnedTlsHost(
         val method = request.method ?: "GET"
         val headersMap = request.headers.toLowercaseMap()
         val bodyText = request.body.clone().readUtf8()
-        calls.add(RecordedCall(method, rawPath, headersMap, bodyText))
+        val call = RecordedCall(method, rawPath, headersMap, bodyText)
+        calls.add(call)
+        if (rawPath == "/agents/v1/alerts") alertHandler.get()?.let { return it(call) }
 
         val pathOnly = rawPath.substringBefore('?')
         val query = rawPath.substringAfter('?', "")

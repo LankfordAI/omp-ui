@@ -138,6 +138,8 @@ import {
   type WorkspacePolicy,
   type WorktreeReleaseOptions,
 } from "@omp-ui/core";
+import type { AgentQuery, Command } from "@omp-ui/core/agents/types";
+import { AgentService, type AgentServiceOptions } from "../../../desktop/src/main/agents/service";
 import { HeadWatcherHub } from "../../../desktop/src/main/git-head-watchers";
 import { readConfinedPlanFile } from "../../../desktop/src/main/plan-file";
 import { PullRequestPoller } from "../../../desktop/src/main/pull-request-poller";
@@ -153,10 +155,12 @@ import {
 } from "../../../desktop/src/main/session-manager";
 import { SnoozeClock } from "../../../desktop/src/main/snooze-clock";
 import { RemoteSwarmWorkerRelay } from "../../../desktop/src/main/swarm-worker-relay";
-import type { LiteRoutinesControl, LiteSessions } from "../seams";
+import { applyAgentsEnvOverride, checkAgentsGateEdit } from "../agents-gate";
+import type { LiteAgentsControl, LiteAgentsStatus, LiteRoutinesControl, LiteSessions } from "../seams";
 import { createLocalRoutineDispatch } from "./local-routine-dispatch";
 
 // Node-only entry points for the owner's binary capability check. Never IPC.
+export { AgentService };
 export { probeAgentIsolation } from "../../../desktop/src/main/agents/isolation";
 export { nativeTurn } from "../../../desktop/src/main/agents/native";
 export { startModelBroker } from "../../../desktop/src/main/agents/model-broker";
@@ -172,6 +176,8 @@ type LiteSink = (channel: string, args: unknown[]) => void;
  */
 export interface LiteSessionBundle extends LiteSessions {
   readonly sessions: SessionManager;
+  readonly agents: AgentService;
+  readonly agentsControl: LiteAgentsControl;
   readonly routines: RoutineService;
   readonly routinesControl: LiteRoutinesControl;
   addProject(rawPath: string): Promise<ProjectRecord>;
@@ -188,6 +194,9 @@ export type LiteSessionBundleDependencies = Omit<
   instanceId?: string;
   /** Process env used for provider-probe commands; defaults to process.env. */
   env?: NodeJS.ProcessEnv;
+  /** Captured before loading the bundle; direct callers can supply env instead. */
+  agentsOverride?: boolean | null;
+  agentProbe?: AgentServiceOptions["probe"];
   /** Override paths for routines.json / routine-runs.json (defaults beside registryFile). */
   routinesFile?: string;
   routineRunsFile?: string;
@@ -254,6 +263,9 @@ const headlessRasterNormalizer: RasterNormalizer = (bytes) => {
  * when a pane channel is dispatched, and lite ships none of those channels.
  */
 export function createSessionBundle(input: LiteSessionBundleDependencies): LiteSessionBundle {
+  const agentsOverride = input.agentsOverride === undefined
+    ? applyAgentsEnvOverride(input.registry, input.env ?? process.env)
+    : input.agentsOverride;
   const sinks = new Set<LiteSink>();
   const emit = (channel: string, ...args: unknown[]): void => {
     for (const sink of [...sinks]) sink(channel, args);
@@ -519,6 +531,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   };
 
   const routines = new RoutineService({
+    agentRegistryDir: dataDir,
     store: new RoutineStore(input.routinesFile ?? path.join(dataDir, "routines.json")),
     history: routineHistory,
     catalog:
@@ -563,6 +576,79 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   });
   routinesRef = routines;
   routines.boot();
+
+  const agentOperator = { kind: "operator", id: "operator" } as const;
+  let agentShutdown: Promise<void> | undefined;
+  let agentBroadcast = Promise.resolve();
+  const agents = new AgentService({
+    routines,
+    registryDir: dataDir,
+    hostId: input.instanceId ?? input.registry.getSetting("instanceId"),
+    enabled: input.registry.getSetting("persistentAgentsEnabled"),
+    override: agentsOverride,
+    ompPath: input.getOmpPath,
+    env: baseEnv,
+    probe: input.agentProbe,
+    routinesEnabled: () => input.registry.getSetting("routinesEnabled"),
+    projects: () => input.registry.projects.map((project) => project.path).filter(path.isAbsolute),
+    promotionSource: (sessionId) => {
+      const record = input.registry.sessions.find((s) => s.sessionId === sessionId && !s.private);
+      return record ? { root: sessionsRoot, lineage: record.lineageDir } : null;
+    },
+    isPrivateSession: (sessionId) => {
+      let found = false;
+      for (const record of input.registry.sessions) {
+        if (record.sessionId !== sessionId) continue;
+        if (record.private || found) return true;
+        found = true;
+      }
+      return !found;
+    },
+    onChange: (hostId, seq) => emit(CH.onAgentsChanged, hostId, seq),
+    onStatus: () => {
+      if (agentShutdown) return;
+      agentBroadcast = broadcast().catch((error) => {
+        console.warn("[host-lite] agent status broadcast failed:", error);
+      });
+    },
+  });
+  const disposeAgents = (): Promise<void> => (agentShutdown ??= agents.dispose().finally(() => agentBroadcast));
+  const agentStatus = (): LiteAgentsStatus => ({
+    enabled: input.registry.getSetting("persistentAgentsEnabled"),
+    ready: agents.isReady(),
+    ...agents.features(),
+  });
+  const setAgentsEnabled = async (on: boolean): Promise<LiteAgentsStatus> => {
+    if (agentShutdown) throw new Error("Agent owner closed");
+    checkAgentsGateEdit(agentsOverride, on);
+    if (on) {
+      // Never start work if the durable opt-in could not be written.
+      input.registry.setSetting("persistentAgentsEnabled", true);
+      await agents.setEnabled(true);
+    } else {
+      // setEnabled fences admission and aborts a pending probe synchronously.
+      const draining = agents.setEnabled(false);
+      try {
+        input.registry.setSetting("persistentAgentsEnabled", false);
+      } finally {
+        await draining;
+      }
+    }
+    await agentBroadcast;
+    return agentStatus();
+  };
+  const agentsControl: LiteAgentsControl = {
+    state: agentStatus,
+    enable: () => setAgentsEnabled(true),
+    disable: () => setAgentsEnabled(false),
+    async stopAll() {
+      const receipt = await agents.stopAll();
+      if (receipt.status === "blocked" || receipt.status === "conflict") {
+        throw new Error(receipt.reason ?? "Could not stop all agents");
+      }
+      return agentStatus();
+    },
+  };
 
   const settledRetention = new SettledRetention({
     getRetentionDays: () => input.registry.getSetting("settledRetentionDays"),
@@ -612,12 +698,14 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       // immediately sees the new spend caps.
       input.registry.setSettings(patch);
       routines.onEnabledChanged(true);
+      agents.routinesChanged();
       await broadcast();
       return routines.state();
     },
     disable: async () => {
       input.registry.setSetting("routinesEnabled", false);
       routines.onEnabledChanged(false);
+      agents.routinesChanged();
       await broadcast();
       return routines.state();
     },
@@ -775,6 +863,8 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     >;
     return {
       ...broadcastSettings,
+      ...(broadcastSettings.persistentAgentsEnabled && agents.isReady() ? { agentsProtocol: 1 as const } : {}),
+      ...(broadcastSettings.persistentAgentsEnabled || agentsOverride !== null ? { agentFeatures: agents.features() } : {}),
       artifactLibraryEnabled: false,
       editorAllowOutsideProject: false,
       swarmEnabled: false,
@@ -1225,6 +1315,10 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.collabShare]: (tabId: string, access: CollabAccess) => manager.collabShare(tabId, access),
     [CH.collabStop]: (tabId: string) => manager.collabStop(tabId),
     [CH.collabLink]: (tabId: string, view: boolean) => manager.collabLink(tabId, view),
+    // LiteBackend authenticates operator requests outside this bundle. Neither
+    // the actor nor the enablement switch is supplied by a remote client.
+    [CH.getAgents]: (query: AgentQuery) => agents.query(agentOperator, query),
+    [CH.commandAgent]: (command: Command) => agents.submit(agentOperator, command),
     // Routines (ADR-0100, #1368, #1449): all 9 proxied routine channels ride here;
     // settings:setRoutinesEnabled and settings:setRoutineSpendDefaults stay OFF
     // the LAN WebSocket table and mutate only via LocalControlServer.
@@ -1442,23 +1536,14 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.tabViewed]: (clientId: string, tabId: string | null) => manager.setViewedTab(clientId, tabId),
   } satisfies Partial<SessionBundleNotifyHandlers>;
 
-  return {
-    // The seam's flat request-channel map; lite-backend layers the core-owned
-    // channels (state:get, instance:identity, remote:*) over this.
-    handlers: request,
-    notify,
-    sessions: manager,
-    routines,
-    routinesControl,
-    addProject,
-    state: buildState,
-    on: (cb) => {
-      sinks.add(cb);
-      return () => {
-        sinks.delete(cb);
-      };
-    },
-    dispose: async () => {
+  // Install handlers first. The service reconciles and probes before admitting
+  // requests; an unavailable runtime must not delay unrelated Lite services.
+  void agents.boot().catch((error) => console.warn("[host-lite] agent owner boot failed:", error));
+  let disposal: Promise<void> | undefined;
+  const dispose = async (): Promise<void> => {
+    try {
+      await disposeAgents();
+    } finally {
       snoozeClock.dispose();
       await pullRequests.dispose();
       await headWatchers.disposeAll();
@@ -1471,7 +1556,31 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
       clearDocumentScratch();
       swarmWorkerRelay.dispose();
       sinks.clear();
+    }
+  };
+
+  return {
+    // The seam's flat request-channel map; lite-backend layers the core-owned
+    // channels (state:get, instance:identity, remote:*) over this.
+    handlers: request,
+    notify,
+    sessions: manager,
+    agents,
+    agentsControl,
+    agentPeer: agents.handlePeer,
+    agentIntake: () => agents.intake(),
+    disposeAgents,
+    routines,
+    routinesControl,
+    addProject,
+    state: buildState,
+    on: (cb) => {
+      sinks.add(cb);
+      return () => {
+        sinks.delete(cb);
+      };
     },
+    dispose: () => (disposal ??= dispose()),
   };
 }
 

@@ -8,6 +8,7 @@ import * as path from "node:path";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  CH,
   LOSSY_CHANNELS,
   PANE_FRAME_CHANNELS,
   dispatchNotify,
@@ -15,6 +16,9 @@ import {
   type ChannelTable,
   type RemoteBind,
 } from "@omp-ui/core";
+import { AGENT_PEER_CHANNEL, type AgentPeerHandler } from "./agent-peer";
+import { handleAgentIntake, type AgentIntake } from "./agent-intake";
+export type { AgentIntake } from "./agent-intake";
 import { loginPage } from "./login-page";
 import { LoginThrottle } from "./login-throttle";
 import {
@@ -98,6 +102,8 @@ export interface RemoteServerOptions {
    * Absent means `/fleet/pair/redeem` is not mounted and peer tokens are not accepted.
    */
   fleetPeers?: FleetPeerAuth | null;
+  agentPeer?: AgentPeerHandler | null;
+  agentIntake?: () => AgentIntake | undefined;
   /** When present, serves HTTPS/WSS with this PEM cert & key instead of plain HTTP. */
   tls?: { cert: string; key: string } | null;
   /** Host instance identifier; only its 8-char prefix is exposed via `/healthz?discover=1`. */
@@ -698,6 +704,12 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       send(res, 200, payload, "application/json; charset=utf-8");
       return;
     }
+    if (url.pathname.startsWith("/agents/v1/")) {
+      const intake = opts.agentIntake?.();
+      if (!intake?.enabled()) { send(res, 404, "not found"); return; }
+      handleAgentIntake(req, res, intake);
+      return;
+    }
     if (webhooks !== null && webhooks.enabled() && url.pathname.startsWith(WEBHOOK_PATH_PREFIX)) {
       const id = url.pathname.slice(WEBHOOK_PATH_PREFIX.length);
       if (WEBHOOK_ID_PATTERN.test(id)) {
@@ -781,6 +793,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   const frameWss = new WebSocketServer({ noServer: true, maxPayload: 1024 });
   /** Authenticated WS connection identity, recorded at upgrade, read in `connection`. */
   const wsAuthContext = new WeakMap<WebSocket, RemoteAuthContext>();
+  const machineSockets = new WeakSet<WebSocket>();
   /** Live reliable sockets per authenticated peerId, for immediate revocation disconnect. */
   const peerSockets = new Map<string, Set<WebSocket>>();
   const pairs = new Map<string, FramePair>();
@@ -879,7 +892,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // Pairing-friendly: the token in the upgrade query is the pairing flow's
     // very next step after the landing page; the frame socket additionally
     // requires a valid pair key below.
-    const { value } = presentedToken(req, url, true);
+    const { value, from } = presentedToken(req, url, true);
     const authContext = resolveWsAuth(value);
     if (
       closing || authContext === null ||
@@ -907,6 +920,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       wsAuthContext.set(ws, authContext);
+      if (opts.tls && from === "header" && authContext.kind === "peer" && req.headers["x-omp-agent-peer"] === "1") {
+        machineSockets.add(ws);
+      }
       wss.emit("connection", ws, req);
     });
   });
@@ -1004,11 +1020,34 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       if (frame === null) return;
       const run = (): void => {
         if (frame.t === "notify") {
+          if (machineSockets.has(ws)) return;
           const paneSubscribe = PANE_FRAME_CHANNELS.some((row) => row.subscribe === frame.ch);
           dispatchNotify(paneSubscribe ? subscriptionTable : table, frame.ch, frame.args);
           return;
         }
         const id = frame.id;
+        if (machineSockets.has(ws) && frame.ch !== AGENT_PEER_CHANNEL && frame.ch !== "instance:identity") {
+          reply(ws, makeServerResponseErr(id, "Not available to agent peers"));
+          return;
+        }
+        if (frame.ch === AGENT_PEER_CHANNEL) {
+          if (!opts.agentPeer || authContext?.kind !== "peer" || !machineSockets.has(ws) ||
+              !peerSockets.get(authContext.peerId)?.has(ws) || ws.readyState !== WebSocket.OPEN) {
+            reply(ws, makeServerResponseErr(id, "Agent peer unavailable"));
+            return;
+          }
+          void Promise.resolve().then(() => opts.agentPeer!(authContext, frame.args))
+            .then((receipt) => reply(ws, makeServerResponseOk(id, receipt)))
+            .catch(() => reply(ws, makeServerResponseErr(id, "Agent peer refused")));
+          return;
+        }
+        // Local consent is never a LAN capability. A paired machine credential
+        // is not an operator session, even if the machine has Fleet grants.
+        if (frame.ch === CH.setPersistentAgentsEnabled ||
+            ((frame.ch === CH.getAgents || frame.ch === CH.commandAgent) && authContext?.kind !== "shared")) {
+          reply(ws, makeServerResponseErr(id, `unknown channel ${frame.ch}`));
+          return;
+        }
         void dispatchRequest(table, frame.ch, frame.args)
           .then((value) => {
             reply(ws, makeServerResponseOk(id, value));
@@ -1063,7 +1102,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         ? encodeBinaryEvent(channel, args[0], payload)
         : JSON.stringify(makeServerEventFrame(channel, args));
     for (const client of wss.clients) {
-      if (client.readyState !== WebSocket.OPEN) continue;
+      if (client.readyState !== WebSocket.OPEN || machineSockets.has(client)) continue;
       client.send(frame);
     }
   });

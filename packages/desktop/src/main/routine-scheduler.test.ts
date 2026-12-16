@@ -131,7 +131,7 @@ interface Harness {
 let dir: string;
 let nextTab = 0;
 
-function harness(routines: RoutineRecord[]): Harness {
+function harness(routines: RoutineRecord[], isTransferred?: (id: string) => boolean): Harness {
   const store = new RoutineStore(path.join(dir, "routines.json"));
   for (const r of routines) store.add(r);
   const history = new RoutineRunHistory(path.join(dir, "routine-runs.json"));
@@ -173,6 +173,7 @@ function harness(routines: RoutineRecord[]): Harness {
     store,
     history,
     isEnabled: () => enabled.value,
+    isTransferred,
     defaultWarnCostUsd: () => 2,
     defaultMaxCostUsd: () => 5,
     hasProject: () => hasProjectFlag.value,
@@ -257,6 +258,25 @@ afterEach(() => {
 });
 
 describe("RoutineScheduler clock (U4)", () => {
+  it("never dispatches a retained source through boot, manual run or in-flight catalog review", async () => {
+    let linked = true;
+    const h = harness([routine(ID_A)], () => linked);
+    h.scheduler.sync();
+    await expect(h.scheduler.runNow(ID_A)).rejects.toThrow(/linked/);
+    expect(h.store.get(ID_A)?.nextRunAtMs).toBe(T0);
+    linked = false;
+    const catalog = Promise.withResolvers<RoutineCatalogSnapshot>();
+    h.setListCatalog(() => catalog.promise);
+    const pending = h.scheduler.runNow(ID_A);
+    expect(h.scheduler.transferBusy(h.store.get(ID_A)!)).toBe(true);
+    linked = true;
+    catalog.resolve(CATALOG);
+    await pending;
+    expect(h.dispatches).toEqual([]);
+    expect(h.history.list()).toEqual([]);
+    h.scheduler.dispose();
+  });
+
   it("caps every wait at 60 s and steps toward a distant fire", async () => {
     const h = harness([routine(ID_A, { nextRunAtMs: T0 + 10 * 60_000 })]);
     const spy = vi.spyOn(globalThis, "setTimeout");

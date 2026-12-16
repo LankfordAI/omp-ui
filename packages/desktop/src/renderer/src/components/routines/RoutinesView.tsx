@@ -13,6 +13,8 @@ import { relativeTime } from "../../lib/format";
 import { useCompactShell } from "../../lib/responsive";
 import { findInstance, findRecord, useStore, type RoutineDraftArtifactSeed } from "../../store";
 import { Button, Chip, ConfirmDialog, Empty, IconButton, IconClose, IconPlus, Panel, Switch } from "../ui";
+import { scheduleHostId } from "../agents/ScheduleOwner";
+import { ScheduleGalleryRow, scheduleRows, visibleScheduleRows } from "../agents/ScheduleRows";
 import { RoutineEditor } from "./RoutineEditor";
 import { RoutineInspector } from "./RoutineInspector";
 import { RoutinesHostMenu } from "./RoutinesHostMenu";
@@ -29,7 +31,6 @@ import {
   resolveRunSpend,
   routineQuickRunNeedsConfirm,
   runsOf,
-  visibleRoutines,
   type RoutineFilter,
   type RoutineSort,
 } from "./routine-format";
@@ -214,8 +215,34 @@ export function RoutinesView() {
     };
   }, [instanceId, remoteStatus, readChatModels]);
 
-  const routines = state?.routines ?? [];
-  const runs = state?.runs ?? [];
+  // A remote instance id is not an agent host id. Never project the local
+  // schedules into a joined (or disconnected, cached) Routine gallery.
+  const owner = instanceId === null ? backendState : remoteInstance;
+  const ownerId = useMemo(() => {
+    if (!backendState?.persistentAgentsEnabled) return null;
+    const id = scheduleHostId(owner);
+    if (instanceId === null || !id) return id;
+    // Match the store's canonical route. A duplicate host identity must not
+    // send commands to another instance (including this computer).
+    if (scheduleHostId(backendState) === id) return null;
+    return backendState.remoteInstances.find(instance => scheduleHostId(instance) === id)?.id === instanceId ? id : null;
+  }, [backendState, owner, instanceId]);
+  const agentPage = useStore(s => ownerId ? s.agentsByHost[ownerId] : undefined);
+  const page = agentPage?.hostId === ownerId ? agentPage : undefined;
+  const schedules = useMemo(() => scheduleRows(page), [page]);
+  // A transfer can reach the two renderer snapshots in either order. Hide
+  // the retained source even before its own host publishes the new gallery.
+  const linked = useMemo(() => new Set(page?.schedules.flatMap(s => s.routineId ? [s.routineId] : [])), [page]);
+  const routines = useMemo(() => state && linked.size ? state.routines.filter(r => !linked.has(r.id)) : state?.routines ?? [], [state, linked]);
+  const runs = useMemo(() => state && linked.size ? state.runs.filter(r => !linked.has(r.routineId)) : state?.runs ?? [], [state, linked]);
+  useEffect(() => {
+    if (selection && selection.kind !== "new" && linked.has(selection.id)) {
+      setSelection(null);
+      setDrilled(false);
+    }
+    if (pendingQuickRun && linked.has(pendingQuickRun.id)) setPendingQuickRun(null);
+  }, [linked, selection, pendingQuickRun]);
+  const totalCount = routines.length + schedules.length;
   const hostLabel =
     instanceId === null
       ? (state?.machineLabel ?? "this computer")
@@ -265,7 +292,7 @@ export function RoutinesView() {
         ? (routines.find((r) => r.id === selection.id) ??
           (pendingCreated !== null &&
           pendingCreated.instanceId === instanceId &&
-          pendingCreated.record.id === selection.id
+          pendingCreated.record.id === selection.id && !linked.has(selection.id)
             ? pendingCreated.record
             : null))
         : null;
@@ -291,29 +318,31 @@ export function RoutinesView() {
   // "Edit full routine →", or a row Inspect → Edit).
   const editorOpen = selection !== null && (selection.kind === "new" || selection.kind === "editor");
   const waitingCount = waitingRuns.length;
-  const enabledCount = routines.filter((r) => r.enabled).length;
+  const enabledCount = routines.filter((r) => r.enabled).length + schedules.filter(s => s.current.enabled).length;
+  const waitingTotal = waitingCount + schedules.filter(s => s.item.state === "waiting").length;
   const failureStreaks = useMemo(() => routineFailureStreaks(runs), [runs]);
   const failedCount = useMemo(
     () => routines.filter((r) => (failureStreaks.get(r.id) ?? 0) > 0).length,
     [routines, failureStreaks],
   );
+  const failedTotal = failedCount + schedules.filter(s => s.item.state === "blocked" || s.item.state === "unknown").length;
   const filterPills: readonly { id: RoutineFilter; label: string }[] = [
     { id: "all", label: "All" },
     { id: "enabled", label: "Enabled" },
     { id: "paused", label: "Paused" },
     {
       id: "waiting",
-      label: waitingCount > 0 ? `Waiting approval (${waitingCount})` : "Waiting approval",
+      label: waitingTotal > 0 ? `Waiting approval (${waitingTotal})` : "Waiting approval",
     },
     {
       id: "failed",
-      label: failedCount > 0 ? `Failed (${failedCount})` : "Failed",
+      label: failedTotal > 0 ? `Failed (${failedTotal})` : "Failed",
     },
     { id: "refresh", label: "Refresh" },
   ];
   const visible = useMemo(
-    () => visibleRoutines(routines, runs, { query: debouncedQuery, filter, sort }),
-    [routines, runs, debouncedQuery, filter, sort],
+    () => visibleScheduleRows(routines, runs, schedules, { query: debouncedQuery, filter, sort }),
+    [routines, runs, schedules, debouncedQuery, filter, sort],
   );
   const unfilteredAll = filter === "all" && !debouncedQuery;
   const showAttentionStrip = unfilteredAll && waitingCount > 0;
@@ -726,6 +755,7 @@ export function RoutinesView() {
   };
 
   const routineRows = visible.map((routine) => {
+    if ("kind" in routine) return <ScheduleGalleryRow key={`${ownerId}:${routine.current.id}`} row={routine} />;
     const last = runsOf(runs, routine.id)[0];
     const liveRun = liveRunByRoutineId.get(routine.id);
     const liveReachable =
@@ -920,7 +950,7 @@ export function RoutinesView() {
         <>
           <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2">
             <p className="min-w-0 truncate text-xs text-ink-faint">
-              {`${enabledCount} of ${routines.length} enabled`}
+              {`${enabledCount} of ${totalCount} enabled`}
             </p>
             <div className="flex shrink-0 items-center gap-1.5">
               <Button
@@ -984,7 +1014,7 @@ export function RoutinesView() {
             </p>
           )}
           <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
-            {routines.length === 0 ? (
+            {totalCount === 0 ? (
               <Empty
                 title="No routines on this host"
                 hint="omp-ui ships no built-in routines. Add one to run your own instructions on a schedule."
@@ -1084,7 +1114,7 @@ export function RoutinesView() {
     </section>
   );
 
-  const galleryEmpty = routines.length === 0 ? (
+  const galleryEmpty = totalCount === 0 ? (
     <div className="mx-auto max-w-md py-12">
       <Empty
         title="No routines on this host"
@@ -1115,6 +1145,7 @@ export function RoutinesView() {
         </thead>
         <tbody className="divide-y divide-line-soft">
           {visible.map((routine) => {
+            if ("kind" in routine) return <ScheduleGalleryRow key={`${ownerId}:${routine.current.id}`} row={routine} table />;
             const last = runsOf(runs, routine.id)[0];
             const liveRun = liveRunByRoutineId.get(routine.id);
             const liveReachable =
@@ -1272,6 +1303,7 @@ export function RoutinesView() {
   const routineGrid = (
     <div className="grid grid-cols-1 gap-4 @[36rem]:grid-cols-2 @[56rem]:grid-cols-3 @[78rem]:grid-cols-4">
       {visible.map((routine) => {
+        if ("kind" in routine) return <ScheduleGalleryRow key={`${ownerId}:${routine.current.id}`} row={routine} />;
         const last = runsOf(runs, routine.id)[0];
         const liveRun = liveRunByRoutineId.get(routine.id);
         const liveReachable =
@@ -1450,7 +1482,7 @@ export function RoutinesView() {
             <RoutinesHostMenu className="min-w-0" />
             {hostChip}
             <span className="flex-1" />
-            <span className="text-xs text-ink-dim">{`${enabledCount} of ${routines.length} enabled`}</span>
+            <span className="text-xs text-ink-dim">{`${enabledCount} of ${totalCount} enabled`}</span>
             <div className="inline-flex rounded-md border border-line bg-raised p-0.5 text-xs" role="group" aria-label="Gallery layout">
               <button
                 type="button"

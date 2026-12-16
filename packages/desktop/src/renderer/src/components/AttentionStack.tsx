@@ -1,4 +1,6 @@
-import type { MouseEvent as ReactMouseEvent } from "react";
+import { lazy, Suspense, type MouseEvent as ReactMouseEvent } from "react";
+import type { AgentAttention } from "./sidebar-agent-attention";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { relativeTime } from "../lib/format";
 import { cn } from "../lib/cn";
 import type { AttentionEntry } from "../lib/sidebar-sessions";
@@ -12,6 +14,8 @@ import { DispatchTether } from "./DispatchTether";
 import { SwarmTether } from "./swarm/SwarmTether";
 import { PlanReviewTether } from "./PlanReviewTether";
 import { countSwarmWorkers, SwarmBeeTrail, SwarmHexCluster, SwarmPill } from "./swarm/SwarmCardAdornments";
+
+const AgentDecision = lazy(() => import("./agents/AgentDecision").then((m) => ({ default: m.AgentDecision })));
 
 const REMINDER_FACE: { tone: Tone; label: string; textClass: string } = {
   tone: "iris",
@@ -27,17 +31,21 @@ const REMINDER_FACE: { tone: Tone; label: string; textClass: string } = {
  */
 export function AttentionStack({
   entries,
+  agents,
   onActivate,
   onReminderContextMenu,
 }: {
   entries: AttentionEntry[];
+  agents: AgentAttention[];
   onActivate?: () => void;
   onReminderContextMenu?: (entry: AttentionEntry["entry"], event: ReactMouseEvent<HTMLElement>) => void;
 }) {
   const openSession = useStore((st) => st.openSession);
   const setSessionSnoozed = useStore((st) => st.setSessionSnoozed);
   const state = useStore((st) => st.state);
-  if (entries.length === 0) return null;
+  const openAgents = useStore((st) => st.openAgents);
+  const count = entries.length + agents.length;
+  if (count === 0) return null;
   return (
     // Fenced as its own surface (#1039): the hairline rule alone still read
     // as part of the list. The raised panel + full border separate the digest
@@ -45,12 +53,53 @@ export function AttentionStack({
     // it stays visible on the raised surface.
     <div
       role="group"
-      aria-label={`Needs attention (${entries.length})`}
+      aria-label={`Needs attention (${count})`}
       className="mb-1.5 space-y-0.5 rounded-md border border-line bg-raised/60 p-1"
     >
       <div className="chrome-label px-2 pt-1.5 pb-1 text-ink-dim">
-        {`Needs attention (${entries.length})`}
+        {`Needs attention (${count})`}
       </div>
+      {agents.map((entry) => {
+        const { hostId } = entry;
+        const review = (itemId: string) => {
+          // The queue needs the owning host, not a fetch of the agent's private thread and memory.
+          openAgents({ page: "queue", itemId }, hostId);
+          onActivate?.();
+        };
+        if ("decision" in entry) {
+          const { decision } = entry;
+          return (
+            <div key={`decision:${hostId}:${decision.id}`}>
+              <ErrorBoundary fallback={() => <p className="px-2 text-sm text-rose">Review this decision in the work queue.</p>}>
+                <Suspense fallback={null}>
+                  <AgentDecision decision={decision} hostId={hostId} compact />
+                </Suspense>
+              </ErrorBoundary>
+              <button
+                type="button"
+                className="min-h-11 w-full rounded-md px-2 text-left text-sm text-ink-mid hover:bg-hover hover:text-ink pointer-fine:min-h-7"
+                onClick={() => review(decision.itemId)}
+              >
+                Open in work queue
+              </button>
+            </div>
+          );
+        }
+        const { failure, owner } = entry;
+        const host = state?.remoteInstances.find((r) => r.agentFeatures?.hostId === hostId)?.nickname;
+        return (
+          <button
+            key={`failure:${hostId}:${failure.id}`}
+            type="button"
+            className="block min-h-11 w-full rounded-md border-l-2 border-rose px-2 py-2 text-left hover:bg-hover"
+            onClick={() => review(failure.id)}
+          >
+            <span className="block truncate text-xs text-ink-mid"><bdi>{owner}</bdi>{host && <> on <bdi>{host}</bdi></>}</span>
+            <span className="line-clamp-2 text-sm text-ink [overflow-wrap:anywhere]" dir="auto">{failure.summary}</span>
+            <span className="block text-xs text-rose">{failure.state === "blocked" ? "Urgent · Blocked" : "Urgent · Outcome unknown"}</span>
+          </button>
+        );
+      })}
       {entries.map((a) => {
         const face = a.state === "reminder" ? REMINDER_FACE : SESSION_FACE[a.state];
         const { session, dispatch } = a.entry;

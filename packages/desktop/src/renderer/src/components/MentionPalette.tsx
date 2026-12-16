@@ -10,6 +10,8 @@ import {
 import { Chip, Label } from "./ui";
 import { PaletteList, usePaletteNav } from "./palette";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
+import type { AgentRef } from "@omp-ui/core/agents/types";
+import type { AgentAddress } from "./agents/AgentRecipientScope";
 
 /**
  * Inline file picker above the composer, opened by an `@`-word at the caret —
@@ -37,6 +39,7 @@ export interface MentionSession {
 }
 
 const NO_SESSIONS: readonly MentionSession[] = [];
+const NO_AGENTS: readonly AgentAddress[] = [];
 const NO_ARTIFACTS: readonly ArtifactRecord[] = [];
 const NO_INTEGRATIONS: readonly IntegrationMention[] = [];
 /** Session rows shown at most above the files. */
@@ -45,6 +48,14 @@ const MAX_SESSION_ROWS = 8;
 const MAX_INTEGRATION_ROWS = 25;
 
 type Row =
+  | {
+      kind: "agent";
+      address: AgentAddress;
+      path: string;
+      isDir: false;
+      hits: number[];
+      score: number;
+    }
   | {
       kind: "file";
       /** Project-relative path; dirs carry a trailing "/". */
@@ -160,6 +171,9 @@ export function MentionPalette({
   files,
   truncated,
   sessions = NO_SESSIONS,
+  agents = NO_AGENTS,
+  compact = false,
+  onPickAgent,
   artifacts = NO_ARTIFACTS,
   integrations = NO_INTEGRATIONS,
   onPickArtifact,
@@ -178,6 +192,9 @@ export function MentionPalette({
   truncated: boolean;
   /** Sessions this one may reference (issue #984), newest first; listed above the files. */
   sessions?: readonly MentionSession[];
+  agents?: readonly AgentAddress[];
+  compact?: boolean;
+  onPickAgent?(ref: AgentRef): void;
   artifacts?: readonly ArtifactRecord[];
   /** Integration mentions (eval preludes + live MCP resources, issue #1720). */
   integrations?: readonly IntegrationMention[];
@@ -272,6 +289,12 @@ export function MentionPalette({
       }
     }
 
+    const agentRows: Row[] = [];
+    for (const address of agents) {
+      const hit = query === "" ? { hits: [], score: 0 } : fuzzyMatch(address.name, query);
+      if (hit !== null) agentRows.push({ kind: "agent", address, path: address.name, isDir: false, ...hit });
+    }
+    if (query !== "") agentRows.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
     const sessionRows: Row[] = [];
     for (const session of sessions) {
       if (query === "") {
@@ -299,7 +322,7 @@ export function MentionPalette({
       ...sessionRows.slice(0, MAX_SESSION_ROWS),
     ];
     // An empty query lists in listed order — ranking zeroes would only shuffle.
-    if (query === "") return [...leading, ...all.slice(0, MAX_ROWS)];
+    if (query === "") return [...leading, ...agentRows.slice(0, MAX_SESSION_ROWS), ...all.slice(0, MAX_ROWS)];
     const scored: { row: Row; score: number }[] = [];
     for (const row of all) {
       const full = fuzzyMatch(row.path, query);
@@ -311,13 +334,15 @@ export function MentionPalette({
       scored.push({ row: { ...row, hits: full.hits }, score });
     }
     scored.sort((a, b) => b.score - a.score || a.row.path.localeCompare(b.row.path));
-    return [...leading, ...scored.slice(0, MAX_ROWS).map((s) => s.row)];
-  }, [files, sessions, artifacts, integrations, integrationsLocked, integrationNeedle, query]);
+    // Don't steal Enter or Tab from an existing file match, even for namesakes.
+    return [...leading, ...scored.slice(0, MAX_ROWS).map((s) => s.row), ...agentRows];
+  }, [files, sessions, agents, artifacts, integrations, integrationsLocked, integrationNeedle, query]);
 
   const pickRow = (row: Row): void => {
     if (row.kind === "integration") onPickIntegration?.(row.integration.url);
     else if (row.kind === "namespace") onPickNamespace?.(row.prefix);
     else if (row.kind === "session") onPickSession?.(row.tabId);
+    else if (row.kind === "agent") onPickAgent?.(row.address.ref);
     else if (row.kind === "artifact") onPickArtifact?.(row.tabId);
     else onPick(pickPath(row));
   };
@@ -346,23 +371,31 @@ export function MentionPalette({
     );
   }
 
-  const sectionOf = (row: Row): "integration" | "artifact" | "session" | "file" =>
+  const selected = rows[active];
+  const sectionOf = (row: Row): "integration" | "artifact" | "session" | "agent" | "file" =>
     row.kind === "namespace" ? "integration" : row.kind;
   const firstFile = rows.findIndex((row) => row.kind === "file");
   const resolvedFirstFile = firstFile === -1 ? rows.length : firstFile;
   return (
     <PaletteList className={cn(shell, "max-h-[min(18rem,calc(var(--app-viewport-height,100dvh)*0.45))] py-1")}>
+      {agents.length > 0 && (
+        <span role="status" className="sr-only">
+          {selected?.kind === "agent" && `Message ${selected.path}, ${selected.address.detail}`}
+        </span>
+      )}
       {rows.map((row, i) => {
         const section = sectionOf(row);
         const prevSection = i === 0 ? null : sectionOf(rows[i - 1]!);
         const key =
-          row.kind === "file"
-            ? row.path
-            : row.kind === "integration"
-              ? `integration:${row.integration.id}`
-              : row.kind === "namespace"
-                ? `namespace:${row.prefix}`
-                : `${row.kind}:${row.tabId}`;
+          row.kind === "agent"
+            ? `agent:${row.address.ref.hostId}:${row.address.ref.agentId}`
+            : row.kind === "file"
+              ? `file:${row.path}`
+              : row.kind === "integration"
+                ? `integration:${row.integration.id}`
+                : row.kind === "namespace"
+                  ? `namespace:${row.prefix}`
+                  : `${row.kind}:${row.tabId}`;
         return (
           <Fragment key={key}>
             {section !== "file" && section !== prevSection && (
@@ -372,7 +405,7 @@ export function MentionPalette({
                     ? "Integrations"
                     : section === "artifact"
                       ? "Artifacts"
-                      : "sessions"}
+                      : section === "agent" ? "Agents" : "sessions"}
                 </Label>
               </div>
             )}
@@ -382,6 +415,8 @@ export function MentionPalette({
               data-mention-integration={row.kind === "integration" ? row.integration.url : undefined}
               data-mention-namespace={row.kind === "namespace" ? row.prefix : undefined}
               data-mention-session={row.kind === "session" ? row.tabId : undefined}
+              data-mention-agent={row.kind === "agent" ? `${row.address.ref.hostId}:${row.address.ref.agentId}` : undefined}
+              aria-label={row.kind === "agent" ? `Message ${row.path}, ${row.address.detail}` : undefined}
               data-mention-artifact={row.kind === "artifact" ? row.tabId : undefined}
               ref={i === active ? activeRef : null}
               // Keep the caret in the editor when picking a row.
@@ -389,7 +424,8 @@ export function MentionPalette({
               onMouseEnter={() => setActive(i)}
               onClick={() => pickRow(row)}
               className={cn(
-                "flex w-full items-baseline gap-2 px-3 py-1 text-left",
+                "flex w-full gap-2 px-3 py-1 text-left",
+                compact ? "min-h-11 items-center" : "items-baseline",
                 i === active ? "bg-hover" : "hover:bg-raised",
               )}
             >
@@ -397,7 +433,7 @@ export function MentionPalette({
                 className={cn(
                   "min-w-0 truncate text-xs text-ink",
                   row.kind === "file" && "flex-1 font-mono",
-                  (row.kind === "session" || row.kind === "artifact") && "flex-1",
+                  (row.kind === "session" || row.kind === "artifact" || row.kind === "agent") && "flex-1",
                   (row.kind === "integration" || row.kind === "namespace") && "shrink-0",
                 )}
               >
@@ -410,6 +446,11 @@ export function MentionPalette({
               {(row.kind === "integration" || row.kind === "namespace") && row.detail !== "" && (
                 <span className="min-w-0 flex-1 truncate text-xs text-ink-dim">
                   {row.detail}
+                </span>
+              )}
+              {row.kind === "agent" && (
+                <span className="max-w-[60%] truncate text-xs text-ink-dim">
+                  <bdi>{row.address.detail}</bdi>
                 </span>
               )}
               {row.kind === "integration" && <Chip>{row.badge}</Chip>}

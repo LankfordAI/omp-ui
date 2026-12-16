@@ -1,7 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AgentStore } from "@omp-ui/core/agents/store";
 import { agentTools } from "@omp-ui/core/agents/tools";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { AgentBudget, BudgetDenied, MAX_INPUT_TOKENS } from "./budget";
 import { startModelBroker } from "./model-broker";
 
 const credential = "fixture-provider-key";
@@ -23,6 +29,33 @@ function chunk(delta: object, finish_reason: string | null = null, overrides: ob
   })}\r\n\r\n`;
 }
 const success = chunk({ role: "assistant", content: "hello" }) + chunk({}, "stop", { usage }) + done;
+
+function budgetFixture() {
+  const registryDir = mkdtempSync(join(tmpdir(), "broker-spend-"));
+  const store = new AgentStore({ registryDir, hostId: randomUUID() });
+  onTestFinished(() => {
+    store.close();
+    rmSync(registryDir, { force: true, recursive: true });
+  });
+  const now = Date.UTC(2026, 9, 1);
+  const operator = { kind: "operator", id: "owner" } as const;
+  const model = { id: "approved", model: "inert", account: "fixture-account", maxTokens: 16,
+    inputMicroUsdPerMillion: null, outputMicroUsdPerMillion: null };
+  const owner = store.apply(operator, { requestId: randomUUID(), target: null, expectedRevision: 0,
+    intent: { kind: "create", avatar: "", name: "Broker", timeZone: "UTC", purpose: "Test", modelId: model.id } }, now);
+  const target = { hostId: store.hostId, agentId: owner.id };
+  store.apply(operator, { requestId: randomUUID(), target, expectedRevision: 1,
+    intent: { kind: "edit", patch: { dailyCalls: 1, dailyTokens: MAX_INPUT_TOKENS + 16 } } }, now);
+  for (const title of ["a", "b"]) store.apply(operator, { requestId: randomUUID(), target, expectedRevision: 2,
+    intent: { kind: "startTopic", title, text: "Check" } }, now);
+  const executions = store.claimDue(now, 2);
+  // Two independent roots already admitted, now competing for the same
+  // autonomous allowance. The broker cannot rely on scheduler serialization.
+  store.db.exec("UPDATE executions SET kind='topic'");
+  const budget = new AgentBudget(store, () => now);
+  const [first, second] = executions.map((e) => budget.forExecution({ ...e, kind: "topic" }, model));
+  return { store, first, second };
+}
 
 type Options = Parameters<typeof startModelBroker>[0];
 async function fixture(reply: (res: ServerResponse) => void = (res) => res.end(success), options: Partial<Options> = {}) {
@@ -62,10 +95,78 @@ async function fixture(reply: (res: ServerResponse) => void = (res) => res.end(s
       headers: { authorization: `Bearer ${binding.capability}`, "content-type": "application/json", ...headers },
     });
   }
-  return { binding, post, close, controller, seen, charges };
+  return { binding, post, close, controller, seen, charges, broker };
 }
 
 describe("agent inference broker", () => {
+  it("admits only one concurrent root and binds its committed reservation to the streamed call ID", async () => {
+    const { store, first, second } = budgetFixture();
+    const atDispatch: unknown[] = [];
+    const reply = (res: ServerResponse) => {
+      atDispatch.push(store.db.prepare("SELECT * FROM allocations").get());
+      res.end(success);
+    };
+    const a = await fixture(reply, first);
+    const b = await fixture(reply, second);
+    const responses = await Promise.all([a.post(), b.post()]);
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 429]);
+    const [winner, loser] = responses[0].ok ? [a, b] : [b, a];
+    const text = await responses.find((r) => r.ok)!.text();
+    expect(loser.broker.denial).toBeInstanceOf(BudgetDenied);
+    expect(loser.seen).toEqual([]);
+    expect(loser.charges).toEqual([]);
+    const callId = winner.charges[0]!.callId;
+    expect(text).toContain(`chatcmpl-${callId}`);
+    expect(atDispatch).toEqual([expect.objectContaining({ callId, status: "reserved", reservedTokens: MAX_INPUT_TOKENS + 16 })]);
+    expect(store.db.prepare("SELECT callId,status,chargedTokens FROM allocations").all()).toEqual([
+      { callId, status: "settled", chargedTokens: 9 },
+    ]);
+  });
+
+  it("keeps a failed reservation transaction away from the provider", async () => {
+    const { store, first } = budgetFixture();
+    store.db.exec(`CREATE TRIGGER fail_log BEFORE INSERT ON activity WHEN NEW.event='budget:reserved'
+      BEGIN SELECT RAISE(ABORT,'disk full'); END`);
+    const { post, seen, charges, broker } = await fixture(undefined, first);
+    expect((await post()).status).toBe(429);
+    expect(broker.denial).toBeInstanceOf(BudgetDenied);
+    expect(store.db.prepare("SELECT 1 FROM allocations").get()).toBeUndefined();
+    expect(seen).toEqual([]);
+    expect(charges).toEqual([]);
+  });
+
+  it.each(["lost meter", "failed commit"])("retains the bound and withholds tools after %s", async (fault) => {
+    const { store, first } = budgetFixture();
+    if (fault === "failed commit") store.db.exec(`CREATE TRIGGER fail_charge BEFORE UPDATE ON allocations WHEN NEW.status='settled'
+      BEGIN SELECT RAISE(ABORT,'settlement failed'); END`);
+    const raw = chunk({ tool_calls: [{ ...call, index: 0 }] }, "tool_calls", fault === "lost meter" ? {} : { usage }) + done;
+    const { broker, post, charges, seen } = await fixture((res) => res.end(raw), first);
+    const response = await post({ ...body, max_completion_tokens: 4 });
+    expect(response.status).toBe(502);
+    expect(await response.text()).toBe("");
+    expect((await post()).status).toBe(429);
+    expect(charges).toEqual([null]);
+    expect(broker.denial).toBeUndefined();
+    expect(seen).toHaveLength(1);
+    expect(store.db.prepare("SELECT * FROM allocations").get()).toMatchObject({
+      status: "unknown", chargedTokens: null, reservedTokens: MAX_INPUT_TOKENS + 4,
+    });
+  });
+
+  it("cancels an in-flight request on durable revocation without releasing the bound", async () => {
+    const { store, first } = budgetFixture();
+    const started = Promise.withResolvers<ServerResponse>();
+    const { post, close } = await fixture(started.resolve, first);
+    const request = expect(post()).rejects.toThrow();
+    const upstream = await started.promise;
+    store.apply({ kind: "operator", id: "owner" }, { target: null, expectedRevision: 0, requestId: randomUUID(),
+      intent: { kind: "stopAll" } }, Date.UTC(2026, 9, 1));
+    upstream.end(success);
+    await request;
+    await close();
+    expect(store.db.prepare("SELECT status FROM allocations").get()?.status).toBe("unknown");
+  });
+
   it("streams before finish, pins the route, caps output and exposes neither provider headers nor secrets", async () => {
     const waiting = Promise.withResolvers<ServerResponse>();
     const { binding, post, seen, charges } = await fixture((res) => {
@@ -145,6 +246,7 @@ describe("agent inference broker", () => {
     ["late substitution", chunk({ role: "assistant" }) + chunk({}, "stop", { model: "other", usage }) + done],
     ["unknown usage", chunk({}, "stop") + done],
     ["excess tokens", chunk({}, "stop", { usage: { ...usage, completion_tokens: 17, total_tokens: 24 } }) + done],
+    ["excess input", chunk({}, "stop", { usage: { ...usage, prompt_tokens: 131073, total_tokens: 131075 } }) + done],
     ["oversized content", chunk({ content: "a".repeat(4096) }, "stop", { usage }) + done],
     ["unauthorized function", chunk({ tool_calls: [{ ...call, index: 0, function: { name: "shell", arguments: "{}" } }] }, "tool_calls", { usage }) + done],
     ["truncated stream", chunk({}, "stop", { usage })],

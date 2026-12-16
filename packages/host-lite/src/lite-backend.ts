@@ -14,6 +14,7 @@ import {
   type SpawnRequest,
 } from "@omp-ui/core";
 import {
+  currentRemoteAuth,
   hashRemotePassword,
   mintRemoteToken,
   validateRemotePassword,
@@ -325,6 +326,23 @@ export class LiteBackend implements RemoteHost {
         await remote.apply();
       },
     };
+    // The request auth context lives in the transport's @omp-ui/server copy,
+    // not in the separately built session bundle. Do not elevate Fleet peers.
+    delete request[CH.setPersistentAgentsEnabled];
+    const getAgents = request[CH.getAgents];
+    const commandAgent = request[CH.commandAgent];
+    if (getAgents) {
+      request[CH.getAgents] = (query) => {
+        requireAgentOperator();
+        return getAgents(query);
+      };
+    }
+    if (commandAgent) {
+      request[CH.commandAgent] = (command) => {
+        requireAgentOperator();
+        return commandAgent(command);
+      };
+    }
     // The spread union cannot name every RequestHandlers key; the channel keys
     // this table installs are exactly the CH entries above plus S2's seam.
     return {
@@ -340,6 +358,10 @@ export class LiteBackend implements RemoteHost {
       } as ChannelTable["notify"],
     };
   }
+}
+
+function requireAgentOperator(): void {
+  if (currentRemoteAuth()?.kind !== "shared") throw new Error("Authenticated operator required");
 }
 
 function coversRegistrySessions(registry: Registry, candidate: unknown): candidate is BackendState {
@@ -407,6 +429,11 @@ export function mergeRegistryState(registry: Registry, base: BackendState): Back
     sessions: byProject.get(project.path) ?? [],
   }));
   const merged: Partial<BackendState> = { ...base };
+  // An in-flight snapshot from before a local disable cannot re-advertise readiness.
+  if (!registry.getSetting("persistentAgentsEnabled")) {
+    delete merged.agentsProtocol;
+    if (merged.agentFeatures?.override !== false) delete merged.agentFeatures;
+  }
   // Runtime boundary against S2 payloads: BackendBroadcastSettings omits these
   // internal keys at the type level; strip them from the spread as well.
   for (const key of NEVER_BROADCAST_KEYS) delete (merged as Record<string, unknown>)[key];

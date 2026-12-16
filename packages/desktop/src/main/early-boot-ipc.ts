@@ -164,6 +164,8 @@ export function registerEarlyBootIpc(opts: {
       experimentsEnabled: registry.getSetting("experimentsEnabled"),
       autoresearchEnabled: registry.getSetting("autoresearchEnabled"),
       routinesEnabled: registry.getSetting("routinesEnabled"),
+      // Only the saved preference is known. The owner publishes protocol and isolation after startup.
+      persistentAgentsEnabled: registry.getSetting("persistentAgentsEnabled"),
       swarmEnabled: registry.getSetting("swarmEnabled"),
       swarmModels: registry.getSetting("swarmModels"),
       chatToolOverrides: registry.getSetting("chatToolOverrides"),

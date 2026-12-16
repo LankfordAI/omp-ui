@@ -122,6 +122,7 @@ import type {
 } from "./types";
 import type { LiveAudioEntry, LiveAudioLoad, LiveHistoryEntry, LiveHistoryTurn } from "./live-voice";
 import type { SubagentModelMap } from "./subagent-model";
+import type { AgentPage, AgentQuery, Command, Receipt } from "./agents/types";
 import type { KeybindingOverrides } from "./keybindings";
 import type { CouncilRosterView, CouncilWriteRequest } from "./council-config";
 import type { SessionCouncilStatus } from "./council-roster-snapshot";
@@ -238,6 +239,8 @@ import {
 } from "./plan";
 import {
   agentModeCodec,
+  agentCommandCodec,
+  agentQueryCodec,
   approvalModeCodec,
   spendCapKeyCodec,
   serviceTierCodec,
@@ -855,6 +858,11 @@ export const BACKEND_CHANNELS = {
    */
   setRoutinesEnabled: {
     channel: "settings:setRoutinesEnabled",
+    ...request<[on: boolean], void>([bool()]),
+  },
+  /** Desktop-local opt-in. Never proxy or expose this setter on Lite's network interface. */
+  setPersistentAgentsEnabled: {
+    channel: "settings:setPersistentAgentsEnabled",
     ...request<[on: boolean], void>([bool()]),
   },
   /** Experimental /swarm orchestration gate (ADR-0103, #1492); default off. Host-local: never proxied. */
@@ -2745,6 +2753,7 @@ export const BACKEND_CHANNELS = {
   onRpcFrame: { channel: "rpc:frame", ...event<[tabId: string, frame: RpcFrame]>() },
   /** Synthesized cue to play for a desktop notification just posted. Desktop window only — never relayed to remote web clients. */
   onNotificationCue: { channel: "notification:cue", ...event<[cue: NotificationCue]>() },
+  onAgentAlertOpen: { channel: "agents:openAlert", ...event<[itemId: string]>() },
   onStateChanged: { channel: "state:changed", ...event<[state: BackendState]>() },
   /**
    * The project's checkout or branch list moved outside this client (#498): a
@@ -2873,6 +2882,12 @@ export const BACKEND_CHANNELS = {
   removeWebhook: { channel: "webhooks:remove", ...request<[id: string], void>([str()]) },
   clearWebhookDeliveries: { channel: "webhooks:clearDeliveries", ...request<[], void>([]) },
   onWebhooksState: { channel: "webhooks:state", ...event<[state: WebhooksState]>() },
+  /** Only the owning host may resolve the authenticated actor and authorize the request. */
+  getAgents: { channel: "agents:get", ...request<[query: AgentQuery], AgentPage>([agentQueryCodec]) },
+  commandAgent: { channel: "agents:command", ...request<[command: Command], Receipt>([agentCommandCodec]) },
+  /** Content-free invalidations; clients refetch an authorized page, never relay recursively. */
+  onAgentsChanged: { channel: "agents:changed", ...event<[hostId: string, seq: number]>() },
+  onRemoteAgentsChanged: { channel: "remote-agents:changed", ...event<[instanceId: string, seq: number]>() },
   /**
    * Routines (ADR-0100, amended §8, issue #1306). Host-owned, proxied to
    * joined instances via REMOTE_PROXY_CHANNELS; never an MCP endpoint verb.

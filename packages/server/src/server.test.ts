@@ -56,6 +56,7 @@ function fakeHost(): FakeHost {
   const table = {
     request: {
       [CH.getState]: () => ({ ok: 1 }),
+      [CH.setPersistentAgentsEnabled]: () => true,
       [CH.getRemoteState]: () => {
         throw new Error("nope");
       },
@@ -562,6 +563,14 @@ describe("startRemoteServer websocket", () => {
       ok: true,
       value: { argumentLength: 2 },
     });
+  });
+
+  it("does not expose the desktop agent switch even to an authenticated operator", async () => {
+    const { base } = await serve();
+    const ws = await connect(base, TOKEN);
+    const reply = nextJson(ws);
+    ws.send(JSON.stringify({ t: "req", id: 3, ch: CH.setPersistentAgentsEnabled, args: [true] }));
+    expect(await reply).toMatchObject({ ok: false, message: `unknown channel ${CH.setPersistentAgentsEnabled}` });
   });
 
   it("reports an unknown channel by name", async () => {

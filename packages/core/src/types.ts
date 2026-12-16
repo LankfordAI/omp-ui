@@ -1,6 +1,7 @@
 // Pure types, zero runtime imports — the renderer imports these type-only via
 // the @omp-ui/core/types subpath.
 import type { BrowserPaneAgentState } from "./browser-pane";
+import type { AgentFeatures } from "./agents/types";
 import type { MediaPreviewKind, PreviewKind } from "./file-preview";
 import type { DevicePaneState } from "./device-pane";
 import type { RpcFrame } from "./rpc/codec";
@@ -1038,6 +1039,13 @@ export interface SpawnGateState {
   advisorModel: string | null;
 }
 
+/** Optional on early and older hosts. Missing protocol means unavailable; never broadcast agent content. */
+interface AgentAvailability {
+  persistentAgentsEnabled?: boolean;
+  agentsProtocol?: 1;
+  agentFeatures?: AgentFeatures;
+}
+
 type BackendBroadcastSettings = Omit<
   RegistrySettings,
   | "memoryDefaultsSeeded"
@@ -1067,9 +1075,10 @@ type BackendBroadcastSettings = Omit<
   | "webhooksEnabled"
   | "mcpEndpointEnabled"
   | "telemetryThemesConsentId"
+  | "persistentAgentsEnabled"
 >;
 
-export interface BackendState extends BackendBroadcastSettings {
+export interface BackendState extends BackendBroadcastSettings, AgentAvailability {
   /** Derived from local theme telemetry consent; never includes the consent identifier. */
   telemetryThemesEnabled: boolean;
   projects: ProjectGroup[];
@@ -1890,7 +1899,7 @@ export interface RemoteInstanceTlsProbeResult {
  * `remoteInstances`, and never any of its other app state (settings,
  * providers, updates, diagnostics).
  */
-export interface RemoteInstanceSummary {
+export interface RemoteInstanceSummary extends AgentAvailability {
   id: string;
   nickname: string;
   /** Normalized origin, e.g. `http://box-a.tailnet:4677`. */

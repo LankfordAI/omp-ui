@@ -1,0 +1,68 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { AgentStore } from "@omp-ui/core/agents/store";
+import type { AgentIntent } from "@omp-ui/core/agents/types";
+import { AgentRuntime, scopedInput } from "./runtime";
+import { Commitments } from "./commitments";
+import { ModelCatalog } from "./catalog";
+import { AgentSources } from "./sources";
+
+function fixture() {
+  const registryDir = mkdtempSync(join(tmpdir(), "agent-runtime-"));
+  const hostId = randomUUID();
+  const store = new AgentStore({ registryDir, hostId });
+  onTestFinished(() => {
+    store.close();
+    rmSync(registryDir, { recursive: true, force: true });
+  });
+  const operator = { kind: "operator", id: "operator" } as const;
+  const env = { OMP_UI_AGENT_MODELS: JSON.stringify([{ model: "inert", account: "synthetic",
+    endpoint: "http://127.0.0.1:9999/v1/chat/completions", credentialRef: "OMP_UI_AGENT_KEY_STUB" }]),
+    OMP_UI_AGENT_KEY_STUB: "inert-account-secret" };
+  const catalog = new ModelCatalog(env);
+  const { id } = store.apply(operator, { target: null, expectedRevision: 0, requestId: randomUUID(),
+    intent: { kind: "create", name: "Atlas", purpose: "Monitor", avatar: "A", timeZone: "UTC", modelId: catalog.available()[0].id } }, 1);
+  const ref = { hostId, agentId: id };
+  const now = () => 100;
+  const sources = new AgentSources({ env, projects: () => [], store });
+  const apply = (intent: AgentIntent, expectedRevision = 1) => store.apply(operator,
+    { target: ref, expectedRevision, requestId: randomUUID(), intent }, now());
+  return { apply, ref, operator, store, options: { now, registryDir, store, sources, catalog,
+    commitments: new Commitments(store, now), enabled: () => true, routinesEnabled: () => false,
+    permits: () => true, ompPath: () => "/fixture/omp" } };
+}
+
+it("limits Home context to the newest eligible messages and keeps new topics clean", () => {
+  const { store, apply, ref, operator } = fixture();
+  for (let index = 0; index < 24; index++) apply({ kind: "send", text: `message-${index}` });
+  apply({ kind: "send", text: "borrowed-secret", contextIds: [randomUUID()] });
+  store.db.exec("UPDATE executions SET status='delivered'");
+  apply({ kind: "send", text: "current" });
+  apply({ kind: "send", text: "queued-later" });
+  apply({ kind: "startTopic", title: "topic", text: "new-topic" });
+  const owner = store.snapshot(operator, { page: "agent", ref }).agents[0];
+  const runs = store.claimDue(100, 10);
+  const home = runs.find((run) => run.threadId === owner.homeId)!;
+  const topic = runs.find((run) => run.threadId !== owner.homeId)!;
+  const input = scopedInput(store, owner, home, []);
+  expect(Buffer.byteLength(input)).toBeLessThanOrEqual(32768);
+  expect(input).not.toMatch(/borrowed-secret|new-topic|queued-later/);
+  expect(JSON.parse(input).history.map((row: { text: string }) => row.text)).toEqual(Array.from({ length: 20 }, (_, i) => `message-${i + 4}`));
+  expect(scopedInput(store, owner, topic, [])).not.toContain("message-");
+});
+
+it("does not open a broker if the epoch changes during binary revalidation", async () => {
+  const { options, store, apply } = fixture();
+  apply({ kind: "send", text: "status" });
+  const [run] = store.claimDue(100, 1);
+  const broker = vi.fn(async () => { throw new Error("unexpected dispatch"); });
+  const runtime = new AgentRuntime({ ...options, broker, probe: async () => {
+    apply({ kind: "stop" });
+    return { version: "synthetic", key: "test", transport: "rpc-host-tools" };
+  } });
+  await expect(runtime.run(run, new AbortController().signal)).rejects.toThrow(/admission/);
+  expect(broker).not.toHaveBeenCalled();
+});

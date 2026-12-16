@@ -1,6 +1,7 @@
 import { compactionSettingsFromEntries } from "@omp-ui/core/compaction-threshold";
 import type { StateCreator } from "zustand";
 import { backend, backendFor } from "../../backend";
+import { IS_ELECTRON } from "../../lib/platform";
 import type { ThemePreference } from "@omp-ui/core/theme";
 import { applyThemePreference, currentStoredThemes, currentThemePreference } from "../../lib/themes";
 import { applyFontFamily, currentFontFamilyId, resolveFontFamily } from "../../lib/font-families";
@@ -549,6 +550,15 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
     async setExperimentsEnabled(on) {
       try {
         await backend.setExperimentsEnabled(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+    async setPersistentAgentsEnabled(on) {
+      const features = get().state?.agentFeatures;
+      if (!IS_ELECTRON || !features || features.override !== null) return;
+      try {
+        await backend.setPersistentAgentsEnabled(on);
       } catch (err) {
         get().reportError(err);
       }

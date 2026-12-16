@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
 import * as os from "node:os";
+import { z } from "zod";
 import {
   assertNicknameUnique,
+  CH,
   defaultNickname,
   EMPTY_SWARM_ROLE_MODELS,
   FLEET_MEMBER_TERMINAL_DATA,
   FLEET_MEMBER_TERMINAL_EXIT,
+  FLEET_PEER_TOKEN_PREFIX,
   normalizeInstanceUrl,
   isObject,
+  parseAgentCommand,
+  parseAgentQuery,
   parseGlobalMcpDisabled,
   parseSwarmRoleModels,
   REMOTE_PROXY_CHANNELS,
@@ -33,12 +38,15 @@ import {
 } from "@omp-ui/core";
 import {
   connectInstanceClient,
+  currentRemoteAuth,
   InstanceConnectError,
   probeTlsCertificate,
   redeemFleetPairingCode,
+  REMOTE_CLOSE_REVOKED,
   signInForCredential,
   type InstanceClient,
 } from "@omp-ui/server";
+import { connectHost, HostRetry, hostRequest, identifyHost } from "@omp-ui/server/host-connection";
 
 // Main-process client side of remote instances (issue #416): one ws client per joined
 // omp-ui, the credential held here and never handed to a renderer, the remote's own
@@ -78,9 +86,16 @@ export interface RemoteInstanceManagerDeps {
   clearTimer?: (timer: NodeJS.Timeout) => void;
 }
 
-/** Retry schedule after a lost or refused connection: 1s doubling to a 30s ceiling. */
-const RETRY_BASE_MS = 1000;
-const RETRY_CAP_MS = 30_000;
+type AgentAvailability = Pick<RemoteInstanceSummary, "persistentAgentsEnabled" | "agentsProtocol" | "agentFeatures">;
+
+// Strip extra fields rather than publishing an untrusted object in BackendState.
+const agentFeatures = z.object({
+  hostId: z.uuid(),
+  isolation: z.enum(["checking", "verified", "blocked"]),
+  reason: z.string().max(1024).nullable(),
+  override: z.boolean().nullable(),
+  pendingStops: z.int().nonnegative(),
+});
 
 /** A joined socket that has not answered state:get this long is a zombie: refresh settles it as lost. */
 const REFRESH_STATE_TIMEOUT_MS = 5_000;
@@ -97,6 +112,10 @@ interface Entry {
   tlsHint: RemoteInstanceTlsHint | null;
   version: string | null;
   client: InstanceClient | null;
+  /** The direct socket identity, never a renderer-supplied ID or a Fleet peer credential. */
+  operatorHostId: string | null;
+  agents: AgentAvailability;
+  agentEpoch: number;
   /** The remote's own registry groups, kept dimmed across a loss so tabs stay mounted. */
   projects: ProjectGroup[];
   /** Ephemeral fleet sessions on the remote host (never merged into `projects`). */
@@ -121,10 +140,35 @@ interface Entry {
   tabIds: Set<string>;
   /** Tab ids returned by proxied `session:spawn` before `state:changed` adopts them (#1636). */
   provisionalTabIds: Set<string>;
-  /** Consecutive failed connects since the last join; drives the backoff. */
-  attempt: number;
-  timer: NodeJS.Timeout | null;
+  retry: HostRetry;
   generation: number;
+}
+
+function agentOwner(entry: Entry): string | null {
+  const { operatorHostId, agents } = entry;
+  return entry.status === "joined" && entry.client !== null && agents.persistentAgentsEnabled &&
+    agents.agentsProtocol === 1 && agents.agentFeatures?.hostId === operatorHostId ? operatorHostId : null;
+}
+
+/** Partial events preserve omitted fields. A full state without a protocol withdraws support. */
+function adoptAgents(entry: Entry, state: Partial<BackendState>, full: boolean): boolean {
+  if (!entry.operatorHostId) return false;
+  if (!full && !("persistentAgentsEnabled" in state || "agentsProtocol" in state || "agentFeatures" in state)) return false;
+  const before = entry.agents;
+  const enabled = full || "persistentAgentsEnabled" in state ? state.persistentAgentsEnabled : before.persistentAgentsEnabled;
+  const features = full || "agentFeatures" in state
+    ? agentFeatures.safeParse(state.agentFeatures).data
+    : enabled === false ? undefined : before.agentFeatures;
+  const protocol = full || "agentsProtocol" in state ? state.agentsProtocol : before.agentsProtocol;
+  const next: AgentAvailability = {};
+  if (typeof enabled === "boolean") next.persistentAgentsEnabled = enabled;
+  if (features?.hostId === entry.operatorHostId) {
+    next.agentFeatures = features;
+    if (enabled === true && protocol === 1 && features.isolation !== "checking") next.agentsProtocol = 1;
+  }
+  if (before.agentsProtocol && !next.agentsProtocol) entry.agentEpoch++;
+  entry.agents = next;
+  return true;
 }
 
 export class RemoteInstanceManager {
@@ -174,6 +218,7 @@ export class RemoteInstanceManager {
         ephemeralSessions: e.ephemeralSessions,
         modelFavorites: e.modelFavorites,
         routinesEnabled: e.routinesEnabled,
+        ...e.agents,
         swarmEnabled: e.swarmEnabled,
         swarmModels: e.swarmModels,
         mcpDisabled: e.mcpDisabled,
@@ -201,6 +246,14 @@ export class RemoteInstanceManager {
       fallback ??= e.record.id;
     }
     return fallback;
+  }
+
+  /** Primary references use the owner's stable identity, not this app's join record ID. */
+  isAgentOwner(hostId: string): boolean {
+    for (const entry of this.#entries.values()) {
+      if (agentOwner(entry) === hostId) return true;
+    }
+    return false;
   }
 
   /** Validates, signs in or adopts the token, stores, connects. Nothing is stored on failure. */
@@ -292,7 +345,7 @@ export class RemoteInstanceManager {
     const stored = this.deps.store.list().find((r) => r.id === id);
     if (stored) entry.record = stored;
     if (reconnect) {
-      entry.attempt = 0;
+      entry.retry.reset();
       await this.#dial(entry);
     } else {
       this.#set(entry, {});
@@ -305,7 +358,7 @@ export class RemoteInstanceManager {
     this.deps.store.remove(id);
     if (!entry) return;
     const prevStatus = entry.status;
-    this.#cancelTimer(entry);
+    entry.retry.cancel();
     this.#detach(entry);
     this.#entries.delete(id);
     this.#forgetViewed(id);
@@ -318,7 +371,7 @@ export class RemoteInstanceManager {
   /** Resets the backoff and dials now, from any status. */
   async reconnect(id: string): Promise<void> {
     const entry = this.#entry(id);
-    entry.attempt = 0;
+    entry.retry.reset();
     await this.#dial(entry);
   }
 
@@ -352,11 +405,12 @@ export class RemoteInstanceManager {
     if (entry.status === "self") return;
     const client = entry.client;
     if (entry.status !== "joined" || client === null) {
-      entry.attempt = 0;
+      entry.retry.reset();
       await this.#dial(entry);
       return;
     }
     const generation = entry.generation;
+    const agents = entry.agents;
     let timer: NodeJS.Timeout | undefined;
     const raced = await Promise.race([
       client
@@ -377,26 +431,15 @@ export class RemoteInstanceManager {
     // onClose or a concurrent dial may have replaced the socket mid-flight;
     // whichever generation owns the entry now answers for it.
     if (entry.generation !== generation || entry.client !== client) return;
-    if (raced.state !== null) {
-      this.#adopt(entry, raced.state.projects, raced.state.ephemeralSessions);
-      entry.modelFavorites = this.#favorites(raced.state.modelFavorites);
-      entry.routinesEnabled = raced.state.routinesEnabled === true;
-      entry.swarmEnabled = raced.state.swarmEnabled === true;
-      entry.swarmModels = parseSwarmRoleModels(raced.state.swarmModels);
-      entry.mcpDisabled = parseGlobalMcpDisabled(raced.state.mcpDisabled);
-      entry.renderUiAgentAccess = typeof raced.state.renderUiAgentAccess === "boolean" ? raced.state.renderUiAgentAccess : undefined;
-      entry.renderHtmlAgentAccess = typeof raced.state.renderHtmlAgentAccess === "boolean" ? raced.state.renderHtmlAgentAccess : undefined;
-      entry.sessionToolsAgentAccess = typeof raced.state.sessionToolsAgentAccess === "boolean" ? raced.state.sessionToolsAgentAccess : undefined;
-      entry.projectToolsAgentAccess = typeof raced.state.projectToolsAgentAccess === "boolean" ? raced.state.projectToolsAgentAccess : undefined;
-      entry.swarms = Array.isArray(raced.state.swarms) ? raced.state.swarms : [];
-      entry.attempt = 0;
+    if (raced.state !== null && Array.isArray(raced.state?.projects)) {
+      this.#adoptSnapshot(entry, raced.state, agents);
       this.#set(entry, {});
       return;
     }
     // The socket owns neither an answer nor a close event: take it down and
     // let the loss path arm the retry, so a late close cannot double-arm it.
     this.#detach(entry);
-    this.#lost(entry, raced.error);
+    this.#lost(entry, raced.error ?? "invalid remote state");
   }
 
   /** Forwards one allowlisted request to a joined instance. */
@@ -408,6 +451,9 @@ export class RemoteInstanceManager {
     }
     if (!REMOTE_PROXY_CHANNELS.has(channel)) {
       return Promise.reject(new Error(`channel ${channel} is not proxied`));
+    }
+    if (channel === CH.getAgents || channel === CH.commandAgent) {
+      return this.#agentRequest(entry, entry.client, channel, args);
     }
     // Chats are host-local (ADR-0059): a joining instance never creates one here.
     const first = args[0];
@@ -440,9 +486,30 @@ export class RemoteInstanceManager {
     });
   }
 
-  /** Same gate as {@link request}; a notify that fails it is dropped, as notifies always are. */
+  async #agentRequest(entry: Entry, client: InstanceClient, channel: string, args: unknown[]): Promise<unknown> {
+    const hostId = agentOwner(entry);
+    if (currentRemoteAuth()?.kind === "peer") throw new Error("Authenticated operator required");
+    if (!hostId) throw new Error("Agent owner unavailable on this instance");
+    if (args.length !== 1) throw new Error("Invalid agent request");
+    // The outer remote-instance:request codec only knows that the payload is an array.
+    const payload = channel === CH.getAgents ? parseAgentQuery(args[0]) : parseAgentCommand(args[0]);
+    const ref = "target" in payload ? payload.target : payload.ref;
+    if (ref && ref.hostId !== hostId) throw new Error("Wrong agent owner");
+    const epoch = entry.agentEpoch;
+    const result = await client.request(channel, [payload]);
+    if (entry.client !== client || epoch !== entry.agentEpoch || agentOwner(entry) !== hostId) {
+      throw new Error("Agent owner disconnected");
+    }
+    if (channel === CH.getAgents && (!isObject(result) || result.hostId !== hostId ||
+        !Array.isArray(result.agents) || result.agents.some((row) => !isObject(row) || row.hostId !== hostId))) {
+      throw new Error("Wrong agent owner in response");
+    }
+    return result;
+  }
+
+  /** Agent operations require request authentication; never relay them as notifications. */
   notify(id: string, channel: string, args: unknown[]): void {
-    if (!REMOTE_PROXY_CHANNELS.has(channel)) return;
+    if (channel === CH.getAgents || channel === CH.commandAgent || !REMOTE_PROXY_CHANNELS.has(channel)) return;
     this.#joined(id)?.notify(channel, args);
   }
 
@@ -472,7 +539,7 @@ export class RemoteInstanceManager {
   stop(): void {
     this.#stopped = true;
     for (const entry of this.#entries.values()) {
-      this.#cancelTimer(entry);
+      entry.retry.cancel();
       this.#detach(entry);
     }
   }
@@ -485,6 +552,9 @@ export class RemoteInstanceManager {
       tlsHint: null,
       version: null,
       client: null,
+      operatorHostId: null,
+      agents: {},
+      agentEpoch: 0,
       projects: [],
       ephemeralSessions: [],
       modelFavorites: [],
@@ -495,8 +565,7 @@ export class RemoteInstanceManager {
       swarms: [],
       tabIds: new Set(),
       provisionalTabIds: new Set(),
-      attempt: 0,
-      timer: null,
+      retry: new HostRetry(this.#setTimer, this.#clearTimer),
       generation: 0,
     };
   }
@@ -575,16 +644,13 @@ export class RemoteInstanceManager {
     });
   }
 
-  #cancelTimer(entry: Entry): void {
-    if (entry.timer === null) return;
-    this.#clearTimer(entry.timer);
-    entry.timer = null;
-  }
-
   /** Drops the socket without treating its close as a loss: the close callback checks identity. */
   #detach(entry: Entry): void {
     const client = entry.client;
     entry.client = null;
+    entry.operatorHostId = null;
+    entry.agents = {};
+    entry.agentEpoch++;
     client?.close();
   }
 
@@ -606,7 +672,7 @@ export class RemoteInstanceManager {
   /** One connect attempt end to end; resolves once the entry has settled on a status. Never throws. */
   async #dial(entry: Entry): Promise<void> {
     const generation = ++entry.generation;
-    this.#cancelTimer(entry);
+    entry.retry.cancel();
     this.#detach(entry);
     this.#set(entry, { status: "connecting", error: null, tlsHint: null });
 
@@ -618,11 +684,9 @@ export class RemoteInstanceManager {
 
     let client: InstanceClient;
     try {
-      const tlsFingerprint = entry.record.tlsFingerprint ?? null;
-      client =
-        tlsFingerprint !== null
-          ? await this.#connect(entry.record.url, credential, { tlsFingerprint })
-          : await this.#connect(entry.record.url, credential);
+      client = await connectHost({
+        origin: entry.record.url, credential, tlsFingerprint: entry.record.tlsFingerprint ?? null, connect: this.#connect,
+      });
     } catch (err) {
       if (!this.#current(entry, generation)) return;
       if (err instanceof InstanceConnectError) {
@@ -674,15 +738,20 @@ export class RemoteInstanceManager {
     client.onEvent((channel, args) => {
       if (entry.client === client) this.#onEvent(entry, channel, args);
     });
-    client.onClose(() => {
+    client.onClose((code) => {
       if (entry.client !== client) return;
-      entry.client = null;
+      this.#detach(entry);
+      if (code === REMOTE_CLOSE_REVOKED) {
+        this.#forgetViewed(entry.record.id);
+        this.#set(entry, { status: "needs-sign-in", error: CREDENTIAL_REJECTED });
+        return;
+      }
       this.#lost(entry, CONNECTION_LOST);
     });
 
     let identity: InstanceIdentity;
     try {
-      identity = await client.request<InstanceIdentity>("instance:identity", []);
+      identity = await identifyHost(client);
     } catch (err) {
       // A close mid-handshake rejects the request and then fires onClose, which owns that path.
       if (entry.client !== client) return;
@@ -702,20 +771,28 @@ export class RemoteInstanceManager {
       return;
     }
 
+    if (!credential.startsWith(FLEET_PEER_TOKEN_PREFIX)) entry.operatorHostId = identity.instanceId;
+    const agents = entry.agents;
     let state: BackendState;
     try {
-      state = await client.request<BackendState>("state:get", []);
+      state = await hostRequest(client, CH.getState, []) as BackendState;
+      if (!Array.isArray(state?.projects)) throw new Error("invalid remote state");
     } catch (err) {
       if (entry.client !== client) return;
       this.#detach(entry);
       this.#lost(entry, err instanceof Error ? err.message : String(err));
       return;
     }
-    // Owner-state projection (issue #440): only the remote's own registry projects
-    // and favorite model list fold in — its `remoteInstances` and every other
-    // app-scoped field (settings, providers) never do, so a mutual join (A↔B)
-    // is two directed edges and never a loop.
+    if (entry.client !== client) return;
     entry.provisionalTabIds.clear();
+    this.#adoptSnapshot(entry, state, agents);
+    this.#set(entry, { status: "joined", error: null, tlsHint: null, version: identity.version });
+  }
+
+  /** Read only the direct owner's fields, never the owner's own remoteInstances. */
+  #adoptSnapshot(entry: Entry, state: BackendState, agentsAtRequest: AgentAvailability): void {
+    // A newer state:changed (especially disable) wins over an in-flight snapshot.
+    if (entry.agents === agentsAtRequest) adoptAgents(entry, state, true);
     this.#adopt(entry, state.projects, state.ephemeralSessions);
     entry.modelFavorites = this.#favorites(state.modelFavorites);
     entry.routinesEnabled = state.routinesEnabled === true;
@@ -727,17 +804,27 @@ export class RemoteInstanceManager {
     entry.sessionToolsAgentAccess = typeof state.sessionToolsAgentAccess === "boolean" ? state.sessionToolsAgentAccess : undefined;
     entry.projectToolsAgentAccess = typeof state.projectToolsAgentAccess === "boolean" ? state.projectToolsAgentAccess : undefined;
     entry.swarms = Array.isArray(state.swarms) ? state.swarms : [];
-    entry.attempt = 0;
-    this.#set(entry, { status: "joined", error: null, tlsHint: null, version: identity.version });
+    entry.retry.reset();
   }
 
   #onEvent(entry: Entry, channel: string, args: unknown[]): void {
+    if (channel === CH.onAgentsChanged) {
+      const [hostId, seq] = args;
+      if (args.length === 2 && typeof hostId === "string" && hostId === agentOwner(entry) &&
+          typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0) {
+        // Never forward the source channel or a nested invalidation on a mutual join.
+        this.deps.send(CH.onRemoteAgentsChanged, [entry.record.id, seq]);
+      }
+      return;
+    }
     if (channel === "state:changed") {
       // Each field of the remote's owner state lands independently (issue #440):
       // a valid projects array rebuilds tab ownership, a valid favorites array
       // only swaps the list. A missing or malformed later field never erases
       // the last good value; an event carrying neither is ignored.
-      const partial = args[0] as Partial<BackendState> | undefined;
+      if (!isObject(args[0])) return;
+      const partial = args[0] as Partial<BackendState>;
+      const hasAgents = adoptAgents(entry, partial, Array.isArray(partial.projects) && Array.isArray(partial.remoteInstances));
       const projects = partial?.projects;
       const ephemeralSessions = partial?.ephemeralSessions;
       const favorites = partial?.modelFavorites;
@@ -771,6 +858,7 @@ export class RemoteInstanceManager {
       if (hasProjectTools) entry.projectToolsAgentAccess = partial.projectToolsAgentAccess;
       if (hasSwarms) entry.swarms = partial.swarms as BackendState["swarms"];
       if (
+        hasAgents ||
         hasProjects ||
         hasEphemeral ||
         hasFavorites ||
@@ -866,11 +954,6 @@ export class RemoteInstanceManager {
     this.#forgetViewed(entry.record.id);
     this.#set(entry, { status: "unreachable", error: message });
     if (this.#stopped) return;
-    const delay = Math.min(RETRY_BASE_MS * 2 ** entry.attempt, RETRY_CAP_MS);
-    entry.attempt += 1;
-    entry.timer = this.#setTimer(() => {
-      entry.timer = null;
-      void this.#dial(entry);
-    }, delay);
+    entry.retry.schedule(() => void this.#dial(entry));
   }
 }

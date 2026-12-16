@@ -29,6 +29,7 @@ import {
 import { FLEET_RUNGS, type FleetRung } from "@omp-ui/core/fleet";
 import {
   createPinnedHttpsAgent,
+  isValidTlsFingerprint,
   pinnedHttpsRequest,
   probeTlsCertificate,
   TlsFingerprintMismatchError,
@@ -174,6 +175,14 @@ function tlsMismatchFailure(err: unknown): InstanceConnectFailure | null {
 
 const DEFAULT_CONNECT_TIMEOUT_MS = REMOTE_CONNECT_TIMEOUT_MS;
 
+/** No userinfo, subpath, URL credentials, HTTP fallback, shared token or password session. */
+export function isMachineEndpoint(origin: string, credential: string | null, pin?: string | null): credential is string {
+  return typeof origin === "string" && origin.startsWith("https://") && URL.canParse(origin) &&
+    new URL(origin).origin === origin && typeof pin === "string" && isValidTlsFingerprint(pin) &&
+    typeof credential === "string" && credential.startsWith(FLEET_PEER_TOKEN_PREFIX) &&
+    /^[A-Za-z0-9_-]{43}$/.test(credential.slice(FLEET_PEER_TOKEN_PREFIX.length));
+}
+
 /**
  * Dials the reliable and paired frame streams with `Authorization: Bearer credential`.
  * Resolves once both are open; rejects with InstanceConnectError. Never throws synchronously.
@@ -181,11 +190,26 @@ const DEFAULT_CONNECT_TIMEOUT_MS = REMOTE_CONNECT_TIMEOUT_MS;
 export function connectInstanceClient(
   origin: string,
   credential: string,
-  opts: { timeoutMs?: number; tlsFingerprint?: string | null; tlsProbeTimeoutMs?: number } = {},
+  opts: {
+    timeoutMs?: number;
+    tlsFingerprint?: string | null;
+    tlsProbeTimeoutMs?: number;
+    machine?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<InstanceClient> {
   const probeTimeoutMs = opts.tlsProbeTimeoutMs ?? DEFAULT_TLS_PROBE_TIMEOUT_MS;
   return new Promise<InstanceClient>((resolve, reject) => {
-    const headers = { authorization: `Bearer ${credential}` };
+    if (opts.machine && !isMachineEndpoint(origin, credential, opts.tlsFingerprint)) {
+      reject(new InstanceConnectError({ kind: "unauthorized" }));
+      return;
+    }
+    if (opts.signal?.aborted) {
+      reject(new InstanceConnectError({ kind: "unreachable", message: "connection cancelled" }));
+      return;
+    }
+    const headers: Record<string, string> = { authorization: `Bearer ${credential}` };
+    if (opts.machine) headers["X-Omp-Agent-Peer"] = "1";
     const base = origin.replace(/^http/, "ws");
     const usePinnedTls =
       origin.startsWith("https://") &&
@@ -242,6 +266,7 @@ export function connectInstanceClient(
       failure = { kind: "unreachable", message: "timed out waiting for remote frame stream" };
       stop();
     }, opts.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
+    opts.signal?.addEventListener("abort", stop, { once: true });
 
     // Invoke local sinks together. Relay sinks hand off synchronously; each downstream
     // server pair owns its own credit, rather than lending it to this upstream socket.
@@ -406,12 +431,14 @@ export function connectInstanceClient(
     });
 
     ws.on("close", (code: number, reasonBuf: Buffer) => {
+      opts.signal?.removeEventListener("abort", stop);
       stopped = true;
       clearTimeout(timer);
       stopFrames();
       for (const [, entry] of pending) entry.reject(new Error("remote connection lost"));
       pending.clear();
       if (!opened) {
+        if (isCredentialClose(code)) failure = { kind: "unauthorized" };
         if (!timedOut && !userClosed && failure?.kind === "unreachable" && lastWsError !== null) {
           const fallback = failure;
           void classifyTlsUpgradeOrUntrusted(origin, usePinnedTls, lastWsError, probeTimeoutMs).then(

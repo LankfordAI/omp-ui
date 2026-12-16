@@ -1,4 +1,4 @@
-import { createElement, lazy, Suspense, useEffect, type ComponentType, type ReactNode } from "react";
+import { createElement, lazy, Suspense, useEffect, useRef, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
 import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
@@ -18,7 +18,7 @@ import { BackgroundSeedToast } from "./components/BackgroundSeedToast";
 import { Sidebar } from "./components/Sidebar";
 import { Button, Chevron, IconButton, IconInspect, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
 import { cn } from "./lib/cn";
-import { AndroidBackTab } from "./lib/android-back";
+import { AndroidBackTab, useAndroidBack } from "./lib/android-back";
 import { formatHotkey } from "./lib/hotkeys";
 import { useActionHotkeys, useKeybindingLabel, useKeybindingOverrides } from "./lib/keybindings";
 import { effectiveChord, type KeybindingActionId } from "@omp-ui/core/keybindings";
@@ -66,6 +66,8 @@ function lazyView<P extends object>(load: () => Promise<ComponentType<P>>): [Vie
 const [Settings, loadSettings] = lazyView(() => import("./components/Settings").then((m) => m.Settings));
 const [CapabilitiesViewer, loadCapabilitiesViewer] = lazyView(() => import("./components/CapabilitiesViewer").then((m) => m.CapabilitiesViewer));
 const [RoutinesView, loadRoutinesView] = lazyView(() => import("./components/routines/RoutinesView").then((m) => m.RoutinesView));
+// Opt-in workspace: don't even warm its chunk for installations that never use it.
+const [AgentsView] = lazyView(() => import("./components/agents/AgentsView").then((m) => m.AgentsView));
 const [CustomizationsView, loadCustomizationsView] = lazyView(() => import("./components/customizations/CustomizationsView").then((m) => m.CustomizationsView));
 const [Artifacts, loadArtifacts] = lazyView(() => import("./components/artifacts/Artifacts").then((m) => m.Artifacts));
 const [Lab, loadLab] = lazyView(() => import("./components/lab/Lab").then((m) => m.Lab));
@@ -173,6 +175,7 @@ function TitleBar() {
   const activeTab = tabs.find((t) => t.tabId === activeTabId);
   const artifactsOpen = useStore((s) => s.artifacts !== null);
   const routinesOpen = useStore((s) => s.routinesOpen && hasAnyRoutinesHost(s.state));
+  const agentsOpen = useStore((s) => s.agentsView !== null && s.state?.persistentAgentsEnabled === true);
   const customizationsOpen = useStore((s) => s.customizationsOpen);
   const newSessionKeys = useKeybindingLabel("newSession");
 
@@ -196,14 +199,16 @@ function TitleBar() {
         </IconButton>
         {/* The sidebar header owns New session; collapsed, the aside is gone,
             so the title bar carries it — exactly one is visible at a time. */}
-        {sidebarCollapsed && !routinesOpen && !customizationsOpen && (
+        {sidebarCollapsed && !routinesOpen && !agentsOpen && !customizationsOpen && (
           <IconButton label="New session — pick a project" keys={newSessionKeys} onClick={() => openProjectQuickOpen()}>
             <IconPlus />
           </IconButton>
         )}
       </div>
 
-      {routinesOpen ? (
+      {agentsOpen ? (
+        <span className="min-w-0 flex-1 truncate px-3 text-sm text-ink-dim">Agents</span>
+      ) : routinesOpen ? (
         <div className="flex min-w-0 flex-1 items-center px-3">
           <RoutinesHostMenu />
         </div>
@@ -222,7 +227,7 @@ function TitleBar() {
 
       {/* The focused project's toolbox, parked left of the caption-button
           inset (issue #1021); it carves its own no-drag box. */}
-      {!artifactsOpen && !routinesOpen && !customizationsOpen && <CornerTools />}
+      {!artifactsOpen && !routinesOpen && !agentsOpen && !customizationsOpen && <CornerTools />}
 
       {IS_ELECTRON && OVERLAY_INSET > 0 && (
         <div className="h-full shrink-0" style={{ width: OVERLAY_INSET }} />
@@ -358,6 +363,9 @@ export default function App() {
   // Routines enabled (ADR-0100, amended §8, #1306); the effect below drops
   // the flag if every host disables it so re-enabling never resurrects stale UI.
   const routinesOpen = useStore((s) => s.routinesOpen) && routinesEnabled;
+  const agentsEnabled = useStore((s) => s.state?.persistentAgentsEnabled === true);
+  const agentsRequested = useStore((s) => s.agentsView !== null);
+  const agentsOpen = agentsRequested && agentsEnabled;
   const customizationsOpen = useStore((s) => s.customizationsOpen);
   const homeOpen = useStore(isHomeView);
   const routinesHostLabel = useStore((s) => {
@@ -434,6 +442,39 @@ export default function App() {
     if (!routinesEnabled && useStore.getState().routinesOpen) useStore.getState().closeRoutines();
   }, [routinesEnabled]);
 
+  useEffect(() => {
+    if (agentsRequested && !agentsEnabled) useStore.getState().closeAgents();
+  }, [agentsRequested, agentsEnabled]);
+
+  // Keep the mounted tab and its draft, but give only a visible session its
+  // shortcuts and inspector. Never enqueue a request for a hidden consumer.
+  const sessionPane = artifacts === null && !routinesOpen && !agentsOpen && !customizationsOpen &&
+    lab === null && stats === null && !fleetOpen && shownFleetTerminal === null;
+  const activeTab = sessionPane ? tabs.find((tab) => tab.tabId === activeTabId && !tab.hidden) : undefined;
+  const shownTab = useRef<HTMLDivElement>(null);
+  const agentsPane = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<{ trigger: Element | null; tabId: string | null } | null>(null);
+  useAndroidBack({ open: agentsOpen, refs: agentsPane, onBack: () => useStore.getState().closeAgents() });
+  useEffect(() => {
+    if (agentsOpen) {
+      // The palette/sheet restores its trigger on teardown, before this effect.
+      if (!returnFocus.current) {
+        returnFocus.current = { trigger: document.activeElement, tabId: activeTabId };
+        agentsPane.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    const previous = returnFocus.current;
+    returnFocus.current = null;
+    if (!previous || !sessionPane || previous.tabId !== activeTabId) return;
+    const target = previous.trigger;
+    if (target instanceof HTMLElement && target.isConnected && target !== document.body && !target.closest("[inert]")) {
+      target.focus({ preventScroll: true });
+    } else if (document.activeElement === document.body) {
+      shownTab.current?.querySelector<HTMLElement>('[data-composer-input]:not([disabled]):not([aria-disabled="true"])')?.focus({ preventScroll: true });
+    }
+  }, [agentsOpen, sessionPane, activeTabId]);
+
   // App shortcuts, each on its effective chord (issue #998: rebindable in
   // Settings → Keyboard; defaults in core/keybindings.ts).
   // newSession, the keyboard twin of the sidebar's New session button:
@@ -463,8 +504,7 @@ export default function App() {
       e.preventDefault();
       const s = useStore.getState();
       if (s.newSessionDialog !== null) return;
-      const tab = tabs.find((t) => t.tabId === activeTabId);
-      s.openNewSessionDialog({ projectCwd: tab?.projectCwd ?? null, instanceId: tab?.instanceId ?? null });
+      s.openNewSessionDialog({ projectCwd: activeTab?.projectCwd ?? null, instanceId: activeTab?.instanceId ?? null });
     },
     // The keyboard twin of the composer's Build / Plan selector: the same
     // in-process switch (ADR-0007), never a respawn. rpc-ui tabs only — a pty tab's TUI
@@ -473,7 +513,7 @@ export default function App() {
     // partially typed prompt survives.
     togglePlanMode: (e) => {
       e.preventDefault();
-      const tab = tabs.find((t) => t.tabId === activeTabId);
+      const tab = activeTab;
       if (tab?.mode !== "rpc-ui") return;
       const s = useStore.getState();
       if (isChatTab(s.state, tab.tabId)) return;
@@ -489,8 +529,7 @@ export default function App() {
     // Console drawer (issue #33): rpc-ui tabs only — terminal tabs have no console.
     toggleConsole: (e) => {
       e.preventDefault();
-      const tab = tabs.find((t) => t.tabId === activeTabId);
-      if (tab?.mode === "rpc-ui") toggleConsole(tab.tabId);
+      if (activeTab?.mode === "rpc-ui") toggleConsole(activeTab.tabId);
     },
     // In-session search (issue #270): one find bar per tab — the
     // transcript items of an rpc-ui tab, the xterm scrollback of a
@@ -501,7 +540,7 @@ export default function App() {
     findInSession: (e) => {
       e.preventDefault();
       if (activeTabId === null) return;
-      const tab = tabs.find((t) => t.tabId === activeTabId);
+      const tab = activeTab;
       const s = useStore.getState();
       if (!tab || s.exited[activeTabId] !== undefined) return;
       if (tab.mode === "rpc-ui") {
@@ -523,15 +562,15 @@ export default function App() {
     // Ctrl+Shift+=, how many keyboards type "+" (a default alternate).
     textLarger: (e) => {
       e.preventDefault();
-      stepTranscriptScale(1);
+      if (!agentsOpen) stepTranscriptScale(1);
     },
     textSmaller: (e) => {
       e.preventDefault();
-      stepTranscriptScale(-1);
+      if (!agentsOpen) stepTranscriptScale(-1);
     },
     textReset: (e) => {
       e.preventDefault();
-      resetTranscriptScale();
+      if (!agentsOpen) resetTranscriptScale();
     },
     // Settings modal (issue #36). The default is free — Electron menus don't
     // claim it — and matches the platform convention for preferences.
@@ -552,9 +591,8 @@ export default function App() {
     modelPicker: (e) => {
       e.preventDefault();
       const s = useStore.getState();
-      if (artifacts !== null || routinesOpen || customizationsOpen || lab !== null || stats !== null || fleetOpen || shownFleetTerminal !== null) return;
-      const tab = tabs.find((t) => t.tabId === activeTabId);
-      if (!tab || tab.mode !== "rpc-ui" || tab.hidden) return;
+      const tab = activeTab;
+      if (tab?.mode !== "rpc-ui") return;
       if (s.exited[tab.tabId] !== undefined) return;
       const rpc = s.rpc[tab.tabId];
       if (rpc?.selectedSubagent != null) return;
@@ -598,12 +636,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (artifacts !== null || routinesOpen || customizationsOpen) { closeCompactSurface(); return; }
+    if (artifacts !== null || routinesOpen || agentsOpen || customizationsOpen) { closeCompactSurface(); return; }
     const tab = activeTabId === null ? undefined : useStore.getState().rpc[activeTabId];
     if (compact && tab?.browserPane.open) showCompactSurface("browser-pane");
     else if (compact && tab?.devicePane.open) showCompactSurface("device-pane");
     else closeCompactSurface();
-  }, [activeTabId, artifacts, routinesOpen, customizationsOpen, compact, closeCompactSurface, showCompactSurface]);
+  }, [activeTabId, artifacts, routinesOpen, agentsOpen, customizationsOpen, compact, closeCompactSurface, showCompactSurface]);
 
   // The docked posture shows the sidebar beside the transcript; a sessions
   // sheet left open from the narrower posture would duplicate it.
@@ -611,11 +649,10 @@ export default function App() {
     if (docked && useStore.getState().compactSurface === "sessions") closeCompactSurface();
   }, [docked, closeCompactSurface]);
 
-  const activeTab = tabs.find((tab) => tab.tabId === activeTabId);
-  // The Lab takes the main pane whole (issue #559): the tabs stay mounted
-  // underneath, hidden, exactly as a background tab is.
   const compactTitle =
-    routinesOpen
+    agentsOpen
+      ? "Agents"
+      : routinesOpen
       ? routinesHostLabel === null
         ? "Routines"
         : `Routines on ${routinesHostLabel}`
@@ -663,7 +700,7 @@ export default function App() {
               <button type="button" className="max-w-[calc(100%-4rem)] truncate px-2 py-2 text-center text-sm font-semibold [app-region:no-drag]" onClick={() => showCompactSurface("sessions")}>{compactTitle}</button>
             )}
           </span>
-          {artifacts === null && !routinesOpen && !customizationsOpen && lab === null && stats === null && !fleetOpen && shownFleetTerminal === null && activeTab?.mode === "rpc-ui" ? (
+          {activeTab?.mode === "rpc-ui" ? (
             <Button variant="ghost" className="relative h-11 min-w-11 justify-center px-2 text-ink-mid [app-region:no-drag]" onClick={() => showCompactSurface("inspector")}>
               <IconInspect className="size-4" />
               <span className="sr-only">Inspector</span>
@@ -690,10 +727,11 @@ export default function App() {
              * with it and the session becomes unrecoverable in place.
              */}
             {tabs.map((t) => {
-              const shown = artifacts === null && !routinesOpen && !customizationsOpen && lab === null && stats === null && !fleetOpen && shownFleetTerminal === null && t.tabId === activeTabId && !t.hidden;
+              const shown = t === activeTab;
               return (
                 <div
                   key={t.tabId}
+                  ref={shown ? shownTab : null}
                   data-tab-id={t.tabId}
                   className="absolute inset-0"
                   style={{ display: shown ? "block" : "none" }}
@@ -712,13 +750,18 @@ export default function App() {
             })}
             <Deferred>{artifacts !== null && artifactLibraryEnabled && <Artifacts />}</Deferred>
             <Deferred>{routinesOpen && <RoutinesView />}</Deferred>
+            {agentsOpen && (
+              <div ref={agentsPane} tabIndex={-1} className="absolute inset-0">
+                <Deferred><AgentsView /></Deferred>
+              </div>
+            )}
             <Deferred>{customizationsOpen && <CustomizationsView />}</Deferred>
             <Deferred>{lab !== null && experimentsEnabled && <Lab view={lab} />}</Deferred>
             <Deferred>{stats !== null && <Stats />}</Deferred>
             <Deferred>{fleetOpen && <Fleet />}</Deferred>
             {/* Every open fleet terminal stays mounted, hidden with `display`, so Back to Fleet keeps its scrollback (#991). */}
             {fleetTerminals.map((ft) => (
-              <div key={ft.terminalId} className="absolute inset-0" style={{ display: artifacts === null && !routinesOpen && !customizationsOpen && !fleetOpen && ft.terminalId === shownFleetTerminal ? "block" : "none" }}>
+              <div key={ft.terminalId} className="absolute inset-0" style={{ display: artifacts === null && !routinesOpen && !agentsOpen && !customizationsOpen && !fleetOpen && ft.terminalId === shownFleetTerminal ? "block" : "none" }}>
                 <Deferred><FleetTerminalView terminal={ft} /></Deferred>
               </div>
             ))}

@@ -6,8 +6,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentModelBinding } from "@omp-ui/core/agents/launch";
 import { agentTools, parseAgentTool, type WorkerAuthority } from "@omp-ui/core/agents/tools";
 import { z } from "zod";
+import { BudgetDenied, MAX_INPUT_TOKENS, type BrokerBudget, type Reservation, type Usage } from "./budget";
 
-type Usage = { callId: string; input: number; output: number };
 interface BrokerOptions {
   worker?: WorkerAuthority;
   endpoint: string;
@@ -18,6 +18,8 @@ interface BrokerOptions {
   maxCalls: number;
   signal: AbortSignal;
   authorize: () => boolean;
+  revalidate?: () => Promise<boolean>;
+  budget?: BrokerBudget;
   onUsage?: (usage: Usage | null) => void;
 }
 
@@ -173,9 +175,8 @@ const chunkSchema = z.object({
   }).nullish(),
 });
 
-async function relay(response: http.IncomingMessage, res: http.ServerResponse, model: string, limit: number,
+async function relay(response: http.IncomingMessage, res: http.ServerResponse, callId: string, model: string, limit: number,
   credential: string, authorized: () => boolean, signal: AbortSignal, worker?: WorkerAuthority) {
-  const callId = randomUUID();
   const meta = { id: `chatcmpl-${callId}`, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model };
   const event = (value: object) => `data: ${JSON.stringify({ ...meta, ...value })}\n\n`;
   const choice = (delta: object, finish_reason: string | null) => event({ choices: [{ index: 0, delta, finish_reason }] });
@@ -243,25 +244,30 @@ async function relay(response: http.IncomingMessage, res: http.ServerResponse, m
     check(first || chunk.usage);
     if (chunk.usage) {
       usage = chunk.usage;
-      check(finish && usage.completion_tokens <= limit && usage.total_tokens === usage.prompt_tokens + usage.completion_tokens);
+      check(finish && usage.prompt_tokens <= MAX_INPUT_TOKENS && usage.completion_tokens <= limit &&
+        usage.total_tokens === usage.prompt_tokens + usage.completion_tokens);
     }
   }
   throw new Error("Incomplete agent inference");
 }
 
-export async function startModelBroker({ endpoint, model, credential, accountId, maxTokens, maxCalls, signal, authorize, onUsage, worker }: BrokerOptions):
-Promise<{ binding: AgentModelBinding; close(): Promise<void> }> {
+export async function startModelBroker({ endpoint, model, credential, accountId, maxTokens, maxCalls, signal, authorize, budget, onUsage, worker, revalidate }: BrokerOptions):
+Promise<{ binding: AgentModelBinding; readonly denial: BudgetDenied | undefined; close(): Promise<void> }> {
   const url = providerUrl(endpoint);
   check(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(model) && accountId.trim());
   check(/^[\x21-\x7e]{1,4096}$/.test(credential));
   check(Number.isSafeInteger(maxTokens) && maxTokens >= 1 && maxTokens <= 131072);
   check(Number.isSafeInteger(maxCalls) && maxCalls >= 1);
   check(!signal.aborted && authorize() === true);
+  const grant = { model, accountId, maxTokens, maxCalls, worker: !!worker };
+  if (budget && !budget.current(grant)) throw new BudgetDenied("Inference grant unavailable");
   const capability = randomBytes(32).toString("hex");
   const bearer = Buffer.from(`Bearer ${capability}`);
   const lifetime = new AbortController();
   const active = new Set<Promise<void>>();
   let calls = 0;
+  let denial: BudgetDenied | undefined;
+  let uncertain = false;
   let closed: Promise<void> | undefined;
 
   const server = http.createServer({ maxHeaderSize: 16_384, requestTimeout: 15_000 }, (req, res) => {
@@ -296,7 +302,10 @@ Promise<{ binding: AgentModelBinding; close(): Promise<void> }> {
   }
   function authorized(): boolean {
     try {
-      if (!signal.aborted && !closed && authorize() === true && (!worker || worker.current())) return true;
+      if (!signal.aborted && !closed && authorize() === true && (!worker || worker.current())) {
+        if (!budget || budget.current(grant)) return true;
+        denial = new BudgetDenied("Inference grant expired");
+      }
     } catch { /* an unavailable authority revokes this run */ }
     stop();
     return false;
@@ -307,6 +316,7 @@ Promise<{ binding: AgentModelBinding; close(): Promise<void> }> {
     const cancel = AbortSignal.any([lifetime.signal, disconnected.signal, AbortSignal.timeout(CALL_MS)]);
     let status = 400;
     let unsettled = false;
+    let reservation: Reservation | undefined;
     try {
       status = 404;
       check(req.method === "POST" && req.url === "/v1/chat/completions");
@@ -320,30 +330,43 @@ Promise<{ binding: AgentModelBinding; close(): Promise<void> }> {
       check(/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers["content-type"] ?? "") && !req.headers["content-encoding"]);
       const { payload, limit } = await readCompletion(req, model, maxTokens, credential, worker);
       check(!payload.includes(capability) && !payload.includes(credential));
+      if (revalidate) check(await revalidate());
       cancel.throwIfAborted();
       check(authorized());
       status = 429;
       // Reserve synchronously, before any upstream I/O. Failed attempts still count.
-      check(calls < maxCalls);
+      check(!uncertain && calls < maxCalls);
+      const callId = randomUUID();
+      reservation = budget?.reserve(grant, callId, limit);
       calls++;
       status = 502;
       unsettled = true;
       const upstream = await submit(url, credential, payload, cancel);
-      const result = await relay(upstream, res, model, limit, credential, authorized, cancel, worker);
+      const result = await relay(upstream, res, callId, model, limit, credential, authorized, cancel, worker);
+      // Never release terminal tool frames before durable settlement.
+      if (reservation) check(reservation.settle(result.usage));
       unsettled = false;
       try { onUsage?.(result.usage); } catch { stop(); return; }
       check(authorized());
       res.end(result.terminal);
-    } catch {
+    } catch (error) {
+      if (error instanceof BudgetDenied) denial = error;
+      else if (status === 429 && !calls) denial = new BudgetDenied("Could not reserve inference allowance");
       if (res.headersSent) res.destroy();
       else if (!res.destroyed) res.writeHead(status, { connection: "close" }).end();
       if (unsettled) {
+        uncertain = true;
+        try { reservation?.unknown(); } catch { stop(); }
         try { onUsage?.(null); } catch { stop(); }
       }
     } finally {
       disconnected.abort();
     }
   }
-  check(authorized());
-  return { binding: { model, maxTokens, capability, baseUrl: `http://${host}/v1` }, close };
+  if (!authorized()) throw denial ?? new Error("Rejected agent inference");
+  return {
+    binding: { model, maxTokens, capability, baseUrl: `http://${host}/v1` }, close,
+    // Only a broker that never dispatched can prove a clean refusal.
+    get denial() { return calls === 0 ? denial : undefined; },
+  };
 }

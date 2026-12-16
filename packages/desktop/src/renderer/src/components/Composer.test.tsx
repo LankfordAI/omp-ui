@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { BranchList, CheckoutReservationResult, RemoteInstanceSummary, ServiceTier } from "@omp-ui/core/types";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
+import type { AgentPage, AgentQuery, AgentSummary, Command, Receipt } from "@omp-ui/core/agents/types";
 import { MAGIC_KEYWORDS, type MagicKeyword } from "@omp-ui/core/magic-keywords";
 import { backendState, remoteInstance, remoteOwnedState, rpcTabState } from "../test/fixtures";
 import { composerEditorHarness } from "../test/composer-editor";
@@ -65,6 +66,8 @@ Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect = () => new DOMRect();
 
 const backendMock = {
+  getAgents: vi.fn<(query: AgentQuery) => Promise<AgentPage>>(),
+  remoteInstanceRequest: vi.fn<(instance: string, channel: string, args: unknown[]) => Promise<unknown>>(),
   listProjectFiles: vi.fn(async (): Promise<{ files: string[]; truncated: boolean }> => ({ files: [], truncated: false })),
   checkProjectFiles: vi.fn(async () => []),
   resolveFileMentions: vi.fn(async () => ({ contextText: "", images: [] })),
@@ -5665,6 +5668,197 @@ describe("Composer /swarm command and @handle steering (ADR-0103)", () => {
       "/swarm orchestration is disabled. Enable it in Settings → Swarm.",
       "error",
     );
+  });
+});
+
+describe("Composer agent recipients", () => {
+  const hostId = "00000000-0000-4000-8000-000000000001";
+  const sessionId = "00000000-0000-4000-8000-000000000002";
+  const otherSession = "00000000-0000-4000-8000-000000000003";
+  const homeId = "00000000-0000-4000-8000-000000000004";
+  const agentId = "00000000-0000-4000-8000-000000000005";
+  const first: AgentSummary = {
+    hostId, agentId, homeId, state: "active", name: "Lark", avatar: "L", purpose: "Reports", instructions: "",
+    mode: "observe", modelId: null, revision: 7, epoch: 1, updatedAt: 0, learning: false, discovery: false,
+    vacation: false, timeZone: "UTC", frequencyMinutes: 30, startHour: 9, endHour: 18, dailyMicroUsd: 0,
+    dailyCalls: 0, dailyTokens: 0, timeoutSeconds: 30,
+  };
+  const second = { ...first, agentId: "00000000-0000-4000-8000-000000000006" };
+  const base: AgentPage = {
+    hostId, seq: 1, primary: null, primaryRevision: 0, agents: [first, second], next: null, grants: [], items: [],
+    schedules: [], decisions: [], threads: [], messages: [], knowledge: [], versions: [], activity: [],
+    bindings: [], resources: [], models: [],
+  };
+  const availability = {
+    persistentAgentsEnabled: true, agentsProtocol: 1 as const,
+    agentFeatures: { hostId, isolation: "verified" as const, reason: null, pendingStops: 0, override: null },
+  };
+  const receipt: Receipt = { status: "accepted", id: homeId, revision: 7, itemId: null, reason: null };
+  const submitAgent = vi.fn<(command: Command) => Promise<Receipt>>();
+  const openAgents = vi.fn();
+  const original = useStore.getState();
+
+  function thread(seq: number, text: string): AgentPage {
+    const reply = { id: "reply", seq, text, role: "agent" as const, epoch: 1, at: 1, sources: [], originSessionId: sessionId, threadId: homeId };
+    return { ...base, seq, threads: [{ id: homeId, agentId, title: "Home", epoch: 1, kind: "home", audience: "operator", origin: null }],
+      messages: [reply, { ...reply, id: "foreign", text: "private reply", originSessionId: otherSession },
+        { ...reply, id: "notice", text: "system note", role: "system" }] };
+  }
+
+  function setup(remote = false) {
+    seed("running");
+    const current = remote ? remoteOwnedState(TAB, "box") : structuredClone(state);
+    const owner = remote ? current.remoteInstances[0]! : current;
+    Object.assign(owner, availability);
+    if (remote) Object.assign(current, availability, { agentFeatures: { ...availability.agentFeatures, hostId: otherSession } });
+    owner.projects[0]!.sessions[0]!.sessionId = sessionId;
+    useStore.setState({ state: current, agentsByHost: { [hostId]: base }, submitAgent, openAgents });
+    submitAgent.mockResolvedValue(receipt);
+    backendMock.getAgents.mockResolvedValue(thread(1, "local answer"));
+    return current;
+  }
+
+  afterEach(() => {
+    if (root) act(() => root!.unmount());
+    root = null;
+    useStore.setState({ agentsByHost: {}, submitAgent: original.submitAgent, openAgents: original.openAgents });
+    backendMock.remoteInstanceRequest.mockReset();
+  });
+
+  it("selects namesakes by keyboard, isolates the draft and never steers or interrupts the live session", async () => {
+    setup();
+    renderComposer();
+    act(() => useStore.getState().queueComposerAnnotations(TAB, [{ quote: "sensitive", comment: "do not pass" }]));
+    const input = typeDraft("question @lar");
+    const rows = document.querySelectorAll<HTMLButtonElement>("[data-mention-agent]");
+    expect(rows[0]!.textContent).not.toEqual(rows[1]!.textContent);
+    press(input, "ArrowDown");
+    press(input, "Tab");
+    expect(document.body.textContent).toContain("Message only");
+    expect(document.body.textContent).toContain("Attachments stay here");
+    expect(draftText()).toBe("question ");
+    expect(document.activeElement).toBe(composerInput());
+    const message = typeDraft("/new @file");
+    press(message, "Enter", { shiftKey: true });
+    expect(draftText()).toBe("/new @file\n");
+    await act(async () => { press(message, "Enter"); });
+    expect(submitAgent).toHaveBeenCalledWith({ requestId: expect.any(String), expectedRevision: 7,
+      target: { hostId, agentId: second.agentId }, intent: { kind: "send", text: "/new @file", originSessionId: sessionId } });
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(abortAndPrompt).not.toHaveBeenCalled();
+    expect(backendMock.resolveFileMentions).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("sensitive");
+    expect(draftText()).toBe("");
+    expect(document.activeElement).toBe(composerInput());
+  });
+
+  it("requires explicit context selection and Escape discards agent-only text without aborting", async () => {
+    setup();
+    const rpc = useStore.getState().rpc[TAB]!;
+    useStore.setState({ rpc: { [TAB]: { ...rpc, items: [{ kind: "assistant", id: "reply-1", streaming: false,
+      text: "selected prose", narration: "hidden narration", thinking: "hidden reasoning" }] } } });
+    renderComposer();
+    press(typeDraft("check @lark"), "Enter");
+    const add = [...document.querySelectorAll("button")].find(button => button.textContent === "Add context")!;
+    act(() => add.click());
+    act(() => document.querySelector<HTMLButtonElement>('[aria-label="Quote a recent message"] button')!.click());
+    submitAgent.mockResolvedValueOnce({ ...receipt, status: "blocked", reason: "Budget exhausted" });
+    await act(async () => { press(composerInput(), "Enter"); });
+    expect(submitAgent.mock.calls[0]![0].intent).toEqual({ kind: "send", originSessionId: sessionId,
+      text: "check\n\nCoding model:\n> selected prose" });
+    expect(document.body.textContent).toContain("Budget exhausted");
+    press(typeDraft("agent-only edits"), "Escape");
+    expect(draftText()).toBe("check ");
+    expect(document.activeElement).toBe(composerInput());
+    expect(abortAgent).not.toHaveBeenCalled();
+  });
+
+  it("keeps pasted mentions literal and Enter on a matching file picks that file", async () => {
+    setup(); renderComposer();
+    const view = editor();
+    act(() => view.dispatch({ changes: { from: 0, insert: "@Lark" }, userEvent: "input.paste", selection: { anchor: 5 } }));
+    expect(document.querySelector("[data-mention-agent]")).toBeNull();
+    await act(async () => { press(composerInput(), "Enter"); });
+    expect(sendPrompt.mock.calls[0]).toEqual(expect.arrayContaining(["@Lark"]));
+    backendMock.listProjectFiles.mockResolvedValueOnce({ files: ["Lark"], truncated: false });
+    typeDraft("open @Lar");
+    await act(async () => {});
+    press(composerInput(), "Enter");
+    expect(draftText()).toBe("open @Lark ");
+    expect(submitAgent).not.toHaveBeenCalled();
+  });
+
+  it("never addresses a Private, unresolved, or newly switched origin with a former recipient", () => {
+    const current = setup();
+    const change = (id: string | null, hidden = false) => {
+      const next = structuredClone(current);
+      Object.assign(next.projects[0]!.sessions[0]!, { sessionId: id, private: hidden });
+      act(() => useStore.setState({ state: next }));
+    };
+    change(sessionId, true);
+    renderComposer();
+    typeDraft("@Lark");
+    expect(document.querySelector("[data-mention-agent]")).toBeNull();
+    change(null);
+    expect(document.querySelector("[data-mention-agent]")).toBeNull();
+    change("not-a-uuid");
+    expect(document.querySelector("[data-mention-agent]")).toBeNull();
+    change(sessionId);
+    expect(document.querySelector("[data-mention-agent]")).toBeNull();
+    press(typeDraft("@Lar"), "Enter");
+    typeDraft("do not carry this");
+    change(otherSession);
+    expect(draftText()).toBe("");
+    expect(document.body.textContent).not.toContain("Message only");
+    expect(submitAgent).not.toHaveBeenCalled();
+  });
+
+  it("never sends a stale draft, and ignores completion after host revocation", async () => {
+    setup();
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true, value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    renderComposer();
+    press(typeDraft("one @lark"), "Enter");
+    act(() => useStore.setState({ agentsByHost: { [hostId]: { ...base, agents: [{ ...first, revision: 8 }] } } }));
+    press(composerInput(), "Enter");
+    expect(submitAgent).not.toHaveBeenCalled();
+    expect(sendPrompt).not.toHaveBeenCalled();
+    press(composerInput(), "Escape");
+    press(typeDraft("two @lark"), "Enter");
+    const pending = Promise.withResolvers<Receipt>();
+    submitAgent.mockReturnValueOnce(pending.promise);
+    press(composerInput(), "Enter");
+    expect(submitAgent).toHaveBeenCalledTimes(1);
+    act(() => useStore.setState({ agentsByHost: {} }));
+    typeDraft("new coding draft");
+    await act(async () => pending.resolve(receipt));
+    expect(draftText()).toBe("new coding draft");
+    expect(backendMock.getAgents).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Open topic");
+  });
+
+  it("reads only the joined owner's reply for this session, ignores stale reads and links the correct topic", async () => {
+    setup(true);
+    const { promise: late, resolve } = Promise.withResolvers<AgentPage>();
+    backendMock.remoteInstanceRequest.mockImplementation(async (instance, channel) =>
+      channel === "agents:get" && instance === "box" ? (useStore.getState().agentsByHost[hostId]!.seq === 1 ? late : thread(2, "updated answer")) : { files: [], truncated: false, branches: [], current: null, defaultBranch: null, repoRoot: null });
+    renderComposer();
+    typeDraft("ask @Lark");
+    await act(async () => {});
+    act(() => document.querySelector<HTMLButtonElement>("[data-mention-agent]")!.click());
+    await act(async () => { press(composerInput(), "Enter"); });
+    await act(async () => useStore.setState({ agentsByHost: { [hostId]: { ...base, seq: 2 } } }));
+    await act(async () => resolve(thread(1, "stale answer")));
+    expect(document.body.textContent).toContain("updated answer");
+    expect(document.body.textContent).not.toMatch(/private reply|system note|stale answer/);
+    expect(backendMock.getAgents).not.toHaveBeenCalled();
+    expect(useStore.getState().rpc[TAB]!.items).toEqual([]);
+    const topic = [...document.querySelectorAll("button")].find(button => button.textContent === "Open topic")!;
+    act(() => topic.click());
+    expect(openAgents).toHaveBeenCalledWith({ page: "team", ref: { hostId, agentId }, threadId: homeId, itemId: null }, hostId);
+    act(() => useStore.setState({ agentsByHost: {} }));
+    expect(document.body.textContent).not.toContain("updated answer");
   });
 });
 

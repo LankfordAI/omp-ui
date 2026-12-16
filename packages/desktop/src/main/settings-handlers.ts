@@ -42,6 +42,7 @@ import {
 } from "./stored-themes";
 import type { ThemeRepositoryService } from "./theme-repositories";
 import { ROUTINES_DISABLED_ERROR } from "./routine-scheduler";
+import type { AgentService } from "./agents/service";
 
 type SettingsHandlerChannels =
   | typeof CH.setDefaultMode
@@ -70,6 +71,7 @@ type SettingsHandlerChannels =
   | typeof CH.setExperimentsEnabled
   | typeof CH.setAutoresearchEnabled
   | typeof CH.setRoutinesEnabled
+  | typeof CH.setPersistentAgentsEnabled
   | typeof CH.setSwarmEnabled
   | typeof CH.setSwarmModels
   | typeof CH.setSwarmDefaultSpendCapUsd
@@ -134,6 +136,8 @@ interface SettingsHandlerDependencies {
   onArtifactLibraryChanged?: (enabled: boolean) => void;
   /** Routines gate moved (ADR-0100): park or resume timers and the clock; never reaps. */
   onRoutinesEnabledChanged?: (enabled: boolean) => void;
+  /** Only the desktop root frame can change this installation's gate. */
+  desktopAgents?: () => Pick<AgentService, "setEnabled">;
   /** Experimental /swarm gate moved (ADR-0103): pause active swarms and fence timers on disable. */
   onSwarmEnabledChanged?: (enabled: boolean) => void;
   /** Default routine spend caps moved: republish `routines:state`. */
@@ -211,6 +215,24 @@ export function registerSettingsHandlers(
       deps.registry.setSetting("routinesEnabled", value);
       try { deps.onRoutinesEnabledChanged?.(value); }
       finally { await deps.broadcast(); }
+    },
+    [CH.setPersistentAgentsEnabled]: async (value: boolean) => {
+      if (!deps.desktopAgents) throw new Error("Persistent Agents can only be changed in the desktop app.");
+      const agents = deps.desktopAgents();
+      try {
+        if (value) {
+          // Never start autonomous work without durable consent.
+          deps.registry.setSetting("persistentAgentsEnabled", true);
+          await agents.setEnabled(true);
+        } else {
+          // Fence even an in-flight boot before writing off. Persist immediately, not after a slow drain.
+          const stopped = agents.setEnabled(false);
+          try { deps.registry.setSetting("persistentAgentsEnabled", false); }
+          finally { await stopped; }
+        }
+      } finally {
+        await deps.broadcast();
+      }
     },
     [CH.setSwarmEnabled]: async (value: boolean) => {
       deps.registry.setSetting("swarmEnabled", value);

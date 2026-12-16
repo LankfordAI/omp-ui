@@ -24,6 +24,7 @@ import {
   type RemoteTlsMode,
 } from "@omp-ui/core";
 import { mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
+import { applyAgentsEnvOverride, stopOfflineAgents } from "./agents-gate";
 import { ensureInstanceId, ensureLiteHome, resolveLiteHome } from "./config";
 import { acquireDataDirLockAsync, type DataDirLock } from "./data-dir-lock";
 import { startLocalControlServer, type LocalControlServer } from "./local-control";
@@ -31,6 +32,8 @@ import { LiteBackend, registryOnlySessions } from "./lite-backend";
 import { LiteRemoteServer } from "./remote-server";
 import type { FleetLegsHandle } from "./fleet-legs";
 import type { LiteAccessControl, LiteAccessStatus, LiteKeyCipher, LiteSessions } from "./seams";
+
+export { applyAgentsEnvOverride };
 
 /**
  * The headless `lite` fleet member's boot (issue #1010): data dir → registry →
@@ -86,6 +89,7 @@ export interface LiteServeOptions {
     dataDir: string;
     version: string;
     instanceId: string;
+    agentsOverride: boolean | null;
   }) => Promise<LiteSessions>;
   env?: NodeJS.ProcessEnv;
   /**
@@ -302,6 +306,35 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
   let registry: Registry | null = null;
   let backfillPromise: Promise<void> = Promise.resolve();
   let stopped = false;
+  let stopping: Promise<void> | undefined;
+  // Start fencing agents before the first await. A failed listener teardown must
+  // not strand the owner or let another process in while its store is draining.
+  const shutdown = async (): Promise<void> => {
+    stopped = true;
+    const errors: unknown[] = [];
+    const drain = async (close: () => void | Promise<void>): Promise<void> => {
+      try {
+        await close();
+      } catch (error) {
+        errors.push(error);
+      }
+    };
+    try {
+      await Promise.all([
+        drain(() => sessions?.disposeAgents?.()),
+        drain(() => remote?.stop()),
+        drain(() => localControl?.close()),
+      ]);
+      await drain(() => liveFleet?.dispose());
+      await drain(() => sessions?.dispose());
+      await Promise.allSettled([backfillPromise]);
+      registry?.flush();
+      if (errors.length > 0) throw errors[0];
+    } finally {
+      await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
+    }
+  };
+  const stop = (): Promise<void> => (stopping ??= shutdown());
 
   try {
     const registryFile = `${dataDir}/registry.json`;
@@ -313,6 +346,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       log(`omp-ui-lite: first boot — remote access on ${MEMBER_DEFAULTS.remoteBind}`);
     }
     applyRoutinesEnvOverride(registry, env);
+    const agentsOverride = applyAgentsEnvOverride(registry, env);
     applyFleetEnvOverrides(registry, env);
     // Mint at boot so `status` and pairing always have a credential, even before the listener first runs.
     if (registry.getSetting("remoteToken") === "") registry.setSetting("remoteToken", mintRemoteToken());
@@ -320,13 +354,14 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
     if (registry.getSetting("instanceId") !== instanceId) {
       registry.setSetting("instanceId", instanceId);
     }
+    if (agentsOverride === false) stopOfflineAgents(dataDir, instanceId);
 
     // Sessions resolve before the backend (whose constructor subscribes to
     // LiteSessions.on). Production builds the real cluster here through the one
     // authoritative Registry serve just loaded; tests pass `sessions` directly.
     const version = opts.version ?? PACKAGE_VERSION;
     if (opts.buildSessions !== undefined) {
-      sessions = await opts.buildSessions({ registry, dataDir, version, instanceId });
+      sessions = await opts.buildSessions({ registry, dataDir, version, instanceId, agentsOverride });
     } else {
       sessions = opts.sessions ?? registryOnlySessions(registry);
     }
@@ -396,6 +431,8 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       },
       version,
       fleetPeers,
+      agentPeer: sessions.agentPeer,
+      agentIntake: sessions.agentIntake,
       tlsDir: dataDir,
       instanceId: () => instanceId,
       label: () => os.hostname(),
@@ -582,6 +619,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
     localControl = await startLocalControlServer({
       dataDir,
       routinesControl: sessions.routinesControl,
+      agentsControl: sessions.agentsControl,
       accessControl,
     });
 
@@ -606,47 +644,21 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
       log(`omp-ui-lite: routines enabled (default spend warn=$${warn} max=$${max})`);
     }
 
-    const activeRemote = remote;
-    const activeSessions = sessions;
-    const activeControl = localControl;
-    const stop = async (): Promise<void> => {
-      if (stopped) return;
-      stopped = true;
-      try {
-        await activeRemote.stop();
-        await activeControl.close();
-        // Legs first after the listener: cancel detached execs and end fleet
-        // terminals before the session machinery drains below them.
-        liveFleet?.dispose();
-        await activeSessions.dispose();
-        await Promise.allSettled([backfillPromise]);
-        loadedRegistry.flush();
-      } finally {
-        await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
-      }
-    };
     stopFn = stop;
     return {
       dataDir,
       instanceId,
       registry: loadedRegistry,
       backend,
-      remote: activeRemote,
-      localControl: activeControl,
+      remote,
+      localControl,
       cipher: opts.cipher ?? null,
-      sessions: activeSessions,
+      sessions,
       stop,
     };
   } catch (err) {
-    // Best-effort cleanup before releasing the exclusive lock.
-    await remote?.stop().catch(() => {});
-    await localControl?.close().catch(() => {});
-    liveFleet?.dispose();
-    await sessions?.dispose().catch(() => {});
-    stopped = true;
-    await Promise.allSettled([backfillPromise]);
-    registry?.flush();
-    await (lock.releaseAsync ? lock.releaseAsync() : Promise.resolve(lock.release()));
+    // Preserve the original boot error, even if a component also failed to drain.
+    await stop().catch(() => {});
     throw err;
   }
 }

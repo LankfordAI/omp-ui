@@ -185,6 +185,28 @@ export class DesktopNotifier implements Attention {
     this.swarmNotifications.clear();
     for (const notification of this.snoozeNotifications.values()) notification.close();
     this.snoozeNotifications.clear();
+    for (const notification of this.agentNotifications.values()) notification.close();
+    this.agentNotifications.clear();
+  }
+
+  private readonly agentNotifications = new Map<string, Notification>();
+
+  notifyAgent(event: { id: string; category: string; seq: number }): void {
+    if (!this.enabled() || this.deps.win.isDestroyed()) return;
+    const key = event.id;
+    try {
+      this.agentNotifications.get(key)?.close();
+      const notice = new Notification({ title: "Agents", body: event.category === "decision" ? "A decision is waiting" : "Your work queue has an update" });
+      this.agentNotifications.set(key, notice);
+      notice.once("click", () => {
+        this.focusWindow();
+        this.deps.sendDesktop(CH.onAgentAlertOpen, key);
+      });
+      notice.once("close", () => {
+        if (this.agentNotifications.get(key) === notice) this.agentNotifications.delete(key);
+      });
+      notice.show();
+    } catch { this.agentNotifications.delete(key); }
   }
 
   // --- routine lifecycle notifications (#1294) ---------------------------

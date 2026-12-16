@@ -5,9 +5,11 @@ import okhttp3.ConnectionPool
 import okhttp3.Cookie
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.ResponseBody
 import okhttp3.WebSocket
@@ -111,6 +113,19 @@ internal class PinnedHostTransport(
             builder.header("Cookie", "$COOKIE_NAME=${validateRawCredential(credential)}")
         }
         return execute(builder.build(), callReady)
+    }
+
+    /** A separate, fixed endpoint. Never attach a browser or pinned-session cookie. */
+    fun alerts(json: String?, bearer: String?): Response {
+        require(json != null || bearer != null)
+        val request = Request.Builder()
+            .url(baseUrl.newBuilder().encodedPath("/agents/v1/alerts").build())
+            .header("Connection", "close")
+            .header("Cache-Control", "no-store")
+        if (bearer != null) request.header("Authorization", "Bearer $bearer")
+        if (json == null) request.delete()
+        else request.post(json.toRequestBody("application/json".toMediaType()))
+        return execute(request.build()) { it.timeout().timeout(30, TimeUnit.SECONDS) }
     }
 
     fun bootstrap(session: PinnedSession?): PinnedSignInResult {
@@ -571,17 +586,17 @@ internal class PinnedHostTransport(
             return mime == "text/html" || mime == "application/xhtml+xml"
         }
 
-        private fun readBoundedUtf8Body(response: Response): String? {
+        internal fun readBoundedUtf8Body(response: Response, maximum: Int = MAX_BOOTSTRAP_BYTES): String? {
             val body = response.body ?: return null
             val declaredLength = body.contentLength()
-            if (declaredLength > MAX_BOOTSTRAP_BYTES) return null
+            if (declaredLength > maximum) return null
             body.byteStream().use { input ->
                 val buffer = ByteArray(8192)
                 val out = java.io.ByteArrayOutputStream()
                 while (true) {
                     val read = input.read(buffer)
                     if (read == -1) break
-                    if (out.size() + read > MAX_BOOTSTRAP_BYTES) return null
+                    if (out.size() + read > maximum) return null
                     out.write(buffer, 0, read)
                 }
                 val decoder = Charsets.UTF_8.newDecoder()

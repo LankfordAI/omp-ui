@@ -113,10 +113,11 @@ async function boot(): Promise<void> {
   window.ompBackend = connection.backend;
   // Only now is it safe to pull in the renderer: this import is what calls createRoot.
   await import("../renderer/src/main");
+  // This module reads the installed backend at evaluation time, so it must
+  // load after connectRemoteBackend. A dropped socket ends the data grant.
+  const { useStore } = await import("../renderer/src/store");
+  connection.onStatus((up) => { if (!up) useStore.getState().clearAgents(); });
   mountReconnectBanner(connection.onStatus, async () => {
-    // Dynamic import is load-order-bearing: a top-level renderer import would
-    // evaluate before window.ompBackend exists (see boot()'s ordering comment).
-    const { useStore } = await import("../renderer/src/store");
     await useStore.getState().resyncAfterReconnect();
   });
 }

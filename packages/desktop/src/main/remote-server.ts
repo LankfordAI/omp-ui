@@ -37,6 +37,8 @@ export interface RemoteSettings {
   advertiseLan?: boolean;
 }
 
+import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
+import type { AgentIntake } from "@omp-ui/server/agent-intake";
 export interface RemoteServerManagerDeps {
   host: RemoteHost;
   /** Directory holding the built browser bundle; "" in tests, which serves the WS transport only. */
@@ -58,6 +60,8 @@ export interface RemoteServerManagerDeps {
   version?: string;
   /** Per-peer Fleet authentication and one-time pairing invite redemption. */
   fleetPeers?: FleetPeerAuth;
+  agentPeer?: AgentPeerHandler;
+  agentIntake?: () => AgentIntake | undefined;
 }
 
 function effectiveTlsMode(s: RemoteSettings): RemoteTlsMode {
@@ -264,6 +268,8 @@ export class RemoteServerManager {
         mcp: this.deps.mcp ?? null,
         version: this.deps.version,
         fleetPeers: this.deps.fleetPeers ?? null,
+        agentPeer: this.deps.agentPeer,
+        agentIntake: this.deps.agentIntake,
         tls,
         instanceId,
       });

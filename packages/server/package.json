@@ -7,6 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./protocol": "./src/protocol.ts",
+    "./agent-peer": "./src/agent-peer.ts",
+    "./agent-intake": "./src/agent-intake.ts",
+    "./host-connection": "./src/host-connection.ts",
     "./transport-core": "./src/transport-core.ts"
   },
   "scripts": {

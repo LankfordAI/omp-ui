@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentPage, AgentSummary, Command, Receipt } from "@omp-ui/core/agents/types";
+import { backendState, remoteInstance } from "../../test/fixtures";
+import { useStore } from "../../store";
+import { AgentsView } from "./AgentsView";
+
+vi.mock("../../backend", () => ({ backend: {}, backendFor: () => ({}) }));
+
+(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+const initial = useStore.getState();
+const local = crypto.randomUUID();
+const remote = crypto.randomUUID();
+const features = { hostId: local, isolation: "verified" as const, reason: null, override: null, pendingStops: 0 };
+const submit = vi.fn<(command: Command, hostId?: string) => Promise<Receipt>>();
+let root: Root;
+let container: HTMLDivElement;
+
+function snapshot(hostId = local): AgentPage {
+  const now = Date.now();
+  const agentId = crypto.randomUUID();
+  const itemId = crypto.randomUUID();
+  const modelId = crypto.randomUUID();
+  const agent: AgentSummary = {
+    agentId, hostId, state: "active", revision: 7, epoch: 3, homeId: crypto.randomUUID(), updatedAt: now,
+    name: hostId === local ? "Logan" : "Dana", avatar: "D", purpose: "Watch releases", instructions: "", modelId,
+    mode: "observe", learning: true, discovery: true, vacation: true, timeZone: "UTC", frequencyMinutes: 240,
+    startHour: 8, endHour: 20, dailyMicroUsd: 0, dailyCalls: 0, dailyTokens: 0, timeoutSeconds: 300,
+  };
+  return {
+    hostId, seq: 5, next: null, primaryRevision: 0, primary: null, agents: [agent], grants: [], bindings: [],
+    messages: [], knowledge: [], versions: [], threads: [], activity: [], schedules: [], resources: [],
+    models: [{ id: modelId, model: "preview", account: "local", inputMicroUsdPerMillion: 0, outputMicroUsdPerMillion: 0, maxTokens: 1024 }],
+    items: [
+      { id: crypto.randomUUID(), agentId, summary: "Monitor rollout", quote: "Watch for a rollback", state: "active", revision: 2,
+        condition: null, dueAt: null, kind: "assignment", urgent: false, evidence: [], nextCheck: now + 20_000, result: null, updatedAt: now },
+      { id: itemId, agentId, summary: "Release notes", quote: "Share the final notes", state: "waiting", revision: 3,
+        condition: null, dueAt: null, kind: "assignment", urgent: false, evidence: ["Version 5 released"], nextCheck: null, result: null, updatedAt: now },
+    ],
+    decisions: [{ id: crypto.randomUUID(), agentId, itemId, revision: 4, epoch: 3, digest: "a".repeat(64), effect: "Publish notes",
+      evidence: ["Review passed"], expiresAt: now + 60_000, verdict: null }],
+  };
+}
+
+function mount(page: AgentPage, joined?: AgentPage) {
+  const byHost = { [local]: page, ...(joined ? { [remote]: joined } : {}) };
+  useStore.setState({
+    state: backendState({
+      persistentAgentsEnabled: true, agentsProtocol: 1, agentFeatures: features,
+      remoteInstances: joined ? [remoteInstance({ agentsProtocol: 1, persistentAgentsEnabled: true, agentFeatures: { ...features, hostId: remote } })] : [],
+    }),
+    agentsByHost: byHost, refreshAgents: vi.fn(async () => {}), submitAgent: submit,
+  });
+  act(() => {
+    useStore.getState().openAgents();
+    root.render(<AgentsView />);
+  });
+}
+
+function button(label: string, scope: ParentNode = container) {
+  const target = Array.from(scope.querySelectorAll("button")).find((b) => (b.getAttribute("aria-label") ?? b.textContent)?.includes(label));
+  if (!target) throw new Error(`Button not found: ${label}`);
+  return target;
+}
+
+function select(label: string, value: string) {
+  const input = container.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+  act(() => {
+    input.value = value;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+beforeEach(() => {
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  submit.mockReset();
+});
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  useStore.setState(initial, true);
+  vi.unstubAllGlobals();
+});
+
+describe("Agents workspace", () => {
+  it("starts in the queue without a primary, discloses source and evidence without approving, and shows the actual winner", async () => {
+    const page = snapshot();
+    const d = page.decisions[0]!;
+    mount(page);
+    expect(container.querySelector('[aria-current="page"]')?.textContent).toBe("Work queue");
+    expect(container.textContent).toContain("Share the final notes");
+    expect(container.textContent).toContain("Version 5 released");
+    expect(container.textContent).toContain("Review passed");
+    expect(submit).not.toHaveBeenCalled();
+    submit.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      const next = { ...page, decisions: [{ ...d, revision: 5, verdict: "decline" as const }] };
+      useStore.setState({ agentsPage: next, agentsByHost: { [local]: next } });
+      return { status: "conflict", reason: "Decision changed", revision: 5, itemId: d.itemId, id: d.id };
+    });
+    act(() => button("Approve").click());
+    expect(button("Decline").disabled).toBe(true);
+    expect(submit).toHaveBeenCalledWith({
+      target: { hostId: local, agentId: d.agentId }, expectedRevision: d.revision, requestId: expect.any(String),
+      intent: { kind: "decide", decisionId: d.id, verdict: "approve", digest: d.digest },
+    }, local);
+    await act(async () => {});
+    expect(container.textContent).toContain("Declined");
+    expect(container.textContent).not.toContain("Approved");
+  });
+
+  it("uses the local primary pointer across hosts, keeps the briefing position and sends only to that home", async () => {
+    const page = snapshot();
+    const joined = snapshot(remote);
+    const owner = joined.agents[0]!;
+    page.primary = { hostId: remote, agentId: owner.agentId };
+    mount(page, joined);
+    const briefing = container.querySelector<HTMLElement>('[aria-label="Briefing"]')!;
+    expect(briefing.textContent).toContain("Publish notes");
+    expect(briefing.textContent).toContain("Monitor rollout");
+    briefing.scrollTop = 212;
+    act(() => button("Review source").click());
+    expect(container.textContent).toContain("Version 5 released");
+    act(() => button("Back to Briefing").click());
+    expect(container.querySelector('[aria-label="Briefing"]')?.scrollTop).toBe(212);
+    const message = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Dana"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(message, "Check status");
+      message.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    submit.mockResolvedValue({ id: owner.agentId, status: "accepted", reason: null, revision: 8, itemId: null });
+    await act(async () => button("Send").click());
+    expect(submit).toHaveBeenCalledWith({ requestId: expect.any(String), target: page.primary, expectedRevision: owner.revision,
+      intent: { kind: "send", text: "Check status", threadId: owner.homeId } }, remote);
+    expect(message.value).toBe("");
+    select("Agent host", local);
+    expect(container.querySelector('[aria-current="page"]')?.textContent).toBe("Work queue");
+    expect(container.textContent).not.toContain("Dana");
+  });
+
+  it("drills into a compact filtered queue, restores the list and retains selection on tab return", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    mount(snapshot());
+    select("Filter work", "Decisions");
+    const list = container.querySelector<HTMLElement>('[aria-label="Work items"]')!;
+    expect(list.textContent).not.toContain("Monitor rollout");
+    list.scrollTop = 74;
+    act(() => button("Release notes", list).click());
+    expect(container.querySelector('[aria-label="Work items"]')).toBeNull();
+    expect(container.textContent).toContain("Review passed");
+    act(() => button("Team").click());
+    expect(container.textContent).toContain("Watch releases");
+    act(() => button("Work queue").click());
+    expect(container.textContent).toContain("Review passed");
+    act(() => button("Back to Work queue").click());
+    expect(container.querySelector('[aria-label="Work items"]')?.scrollTop).toBe(74);
+    expect(container.textContent).not.toContain("Monitor rollout");
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("surfaces urgent failures during Vacation and opens the owner's Team detail without resolving anything", () => {
+    const page = snapshot();
+    page.primary = { hostId: local, agentId: page.agents[0]!.agentId };
+    page.items[0] = { ...page.items[0]!, urgent: true, state: "blocked", result: "Worker offline" };
+    mount(page);
+    act(() => button("Urgent: Monitor rollout").click());
+    expect(container.querySelector('[aria-label="Work details"]')?.textContent).toContain("Worker offline");
+    act(() => button("Open Logan").click());
+    expect(container.querySelector('[role="tablist"]')?.textContent).toContain("Responsibilities");
+    act(() => button("Back to Work queue").click());
+    expect(container.querySelector('[aria-label="Work details"]')?.textContent).toContain("Worker offline");
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("removes sensitive content and drafts when a host disconnects", () => {
+    const page = snapshot();
+    page.primary = { hostId: local, agentId: page.agents[0]!.agentId };
+    mount(page);
+    expect(container.querySelector("textarea")).not.toBeNull();
+    act(() => useStore.setState({ agentsByHost: {}, agentsPage: null, agentsLastSeen: { [local]: Date.now() }, agentsError: "Host offline" }));
+    expect(container.textContent).toContain("Last connected");
+    expect(container.textContent).not.toContain("Publish notes");
+    expect(container.textContent).not.toContain("Logan");
+    expect(container.querySelector("textarea")).toBeNull();
+  });
+
+  it("offers creation, promotion and import for an empty roster", () => {
+    mount({ ...snapshot(), agents: [], items: [], decisions: [] });
+    expect(button("Create").getAttribute("aria-pressed")).toBe("true");
+    act(() => button("Promote").click());
+    expect(container.textContent).toContain("non-Private session");
+    expect(button("Import").disabled).toBe(false);
+  });
+});

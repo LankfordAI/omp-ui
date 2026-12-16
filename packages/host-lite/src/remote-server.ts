@@ -33,6 +33,8 @@ export interface LiteRemoteSettings {
   advertiseLan?: boolean;
 }
 
+import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
+import type { AgentIntake } from "@omp-ui/server/agent-intake";
 export interface LiteRemoteServerDeps {
   host: RemoteHost;
   /** Directory holding a built browser bundle; "" serves the WS transport only. */
@@ -45,6 +47,8 @@ export interface LiteRemoteServerDeps {
   version?: string;
   /** Per-peer Fleet auth + one-time pairing invite redemption. */
   fleetPeers?: FleetPeerAuth;
+  agentPeer?: AgentPeerHandler;
+  agentIntake?: () => AgentIntake | undefined;
   /** Directory holding `tls-cert.pem` / `tls-key.pem` for TLS modes. */
   tlsDir?: string;
   /** Stable instance id for `/healthz?discover=1` and mDNS TXT `id`. */
@@ -186,6 +190,8 @@ export class LiteRemoteServer {
         password,
         version: this.deps.version,
         fleetPeers: this.deps.fleetPeers,
+        agentPeer: this.deps.agentPeer,
+        agentIntake: this.deps.agentIntake,
         tls,
         instanceId,
       });

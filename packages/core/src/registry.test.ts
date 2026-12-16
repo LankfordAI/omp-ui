@@ -2811,6 +2811,29 @@ describe("stale sidebar keys (issue #919)", () => {
   });
 });
 
+describe("persistent agents gate", () => {
+  it("requires an explicit opt-in and preserves disabling across restarts", () => {
+    const file = tmpFile();
+    const registry = Registry.load(file);
+    expect(registry.getSetting("persistentAgentsEnabled")).toBe(false);
+    registry.setSetting("persistentAgentsEnabled", true);
+    const enabled = Registry.load(file);
+    expect(enabled.getSetting("persistentAgentsEnabled")).toBe(true);
+    enabled.setSetting("persistentAgentsEnabled", false);
+    expect(Registry.load(file).getSetting("persistentAgentsEnabled")).toBe(false);
+  });
+
+  it("never upgrades a legacy, malformed or truthy value into consent", () => {
+    for (const persistentAgentsEnabled of [undefined, null, 1, "true", {}, [true]]) {
+      const file = tmpFile();
+      fs.writeFileSync(file, JSON.stringify({
+        schemaVersion: 1, projects: [], sessions: [], settings: { persistentAgentsEnabled, routinesEnabled: true },
+      }));
+      expect(Registry.load(file).getSetting("persistentAgentsEnabled")).toBe(false);
+    }
+  });
+});
+
 describe("routines settings & OwnedSessionRecord.routine (U12, #1263)", () => {
   it("defaults routinesEnabled to false and spend caps to 2 / 5, validating bounds", () => {
     const reg = Registry.load(tmpFile());

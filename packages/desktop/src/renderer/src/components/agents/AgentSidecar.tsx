@@ -1,0 +1,68 @@
+import { useEffect, useState } from "react";
+import { backendFor } from "../../backend";
+import { cn } from "../../lib/cn";
+import { useStore } from "../../store";
+import { Button, IconButton, IconClose } from "../ui";
+import { currentAgent, type AgentAddress } from "./AgentRecipientScope";
+
+/** Only the latest reply for this session leaves the thread read. In particular,
+ * no agent text enters rpc.items, composerQueue, draft history or notices. */
+export function AgentSidecar({ address, seq, compact, onDismiss }: {
+  address: AgentAddress;
+  seq: number;
+  compact: boolean;
+  onDismiss(): void;
+}) {
+  const [result, setResult] = useState<{ seq: number; text: string | null; failed: boolean } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const { ref, instanceId, homeId, sessionId, epoch } = address;
+  useEffect(() => {
+    let retired = false;
+    async function read() {
+      try {
+        const page = await backendFor(instanceId).getAgents({ page: "thread", ref });
+        if (retired || currentAgent(useStore.getState(), address)?.seq !== seq) return;
+        if (page.hostId !== ref.hostId || page.seq !== seq || !page.threads.some(thread =>
+          thread.id === homeId && thread.agentId === ref.agentId && thread.audience === "operator" && thread.epoch === epoch)) {
+          setResult({ seq, text: null, failed: true });
+          return;
+        }
+        const latest = page.messages.findLast(message => message.threadId === homeId && message.epoch === epoch &&
+          message.originSessionId === sessionId && (message.role === "agent" || message.role === "operator"));
+        setResult({ seq, text: latest?.role === "agent" ? latest.text : null, failed: false });
+      } catch {
+        if (!retired) setResult({ seq, text: null, failed: true });
+      }
+    }
+    void read();
+    return () => { retired = true; };
+  }, [address, instanceId, ref, homeId, epoch, sessionId, seq, retry]);
+
+  const visible = result?.seq === seq ? result : null;
+  return (
+    <section aria-label={`Reply from ${address.name}`} className="border-b border-line px-2 pb-1.5 text-sm"
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault(); event.stopPropagation(); onDismiss();
+      }}>
+      <div className="flex items-center gap-1.5 pt-1">
+        <span className="min-w-0 max-w-[35%] truncate font-medium text-iris"><bdi>{address.name}</bdi></span>
+        <span className="min-w-0 flex-1 truncate text-xs text-ink-dim">{address.detail}</span>
+        <Button variant="ghost" tone="iris" className={compact ? "min-h-11" : undefined}
+          onClick={() => {
+            const state = useStore.getState();
+            if (currentAgent(state, address)) state.openAgents({ page: "team", ref, threadId: homeId, itemId: null }, ref.hostId);
+          }}>Open topic</Button>
+        <IconButton label="Dismiss agent reply" className={compact ? "size-11" : undefined} onClick={onDismiss}><IconClose /></IconButton>
+      </div>
+      <div role="status" aria-atomic="true" data-selectable
+        className={cn("whitespace-pre-wrap break-words px-0.5", visible?.text ? "text-ink" : "text-xs text-ink-dim")}>
+        <span className="sr-only">{address.name}: </span>
+        {visible?.failed ? "Could not load the reply." : visible?.text ?? "Sent. Waiting for a reply…"}
+      </div>
+      {visible?.failed && <Button className={compact ? "min-h-11" : undefined} onClick={() => {
+        setResult(null); setRetry(value => value + 1);
+      }}>Retry</Button>}
+    </section>
+  );
+}

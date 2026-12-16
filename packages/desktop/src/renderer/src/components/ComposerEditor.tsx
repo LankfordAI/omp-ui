@@ -44,12 +44,12 @@ interface ComposerEditorProps {
   /** Inline hint painted after the ghost (issue #1030): ` Tab N more`. */
   ghostHint?: string | null;
   recall?: boolean;
-  onEdit(text: string, from: number, to: number, noteEdit?: boolean): void;
-  onSelection(from: number, to: number): void;
-  onFocusChange(focused: boolean): void;
+  onEdit(text: string, from: number, to: number, noteEdit?: boolean, pasted?: boolean): void;
+  onSelection?(from: number, to: number): void;
+  onFocusChange?(focused: boolean): void;
   onKeyDown(event: KeyboardEvent<HTMLElement>): void;
-  onPaste(event: ClipboardEvent<HTMLElement>): void;
-  onCodeChange(code: ComposerCode): void;
+  onPaste?(event: ClipboardEvent<HTMLElement>): void;
+  onCodeChange?(code: ComposerCode): void;
 }
 
 interface SurfaceOptions {
@@ -304,11 +304,11 @@ export function ComposerEditor(props: ComposerEditorProps) {
             const { from, to } = update.state.selection.main;
             const parsed = update.state.field(parsedField);
             const edit = update.transactions.find(tr => tr.docChanged && !tr.annotation(externalText));
-            if (edit) callbacks.onEdit(parsed.text, from, to, edit.annotation(noteEdited));
-            else if (!update.state.selection.eq(update.startState.selection)) callbacks.onSelection(from, to);
-            if (parsed.code !== update.startState.field(parsedField).code) callbacks.onCodeChange(parsed.code);
+            if (edit) callbacks.onEdit(parsed.text, from, to, edit.annotation(noteEdited), edit.isUserEvent("input.paste"));
+            else if (!update.state.selection.eq(update.startState.selection)) callbacks.onSelection?.(from, to);
+            if (parsed.code !== update.startState.field(parsedField).code) callbacks.onCodeChange?.(parsed.code);
             const focused = update.state.field(focusedField);
-            if (focused !== update.startState.field(focusedField)) callbacks.onFocusChange(focused);
+            if (focused !== update.startState.field(focusedField)) callbacks.onFocusChange?.(focused);
           }),
         ],
       }),
@@ -316,9 +316,9 @@ export function ComposerEditor(props: ComposerEditorProps) {
     editor.current = view;
     appliedHint.current = initial.placeholder;
     appliedRecall.current = initial.recall;
-    initial.onCodeChange(view.state.field(parsedField).code);
+    initial.onCodeChange?.(view.state.field(parsedField).code);
     const { from, to } = view.state.selection.main;
-    initial.onSelection(from, to);
+    initial.onSelection?.(from, to);
     return () => {
       editor.current = null;
       view.destroy();
@@ -495,7 +495,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       }}
       onPasteCapture={event => {
         if (event.defaultPrevented || !editableTarget(editor.current, event.target)) return;
-        latest.current.onPaste(event);
+        latest.current.onPaste?.(event);
         if (event.defaultPrevented) event.stopPropagation();
       }}
     />

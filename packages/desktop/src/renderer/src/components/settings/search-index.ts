@@ -873,12 +873,14 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     scope: "global",
     source: "omp-ui",
     title: "Experimental features",
-    hint: "Experiments lab (beta) and Autoresearch bridge (beta).",
-    keywords: ["experimental", "lab", "autoresearch", "beta"],
+    hint: "Experiments lab (beta), Autoresearch bridge (beta) and Persistent Agents.",
+    keywords: ["experimental", "lab", "autoresearch", "beta", "persistent agents", "stop all", "isolation"],
     isModified: ({ state }) =>
-      state?.experimentsEnabled === true || state?.autoresearchEnabled === true,
+      state?.experimentsEnabled === true || state?.autoresearchEnabled === true ||
+      (state?.agentFeatures?.override ?? state?.persistentAgentsEnabled) === true,
     currentValue: ({ state }) =>
-      state?.experimentsEnabled || state?.autoresearchEnabled ? "Enabled" : "Off",
+      state?.experimentsEnabled || state?.autoresearchEnabled ||
+      (state?.agentFeatures?.override ?? state?.persistentAgentsEnabled) ? "Enabled" : "Off",
   },
 
   // ---- Global: Fleet & Network ----

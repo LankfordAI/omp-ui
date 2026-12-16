@@ -30,6 +30,7 @@ import {
   type RoutineToolPolicy,
   type SessionRoutine,
 } from "@omp-ui/core";
+import { TransferFence } from "./agents/transfer-fence";
 import type { RoutineNotificationPayload } from "./desktop-notifier";
 import type { RoutineCatalogService } from "./routine-catalog";
 import type { RoutineLifecycleManager } from "./routine-lifecycle";
@@ -46,6 +47,8 @@ function schedulesEqual(a: PromptSchedule, b: PromptSchedule): boolean {
 }
 
 export interface RoutineServiceDeps {
+  /** Same host registry root as AgentStore, also supplied on disabled boots. */
+  agentRegistryDir?: string;
   store: RoutineStore;
   history: RoutineRunHistory;
   catalog: Pick<RoutineCatalogService, "list" | "clearCache">;
@@ -108,12 +111,14 @@ const OUTCOMES: readonly RoutineRunOutcome[] = ["running", "waiting-approval", "
  * Experimental gate is off; turning the gate off parks timers without reaping.
  */
 export class RoutineService {
+  readonly transfers: TransferFence;
   readonly scheduler: RoutineScheduler;
   readonly retention: RoutineRetention;
   private readonly now: () => number;
 
   constructor(private readonly deps: RoutineServiceDeps) {
     this.now = deps.now ?? Date.now;
+    this.transfers = new TransferFence(deps, source => this.scheduler.transferBusy(source));
     const publish = (): void => this.publish();
     this.retention = new RoutineRetention({
       history: deps.history,
@@ -129,6 +134,7 @@ export class RoutineService {
       now: this.now,
     });
     this.scheduler = new RoutineScheduler({
+      isTransferred: id => this.transfers.blocked(id),
       store: deps.store,
       history: deps.history,
       isEnabled: deps.isEnabled,
@@ -177,7 +183,7 @@ export class RoutineService {
     return {
       enabled: this.deps.isEnabled(),
       machineLabel: this.deps.machineLabel(),
-      routines: this.deps.store.list(),
+      routines: this.deps.store.list().filter(r => !this.transfers.hidden(r.id)),
       runs: this.deps.history.list(),
       activeRunTabId: activeRunTabIds[0] ?? null,
       activeRunTabIds,
@@ -234,6 +240,7 @@ export class RoutineService {
 
   async create(input: RoutineInput): Promise<RoutineRecord> {
     this.assertEnabled();
+    this.transfers.assertIndependent(undefined, input);
     this.assertProject(input.destination.projectCwd);
     assertRoutineModeArtifactCompatible(input.mode, input.artifact);
     const nowMs = this.now();
@@ -247,6 +254,8 @@ export class RoutineService {
       lastRunTabId: null,
       notices: [],
     };
+    this.assertEnabled();
+    this.transfers.assertIndependent(undefined, record);
     this.deps.store.add(record);
     this.scheduler.sync();
     this.publish();
@@ -255,6 +264,7 @@ export class RoutineService {
 
   async update(id: string, patch: RoutinePatch): Promise<RoutineRecord> {
     this.assertEnabled();
+    const generation = this.transfers.assertIndependent(id);
     const current = this.deps.store.get(id);
     if (current === null) throw new Error(`unknown routine ${id}`);
     const next = { ...current, ...patch };
@@ -270,6 +280,10 @@ export class RoutineService {
     // A changed schedule, changed zone, or re-enable starts from now: never a late fire for time spent paused.
     const reArm = scheduleChanged || timeZoneChanged || (patch.enabled === true && !current.enabled);
     if (reArm) changes.nextRunAtMs = nextRunAfter(next.schedule, next.timeZone, nowMs);
+    this.assertEnabled();
+    const latest = patch.toolPolicy === undefined ? current : this.deps.store.get(id);
+    if (latest === null) throw new Error(`unknown routine ${id}`);
+    this.transfers.assertIndependent(id, latest === current ? next : { ...latest, ...changes }, generation);
     const updated = this.deps.store.update(id, changes);
     this.scheduler.sync();
     this.publish();
@@ -287,6 +301,7 @@ export class RoutineService {
     args: RoutineAgentUpdateArgs,
     nowIso: string,
   ): Promise<{ record: RoutineRecord; wasEnabled: boolean }> {
+    this.transfers.assertIndependent(args.id);
     const current = this.deps.store.get(args.id);
     if (current === null) throw new Error(`unknown routine ${args.id}`);
     const record = await this.update(args.id, routinePatchFromAgentUpdate(current, args, nowIso));
@@ -300,6 +315,7 @@ export class RoutineService {
    */
   remove(id: string): { releasedSessions: number } {
     this.assertEnabled();
+    this.transfers.assertIndependent(id);
     if (!this.deps.store.remove(id)) throw new Error(`unknown routine ${id}`);
     this.deps.history.removeForRoutine(id);
     let releasedSessions = 0;
@@ -334,6 +350,7 @@ export class RoutineService {
     let routineId: string | null = null;
     let input: RoutineInput;
     if (req.kind === "saved") {
+      this.transfers.assertIndependent(req.id);
       const saved = this.deps.store.get(req.id);
       if (saved === null) throw new Error(`unknown routine ${req.id}`);
       routineId = saved.id;
@@ -345,6 +362,7 @@ export class RoutineService {
     const catalog = await this.deps.catalog.list(input.destination.projectCwd, {
       fallbackReviewedKeys: input.toolPolicy.reviewedCatalog,
     });
+    if (routineId) this.transfers.assertIndependent(routineId);
     return {
       routineId,
       nextFireAtMs: input.enabled ? nextRunAfter(input.schedule, input.timeZone, this.now()) : null,

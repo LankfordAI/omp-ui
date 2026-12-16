@@ -54,6 +54,51 @@ Settings that mirror the desktop's remote-access page (`remoteEnabled`,
 `remoteBind`, `remotePort`, `remoteToken`) persist in this root's registry, not
 Electron userData.
 
+## Persistent Agents
+
+Experimental, off by default. Use `omp-ui-lite agents status`, `enable`,
+`disable` or `stop-all` on the owner. The local control socket or locked offline
+registry is required; the LAN API has no setter. `OMP_UI_LITE_AGENTS` accepts
+`1`/`true` or `0`/`false` at boot and prevents conflicting edits. Verify
+isolation status before assigning work. Disabling stops owned work, not other
+sessions or independent Routines. On restart, overdue checks reconcile first.
+See [ownership and recovery](../../docs/architecture.md#persistent-agents-experimental).
+
+Host configuration uses explicit JSON arrays. A minimal example with a local
+OpenAI-compatible streaming provider and one reviewed text note:
+
+```sh
+export OMP_UI_AGENT_MODELS='[{"model":"inert","account":"fixture","endpoint":"http://127.0.0.1:8090/v1/chat/completions","credentialRef":"OMP_UI_AGENT_KEY_FIXTURE","maxTokens":512}]'
+export OMP_UI_AGENT_SOURCES='[{"source":"vault","label":"Replies","root":"/srv/notes","path":"replies.md"}]'
+```
+
+Supply the named key separately through protected host configuration. No
+OAuth store or ordinary provider variable is forwarded. Model selection is
+explicit; an unknown price requires both a bounded daily call and token limit.
+Set integer `inputMicroUsdPerMillion` and `outputMicroUsdPerMillion` for a
+priced binding. Zero autonomous allowance blocks spending. Direct messages are
+separate. Review the selected account, zone, frequency and limits before enabling
+work. Grant only the required source. In Team → Responsibilities add a condition,
+comparison text and a deadline. Missing evidence never counts as a missing reply.
+
+For tracked Project text use `source: project`, a registered absolute `project`
+and a relative `path`. Memory reads require selected bank and row IDs. MCP reads
+require a reviewed read-only operation and pinned schema. `OMP_UI_AGENT_WORKERS`
+selects a registered project, full commit, approved files and fixed test commands;
+Linux file mediation and rootless Podman are required for edits and tests.
+`OMP_UI_AGENT_PEERS` selects direct Fleet peers by host and peer ID, pinned HTTPS
+origin and fingerprint, approved remote agent IDs and a protected credential
+reference. Pair explicitly at both ends. A peer token never authorizes a general
+Agents command. No automatic checkout transfer or machine provisioning.
+
+Optional [channels](../../docs/remote-access.md#agent-notifications-and-access)
+start disconnected. Connect in Team → Settings, then set `OMP_UI_AGENT_CHANNELS`
+entries with `bindingId`, `revision` and a dedicated `credentialRef` beginning
+`OMP_UI_AGENT_CHANNEL_`. Rotate the secret and revision together. For Telegram
+use a numeric bot ID and `chat.sender.topic` (topic 0 for no topic). No external
+account is required. Import only exported text snapshots. Review selections and
+conflicts before confirming; imported records have no live channels or grants.
+
 ## Credentials
 
 Provider keys and machine secrets seal through `src/credentials`: AES-256-GCM,

@@ -256,6 +256,7 @@ describe("remote instance groups (issue #416)", () => {
 describe("isHomeView and goHome (issue #1327)", () => {
   type HomeSnapshot = Parameters<typeof isHomeView>[0];
   const base = (patch: Partial<HomeSnapshot> = {}): HomeSnapshot => ({
+    agentsView: null,
     tabs: [],
     activeTabId: null,
     artifacts: null,

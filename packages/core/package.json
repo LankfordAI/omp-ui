@@ -10,6 +10,14 @@
     "./types": "./src/types.ts",
     "./agents/launch": "./src/agents/launch.ts",
     "./agents/tools": "./src/agents/tools.ts",
+    "./agents/types": "./src/agents/types.ts",
+    "./agents/import": "./src/agents/import.ts",
+    "./agents/parse": "./src/agents/parse.ts",
+    "./agents/store": "./src/agents/store.ts",
+    "./agents/schedule": "./src/agents/schedule.ts",
+    "./memory-store": "./src/memory-store.ts",
+    "./agents/recovery": "./src/agents/recovery.ts",
+    "./agents/policy": "./src/agents/policy.ts",
     "./carryover-context": "./src/carryover-context.ts",
     "./model-role": "./src/model-role.ts",
     "./backend-channels": "./src/backend-channels.ts",
@@ -131,6 +139,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@noble/hashes": "^2.4.0",
     "@openuidev/lang-core": "^1.2.0",
     "js-yaml": "^4.3.2",
     "minimatch": "^11.0.5",
