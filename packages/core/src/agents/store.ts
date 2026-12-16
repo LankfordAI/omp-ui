@@ -5,7 +5,7 @@ import { scanSecrets } from "../vault-secret-shapes";
 import { activity, claim, enqueue, fence, reconcileStore } from "./store-execution";
 import { readPage } from "./store-page";
 import { accepted, blocked, canonical, conflict, hash, replay } from "./store-receipt";
-import { atomic, openStore } from "./store-schema";
+import { atomic, openStore, VERSION as AGENT_SCHEMA_VERSION } from "./store-schema";
 import { decide, manageItem, manageSchedule, resumeSchedules, type AgentRow } from "./store-work";
 import { fenceAgentParticipants } from "./store-participation";
 import {
@@ -21,7 +21,7 @@ import {
 } from "./store-studio";
 import type { Actor, AgentIntent, AgentPage, AgentQuery, AgentScheduleInput, AgentSettings, AgentState, Command, Execution, Receipt } from "./types";
 
-export { activity, enqueue, fence, accepted, blocked, canonical, conflict, hash, scanSecrets };
+export { AGENT_SCHEMA_VERSION, activity, enqueue, fence, accepted, blocked, canonical, conflict, hash, scanSecrets };
 export interface PreparedRoutine {
   routineId: string;
   value?: AgentScheduleInput;
