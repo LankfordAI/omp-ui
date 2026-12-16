@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentIntent, AgentRef } from "@omp-ui/core/agents/types";
 import { AgentService, type AgentServiceOptions } from "./service";
 import { AgentPeers } from "./peer";
+import { FleetPeerStore } from "@omp-ui/core";
+import { AgentPeerTransport } from "@omp-ui/server/agent-peer";
 import type { NativeTurn } from "./native";
 
 const actor = { kind: "operator", id: "operator" } as const;
@@ -81,6 +83,66 @@ it("creates a weekday briefing through Home and revises its only clock on a trus
   expect(after.schedules).toMatchObject([{ id: before.schedules[0].id, revision: 2, schedule: { expr: "30 10 * * 1-5" } }]);
   expect(after.items).toHaveLength(1);
   expect(turn).toHaveBeenCalledOnce();
+});
+
+it("keeps the aborted execution pending across unrelated stops until its handle settles", async () => {
+  await boot("observe");
+  const published: number[] = [];
+  options.onStatus = () => published.push(host.features().pendingStops);
+  const idle = await send({ kind: "create", name: "Idle", avatar: "I", purpose: "", modelId: null, timeZone: "UTC" });
+  const delayed = Promise.withResolvers<string>();
+  turn.mockReturnValueOnce(delayed.promise);
+  try {
+    await send({ kind: "send", text: "Hold this turn" }, 2);
+    await vi.advanceTimersByTimeAsync(1);
+    await send({ kind: "stop" }, 2);
+    expect(turn.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(host.features().pendingStops).toBe(1);
+    await host.submit(actor, { target: { hostId: ref.hostId, agentId: idle.id }, expectedRevision: 1,
+      requestId: randomUUID(), intent: { kind: "stop" } });
+    expect(host.features().pendingStops).toBe(1);
+    expect(published).toEqual([1]);
+  } finally {
+    delayed.resolve("discarded late answer");
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(published).toEqual([1, 0]);
+  expect(host.features().pendingStops).toBe(0);
+  expect(host.query(actor, { page: "thread", ref }).messages.map(m => m.text)).toEqual(["Hold this turn"]);
+});
+
+it("broadcasts the final peer acknowledgment after the local turn has drained", async () => {
+  const peer = { agentId: randomUUID(), hostId: randomUUID() };
+  const inbound = new FleetPeerStore(join(dir, "peers.json"));
+  const { peerId } = inbound.createPeer({ instanceId: peer.hostId, label: "Remote" }).peer;
+  options.peerCredentials = { inbound, outbound: () => `ompui_peer_${"x".repeat(43)}` };
+  options.env!.OMP_UI_AGENT_PEERS = JSON.stringify([{ approved: true, hostId: peer.hostId, peerId,
+    origin: "https://fixture.invalid", tlsFingerprint: `sha256:${"p".repeat(43)}`, credentialRef: randomUUID(),
+    agents: [{ agentId: peer.agentId, label: "Fixture" }] }]);
+  const ack = Promise.withResolvers<void>();
+  const socket = vi.spyOn(AgentPeerTransport.prototype, "requestPeer").mockImplementation(async (_, request) => {
+    if (request.verb === "stop") await ack.promise;
+    return { requestDigest: request.requestDigest, dispatchId: request.dispatchId,
+      state: request.verb === "stop" ? "stopped" : "pending" };
+  });
+  const roster = await boot("observe");
+  const published: number[] = [];
+  options.onStatus = () => published.push(host.features().pendingStops);
+  const status = roster.resources.find(r => r.verb === "status" && r.label.startsWith("To "))!;
+  const grant = await send({ kind: "grant", grant: { source: "peer", peer, resourceId: status.id,
+    effect: "allow", verb: "status", fields: ["pending"], expiresAt: null } }, 2);
+  turn.mockImplementationOnce(({ invoke }) => invoke({ kind: "askPeer", grantId: grant.id, text: "Status" }));
+  try {
+    await send({ kind: "send", text: "Request status" }, 3);
+    await vi.advanceTimersByTimeAsync(1);
+    await host.stopAll();
+    expect(socket.mock.calls.map(([, e]) => e.verb)).toEqual(["status", "stop"]);
+    expect(host.features().pendingStops).toBe(1);
+    expect(published.at(-1)).toBe(1);
+  } finally { ack.resolve(); }
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.features().pendingStops).toBe(0);
+  expect(published.at(-1)).toBe(0);
 });
 
 it("never applies a workspace stop addressed to a previously joined owner", async () => {

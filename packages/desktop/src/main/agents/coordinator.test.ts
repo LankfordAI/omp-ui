@@ -231,6 +231,18 @@ it.each(["pause", "revoke", "edit", "transfer"] as const)("aborts a started read
   expect(store.db.prepare("SELECT status FROM executions WHERE itemId=?").get(id)?.status).toBe("cancelled");
 });
 
+it.each(["blocked", "unknown", "private"])("correlates a %s failure without leaking to another session", async mode => {
+  const originSessionId = randomUUID();
+  const executionId = apply({ kind: "send", text: "Check status", originSessionId });
+  privateSession = mode === "private";
+  run.mockRejectedValueOnce(mode === "blocked" ? new KnownAgentFailure("not dispatched") : new Error("lost response"));
+  await advance();
+  await advance();
+  const notices = store.snapshot(operator, { page: "thread", ref }).messages.filter(m => m.role === "system");
+  expect(notices).toEqual([expect.objectContaining({ id: executionId, originSessionId: privateSession ? null : originSessionId,
+    text: expect.stringContaining(mode === "blocked" ? "Agent unavailable" : "Outcome unknown") })]);
+});
+
 it("distinguishes an unacknowledged abort from a confirmed stop and leaves other agents alone", async () => {
   const first = ref;
   apply({ kind: "send", text: "First" });

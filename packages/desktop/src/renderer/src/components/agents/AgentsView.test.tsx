@@ -232,6 +232,25 @@ describe("Agents workspace", () => {
     expect(container.textContent).toContain("box-a: Stop confirmed");
   });
 
+  it("confirms a paused workspace when the final status arrives without another command or page change", async () => {
+    const page = snapshot();
+    mount(page);
+    const state = useStore.getState().state!;
+    submit.mockImplementationOnce(async () => {
+      const paused = { ...page, seq: page.seq + 1, agents: page.agents.map(a => ({ ...a, state: "paused" as const })) };
+      useStore.setState({ agentsByHost: { [local]: paused }, agentsPage: paused,
+        state: { ...state, agentFeatures: { ...features, pendingStops: 1 } } });
+      return { id: crypto.randomUUID(), status: "accepted", revision: 0, itemId: null, reason: null };
+    });
+    act(() => button("Stop all").click());
+    await act(async () => button("Stop agents", document.querySelector('[role="alertdialog"]')!).click());
+    expect(container.textContent).toContain("1 stop pending");
+    expect(container.textContent).not.toContain("Stop confirmed");
+    act(() => useStore.setState({ state: { ...state, agentFeatures: { ...features, pendingStops: 0 } } }));
+    expect(container.textContent).toContain("This host: Stop confirmed");
+    expect(submit).toHaveBeenCalledOnce();
+  });
+
   it("never substitutes a new owner for a disconnected primary during stop confirmation", async () => {
     const page = snapshot();
     const joined = snapshot(remote);

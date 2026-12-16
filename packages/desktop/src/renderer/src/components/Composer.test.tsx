@@ -5752,11 +5752,13 @@ describe("Composer agent recipients", () => {
     expect(document.activeElement).toBe(composerInput());
   });
 
-  it.each(["Recorded reminder", "Which deadline?"])("shows the exact deterministic response: %s", async text => {
+  it.each(["Recorded reminder", "Which deadline?", "Agent unavailable. Review settings and retry.",
+    "Outcome unknown. Reconcile before retrying."])("shows only the correlated agent response: %s", async text => {
     setup();
     const reply = thread(1, "stale answer");
     const system = reply.messages.at(-1)!;
-    reply.messages.push({ ...system, id: receipt.id, text }, { ...system, id: "other", text: "unrelated" });
+    reply.messages.push({ ...system, id: receipt.id, originSessionId: otherSession, text: "unrelated origin" },
+      { ...system, id: receipt.id, text }, { ...system, id: "other", text: "unrelated" });
     backendMock.getAgents.mockResolvedValue(reply);
     renderComposer();
     press(typeDraft("remind me @lark"), "Enter");

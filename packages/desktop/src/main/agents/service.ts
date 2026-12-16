@@ -92,6 +92,14 @@ export class AgentService {
     this.pollAlerts();
   }
 
+  private publishStops(): void {
+    if (!this.admitted) return;
+    const pending = (this.coordinator?.pendingStops() ?? 0) + (this.peers?.pendingStops() ?? 0);
+    if (pending === this.status.pendingStops) return;
+    this.status.pendingStops = pending;
+    this.options.onStatus();
+  }
+
   private pollAlerts(): void {
     if (this.options.onAlert && this.admitted && this.channels) {
       const events = this.channels.alerts(this.lastAlert);
@@ -101,7 +109,7 @@ export class AgentService {
   }
 
   features(): AgentFeatures {
-    return { ...this.status, pendingStops: this.status.pendingStops + (this.peers?.pendingStops() ?? 0) };
+    return { ...this.status };
   }
 
   boot(): Promise<void> {
@@ -164,7 +172,11 @@ export class AgentService {
         probe: options.probe, broker: options.broker, turn: options.turn });
       const schedules = new AgentSchedules({ store, now: this.now, routines: options.routines,
         routinesEnabled: options.routinesEnabled, sources });
-      const peers = this.peers = new AgentPeers({ store, hostId: options.hostId, env, now: this.now, changed, enabled,
+      const peers = this.peers = new AgentPeers({ store, hostId: options.hostId, env, now: this.now, enabled,
+        changed: () => {
+          this.publishStops();
+          changed();
+        },
         peerCredentials: options.peerCredentials, permits: (itemId) => schedules.permits(itemId),
         runtime: { registryDir: options.registryDir, ompPath: options.ompPath, catalog, probe: options.probe,
           broker: options.broker, turn: options.turn } });
@@ -178,6 +190,7 @@ export class AgentService {
       const coordinator = new AgentCoordinator({ store, now: this.now, routinesEnabled: options.routinesEnabled,
         isPrivateSession: options.isPrivateSession,
         changed,
+        stopsChanged: () => this.publishStops(),
         pollAlerts: () => this.pollAlerts(),
         read: (agentId, grantId, signal) => runtime.read(agentId, grantId, signal),
         schedule: (now) => schedules.tick(now),
@@ -210,6 +223,8 @@ export class AgentService {
       if (ticket !== this.generation) return;
       this.status = { ...this.status, isolation: "blocked", reason: "Agent isolation or model configuration could not be verified" };
     }
+    // Include any persisted peer cancellations in the initial ready broadcast.
+    this.status.pendingStops = this.peers?.pendingStops() ?? 0;
     this.admitted = true;
     this.coordinator?.start();
     this.peers?.start();
@@ -326,10 +341,8 @@ export class AgentService {
         }
       }
       if (this.coordinator && (intent.kind === "stop" || intent.kind === "stopAll" || intent.kind === "archive")) {
-        const report = await this.coordinator.cancel(command.target);
+        await this.coordinator.cancel(command.target);
         await this.peers?.cancel(command.target?.agentId ?? null);
-        this.status = { ...this.status, pendingStops: report.pending };
-        this.options.onStatus();
       }
       if (this.admitted) this.coordinator?.wake();
     }
@@ -353,7 +366,7 @@ export class AgentService {
       if (disable) {
         store.apply(operator, { requestId: randomUUID(), target: null, expectedRevision: 0, intent: { kind: "stopAll" } }, this.now());
         this.options.onChange(this.options.hostId, store.sequence());
-        if (this.coordinator) this.status.pendingStops = (await this.coordinator.cancel(null)).pending;
+        await this.coordinator?.cancel(null);
         await this.peers?.cancel(null);
       }
     } finally {
@@ -363,6 +376,7 @@ export class AgentService {
       await this.coordinator?.dispose();
       await this.workers?.dispose();
       await this.peers?.dispose();
+      this.status.pendingStops = this.peers?.pendingStops() ?? 0;
       this.workers = undefined;
       this.peers = undefined;
       this.coordinator = undefined;

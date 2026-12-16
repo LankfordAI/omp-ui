@@ -16,6 +16,7 @@ interface Options {
   now(): number;
   routinesEnabled(): boolean;
   changed(): void;
+  stopsChanged?(): void;
   pollAlerts?(): void;
   run(execution: Execution, signal: AbortSignal): Promise<Result>;
   read(agentId: string, grantId: string, signal: AbortSignal): Promise<Snapshot>;
@@ -46,6 +47,14 @@ export class AgentCoordinator {
   constructor(private readonly options: Options) {
     this.store = options.store;
     this.seq = this.store.sequence();
+  }
+
+  // The live map owns the acknowledgment window. A stop request aborts the
+  // handle, but only settlement removes that execution from the count.
+  pendingStops(): number {
+    let pending = 0;
+    for (const job of this.live.values()) if (job.controller.signal.aborted) pending++;
+    return pending;
   }
 
   start(): void {
@@ -176,6 +185,7 @@ export class AgentCoordinator {
         job.done = this.execute(job, now).finally(() => {
           this.live.delete(execution.id);
           if (this.disposed) return;
+          if (job.controller.signal.aborted) this.options.stopsChanged?.();
           deliver(this.store, Math.max(now, this.options.now()), this.options.routinesEnabled(),
             this.options.isPrivateSession, this.options.permits);
           this.refresh();
@@ -209,6 +219,7 @@ export class AgentCoordinator {
   }
 
   private abort(job: Live, now: number): void {
+    if (job.controller.signal.aborted) return;
     const { execution: run, dispatch } = job;
     const db = this.store.db;
     this.store.transaction(() => {
@@ -233,6 +244,7 @@ export class AgentCoordinator {
       if (updated.changes) activity(db, run.agentId, now, dispatch ? "execution:unknown" : "execution:cancelled", run.itemId);
     });
     job.controller.abort();
+    if (!this.disposed) this.options.stopsChanged?.();
   }
 
   private async execute(job: Live, start: number): Promise<void> {
@@ -293,15 +305,18 @@ export class AgentCoordinator {
         WHERE e.id=? AND (e.status='blocked' OR i.state='waiting')`).get(run.id);
       const status = waiting || known ? "blocked" : "unknown";
       db.prepare("UPDATE effects SET status=?,leaseUntil=NULL WHERE id=? AND status='running'").run(status, dispatch);
-      const changed = db.prepare("UPDATE executions SET status=?,leaseUntil=NULL WHERE id=? AND status='running'").run(status, run.id);
-      if (waiting || !changed.changes) return;
+      const failed = db.prepare("UPDATE executions SET status=?,leaseUntil=NULL WHERE id=? AND status='running' RETURNING originSessionId")
+        .get(status, run.id);
+      if (waiting || !failed) return;
       const reason = known ? "Agent unavailable. Review settings and retry." : "Outcome unknown. Reconcile before retrying.";
       if (run.itemId) {
         db.prepare(`UPDATE items SET state=?,result=?,nextCheck=NULL,updatedAt=?,revision=revision+1 WHERE id=? AND state='active'`)
           .run(status, reason, now, run.itemId);
       } else if (run.kind === "direct") {
-        db.prepare("INSERT INTO messages(id,threadId,role,text,at,epoch) VALUES(?,?,'system',?,?,?)")
-          .run(randomUUID(), run.threadId, reason, now, run.epoch);
+        const origin = typeof failed.originSessionId === "string" && this.options.isPrivateSession?.(failed.originSessionId) === false
+          ? failed.originSessionId : null;
+        db.prepare("INSERT INTO messages(id,threadId,role,text,at,epoch,originSessionId) VALUES(?,?,'system',?,?,?,?)")
+          .run(run.id, run.threadId, reason, now, run.epoch, origin);
       }
       activity(db, run.agentId, now, `execution:${status}`, run.itemId);
     });
