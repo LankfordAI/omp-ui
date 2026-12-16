@@ -109,6 +109,9 @@ export async function runApprovedTest(files: WorkerFiles, tests: readonly Worker
     if (current && !current()) throw new Error(unavailable);
     signal.throwIfAborted();
     const name = `omp-test-${randomUUID()}`;
+    let output: string | null = null;
+    let runError: unknown;
+    let hasRunError = false;
     try {
       const result = await podman(home, env, [
         "run", "--rm", `--name=${name}`, "--pull=never", "--network=none", "--no-hosts", "--http-proxy=false",
@@ -123,12 +126,16 @@ export async function runApprovedTest(files: WorkerFiles, tests: readonly Worker
       ], 65_000, signal);
       signal.throwIfAborted();
       if (result.code >= 125) throw new Error(unavailable);
-      return `exit ${result.code}\n${result.output}`;
-    } finally {
-      // Killing the CLI alone does not stop conmon. Reap by our own random
-      // name even on abort/overflow, with an independent, bounded deadline.
-      const removed = await podman(home, env, ["rm", "--force", "--ignore", "--time=0", name], 5_000);
-      if (removed.code !== 0) throw new Error(unavailable);
+      output = `exit ${result.code}\n${result.output}`;
+    } catch (error) {
+      runError = error;
+      hasRunError = true;
     }
+    // Killing the CLI alone does not stop conmon. Reap by our own random
+    // name even on abort/overflow, with an independent, bounded deadline.
+    const removed = await podman(home, env, ["rm", "--force", "--ignore", "--time=0", name], 5_000);
+    if (removed.code !== 0) throw new Error(unavailable);
+    if (hasRunError) throw runError;
+    return output!;
   } finally { rmSync(home, { recursive: true, force: true }); }
 }

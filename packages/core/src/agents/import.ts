@@ -33,7 +33,9 @@ const MiB = 1024 * 1024;
 const encoder = new TextEncoder();
 const bytes = (s: string) => encoder.encode(s).length;
 const digest = (value: unknown) => bytesToHex(sha256(encoder.encode(JSON.stringify(value))));
+// eslint-disable-next-line no-control-regex
 const binary = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\uD800-\uDFFF\uFFFD]/u;
+// eslint-disable-next-line no-control-regex
 const dangerous = /^(?:#!|MZ(?:\x90|P|\s)|PK\x03\x04|7z\xbc\xaf|Rar!|!<arch>|SQLite format 3|%PDF-|@echo off|\[Desktop Entry\]|version https:\/\/git-lfs\.github\.com)/i;
 const credentials = /\b\d{7,12}:[\w-]{32,}|\b(?:bearer|basic)\s+[\w+./=-]{6,}|:\/\/[^\s/:]+:[^\s/]+@|(?:api[ _-]?key|token|secret|password|passwd|authorization|cookie|credential|private[ _-]?key)["']?\s*[:=]/i;
 
@@ -110,7 +112,7 @@ const record = (value: unknown): value is Fields => !!value && typeof value === 
 // schedule. Inspect structural tokens only; let JSON.parse enforce JSON syntax.
 function readJobs(text: string): unknown[] {
   const stack: Set<string>[] = [];
-  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}\[\]]/g)) {
+  for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?|[{}[\]]/g)) {
     const s = token[0];
     if (s === "{" || s === "[") {
       if (stack.length >= 12) throw new Error("Automation export is too deeply nested");

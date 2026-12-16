@@ -8,7 +8,7 @@ import { createAgentsSlice } from "./agents";
 const { read, submit, backendFor } = vi.hoisted(() => {
   const read = vi.fn();
   const submit = vi.fn();
-  return { read, submit, backendFor: vi.fn((_instance: string | null) => ({ getAgents: read, commandAgent: submit })) };
+  return { read, submit, backendFor: vi.fn<(instance: string | null) => { getAgents: typeof read; commandAgent: typeof submit }>(() => ({ getAgents: read, commandAgent: submit })) };
 });
 vi.mock("../../backend", () => ({ backendFor, displayMessage: String }));
 vi.mock("./view", () => ({ bumpNavigationGeneration: vi.fn() }));

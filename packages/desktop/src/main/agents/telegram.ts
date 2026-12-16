@@ -75,6 +75,7 @@ function inThread(message: z.infer<typeof sent>, chat: number, topic: number): b
 function plainText(raw: string, token: string): string | null {
   // One atomic send; splitting would make partial sends impossible to reconcile.
   if (raw.length > 8192 || /[\uD800-\uDFFF]/u.test(raw)) return null;
+  // eslint-disable-next-line no-control-regex
   const text = raw.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Bidi_Control}]/gu, "").trim();
   if (!text || (text.length > 4096 && Array.from(text).length > 4096) || text.includes(token) ||
       /\d{6,16}:[\w-]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text) || scanSecrets(text)) return null;

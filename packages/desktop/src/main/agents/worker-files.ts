@@ -30,6 +30,7 @@ export function allowedPath(path: string): boolean {
 
 function textOnly(text: string): void {
   requireSafe(typeof text === "string" && Buffer.byteLength(text) <= limit &&
+    // eslint-disable-next-line no-control-regex
     !/[\p{Cs}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text));
   // Defense in depth on top of the explicit source allowlist. Never stage the
   // rest of the checkout, even if Git happens to track it.

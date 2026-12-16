@@ -389,6 +389,8 @@ describe("Lab view", () => {
       fleet: null,
       fleetTerminal: null,
       artifacts: null,
+      agentsView: null,
+      agentsPage: null,
       routinesOpen: false,
       customizationsOpen: false,
     });

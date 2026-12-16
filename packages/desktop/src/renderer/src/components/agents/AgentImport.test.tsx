@@ -11,7 +11,7 @@ import { AgentsView } from "./AgentsView";
 
 const { backendFor, getAgents } = vi.hoisted(() => {
   const getAgents = vi.fn<() => Promise<AgentPage>>();
-  return { getAgents, backendFor: vi.fn((_instanceId: string | null) => ({ getAgents })) };
+  return { getAgents, backendFor: vi.fn<(instanceId: string | null) => { getAgents: typeof getAgents }>(() => ({ getAgents })) };
 });
 vi.mock("../../backend", () => ({ backend: {}, backendFor }));
 

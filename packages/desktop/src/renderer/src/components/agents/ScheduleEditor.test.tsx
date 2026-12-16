@@ -56,7 +56,7 @@ function page(owner = agent): AgentPage {
     activity: [], messages: [], bindings: [], models: [], decisions: [], threads: [], knowledge: [], versions: [],
   };
 }
-const submitAgent = vi.fn(async (command: Command, _hostId?: string): Promise<Receipt> => ({
+const submitAgent = vi.fn<(command: Command, hostId?: string) => Promise<Receipt>>(async (command) => ({
   id: digest, revision: command.expectedRevision, status: "accepted", reason: policy, itemId,
 }));
 const runRoutineNow = vi.fn();

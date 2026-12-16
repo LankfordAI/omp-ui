@@ -18,6 +18,7 @@ export function ingest(store: AgentStore, event: AgentEvent, now: number): Recei
   if (typeof bindingId !== "string" || typeof itemId !== "string" || !Number.isSafeInteger(bindingRevision) ||
       typeof eventKey !== "string" || !/^[\w@.:-]{1,128}$/.test(eventKey) || typeof text !== "string" ||
       !Number.isSafeInteger(at) || Math.abs(now - at) > 300_000 || Buffer.byteLength(text) > 32_768 ||
+      // eslint-disable-next-line no-control-regex
       /[\u0000-\u0008\u000b\u000e-\u001f\u007f\uD800-\uDFFF]/u.test(text) || scanSecrets(text) ||
       /\b\d{7,12}:[A-Za-z0-9_-]{32,}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) {
     return blocked("", 0, "Invalid event");
