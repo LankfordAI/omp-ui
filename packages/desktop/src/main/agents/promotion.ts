@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
+import { parseSessionPrefix } from "@omp-ui/core";
 import { scanSecrets, hash, accepted, type AgentStore } from "@omp-ui/core/agents/store";
 import type { Actor, Command, PromotionEntry, Receipt } from "@omp-ui/core/agents/types";
 
@@ -16,11 +17,15 @@ export function promotionEntries(root: string, lineage: string, sessionId: strin
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.nlink !== 1 || stat.size > 8 * 1024 * 1024) throw new Error("Session not eligible for promotion");
-    const [first, ...lines] = readFileSync(fd, "utf8").split("\n");
-    const header = JSON.parse(first);
-    if (header.type !== "session" || header.id !== sessionId) throw new Error("Wrong session");
+    // Like the session scanner, allow omp's optional padded title slot before
+    // the session header. Never accept prose before the verified identity.
+    const contents = readFileSync(fd, "utf8");
+    if (parseSessionPrefix(contents.slice(0, 4096)).id !== sessionId) throw new Error("Wrong session");
+    const lines = contents.split("\n");
+    const header = JSON.parse(lines[0]).type === "title" ? 1 : 0;
+    if (JSON.parse(lines[header]).type !== "session") throw new Error("Missing session header");
     const entries: PromotionEntry[] = [];
-    for (const line of lines.slice(-200)) {
+    for (const line of lines.slice(Math.max(header + 1, lines.length - 200))) {
       if (!line) continue;
       const row = JSON.parse(line);
       const message = row.message;
