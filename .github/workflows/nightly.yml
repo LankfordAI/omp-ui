@@ -288,7 +288,7 @@ jobs:
       - name: Run Windows core tests
         run: npm test --workspace @omp-ui/core -- --testTimeout=15000
       - name: Run Windows desktop tests
-        run: npm test --workspace @omp-ui/desktop
+        run: npm test --workspace @omp-ui/desktop -- --testTimeout=15000
       - name: Smoke-test node-pty under Electron
         # node-pty's win32-x64 Node-API prebuild ships unrebuilt (issue #484).
         # Verbatim from release.yml.

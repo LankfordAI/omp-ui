@@ -14,8 +14,8 @@ import { AgentSources } from "./sources";
 const isolated = supportsIsolatedAgentStorage();
 
 function fixture() {
-  // A short (8.3) temp spelling never equals realpathSync.native on Windows.
-  const registryDir = realpathSync(mkdtempSync(join(tmpdir(), "agent-runtime-")));
+  // Only the native binding expands a short (8.3) temp spelling on Windows.
+  const registryDir = realpathSync.native(mkdtempSync(join(tmpdir(), "agent-runtime-")));
   const hostId = randomUUID();
   const store = new AgentStore({ registryDir, hostId });
   onTestFinished(() => {
