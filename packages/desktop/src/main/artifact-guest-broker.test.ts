@@ -211,6 +211,33 @@ describe("artifact guest broker authority", () => {
     f.invalidate("thumbnail", [SOURCE.artifactId]);
     expect(await f.invoke("artifact-runtime:load")).toMatchObject({ readOnly: false });
   });
+
+  it("forwards bounded guest console-message errors (capped at 3) and revokes on main-frame did-fail-load", async () => {
+    const f = await fixture();
+    // Non-error levels are ignored.
+    f.guest.emit("console-message", { level: "info", message: "hello" });
+    f.guest.emit("console-message", { level: 1, message: "warn" });
+    expect(f.root.sent.filter((row) => row[0] === "artifact-host:surface-notice" && (row[1] as { reason?: string }).reason === "script-error")).toHaveLength(0);
+
+    // Distinct error messages are forwarded up to 3 per surface.
+    f.guest.emit("console-message", { level: "error", message: "Uncaught ReferenceError: foo is not defined" });
+    f.guest.emit("console-message", { level: 3, message: "Uncaught ReferenceError: foo is not defined" }); // duplicate
+    f.guest.emit("console-message", { level: 3, message: "Uncaught TypeError: bar" });
+    f.guest.emit("console-message", { level: "error", message: "Uncaught RangeError: baz" });
+    f.guest.emit("console-message", { level: "error", message: "Uncaught Error: fourth ignored" });
+
+    const errorNotices = f.root.sent
+      .filter((row) => row[0] === "artifact-host:surface-notice" && (row[1] as { reason?: string }).reason === "script-error")
+      .map((row) => row[1] as { message: string });
+    expect(errorNotices).toHaveLength(3);
+    expect(errorNotices[0]?.message).toContain("ReferenceError: foo is not defined");
+
+    // ERR_ABORTED (-3) does not revoke; real main-frame failure revokes as crashed.
+    f.guest.emit("did-fail-load", {}, -3, "ERR_ABORTED", "about:blank", true);
+    expect(f.root.sent.some((row) => row[0] === "artifact-host:surface-notice" && (row[1] as { reason?: string }).reason === "crashed")).toBe(false);
+    f.guest.emit("did-fail-load", {}, -2, "ERR_FAILED", "about:blank", true);
+    expect(f.root.sent.some((row) => row[0] === "artifact-host:surface-notice" && (row[1] as { reason?: string }).reason === "crashed")).toBe(true);
+  });
 });
 
 describe("artifact bounded inputs", () => {

@@ -12,6 +12,7 @@ import {
   HTML_ARTIFACT_MIN_HEIGHT,
   HTML_ARTIFACT_STATIC_CSP,
   htmlArtifactDataUrl,
+  htmlArtifactResultText,
   isHtmlArtifactRequestAllowed,
   parseHtmlArtifactArgs,
 } from "./html-artifact";
@@ -286,5 +287,13 @@ describe("artifactsSpecDocument", () => {
     expect(doc).toContain("1 MiB");
     expect(doc).toContain("32 datasets");
     expect(doc).toContain("depth 64");
+  });
+});
+
+describe("htmlArtifactResultText", () => {
+  it("tells the model the card renders directly below the final reply", () => {
+    const text = htmlArtifactResultText({ title: "Demo", html: "<p>hi</p>", height: 320 });
+    expect(text).toContain("directly below your final reply");
+    expect(text).not.toContain("above");
   });
 });

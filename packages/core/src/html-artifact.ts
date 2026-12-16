@@ -190,7 +190,7 @@ export function parseHtmlArtifactArgs(
  *  the viewer, not the owner answering here. */
 export function htmlArtifactResultText(args: HtmlArtifactArgs): string {
   return (
-    `Rendered "${args.title}" (${utf8Length(args.html)} bytes) flush in the user's transcript, sized to its own content height. ` +
+    `Rendered "${args.title}" (${utf8Length(args.html)} bytes) directly below your final reply in the user's transcript, sized to its own content height. ` +
     "Its scripts run sandboxed with no network, storage, popups, forms, or navigation; " +
     "if the user turned artifact scripts off in Settings, it shows as a static document."
   );

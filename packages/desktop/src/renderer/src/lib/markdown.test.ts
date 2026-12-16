@@ -1879,4 +1879,52 @@ describe("rich markdown directives, alerts, details, diffs, and locations (#1752
     }
     expect(parseMarkdownCached(doc)).toEqual(parseMarkdown(doc));
   });
+
+  it("parses ![alt](url) image syntax as a link span with isImage without a stray bang", () => {
+    expect(parseMarkdown("![Orca Bots](https://orca.dev/docs/bots/needs-you.webp)")).toEqual([
+      {
+        kind: "p",
+        spans: [
+          {
+            kind: "link",
+            href: "https://orca.dev/docs/bots/needs-you.webp",
+            isImage: true,
+            spans: [{ kind: "text", text: "Orca Bots" }],
+          },
+        ],
+      },
+    ]);
+    expect(parseMarkdown("![](https://orca.dev/shot.png)")).toEqual([
+      {
+        kind: "p",
+        spans: [
+          {
+            kind: "link",
+            href: "https://orca.dev/shot.png",
+            isImage: true,
+            spans: [{ kind: "text", text: "shot.png" }],
+          },
+        ],
+      },
+    ]);
+    expect(parseMarkdown("![Shot](local://meet-atlas.webp)")).toEqual([
+      {
+        kind: "p",
+        spans: [
+          {
+            kind: "link",
+            href: "local://meet-atlas.webp",
+            isImage: true,
+            spans: [{ kind: "text", text: "Shot" }],
+          },
+        ],
+      },
+    ]);
+    expect(parseMarkdown("![incomplete](local://demo")).toEqual([
+      { kind: "p", spans: [{ kind: "text", text: "![incomplete](local://demo" }] },
+    ]);
+    expect(parseMarkdown("!not-a-link")).toEqual([
+      { kind: "p", spans: [{ kind: "text", text: "!not-a-link" }] },
+    ]);
+  });
 });

@@ -70,6 +70,7 @@ function ArtifactSurface({
 }) {
   const theme = useTheme();
   const [failed, setFailed] = useState(false);
+  const [scriptError, setScriptError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const scriptsSetting = useStore((s) => s.state?.htmlArtifactScripts ?? true);
   const scripts = scriptsSetting && IS_ELECTRON;
@@ -102,27 +103,51 @@ function ArtifactSurface({
     // guest otherwise shows a dead rectangle with no explanation. Host-owned
     // text, same posture as `artifacts.staticHint`; no new guest capability.
     const onGone = (): void => setFailed(true);
+    const onFailLoad = (event: Event): void => {
+      const isMainFrame = "isMainFrame" in event ? event.isMainFrame : true;
+      const errorCode = "errorCode" in event ? event.errorCode : undefined;
+      if (isMainFrame !== false && errorCode !== -3) setFailed(true);
+    };
+    const onConsole = (event: Event): void => {
+      const level = "level" in event ? event.level : undefined;
+      const rawMessage = "message" in event ? event.message : undefined;
+      if ((level === 3 || level === "error") && typeof rawMessage === "string") {
+        const clean = [...rawMessage]
+          .map((ch) => {
+            const code = ch.charCodeAt(0);
+            return code < 32 || code === 127 ? " " : ch;
+          })
+          .join("")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 240);
+        if (clean !== "") setScriptError((prev) => prev ?? clean);
+      }
+    };
+    setScriptError(null);
     el.addEventListener("did-navigate-in-page", onHeight);
-    el.addEventListener("did-fail-load", onGone);
+    el.addEventListener("did-fail-load", onFailLoad);
     el.addEventListener("render-process-gone", onGone);
+    el.addEventListener("console-message", onConsole);
     return () => {
       el.removeEventListener("did-navigate-in-page", onHeight);
-      el.removeEventListener("did-fail-load", onGone);
+      el.removeEventListener("did-fail-load", onFailLoad);
       el.removeEventListener("render-process-gone", onGone);
+      el.removeEventListener("console-message", onConsole);
     };
   }, [src, reload]);
   if (failed) {
     return (
       <div role="alert" className={cn(frameClass, "flex items-center gap-2 border border-line bg-surface px-3 text-xs text-ink-dim")} style={style}>
         <span className="min-w-0 flex-1 break-words">This artifact failed to load.</span>
-        <Button onClick={() => { setFailed(false); setReload((value) => value + 1); }}>Reload</Button>
+        <Button onClick={() => { setFailed(false); setScriptError(null); setReload((value) => value + 1); }}>Reload</Button>
       </div>
     );
   }
   if (src === null) {
     return <iframe title={title} sandbox="" srcDoc={doc} className={frameClass} style={style} />;
   }
-  return createElement("webview", {
+  const webview = createElement("webview", {
     key: reload,
     ref,
     src,
@@ -131,6 +156,19 @@ function ArtifactSurface({
     className: frameClass,
     style: { display: "flex", ...style },
   });
+  if (scriptError === null) return webview;
+  return (
+    <div className="flex w-full flex-col">
+      <div role="alert" data-artifact-script-error className="flex flex-wrap items-center gap-2 border border-line bg-rose/10 px-2.5 py-1 text-xs text-rose">
+        <span className="min-w-0 flex-1 break-words">Script error: {scriptError}</span>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button size="xs" variant="ghost" onClick={() => { setScriptError(null); setReload((value) => value + 1); }}>Reload</Button>
+          <Button size="xs" variant="ghost" onClick={() => setScriptError(null)}>Dismiss</Button>
+        </div>
+      </div>
+      {webview}
+    </div>
+  );
 }
 
 function ArtifactViewer({ html, title, hint, onClose }: { html: string; title: string; hint?: string; onClose: () => void }) {
@@ -164,6 +202,7 @@ function ArtifactActions({
   item,
   tabId,
   title,
+  framed = false,
   onResolvedDraft,
   onHistorical,
   container,
@@ -172,6 +211,7 @@ function ArtifactActions({
   item: ToolItem;
   tabId: string;
   title: string;
+  framed?: boolean;
   onResolvedDraft: (draftId: string | null) => void;
   onHistorical: (value: boolean) => void;
   container: HTMLElement | null;
@@ -208,7 +248,7 @@ function ArtifactActions({
         const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(artifactCanonicalJson(hashableArgs)));
         sourceHash = [...new Uint8Array(digest)].map((value) => value.toString(16).padStart(2, "0")).join("");
       }
-      if (!ownerPresent) return;
+      if (canceled || generation !== resolution.current || !ownerPresent) return;
       const next = await backend.artifactResolveSource({ tabId, sessionId, toolCallId: item.toolCallId || null, sourceHash, ...(item.artifactDraft ? { draftId: item.artifactDraft.draftId } : {}) });
       if (canceled || generation !== resolution.current) return;
       setLookup(next); setError(null);
@@ -266,7 +306,13 @@ function ArtifactActions({
         : <Button disabled={busy} onClick={() => { if (publishable.status === "kept") useStore.getState().openArtifacts({artifactId: publishable.artifact.artifactId}); else if (publishable.draft.artifactId) void keep(false); else { setKeepTitle(title); setTitling(true); } }}>{publishable.status === "kept" ? "Open in library" : publishable.draft.artifactId ? "Keep as new" : "Keep"}</Button>}
     </>, container)}
     {showPersistentDraftBar && lookup.status === "draft" && (
-      <div data-artifact-draft-bar className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised/70 px-2.5 py-1.5 text-xs">
+      <div
+        data-artifact-draft-bar
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-2 bg-raised/70 px-2.5 py-1.5 text-xs",
+          framed ? "border-t border-line" : "mt-2 rounded-md border border-line",
+        )}
+      >
         <div className="min-w-0 flex-1 space-y-0.5 text-ink-dim">
           <p className="font-medium text-ink">
             {lookup.candidate
@@ -394,7 +440,7 @@ export function HtmlArtifactCard({ item, tabId, deferred = false }: { item: Tool
     );
   }
   return <>
-    {shown !== null && <div ref={rowRef} className="group relative animate-rise">
+    {shown !== null && <div ref={rowRef} className={cn("group relative animate-rise", managed && !expanded && "overflow-hidden rounded-lg border border-line bg-surface")}>
       <div style={managed && expanded ? {height: frameHeight} : undefined}>
         {createElement(managed ? "dialog" : "div", {
           ref: managed ? dialogRef : undefined,
@@ -416,7 +462,7 @@ export function HtmlArtifactCard({ item, tabId, deferred = false }: { item: Tool
         </>)}
       </div>
       {expanded && !managed && <ArtifactViewer html={shown.html} title={title} hint={scriptsOffHint ? IS_ELECTRON ? "This artifact uses scripts, which are off in Settings → Artifacts." : "This viewer never runs artifact scripts; interactive behavior did not run." : undefined} onClose={() => setExpanded(false)} />}
-      {tabId && <ArtifactActions item={item} tabId={tabId} title={title} onResolvedDraft={setDraftId} onHistorical={setHistorical} container={actions} surfaceHandleRef={surfaceHandleRef} />}
+      {tabId && <ArtifactActions item={item} tabId={tabId} title={title} framed={managed && !expanded} onResolvedDraft={setDraftId} onHistorical={setHistorical} container={actions} surfaceHandleRef={surfaceHandleRef} />}
     </div>}
     {item.status === "running" && <div className="flex items-center gap-2 animate-rise"><span className="text-xs text-ink-faint">Running</span><div className="flex-1"><ProgressSweep tone="copper" /></div></div>}
     {slab !== null && <Slab className="max-h-48 animate-rise" tone={item.status === "error" ? "rose" : "neutral"}>{linkify(slab)}</Slab>}

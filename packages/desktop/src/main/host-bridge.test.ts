@@ -387,6 +387,44 @@ describe("HostBridge render_ui and omp-ui://openui/spec (issue #1584)", () => {
     });
     expect(String((af.sent[0] as Record<string, unknown>).content)).toContain("valueFile");
   });
+
+  it("supports query strings and :start-end line selectors on omp-ui://artifacts/spec and rejects unknown artifacts paths cleanly", async () => {
+    const af = artifactFixture();
+    af.bridge.route("t1", uriRequestFrame("aspec-q", "omp-ui://artifacts/spec?v=1", "read"), af.send);
+    af.bridge.route("t1", uriRequestFrame("aspec-lines", "omp-ui://artifacts/spec:1-3", "read"), af.send);
+    af.bridge.route("t1", uriRequestFrame("aunknown", "omp-ui://artifacts/unknown", "read"), af.send);
+    await settled();
+    expect(af.sent[0]).toMatchObject({
+      type: "host_uri_result",
+      id: "aspec-q",
+      contentType: "text/markdown",
+    });
+    expect(af.sent[0]).not.toHaveProperty("isError");
+    expect(af.sent[1]).toMatchObject({
+      type: "host_uri_result",
+      id: "aspec-lines",
+      contentType: "text/markdown",
+    });
+    expect(String((af.sent[1] as Record<string, unknown>).content).split("\n")).toHaveLength(3);
+    expect(af.sent[2]).toMatchObject({
+      type: "host_uri_result",
+      id: "aunknown",
+      isError: true,
+    });
+    expect(String((af.sent[2] as Record<string, unknown>).error)).toContain('unknown omp-ui resource "artifacts/unknown"');
+  });
+
+  it("preserves colons in session summary URIs without applying doc line-selector splitting", async () => {
+    const f = fixture();
+    f.bridge.route("t1", uriRequestFrame("sess-colon", "omp-ui://sessions/a:b/summary", "read"), f.send);
+    await settled();
+    expect(f.sent[0]).toMatchObject({
+      type: "host_uri_result",
+      id: "sess-colon",
+      isError: true,
+    });
+    expect(String((f.sent[0] as Record<string, unknown>).error)).not.toContain("unknown omp-ui resource");
+  });
 });
 
 const artifactCleanups: (() => void)[] = [];

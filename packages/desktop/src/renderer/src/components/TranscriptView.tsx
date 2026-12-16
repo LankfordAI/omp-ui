@@ -550,7 +550,7 @@ function ThinkingPane({ text, live }: { text: string; live: boolean }) {
     <div
       ref={ref}
       data-selectable
-      className="mt-1 max-h-64 overflow-y-auto text-sm leading-[1.6] text-ink-mid [&_.space-y-3]:space-y-2"
+      className="mt-1 max-h-64 overflow-y-auto text-sm leading-[1.6] text-ink-mid [&_.space-y-2\.5]:space-y-1.5"
     >
       <Markdown text={text} streaming={live} />
     </div>
@@ -3363,7 +3363,7 @@ export function TranscriptView({
                   </div>
                 )}
                 {exchange.postReplyPinnedRows.length > 0 && (
-                  <div className="flex flex-col gap-1.5">
+                  <div className="mt-1 flex flex-col gap-2">
                     {exchange.postReplyPinnedRows.map((row, i) => renderCleanRow(row, i))}
                   </div>
                 )}

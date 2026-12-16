@@ -1,13 +1,14 @@
 /** Shared preview kind detection and bounded media-header confirmation. No Node imports. */
 
-export type PreviewKind = "image" | "svg" | "markdown" | "video" | "audio";
+export type PreviewKind = "image" | "svg" | "markdown" | "html" | "video" | "audio";
 export type MediaPreviewKind = "image" | "video" | "audio";
-export type SourcePreviewKind = "svg" | "markdown";
+export type SourcePreviewKind = "svg" | "markdown" | "html";
 
 export const PREVIEW_CAPS: Readonly<Record<PreviewKind, number>> = Object.freeze({
   image: 24 * 1024 * 1024,
   svg: 2 * 1024 * 1024,
   markdown: 2 * 1024 * 1024,
+  html: 2 * 1024 * 1024,
   video: 32 * 1024 * 1024,
   audio: 16 * 1024 * 1024,
 });
@@ -25,6 +26,8 @@ const EXTENSIONS: Readonly<Record<string, PreviewKind>> = Object.freeze({
   svg: "svg",
   md: "markdown",
   markdown: "markdown",
+  html: "html",
+  htm: "html",
   mp4: "video",
   webm: "video",
   mov: "video",
@@ -57,7 +60,7 @@ export function isMediaPreviewKind(kind: PreviewKind | null): kind is MediaPrevi
 }
 
 export function isSourcePreviewKind(kind: PreviewKind | null): kind is SourcePreviewKind {
-  return kind === "svg" || kind === "markdown";
+  return kind === "svg" || kind === "markdown" || kind === "html";
 }
 
 export function previewKindLabel(kind: MediaPreviewKind | SourcePreviewKind): string {
@@ -66,6 +69,8 @@ export function previewKindLabel(kind: MediaPreviewKind | SourcePreviewKind): st
       return "Image";
     case "svg":
       return "SVG";
+    case "html":
+      return "HTML";
     case "markdown":
       return "Markdown";
     case "video":

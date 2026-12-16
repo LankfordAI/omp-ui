@@ -18,6 +18,7 @@ export interface ArtifactPreparedSurface {
 export type ArtifactSurfaceNotice =
   | { surfaceId: string; reason: "changed" | "disabled" | "released" | "crashed"; reloadRequired: true }
   | { surfaceId: string; reason: "saving" | "saved" | "not-saved"; reloadRequired: false; stateRevision?: number; dataSnapshotId?: string }
+  | { surfaceId: string; reason: "script-error"; reloadRequired: false; message: string }
   | { surfaceId: string; reason: "escape"; reloadRequired: false }
   | { surfaceId: string; reason: "ready"; reloadRequired: false };
 export interface ArtifactHostBridge {

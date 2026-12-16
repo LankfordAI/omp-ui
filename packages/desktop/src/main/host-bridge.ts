@@ -23,7 +23,6 @@ import {
   HOST_NOTIFY_TOOL_NAME,
   ARTIFACT_CAPTURE_TOOL_NAME,
   ARTIFACTS_SPEC_RESOURCE_PATH,
-  ARTIFACTS_SPEC_URI,
   artifactsSpecDocument,
   type HostToolCall,
   HTML_ARTIFACT_TOOL_NAME,
@@ -1710,20 +1709,6 @@ export class HostBridge {
       );
       return;
     }
-    if (request.url === ARTIFACTS_SPEC_URI) {
-      this.answer(request.id, hostUriReadResult(request.id, artifactsSpecDocument(), "text/markdown"), send);
-      return;
-    }
-    if (request.url.startsWith("omp-ui://artifacts/")) {
-      try {
-        if (this.deps.artifacts === undefined) throw new Error("Artifact library is unavailable");
-        const content = this.deps.artifacts.readHostUri({ tabId, url: request.url });
-        this.answer(request.id, hostUriReadResult(request.id, content, "application/json"), send);
-      } catch (error) {
-        this.answer(request.id, hostUriErrorResult(request.id, error instanceof Error ? error.message : "Artifact read refused"), send);
-      }
-      return;
-    }
     const parsed = parseHostUrl(request.url);
     if (parsed === null || parsed.scheme !== HOST_URI_SCHEME) {
       const scheme = parsed !== null ? parsed.scheme : request.url;
@@ -1735,16 +1720,35 @@ export class HostBridge {
       return;
     }
     const queryAt = parsed.resource.indexOf("?");
-    const resourcePath = queryAt === -1 ? parsed.resource : parsed.resource.slice(0, queryAt);
+    const rawResourcePath = queryAt === -1 ? parsed.resource : parsed.resource.slice(0, queryAt);
     const query = queryAt === -1 ? "" : parsed.resource.slice(queryAt + 1);
-    if (resourcePath === "sessions" || SESSION_SUMMARY_RESOURCE.test(resourcePath)) {
-      await this.answerSessions(request.id, resourcePath, query, send);
+    if (rawResourcePath === "sessions" || SESSION_SUMMARY_RESOURCE.test(rawResourcePath)) {
+      await this.answerSessions(request.id, rawResourcePath, query, send);
       return;
     }
+    if (rawResourcePath.startsWith("artifacts/reference/")) {
+      try {
+        if (this.deps.artifacts === undefined) throw new Error("Artifact library is unavailable");
+        const content = this.deps.artifacts.readHostUri({ tabId, url: request.url });
+        this.answer(request.id, hostUriReadResult(request.id, content, "application/json"), send);
+      } catch (error) {
+        this.answer(request.id, hostUriErrorResult(request.id, error instanceof Error ? error.message : "Artifact read refused"), send);
+      }
+      return;
+    }
+    const { resourcePath, lineRange, invalidSelector } = splitDocLineSelector(rawResourcePath);
+    const answerMarkdownDoc = (doc: string): void => {
+      if (invalidSelector !== null) {
+        this.answer(request.id, hostUriErrorResult(request.id, invalidSelector), send);
+        return;
+      }
+      const content = lineRange === null ? doc : sliceMarkdownLines(doc, lineRange.start, lineRange.end);
+      this.answer(request.id, hostUriReadResult(request.id, content, "text/markdown"), send);
+    };
     const openUiSpecMatch = parseOpenUiSpecResourcePath(resourcePath);
     if (openUiSpecMatch !== null) {
       if (openUiSpecMatch.kind === "core") {
-        this.answer(request.id, hostUriReadResult(request.id, openUiSpecDocument(), "text/markdown"), send);
+        answerMarkdownDoc(openUiSpecDocument());
         return;
       }
       if (openUiSpecMatch.known === null) {
@@ -1758,15 +1762,11 @@ export class HostBridge {
         );
         return;
       }
-      this.answer(
-        request.id,
-        hostUriReadResult(request.id, openUiSpecSectionDocument(openUiSpecMatch.known), "text/markdown"),
-        send,
-      );
+      answerMarkdownDoc(openUiSpecSectionDocument(openUiSpecMatch.known));
       return;
     }
     if (resourcePath === ARTIFACTS_SPEC_RESOURCE_PATH) {
-      this.answer(request.id, hostUriReadResult(request.id, artifactsSpecDocument(), "text/markdown"), send);
+      answerMarkdownDoc(artifactsSpecDocument());
       return;
     }
     const guideMatch = parseGuideResourcePath(resourcePath);
@@ -1796,13 +1796,11 @@ export class HostBridge {
       try {
         const res = await this.deps.guide(tabId, guideMatch.known);
         if (!this.pending.has(request.id)) return;
-        this.answer(
-          request.id,
-          res.ok
-            ? hostUriReadResult(request.id, res.content, "text/markdown")
-            : hostUriErrorResult(request.id, res.error),
-          send,
-        );
+        if (res.ok) {
+          answerMarkdownDoc(res.content);
+        } else {
+          this.answer(request.id, hostUriErrorResult(request.id, res.error), send);
+        }
       } catch (error) {
         if (!this.pending.has(request.id)) return;
         this.answer(
@@ -1910,6 +1908,54 @@ export class HostBridge {
 
 /** `omp-ui://sessions/<id>/summary`: one owned session's summary (#768). */
 const SESSION_SUMMARY_RESOURCE = /^sessions\/([^/?#]+)\/summary$/;
+
+interface DocLineRange {
+  start: number;
+  end: number | null;
+}
+
+function splitDocLineSelector(rawResourcePath: string): {
+  resourcePath: string;
+  lineRange: DocLineRange | null;
+  invalidSelector: string | null;
+} {
+  const colonAt = rawResourcePath.indexOf(":");
+  if (colonAt === -1) {
+    return { resourcePath: rawResourcePath, lineRange: null, invalidSelector: null };
+  }
+  const resourcePath = rawResourcePath.slice(0, colonAt);
+  const selector = rawResourcePath.slice(colonAt + 1);
+  const match = /^([1-9]\d*)(?:-([1-9]\d*)?)?$/.exec(selector);
+  if (match === null) {
+    return {
+      resourcePath,
+      lineRange: null,
+      invalidSelector: `invalid line selector ":${selector}" on "${resourcePath}"`,
+    };
+  }
+  const start = Number.parseInt(match[1]!, 10);
+  const hasDash = selector.includes("-");
+  const end = hasDash
+    ? match[2] !== undefined
+      ? Number.parseInt(match[2], 10)
+      : null
+    : start;
+  if (end !== null && end < start) {
+    return {
+      resourcePath,
+      lineRange: null,
+      invalidSelector: `invalid line range ":${selector}" on "${resourcePath}"`,
+    };
+  }
+  return { resourcePath, lineRange: { start, end }, invalidSelector: null };
+}
+
+function sliceMarkdownLines(doc: string, start: number, end: number | null): string {
+  const lines = doc.split("\n");
+  const from = Math.max(0, start - 1);
+  const to = end === null ? lines.length : Math.min(lines.length, end);
+  return lines.slice(from, to).join("\n");
+}
 
 /** The plan's content type follows its file extension. HTML plans serve as markdown here: omp's InternalResource contentType has no html member (verified against omp 18.4.3), and the document's own markup rides through as text. */
 function planContentType(absPath: string): HostUriContentType {

@@ -403,6 +403,29 @@ export class ArtifactGuestBroker {
     const navigated = (_event: unknown, _url: string, inPlace: boolean, mainFrame: boolean): void => {
       if (documentLoaded && mainFrame && !inPlace) this.revoke(surface, "changed");
     };
+    const failedLoad = (_event: unknown, errorCode: number, _errorDescription: string, _validatedURL: string, isMainFrame: boolean): void => {
+      if (isMainFrame && errorCode !== -3) this.revoke(surface, "crashed");
+    };
+    const reportedErrors = new Set<string>();
+    const onConsole = (event: unknown, legacyLevel?: unknown, legacyMessage?: unknown): void => {
+      const ev = event && typeof event === "object" ? (event as { level?: unknown; message?: unknown }) : null;
+      const level = ev?.level !== undefined ? ev.level : legacyLevel;
+      const rawMessage = ev?.message !== undefined ? ev.message : legacyMessage;
+      const isError = level === 3 || level === "error";
+      if (!isError || typeof rawMessage !== "string" || surface.revoked) return;
+      const clean = [...rawMessage]
+        .map((ch) => {
+          const code = ch.charCodeAt(0);
+          return code < 32 || code === 127 ? " " : ch;
+        })
+        .join("")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 240);
+      if (clean === "" || reportedErrors.has(clean) || reportedErrors.size >= 3) return;
+      reportedErrors.add(clean);
+      this.notice(surface, { surfaceId: surface.id, reason: "script-error", reloadRequired: false, message: clean });
+    };
     const onInput = (_event: unknown, input: {type: string; key: string}): void => {
       if (input.type === "keyDown" && input.key === "Escape") {
         this.notice(surface, {surfaceId: surface.id, reason: "escape", reloadRequired: false});
@@ -423,10 +446,20 @@ export class ArtifactGuestBroker {
     };
     guest.on("destroyed", gone);
     guest.on("render-process-gone", gone);
+    guest.on("did-fail-load", failedLoad);
+    guest.on("console-message", onConsole as (...args: unknown[]) => void);
     guest.on("dom-ready", loaded);
     guest.on("did-start-navigation", navigated);
     guest.on("before-input-event", onInput);
-    surface.removeGuestListeners = () => { guest.removeListener("destroyed", gone); guest.removeListener("render-process-gone", gone); guest.removeListener("dom-ready", loaded); guest.removeListener("did-start-navigation", navigated); guest.removeListener("before-input-event", onInput); };
+    surface.removeGuestListeners = () => {
+      guest.removeListener("destroyed", gone);
+      guest.removeListener("render-process-gone", gone);
+      guest.removeListener("did-fail-load", failedLoad);
+      guest.removeListener("console-message", onConsole as (...args: unknown[]) => void);
+      guest.removeListener("dom-ready", loaded);
+      guest.removeListener("did-start-navigation", navigated);
+      guest.removeListener("before-input-event", onInput);
+    };
   }
   private notice(_surface: Surface, notice: ArtifactSurfaceNotice): void {
     if (!this.root.isDestroyed()) this.root.send("artifact-host:surface-notice", notice);
