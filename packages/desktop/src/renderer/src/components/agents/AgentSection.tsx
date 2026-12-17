@@ -41,7 +41,7 @@ function deriveAgentStatus(
 }
 
 /**
- * Compact Agents section rendered in Sidebar above session rows and below AttentionStack.
+ * Compact Agents section docked at the bottom of the Sidebar body, below Settled.
  * Ordering: Primary first, then pinned, then recent by updatedAt with host/agent ID tiebreaker.
  * Shows 3 rows when collapsed; clicking opens Home, expanding reveals topics/jobs/workers.
  */
@@ -138,7 +138,7 @@ export function AgentSection({ onActivate }: { onActivate?: () => void }) {
   const hiddenCount = Math.max(0, rows.length - visible.length);
 
   return (
-    <div role="region" aria-label="Agents" className="mb-1.5 border-b border-line-soft pb-1.5">
+    <div role="region" aria-label="Agents" className="px-1.5 py-1">
       <div className="flex items-center justify-between px-1.5 py-1">
         <button
           type="button"
