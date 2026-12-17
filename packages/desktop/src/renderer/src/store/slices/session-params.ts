@@ -238,6 +238,7 @@ export type SessionParamsSlice = Pick<
   | "runCouncilCommand"
   | "runVibeCommand"
   | "setPreciseMode"
+  | "ensurePreciseMode"
   | "runPreciseCommand"
   | "runHiddenCommand"
   | "setTodos"
@@ -3454,6 +3455,69 @@ export function createSessionParamsSlice(
     );
   };
 
+  const ensurePreciseMode = async (
+    tabId: string,
+    timeoutMs = 5_000,
+  ): Promise<boolean> => {
+    // A fresh spawn's arm command can land after its ready frame. Wait for the
+    // bridge snapshot; never silently return on a null snapshot.
+    if ((get().rpc[tabId]?.precise ?? null) === null) {
+      await m.pollUntil(
+        tabId,
+        (t) => t?.precise != null || get().exited[tabId] !== undefined,
+        timeoutMs,
+      );
+    }
+    const snapshot = get().rpc[tabId]?.precise ?? null;
+    if (snapshot === null || !snapshot.available) return false;
+    if (snapshot.enabled) return true;
+
+    const tab = get().rpc[tabId];
+    if (
+      tab === undefined ||
+      get().exited[tabId] !== undefined ||
+      tab.status !== "ready" ||
+      tab.session.isStreaming ||
+      !m.acceptsCommands(tabId)
+    ) {
+      return false;
+    }
+    if (
+      effectivePlanEnabled(get(), tabId) ||
+      tab.vibe?.enabled === true ||
+      coreGoalOwnsSession(tab.goal ?? null)
+    ) {
+      return false;
+    }
+
+    const request: PreciseCommandRequest = {
+      requestId: randomId(),
+      sessionId: snapshot.sessionId,
+      processKey: snapshot.processKey,
+      command: "on",
+    };
+    const resp = await m.runCommand(
+      tabId,
+      { type: "prompt", message: preciseMessage(request) },
+      { quiet: true },
+    );
+    if (resp === null) return false;
+
+    const settled = (t: RpcTabState | undefined): boolean => {
+      const p = t?.precise;
+      if (!p || p.processKey !== snapshot.processKey) return false;
+      return p.enabled === true || p.result?.requestId === request.requestId;
+    };
+    await m.pollUntil(tabId, settled, timeoutMs);
+
+    const latest = get().rpc[tabId]?.precise ?? null;
+    return (
+      latest !== null &&
+      latest.processKey === snapshot.processKey &&
+      latest.enabled === true
+    );
+  };
+
   /**
    * One `/precise` line against the session's root precise bridge (issue #1747):
    * supports `/precise` (toggle), `/precise on`, `/precise off`, and
@@ -3765,6 +3829,7 @@ export function createSessionParamsSlice(
     runCouncilCommand,
     runVibeCommand,
     setPreciseMode,
+    ensurePreciseMode,
     runPreciseCommand,
     runHiddenCommand,
     setTodos,

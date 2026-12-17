@@ -26,8 +26,10 @@ import { arrField, field, strField } from "../../lib/fields";
 import { AdvisorReplyWatcher } from "../../lib/advisor-reply";
 import {
   PlanConcernWatcher,
+  PRECISE_UNAVAILABLE_NOTICE,
   composeImplementationPrompt,
   planGoalObjective,
+  wantsPreciseMode,
   type PlanExecutionContext,
   type PlanExecutionOptions,
 } from "../../lib/plan-concerns";
@@ -514,7 +516,12 @@ export function createPlanExecutionSlice(
       // Only work that cannot run under the drafting turn waits for it:
       // advisor relaunch and between-turn compaction. A plain follow-up must
       // still dispatch synchronously in the verdict frame (issue #165).
-      if (advisorChanged || context === "compacted" || options?.swarm === true) {
+      if (
+        advisorChanged ||
+        context === "compacted" ||
+        options?.swarm === true ||
+        wantsPreciseMode(options)
+      ) {
         await m.pollUntil(tabId, (t) => (t?.status ?? "ready") !== "running");
       }
       const skipStagedModel =
@@ -569,6 +576,8 @@ export function createPlanExecutionSlice(
       if (needsBuild) {
         await ensureBuildMode(tabId);
       }
+      const preciseFailed =
+        wantsPreciseMode(options) && !(await get().ensurePreciseMode(tabId));
       if (options?.swarm === true && planImplementationSource !== undefined) {
         if (get().exited[tabId] !== undefined) return;
         const kickoffContext = composeImplementationPrompt({
@@ -583,6 +592,8 @@ export function createPlanExecutionSlice(
       const sending = get().sendPrompt(tabId, message, relaunched ? "prompt" : "follow_up");
       void sending.then(async (accepted) => {
         if (!accepted) return;
+        if (preciseFailed)
+          m.appendItem(tabId, noticeItem(PRECISE_UNAVAILABLE_NOTICE, "warn"));
         // "Run as goal": the create frame lands strictly after the accepted
         // implementation prompt — the prompt never queues behind goal
         // machinery, and the goalOwnsSession watcher gate above sees the goal

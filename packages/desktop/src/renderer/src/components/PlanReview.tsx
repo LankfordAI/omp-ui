@@ -387,6 +387,8 @@ export function PlanReview({
       ? s.state?.swarmEnabled === true
       : findInstance(s.state, instanceId)?.swarmEnabled === true,
   );
+  const preciseSnapshot = useStore((s) => s.rpc[tabId]?.precise ?? null);
+  const preciseSupported = preciseSnapshot?.available === true;
   const planReviewLoopMode = useStore((s) =>
     instanceId === null ? (s.state?.planReviewLoopMode ?? "off") : "off",
   );
@@ -493,6 +495,12 @@ export function PlanReview({
   const swarmDisabled = swarmBlockedByGoal || swarmBlockedByMembership;
   const swarm = swarmSupported && switches.swarm && !swarmDisabled;
   const goal = !swarm && switches.goal && !goalOff && !goalBusy;
+  const precise =
+    preciseSupported &&
+    !swarm &&
+    !goal &&
+    switches.precise &&
+    !goalBusy;
   const ultrathink = switches.ultrathink && !off.has("ultrathink");
   const orchestrate = !swarm && switches.orchestrate && !off.has("orchestrate");
   const workflowz = !swarm && switches.workflowz && !off.has("workflowz");
@@ -832,6 +840,7 @@ export function PlanReview({
   if (orchestrate) activeModeLabels.push("orchestrate");
   if (workflowz) activeModeLabels.push("workflowz");
   if (goal) activeModeLabels.push("goal");
+  if (precise) activeModeLabels.push("precise");
   if (swarm) activeModeLabels.push("swarm");
   if (linkedReview) activeModeLabels.push("linked review");
   if (stagedAdvisor) activeModeLabels.push("advisor");
@@ -932,6 +941,7 @@ export function PlanReview({
       orchestrate,
       workflowz,
       goal,
+      precise,
       swarm,
       linkedReview,
       swarmUseRoleModel:
@@ -1497,6 +1507,28 @@ export function PlanReview({
                 label="Run the implementation as a goal"
               />
             </div>
+            {preciseSupported && (
+              <div className="flex items-start justify-between gap-3">
+                <div
+                  className="min-w-0"
+                  {...tipProps(
+                    "Precise mode — auto-continues up to 3 times if cut corners are detected. Turning it on clears Run as goal and Run as swarm.",
+                  )}
+                >
+                  <span className="block text-xs font-medium text-ink">Precise mode</span>
+                  <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                    Auto-continue when cut corners are detected.
+                  </span>
+                </div>
+                <Switch
+                  on={precise}
+                  disabled={goalBusy}
+                  title={goalBusy ? "This session already has a goal — drop it before enabling precise mode." : undefined}
+                  onChange={(armed) => setSwitch("precise", armed)}
+                  label="Enable precise mode for the execution session"
+                />
+              </div>
+            )}
             {swarmSupported && (
               <div className="space-y-2.5">
                 <div className="flex items-start justify-between gap-3">

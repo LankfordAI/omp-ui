@@ -32,8 +32,10 @@ import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { LINKED_BUILDER_CONTRACT_SUFFIX } from "@omp-ui/core/plan-review";
 import { backend, backendFor } from "../../backend";
 import {
+  PRECISE_UNAVAILABLE_NOTICE,
   composeImplementationPrompt,
   planGoalObjective,
+  wantsPreciseMode,
   type PlanExecutionOptions,
 } from "../../lib/plan-concerns";
 import { armPlanGoal } from "./plan-goal-dispatch";
@@ -605,6 +607,8 @@ export function createLifecycleSlice(
       options?.swarmUseRoleModel === true ||
       (options?.swarm === true && options?.swarmRoleModels?.coordinator != null);
     if (!skipStagedModel && !(await m.applyStagedParams(freshId, options ?? {}))) return;
+    const preciseFailed =
+      wantsPreciseMode(options) && !(await get().ensurePreciseMode(freshId));
     const body = planSeedText(planText);
     if (options?.swarm === true) {
       const kickoffContext = composeImplementationPrompt({
@@ -633,6 +637,8 @@ export function createLifecycleSlice(
       const seed = isLinkedReview ? `${baseSeed}${LINKED_BUILDER_CONTRACT_SUFFIX}` : baseSeed;
       const accepted = await get().sendPrompt(freshId, seed, "prompt");
       if (!accepted) return;
+      if (preciseFailed)
+        m.appendItem(freshId, noticeItem(PRECISE_UNAVAILABLE_NOTICE, "warn"));
       // "Run as goal": the create frame rides the NEW tab strictly after the
       // accepted seed prompt. A fresh session cannot pre-carry a goal, so the
       // only refusal cause is goal.enabled off — already hidden by the modal's

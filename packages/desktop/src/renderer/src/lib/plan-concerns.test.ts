@@ -13,6 +13,7 @@ import {
   withConcerns,
   withExecutionDestination,
   withKeywords,
+  wantsPreciseMode,
   type PlanConcernIntent,
 } from "./plan-concerns";
 
@@ -105,6 +106,33 @@ describe("withKeywords", () => {
       .toBe("ultrathink\n\norchestrate\n\nworkflowz\n\nbase");
     expect(withKeywords("base", { workflowz: true, orchestrate: true }))
       .toBe("orchestrate\n\nworkflowz\n\nbase");
+  });
+});
+
+describe("wantsPreciseMode", () => {
+  it("enables precise only for a plain implementation run", () => {
+    expect(wantsPreciseMode({ precise: true })).toBe(true);
+    expect(wantsPreciseMode({ precise: true, goal: false, swarm: false })).toBe(true);
+    expect(wantsPreciseMode(undefined)).toBe(false);
+    expect(wantsPreciseMode({ precise: false })).toBe(false);
+    expect(wantsPreciseMode({ precise: true, goal: true })).toBe(false);
+    expect(wantsPreciseMode({ precise: true, swarm: true })).toBe(false);
+  });
+
+  it("composes an identical implementation prompt with or without precise", () => {
+    const parts = {
+      lead: "A plan…",
+      plan: { body: "# Fix\n\nsteps", info: "markdown" as const },
+      concerns: [note("x", "concern")],
+      options: { destination: { kind: "project-checkout" as const, branch: "feat/exact" } },
+    };
+    const baseline = composeImplementationPrompt(parts);
+    expect(
+      composeImplementationPrompt({
+        ...parts,
+        options: { ...parts.options, precise: true },
+      }),
+    ).toBe(baseline);
   });
 });
 

@@ -13,7 +13,13 @@ import type {
   PendingPlan,
   PlanSettle,
 } from "@omp-ui/core/types";
+import {
+  PRECISE_COMMAND,
+  PRECISE_STATUS_KEY,
+  type PreciseSnapshot,
+} from "@omp-ui/core/precise";
 
+import { PRECISE_UNAVAILABLE_NOTICE } from "../../lib/plan-concerns";
 import { planProposalItem } from "../../lib/transcript";
 import { remoteOwnedState, rpcTabState, tabInfo } from "../../test/fixtures";
 import type { RpcTabState } from "../types";
@@ -1744,5 +1750,351 @@ describe("Linked Plan → Build review builder-first focus", () => {
     expect(tab).toBeDefined();
     expect(tab?.hidden).toBe(false);
     expect(h.useStore.getState().activeTabId).toBe("linked-builder-tab");
+  });
+});
+
+describe("Precise mode dispatch", () => {
+  const preciseSnapshot = (overrides: Partial<PreciseSnapshot> = {}): PreciseSnapshot => ({
+    version: 1,
+    processKey: "proc-1",
+    sessionId: "sess-1",
+    revision: 1,
+    available: true,
+    unavailable: null,
+    enabled: false,
+    result: null,
+    ...overrides,
+  });
+
+  const publishPrecise = (tabId: string, snapshot: PreciseSnapshot): void => {
+    h.useStore.getState().handleRpcFrame(tabId, {
+      type: "extension_ui_request",
+      id: `precise-${snapshot.revision}-${Math.random().toString(36).slice(2)}`,
+      method: "setStatus",
+      statusKey: PRECISE_STATUS_KEY,
+      statusText: JSON.stringify(snapshot),
+    });
+  };
+
+  const precisePromptsFor = (tabId: string): string[] =>
+    h.sent
+      .filter(
+        ({ tabId: t, cmd }) =>
+          t === tabId &&
+          cmd.type === "prompt" &&
+          typeof cmd.message === "string" &&
+          String(cmd.message).startsWith(`/${PRECISE_COMMAND} command `),
+      )
+      .map(({ cmd }) => String(cmd.message));
+
+  const warnNoticeTexts = (tabId: string): string[] =>
+    h.useStore
+      .getState()
+      .rpc[tabId]!.items.filter((i) => i.kind === "notice")
+      .filter((i) => i.level === "warn")
+      .map((i) => i.text);
+
+  const nonPrecisePromptsFor = (
+    tabId: string,
+  ): Array<{ index: number; message: string; frame: (typeof h.sent)[number] }> =>
+    h.sent
+      .map((frame, index) => ({ frame, index }))
+      .filter(
+        ({ frame }) =>
+          frame.tabId === tabId &&
+          frame.cmd.type === "prompt" &&
+          typeof frame.cmd.message === "string" &&
+          !String(frame.cmd.message).startsWith(`/${PRECISE_COMMAND} command `),
+      )
+      .map(({ frame, index }) => ({
+        index,
+        message: String(frame.cmd.message),
+        frame,
+      }));
+
+  const requestOf = (
+    message: string,
+  ): { requestId: string; sessionId: string; processKey: string; command: string } =>
+    JSON.parse(message.slice(message.indexOf("command ") + "command ".length)) as {
+      requestId: string;
+      sessionId: string;
+      processKey: string;
+      command: string;
+    };
+
+  const openGate = (
+    id: string,
+    planText = "# Plan\n\nStep 1",
+    precise: PreciseSnapshot | null = preciseSnapshot({ enabled: false }),
+  ): void => {
+    const state = h.stateWithRecord("s1");
+    h.backendState = state;
+    h.useStore.setState({
+      state,
+      tabs: [tabInfo({ tabId: h.TAB, mode: "rpc-ui" })],
+      activeTabId: h.TAB,
+      rpc: { [h.TAB]: rpcTabState({ status: "ready", precise }) },
+      handedOffFor: {},
+      observedPlanHandoffs: {},
+    });
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "extension_ui_request",
+      id,
+      method: "select",
+      title:
+        "omp-ui:plan-review:" +
+        JSON.stringify({ title: "Fix login", planFilePath: "local://fix-plan.md" }),
+    });
+    h.useStore.setState((s) => ({
+      rpc: { ...s.rpc, [h.TAB]: { ...s.rpc[h.TAB]!, planText } },
+    }));
+  };
+
+  const completePrecise = async (tabId: string, message: string): Promise<void> => {
+    const request = requestOf(message);
+    const frame = h.sent.find(
+      ({ tabId: t, cmd }) =>
+        t === tabId && cmd.type === "prompt" && cmd.message === message,
+    );
+    expect(frame).toBeDefined();
+    h.respond(tabId, frame!.cmd, {});
+    publishPrecise(
+      tabId,
+      preciseSnapshot({
+        revision: 2,
+        sessionId: request.sessionId,
+        processKey: request.processKey,
+        enabled: true,
+        result: { requestId: request.requestId, ok: true, text: "Precise mode enabled." },
+      }),
+    );
+    await h.flushMicrotasks();
+  };
+
+  const swarmSummary = {
+    swarmId: "sw-plan-precise",
+    title: "Fix login",
+    coordinatorTabId: h.TAB,
+    status: "active" as const,
+    memberCount: 1,
+    activeCount: 1,
+    waitingCount: 0,
+    pausedCount: 0,
+    retiredCount: 0,
+    postCount: 1,
+    totalWakes: 0,
+    totalSpendUsd: 0,
+    spendCapUsd: null,
+    pendingApprovalCount: 0,
+    createdAtMs: 1,
+    closedAtMs: null,
+  };
+
+  beforeEach(() => {
+    h.mockBackend.spawnSession.mockReset();
+    startSwarmMock.mockReset();
+    startSwarmMock.mockResolvedValue(swarmSummary);
+    getSwarmMock.mockReset();
+    getSwarmMock.mockResolvedValue(null);
+    listSwarmPostsMock.mockReset();
+    listSwarmPostsMock.mockResolvedValue({ posts: [], hasMore: false, headSeq: 0 });
+    startLinkedPlanBuildMock.mockReset();
+    notifyLinkedPlanBuilderSeededMock.mockReset();
+    h.sent.length = 0;
+  });
+
+  it("enables precise before the existing implementation prompt", async () => {
+    openGate("precise-existing-order");
+    h.useStore.getState().executePlan(h.TAB, "existing", { precise: true });
+    await h.flushMicrotasks();
+    const precise = precisePromptsFor(h.TAB);
+    expect(precise).toHaveLength(1);
+    const preciseMsg = precise[0]!;
+    expect(requestOf(preciseMsg)).toMatchObject({
+      command: "on",
+      sessionId: "sess-1",
+      processKey: "proc-1",
+    });
+    expect(nonPrecisePromptsFor(h.TAB)).toEqual([]);
+
+    await completePrecise(h.TAB, preciseMsg);
+    const implementation = nonPrecisePromptsFor(h.TAB);
+    expect(implementation).toHaveLength(1);
+    const preciseIndex = h.sent.findIndex(
+      ({ tabId, cmd }) =>
+        tabId === h.TAB && cmd.type === "prompt" && cmd.message === preciseMsg,
+    );
+    expect(preciseIndex).toBeGreaterThanOrEqual(0);
+    expect(implementation[0]!.index).toBeGreaterThan(preciseIndex);
+    h.respond(h.TAB, implementation[0]!.frame.cmd, {});
+    await h.flushMicrotasks();
+  });
+
+  it("waits for the drafting turn to stop before sending the precise command", async () => {
+    openGate("precise-existing-idle");
+    h.useStore.setState((s) => ({
+      rpc: { ...s.rpc, [h.TAB]: { ...s.rpc[h.TAB]!, status: "running" } },
+    }));
+    h.useStore.getState().executePlan(h.TAB, "existing", { precise: true });
+    await h.flushMicrotasks();
+    expect(precisePromptsFor(h.TAB)).toEqual([]);
+
+    h.useStore.setState((s) => ({
+      rpc: { ...s.rpc, [h.TAB]: { ...s.rpc[h.TAB]!, status: "ready" } },
+    }));
+    await h.flushMicrotasks();
+    const precise = precisePromptsFor(h.TAB);
+    expect(precise).toHaveLength(1);
+    await completePrecise(h.TAB, precise[0]!);
+    const implementation = nonPrecisePromptsFor(h.TAB);
+    expect(implementation).toHaveLength(1);
+    h.respond(h.TAB, implementation[0]!.frame.cmd, {});
+    await h.flushMicrotasks();
+  });
+
+  it.each(["fresh", "worktree"] as const)(
+    "enables precise before the %s seed prompt",
+    async (context) => {
+      const freshId = `precise-${context}-tab`;
+      h.mockBackend.spawnSession.mockResolvedValueOnce({ tabId: freshId });
+      openGate(`precise-${context}-order`, "# Plan\n\nStep 1");
+      h.useStore.getState().executePlan(h.TAB, context, {
+        precise: true,
+        ...(context === "worktree"
+          ? {
+              destination: { kind: "worktree" as const, branch: "feat/precise" },
+              worktree: { branch: "feat/precise", baseRef: "main", baseBranch: null },
+            }
+          : {}),
+      });
+      await h.flushMicrotasks();
+      expect(h.mockBackend.spawnSession).toHaveBeenCalled();
+      h.useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [freshId]: rpcTabState({
+            status: "ready",
+            precise: preciseSnapshot({ enabled: false }),
+          }),
+        },
+      }));
+      await h.flushMicrotasks();
+      const precise = precisePromptsFor(freshId);
+      expect(precise).toHaveLength(1);
+      expect(precisePromptsFor(h.TAB)).toEqual([]);
+
+      await completePrecise(freshId, precise[0]!);
+      const seeds = nonPrecisePromptsFor(freshId);
+      expect(seeds).toHaveLength(1);
+      expect(seeds[0]!.message).toContain("Step 1");
+      const preciseIndex = h.sent.findIndex(
+        ({ tabId, cmd }) =>
+          tabId === freshId && cmd.type === "prompt" && cmd.message === precise[0]!,
+      );
+      expect(preciseIndex).toBeGreaterThanOrEqual(0);
+      expect(seeds[0]!.index).toBeGreaterThan(preciseIndex);
+      h.respond(freshId, seeds[0]!.frame.cmd, {});
+      await h.flushMicrotasks();
+    },
+  );
+
+  it("warns after an accepted existing prompt when precise is unavailable", async () => {
+    openGate("precise-existing-fail", "# Plan\n\nStep 1", preciseSnapshot({ available: false }));
+    h.useStore.getState().executePlan(h.TAB, "existing", { precise: true });
+    await h.flushMicrotasks();
+    expect(precisePromptsFor(h.TAB)).toEqual([]);
+    const implementation = nonPrecisePromptsFor(h.TAB);
+    expect(implementation).toHaveLength(1);
+    h.respond(h.TAB, implementation[0]!.frame.cmd, {});
+    await h.flushMicrotasks();
+    expect(warnNoticeTexts(h.TAB)).toContain(PRECISE_UNAVAILABLE_NOTICE);
+  });
+
+  it("warns on a fresh receiver after an accepted seed when precise is unavailable", async () => {
+    const freshId = "precise-fail-fresh";
+    h.mockBackend.spawnSession.mockResolvedValueOnce({ tabId: freshId });
+    openGate("precise-fresh-fail", "# Plan\n\nStep 1");
+    h.useStore.getState().executePlan(h.TAB, "fresh", { precise: true });
+    await h.flushMicrotasks();
+    h.useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [freshId]: rpcTabState({ status: "ready", precise: preciseSnapshot({ available: false }) }),
+      },
+    }));
+    await h.flushMicrotasks();
+    expect(precisePromptsFor(freshId)).toEqual([]);
+    const seeds = nonPrecisePromptsFor(freshId);
+    expect(seeds).toHaveLength(1);
+    expect(seeds[0]!.message).toContain("Step 1");
+    h.respond(freshId, seeds[0]!.frame.cmd, {});
+    await h.flushMicrotasks();
+    expect(warnNoticeTexts(freshId)).toContain(PRECISE_UNAVAILABLE_NOTICE);
+  });
+
+  it("warns a linked-review builder and still notifies seeding when precise is unavailable", async () => {
+    const builderId = "linked-precise-builder";
+    startLinkedPlanBuildMock.mockResolvedValueOnce({
+      linkId: "link-precise",
+      builderTabId: builderId,
+    });
+    openGate("precise-linked-fail", "# Linked Plan\n\nDetails");
+    h.useStore.getState().executePlan(h.TAB, "fresh", {
+      linkedReview: true,
+      precise: true,
+    });
+    await h.flushMicrotasks();
+    h.useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [builderId]: rpcTabState({ status: "ready", precise: preciseSnapshot({ available: false }) }),
+      },
+    }));
+    await h.flushMicrotasks();
+    expect(precisePromptsFor(builderId)).toEqual([]);
+    const seeds = nonPrecisePromptsFor(builderId);
+    expect(seeds).toHaveLength(1);
+    h.respond(builderId, seeds[0]!.frame.cmd, {});
+    await h.flushMicrotasks();
+    expect(warnNoticeTexts(builderId)).toContain(PRECISE_UNAVAILABLE_NOTICE);
+    expect(notifyLinkedPlanBuilderSeededMock).toHaveBeenCalledWith(h.TAB, builderId);
+  });
+
+  it("ignores precise when goal is requested and still arms the goal", async () => {
+    openGate("precise-goal-precedence");
+    h.useStore.getState().executePlan(h.TAB, "existing", { precise: true, goal: true });
+    await h.flushMicrotasks();
+    expect(precisePromptsFor(h.TAB)).toEqual([]);
+    const implementation = nonPrecisePromptsFor(h.TAB);
+    expect(implementation).toHaveLength(1);
+    h.respond(h.TAB, implementation[0]!.frame.cmd, {});
+    await h.flushMicrotasks();
+    expect(h.sent.some(({ tabId, cmd }) => tabId === h.TAB && cmd.type === "goal")).toBe(true);
+    expect(warnNoticeTexts(h.TAB)).not.toContain(PRECISE_UNAVAILABLE_NOTICE);
+  });
+
+  it("ignores precise when swarm is requested and still starts the swarm", async () => {
+    openGate("precise-swarm-precedence");
+    h.useStore.getState().executePlan(h.TAB, "existing", {
+      precise: true,
+      swarm: true,
+      destination: { kind: "project-checkout", branch: "main" },
+    });
+    await h.flushMicrotasks();
+    await h.flushMicrotasks();
+    expect(precisePromptsFor(h.TAB)).toEqual([]);
+    expect(startSwarmMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not append a precise warning when the implementation prompt is rejected", async () => {
+    openGate("precise-rejected", "# Plan\n\nStep 1", preciseSnapshot({ available: false }));
+    h.useStore.getState().executePlan(h.TAB, "existing", { precise: true });
+    await h.flushMicrotasks();
+    expect(precisePromptsFor(h.TAB)).toEqual([]);
+    const implementation = nonPrecisePromptsFor(h.TAB);
+    expect(implementation).toHaveLength(1);
+    h.respond(h.TAB, implementation[0]!.frame.cmd, "prompt refused", false);
+    await h.flushMicrotasks();
+    expect(warnNoticeTexts(h.TAB)).not.toContain(PRECISE_UNAVAILABLE_NOTICE);
   });
 });
