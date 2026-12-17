@@ -8,6 +8,8 @@ import type {
   OmpPluginCatalogEntry,
   SkillsShPage,
 } from "@omp-ui/core/customizations-types";
+import type { SessionSummary } from "@omp-ui/core/types";
+import type { SlashCommandInfo } from "../../lib/rpc-types";
 
 const mockBackend = vi.hoisted(() => ({
   customizationsStatus: vi.fn<() => Promise<CustomizationsStatus>>(),
@@ -34,8 +36,114 @@ vi.mock("../../backend", () => ({
 }));
 
 import { useStore } from "../../store";
-import { backendState } from "../../test/fixtures";
+import type { CustomizationsReloadPending, RpcTabState, TabInfo } from "../../store";
+import { backendState, rpcTabState, tabInfo } from "../../test/fixtures";
 import { CustomizationsView } from "./CustomizationsView";
+
+const PROJECT_PATH = "/p";
+
+const PROJECT = {
+  path: PROJECT_PATH,
+  name: "P",
+  addedAt: "t",
+  lastModel: null,
+  lastThinkingLevel: null,
+  lastAdvisor: null,
+  lastAdvisorModel: null,
+  defaultModel: null,
+  defaultAdvisorModel: null,
+  browserClock: false,
+  councilRoster: null,
+  knowledgeHome: null,
+  repositoryKey: null,
+  icon: null,
+};
+
+const TAB = "tab-a";
+
+const BUILTIN_REFRESH: SlashCommandInfo = {
+  name: "refresh",
+  description: "",
+  source: "builtin",
+};
+
+function sessionRecord(tabId: string, mode: "rpc-ui" | "pty" = "rpc-ui"): SessionSummary {
+  return {
+    tabId,
+    sessionId: null,
+    lineageDir: "omp-ui--p--11111111-2222-3333-4444-555555555555",
+    projectCwd: PROJECT_PATH,
+    worktree: null,
+    planImplementationSource: null,
+    experiment: null,
+    fleet: null,
+    launchedAt: "t",
+    mode,
+    compactionMethod: null,
+    approvalMode: null,
+    serviceTier: null,
+    model: null,
+    thinkingLevel: null,
+    advisor: false,
+    advisorModel: null,
+    subagentModels: null,
+    proposedPlans: [],
+    autoTitled: false,
+    snoozed: false,
+    snoozedUntilMs: null,
+    reminderAtMs: null,
+    pinnedAtMs: null,
+    settledAtMs: null,
+    heldPrompt: null,
+    scheduledPrompt: null,
+    routine: null,
+    pullRequests: [],
+    autoSettleOnMerge: null,
+    capabilityOverrides: null,
+    private: false,
+    chat: false,
+    askSource: null,
+    cachedTitle: null,
+    cachedModified: null,
+    agentMode: "build",
+    title: "New session",
+    status: null,
+    live: "live",
+    pendingPlan: null,
+    planSettle: null,
+    streamStalled: false,
+  };
+}
+
+function seedReload({
+  reloadPending,
+  records,
+  tabs,
+  rpc = {},
+}: {
+  reloadPending: CustomizationsReloadPending;
+  records: SessionSummary[];
+  tabs: TabInfo[];
+  rpc?: Record<string, RpcTabState>;
+}) {
+  useStore.setState({
+    state: backendState({ projects: [{ project: PROJECT, sessions: records }] }),
+    tabs,
+    rpc,
+    customizationsScope: { kind: "user" },
+    customizationsReloadPending: reloadPending,
+  });
+}
+
+function reloadButton(): HTMLButtonElement {
+  const button = [...container.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === "Reload live sessions",
+  );
+  expect(button).toBeDefined();
+  return button as HTMLButtonElement;
+}
+
+const realRunSlashCommand = useStore.getState().runSlashCommand;
 
 const SAMPLE_STATUS: CustomizationsStatus = {
   ompAvailable: true,
@@ -167,6 +275,9 @@ beforeEach(() => {
 
   useStore.setState({
     state: backendState(),
+    tabs: [],
+    rpc: {},
+    runSlashCommand: realRunSlashCommand,
     customizationsOpen: true,
     customizationsRoute: { kind: "discover" },
     customizationsScope: { kind: "user" },
@@ -493,5 +604,171 @@ describe("CustomizationsView", () => {
       expectedSha: scriptSha,
     });
     expect(dialog!.textContent).toContain("echo checking react");
+  });
+
+  it("Plugin reload sends refresh when builtin refresh is advertised", async () => {
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
+    seedReload({
+      reloadPending: {
+        kind: "plugin",
+        needsRestart: false,
+        summary: "Installed plugin code-review",
+      },
+      records: [sessionRecord(TAB)],
+      tabs: [tabInfo({ tabId: TAB, projectCwd: PROJECT_PATH })],
+      rpc: { [TAB]: rpcTabState({ commands: [BUILTIN_REFRESH] }) },
+    });
+    useStore.setState({ runSlashCommand });
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    await act(async () => {
+      reloadButton().click();
+    });
+    await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(2));
+    expect(runSlashCommand.mock.calls).toEqual([
+      [TAB, "/reload-plugins"],
+      [TAB, "/refresh"],
+    ]);
+    expect(useStore.getState().customizationsReloadPending).toBeNull();
+  });
+
+  it("MCP reload sends refresh when builtin refresh is advertised", async () => {
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
+    seedReload({
+      reloadPending: {
+        kind: "mcp",
+        needsRestart: false,
+        summary: "Installed MCP server context7",
+      },
+      records: [sessionRecord(TAB)],
+      tabs: [tabInfo({ tabId: TAB, projectCwd: PROJECT_PATH })],
+      rpc: { [TAB]: rpcTabState({ commands: [BUILTIN_REFRESH] }) },
+    });
+    useStore.setState({ runSlashCommand });
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    await act(async () => {
+      reloadButton().click();
+    });
+    await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(2));
+    expect(runSlashCommand.mock.calls).toEqual([
+      [TAB, "/mcp reload"],
+      [TAB, "/refresh"],
+    ]);
+    expect(useStore.getState().customizationsReloadPending).toBeNull();
+  });
+
+  it.each([
+    { label: "no commands", commands: [] as SlashCommandInfo[] },
+    {
+      label: "extension refresh",
+      commands: [{ name: "refresh", description: "", source: "extension" }] as SlashCommandInfo[],
+    },
+  ])(
+    "No refresh when the tab does not advertise a builtin refresh ($label)",
+    async ({ commands }) => {
+      const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
+      seedReload({
+        reloadPending: {
+          kind: "plugin",
+          needsRestart: false,
+          summary: "Installed plugin code-review",
+        },
+        records: [sessionRecord(TAB)],
+        tabs: [tabInfo({ tabId: TAB, projectCwd: PROJECT_PATH })],
+        rpc: { [TAB]: rpcTabState({ commands }) },
+      });
+      useStore.setState({ runSlashCommand });
+      await act(async () => {
+        root.render(<CustomizationsView />);
+      });
+
+      await act(async () => {
+        reloadButton().click();
+      });
+      await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(1));
+      expect(runSlashCommand.mock.calls).toEqual([[TAB, "/reload-plugins"]]);
+    },
+  );
+
+  it("Each tab uses its own catalog", async () => {
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
+    seedReload({
+      reloadPending: {
+        kind: "plugin",
+        needsRestart: false,
+        summary: "Installed plugin code-review",
+      },
+      records: [sessionRecord("tab-a"), sessionRecord("tab-b")],
+      tabs: [
+        tabInfo({ tabId: "tab-a", projectCwd: PROJECT_PATH }),
+        tabInfo({ tabId: "tab-b", projectCwd: PROJECT_PATH }),
+      ],
+      rpc: {
+        "tab-a": rpcTabState({ commands: [BUILTIN_REFRESH] }),
+        "tab-b": rpcTabState({ commands: [] }),
+      },
+    });
+    useStore.setState({ runSlashCommand });
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    await act(async () => {
+      reloadButton().click();
+    });
+    await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(3));
+    expect(runSlashCommand.mock.calls).toEqual([
+      ["tab-a", "/reload-plugins"],
+      ["tab-a", "/refresh"],
+      ["tab-b", "/reload-plugins"],
+    ]);
+  });
+
+  it("Busy and terminal tabs stay skipped and get no refresh", async () => {
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
+    seedReload({
+      reloadPending: {
+        kind: "plugin",
+        needsRestart: false,
+        summary: "Installed plugin code-review",
+      },
+      records: [
+        sessionRecord("tab-idle"),
+        sessionRecord("tab-busy"),
+        sessionRecord("tab-pty", "pty"),
+      ],
+      tabs: [
+        tabInfo({ tabId: "tab-idle", projectCwd: PROJECT_PATH }),
+        tabInfo({ tabId: "tab-busy", projectCwd: PROJECT_PATH }),
+        tabInfo({ tabId: "tab-pty", projectCwd: PROJECT_PATH, mode: "pty" }),
+      ],
+      rpc: {
+        "tab-idle": rpcTabState({ commands: [BUILTIN_REFRESH] }),
+        "tab-busy": rpcTabState({ status: "running", commands: [BUILTIN_REFRESH] }),
+      },
+    });
+    useStore.setState({ runSlashCommand });
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    await act(async () => {
+      reloadButton().click();
+    });
+    await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(2));
+    expect(runSlashCommand.mock.calls).toEqual([
+      ["tab-idle", "/reload-plugins"],
+      ["tab-idle", "/refresh"],
+    ]);
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain(
+        "Reloaded 1 idle session; 1 busy session skipped; 1 terminal session skipped (run /reload-plugins manually).",
+      ),
+    );
   });
 });
