@@ -6,6 +6,7 @@ import {
   generatedMountedNamesSource,
   generatedRootBindingSource,
   generatedToolCommandEraSource,
+  generatedToolPresentationSource,
 } from "./generated-extension-source";
 import {
   HTML_PLAN_DOCUMENT_OPEN,
@@ -403,7 +404,7 @@ interface PlanUi {
 }
 
 interface PlanExtensionApi {
-  pi?: { AgentSession?: { prototype?: Record<string, unknown> } };
+  pi?: { AgentSession?: { prototype?: Record<string, unknown> }; VERSION?: unknown };
   registerCommand: (
     name: string,
     options: {
@@ -421,6 +422,7 @@ export default function (pi: PlanExtensionApi) {
   let rootSession: PlanSession | null = null;
   ${generatedRootBindingSource("PlanSession")}
   ${generatedToolCommandEraSource()}
+  ${generatedToolPresentationSource()}
   const processKey = nodeCrypto.randomUUID();
   let statusRevision = 0;
   let unavailable: string | undefined;
@@ -1045,7 +1047,7 @@ export default function (pi: PlanExtensionApi) {
     const present = active.setActiveToolPresentation;
     if (typeof present === "function") {
       const mounted = currentMounted.filter(name => nextEnabled.indexOf(name) >= 0);
-      await Promise.resolve(present.call(active, nextEnabled, mounted, false));
+      await applyToolPresentation(active, nextEnabled, mounted, false, undefined, pi.pi?.VERSION);
       return;
     }
     const byName = active.setActiveToolsByName;

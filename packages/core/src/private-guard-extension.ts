@@ -1,6 +1,10 @@
 import * as path from "node:path";
 import { writeLineageArtifact } from "./lineage-artifact";
-import { generatedMountedNamesSource, generatedRootBindingSource } from "./generated-extension-source";
+import {
+  generatedMountedNamesSource,
+  generatedRootBindingSource,
+  generatedToolPresentationSource,
+} from "./generated-extension-source";
 
 /**
  * A private session (issue #852) writes nothing into the memory system. The
@@ -86,7 +90,7 @@ interface GuardUi {
 }
 
 interface GuardExtensionApi {
-  pi?: { AgentSession?: { prototype?: Record<string, unknown> } };
+  pi?: { AgentSession?: { prototype?: Record<string, unknown> }; VERSION?: unknown };
   registerCommand: (
     name: string,
     options: {
@@ -103,6 +107,7 @@ export default function (pi: GuardExtensionApi) {
   let rootSession: GuardSession | null = null;
   let warnedUnsupported = false;
   ${generatedRootBindingSource("GuardSession")}
+  ${generatedToolPresentationSource()}
 
   try {
     const prototype = pi.pi?.AgentSession?.prototype;
@@ -145,7 +150,7 @@ export default function (pi: GuardExtensionApi) {
     const present = active.setActiveToolPresentation;
     if (typeof present === "function") {
       const mounted = currentMounted.filter(name => nextEnabled.indexOf(name) >= 0);
-      await Promise.resolve(present.call(active, nextEnabled, mounted, true));
+      await applyToolPresentation(active, nextEnabled, mounted, true, undefined, pi.pi?.VERSION);
       return;
     }
     const byName = active.setActiveToolsByName;

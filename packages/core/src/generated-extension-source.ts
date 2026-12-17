@@ -264,6 +264,55 @@ function readMounted(active: ${sessionType}): string[] {
 }`;
 }
 
+/**
+ * Compatibility for omp's presentation setter. Through 19.6 the setter is
+ * `setActiveToolPresentation(enabled, mounted, forcePromptRefresh = false, signal?)`;
+ * omp 19.7 removed `forcePromptRefresh` and made the third parameter an
+ * AbortSignal. Passing a boolean there throws on `signal?.throwIfAborted()`,
+ * so every apply picks the argument order by harness era.
+ */
+export function generatedToolPresentationSource(): string {
+  return `/** True when omp's presentation setter takes an AbortSignal instead of forcePromptRefresh. */
+function presentationTakesSignal(present: (...args: unknown[]) => unknown, version: unknown): boolean {
+  if (typeof version === "string") {
+    const parts = version.replace(/^v/, "").split(".");
+    const major = Number(parts[0]);
+    const minor = Number(parts[1]);
+    if (Number.isFinite(major) && Number.isFinite(minor)) {
+      return major > 19 || (major === 19 && minor >= 7);
+    }
+  }
+  // Through 19.6 the setter declares forcePromptRefresh with a default (length 2);
+  // 19.7 makes the third parameter an AbortSignal (length 3).
+  return present.length >= 3;
+}
+
+/**
+ * Applies a tool roster through omp's presentation setter. Through 19.6 the
+ * third argument is forcePromptRefresh (default false) and the fourth is the
+ * AbortSignal; 19.7 removed forcePromptRefresh and made the third argument the
+ * signal. Passing a boolean there throws on signal?.throwIfAborted(), so pick
+ * the argument order by era.
+ */
+async function applyToolPresentation(
+  session: unknown,
+  enabled: string[],
+  mounted: string[],
+  forcePromptRefresh: boolean,
+  signal: unknown,
+  version: unknown,
+): Promise<void> {
+  const raw = (session as Record<string, unknown> | null)?.setActiveToolPresentation;
+  if (typeof raw !== "function") throw new Error("this omp session can apply no tool roster");
+  const present = raw as (...args: unknown[]) => unknown;
+  if (presentationTakesSignal(present, version)) {
+    await Promise.resolve(present.call(session, enabled, mounted, signal));
+    return;
+  }
+  await Promise.resolve(present.call(session, enabled, mounted, forcePromptRefresh, signal));
+}`;
+}
+
 export function generatedPollTimerSource(): string {
   return `interface PollTimer {
   unref?: () => void;
