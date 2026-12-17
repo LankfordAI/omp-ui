@@ -7,6 +7,9 @@ This guide explains what users receive from a release and how maintainers publis
 - Add a Settings → Memory & Vault row for omp 19.5.1's mnemopi.denseMinCosine (#1729).
 - Add a "CoralBricks" provider credential for omp 19.5.1's `CORAL_SUBSCRIPTION_KEY`, with `CORALBRICKS_SUBSCRIPTION_KEY` accepted as an alias (#1730).
 - Raise the harness floor to omp 19.6.1: an installed omp below it auto-upgrades the managed copy at launch (#1759).
+- Settings now exposes omp 19.7.0's live-voice device and audio-processing keys, `providers.geminiStreamToolArguments`, `images.evictionStep`, `computer.agentCursor`, and `context.applyToolChangesImmediately` (#1765).
+- Reload live sessions now follows `/reload-plugins` or `/mcp reload` with `/refresh` when the tab advertises the builtin command, so staged plugin/MCP changes reach the model on omp 19.7.0 (#1766).
+- Raise the harness floor to omp 19.7.0: an installed omp below it auto-upgrades the managed copy at launch (#1804).
 
 ## Choose a download
 
@@ -141,7 +144,7 @@ After migration, updates use the supported in-place AppImage path. The skipped b
 
 omp-ui updates its managed `omp` binary separately from the desktop application. It checks the npm registry at launch when that check is enabled, or on demand from `Check for omp updates`. A missing binary offers `Install`; an older binary offers `Update now`.
 
-An optional update never downloads without that click. The one exception is the harness floor: when the installed binary is older than the version omp-ui requires (`MIN_SUPPORTED_OMP`, 19.6.1), the launch check downloads and installs the latest release automatically. **Auto-upgrade** on Settings → Updates opts out, and a binary pinned with `OMP_UI_OMP_PATH` is never touched. omp-ui downloads to a temporary path, verifies that the candidate runs as `omp --version`, and atomically replaces the managed copy. A failure leaves the previous binary in place. Live sessions keep the binary they already started with; only new sessions use the installed version. The omp and omp-ui launch checks have separate switches.
+An optional update never downloads without that click. The one exception is the harness floor: when the installed binary is older than the version omp-ui requires (`MIN_SUPPORTED_OMP`, 19.7.0), the launch check downloads and installs the latest release automatically. **Auto-upgrade** on Settings → Updates opts out, and a binary pinned with `OMP_UI_OMP_PATH` is never touched. omp-ui downloads to a temporary path, verifies that the candidate runs as `omp --version`, and atomically replaces the managed copy. A failure leaves the previous binary in place. Live sessions keep the binary they already started with; only new sessions use the installed version. The omp and omp-ui launch checks have separate switches.
 
 The managed-install root's `manager.json` declares omp-ui ownership so OMP 18.16 and newer refuse their own automatic and manual self-update paths (#1062). Pins are never stamped. An existing manifest naming a different installer, or one that cannot be read or parsed safely, is preserved and reported rather than overwritten. If a fleet download has already replaced the binary, a subsequent stamping failure is a warning on the successful installation; the owning host still refreshes its binary state.
 
