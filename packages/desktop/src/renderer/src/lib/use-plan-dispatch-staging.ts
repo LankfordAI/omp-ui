@@ -9,8 +9,10 @@ import {
 import type { ModelInfo } from "./rpc-types";
 import type { PlanExecutionOptions, StagedKeyword } from "./plan-concerns";
 
-/** The staged Execute options the hook owns: the keyword switches plus goal and swarm. */
-export type StagedSwitches = Required<Pick<PlanExecutionOptions, StagedKeyword | "goal" | "swarm">>;
+/** The staged Execute options the hook owns: the keyword switches plus goal, swarm, and precise. */
+export type StagedSwitches = Required<
+  Pick<PlanExecutionOptions, StagedKeyword | "goal" | "swarm" | "precise">
+>;
 
 const EMPTY_SWITCHES: StagedSwitches = {
   ultrathink: false,
@@ -18,6 +20,7 @@ const EMPTY_SWITCHES: StagedSwitches = {
   workflowz: false,
   goal: false,
   swarm: false,
+  precise: false,
 };
 
 export function usePlanDispatchStaging(
@@ -69,10 +72,20 @@ export function usePlanDispatchStaging(
   const setSwitch = <K extends keyof StagedSwitches>(key: K, armed: boolean): void => {
     setSwitches((current) => {
       if (key === "swarm" && armed) {
-        return { ...current, swarm: true, goal: false, orchestrate: false, workflowz: false };
+        return {
+          ...current,
+          swarm: true,
+          goal: false,
+          precise: false,
+          orchestrate: false,
+          workflowz: false,
+        };
       }
       if (key === "goal" && armed) {
-        return { ...current, goal: true, swarm: false };
+        return { ...current, goal: true, swarm: false, precise: false };
+      }
+      if (key === "precise" && armed) {
+        return { ...current, precise: true, goal: false, swarm: false };
       }
       return { ...current, [key]: armed };
     });

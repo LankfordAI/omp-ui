@@ -67,6 +67,11 @@ export interface PlanExecutionOptions {
   workflowz?: boolean;
   /** Arm omp goal mode on the executing session after the implementation prompt. */
   goal?: boolean;
+  /**
+   * Enable omp precise mode on the executing Build session before the
+   * implementation prompt. Ignored when goal or swarm is set.
+   */
+  precise?: boolean;
   /** Start the implementation session as a swarm coordinator instead of sending a plain prompt. */
   swarm?: boolean;
   /** Link the fresh/worktree implementation session back to this read-only planner for autonomous review (issue #1690). */
@@ -100,6 +105,24 @@ export interface PlanExecutionOptions {
    */
   worktree?: { branch: string; baseRef: string | null; baseBranch: string | null } | null;
 }
+
+/**
+ * Precise mode is staged only for a plain implementation run. Goal owns the
+ * session mode slot and refuses precise; swarm uses multiple sessions, so
+ * precise would cover only the coordinator. The modal prevents combining
+ * them; this keeps legacy callers deterministic.
+ */
+export function wantsPreciseMode(options: PlanExecutionOptions | undefined): boolean {
+  return (
+    options?.precise === true &&
+    options?.goal !== true &&
+    options?.swarm !== true
+  );
+}
+
+/** Warn notice appended to the receiving session when precise could not be enabled. */
+export const PRECISE_UNAVAILABLE_NOTICE =
+  "precise mode could not be enabled — the implementation prompt was sent without it";
 
 /** The keywords plan review can stage, in omp's notice order. */
 export const STAGED_KEYWORDS = ["ultrathink", "orchestrate", "workflowz"] as const satisfies readonly MagicKeyword[];

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BranchList, ScopedCapabilitiesResult, SessionCouncilStatus, SessionWorktree } from "@omp-ui/core/types";
+import { PRECISE_STATUS_KEY, type PreciseSnapshot } from "@omp-ui/core/precise";
 import type { ThemedToken } from "shiki/core";
 import type { PlanDiagnostic } from "@omp-ui/core/plan";
 import type { PreparedPlanState } from "../lib/plan-document";
@@ -156,6 +157,31 @@ const { useStore } = await import("../store");
 const { PlanReview } = await import("./PlanReview");
 
 const TAB = "tab-1";
+
+function preciseSnapshot(overrides: Partial<PreciseSnapshot> = {}): PreciseSnapshot {
+  return {
+    version: 1,
+    processKey: "proc-1",
+    sessionId: "sess-1",
+    revision: 1,
+    available: true,
+    unavailable: null,
+    enabled: false,
+    result: null,
+    ...overrides,
+  };
+}
+
+function publishPrecise(tabId: string, snapshot: PreciseSnapshot): void {
+  useStore.getState().handleRpcFrame(tabId, {
+    type: "extension_ui_request",
+    id: `precise-${snapshot.revision}-${Math.random().toString(36).slice(2)}`,
+    method: "setStatus",
+    statusKey: PRECISE_STATUS_KEY,
+    statusText: JSON.stringify(snapshot),
+  });
+}
+
 /** A gated HTML proposal carries the artifact's SHA-256 (64 lowercase hex). */
 const SOURCE_HASH = "1f3c".repeat(16);
 const SOURCE_KEY = "review:p1:read:1";
@@ -4330,5 +4356,183 @@ describe("PlanReview Floating Launch Capsule interactions", () => {
     )!;
     act(() => trigger.click());
     expect(document.body.textContent).toContain("∞ persistent");
+  });
+});
+
+describe("PlanReview precise mode switch", () => {
+  const preciseSwitch = (): HTMLButtonElement | null =>
+    document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Enable precise mode for the execution session"]',
+    );
+  const goalSwitch = (): HTMLButtonElement =>
+    document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Run the implementation as a goal"]',
+    )!;
+  const swarmSwitch = (): HTMLButtonElement =>
+    document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Run the implementation as a swarm"]',
+    )!;
+  const keywordSwitch = (keyword: string): HTMLButtonElement =>
+    document.body.querySelector<HTMLButtonElement>(
+      `button[role="switch"][aria-label="${keyword} the implementation"]`,
+    )!;
+
+  it("hides the precise switch when no snapshot is present", () => {
+    useStore.setState({ rpc: { [TAB]: tabState({ precise: null }) } });
+    render();
+    openSetup();
+    expect(preciseSwitch()).toBeNull();
+  });
+
+  it("hides the precise switch when precise is unavailable", () => {
+    publishPrecise(TAB, preciseSnapshot({ available: false, unavailable: "requires omp 19.6.0+" }));
+    render();
+    openSetup();
+    expect(preciseSwitch()).toBeNull();
+  });
+
+  it("shows an enabled precise switch when precise is available", () => {
+    publishPrecise(TAB, preciseSnapshot());
+    render();
+    openSetup();
+    const sw = preciseSwitch();
+    expect(sw).not.toBeNull();
+    expect(sw!.disabled).toBe(false);
+    expect(sw!.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("keeps precise visible and enabled when omp's goal.enabled setting is off", async () => {
+    backendMock.getScopedCapabilities.mockResolvedValue({
+      ...emptyCatalog(),
+      tools: {
+        status: "available" as const,
+        items: [{ tool: "goal", key: "goal.enabled", enabled: false, layer: "default" as const }],
+      },
+    });
+    publishPrecise(TAB, preciseSnapshot());
+    render();
+    openSetup();
+    await until(() => goalSwitch().disabled);
+    const sw = preciseSwitch();
+    expect(sw).not.toBeNull();
+    expect(sw!.disabled).toBe(false);
+  });
+
+  it("keeps precise, goal, and swarm mutually exclusive and dispatches precise only", async () => {
+    const state = useStore.getState().state!;
+    useStore.setState({ state: { ...state, swarmEnabled: true } });
+    publishPrecise(TAB, preciseSnapshot());
+    const realExecutePlan = useStore.getState().executePlan;
+    const executePlanSpy = vi.fn();
+    useStore.setState({ executePlan: executePlanSpy });
+    try {
+      render();
+      openSetup();
+
+      await act(async () => {
+        preciseSwitch()!.click();
+        await Promise.resolve();
+      });
+      expect(preciseSwitch()!.getAttribute("aria-checked")).toBe("true");
+      expect(
+        document.body.querySelector('button[aria-label="Implementation setup"]')?.textContent ?? "",
+      ).toContain("precise");
+
+      await act(async () => {
+        goalSwitch().click();
+        await Promise.resolve();
+      });
+      expect(goalSwitch().getAttribute("aria-checked")).toBe("true");
+      expect(preciseSwitch()!.getAttribute("aria-checked")).toBe("false");
+
+      await act(async () => {
+        preciseSwitch()!.click();
+        await Promise.resolve();
+      });
+      expect(preciseSwitch()!.getAttribute("aria-checked")).toBe("true");
+      expect(goalSwitch().getAttribute("aria-checked")).toBe("false");
+
+      await act(async () => {
+        swarmSwitch().click();
+        await Promise.resolve();
+      });
+      expect(swarmSwitch().getAttribute("aria-checked")).toBe("true");
+      expect(preciseSwitch()!.getAttribute("aria-checked")).toBe("false");
+      expect(keywordSwitch("orchestrate").disabled).toBe(true);
+      expect(keywordSwitch("workflowz").disabled).toBe(true);
+
+      await act(async () => {
+        preciseSwitch()!.click();
+        await Promise.resolve();
+      });
+      expect(preciseSwitch()!.getAttribute("aria-checked")).toBe("true");
+      expect(swarmSwitch().getAttribute("aria-checked")).toBe("false");
+      expect(keywordSwitch("orchestrate").disabled).toBe(false);
+      expect(keywordSwitch("workflowz").disabled).toBe(false);
+
+      await act(async () => {
+        executeButton().click();
+        await Promise.resolve();
+      });
+      expect(executePlanSpy).toHaveBeenCalledWith(
+        TAB,
+        "existing",
+        expect.objectContaining({ precise: true, goal: false, swarm: false }),
+      );
+    } finally {
+      useStore.setState({ executePlan: realExecutePlan });
+    }
+  });
+
+  it("disables precise while the session already carries a goal and dispatches precise false", async () => {
+    useStore.setState({
+      rpc: {
+        [TAB]: tabState({
+          goal: {
+            enabled: true,
+            exiting: false,
+            goal: {
+              id: "g1",
+              objective: "something else",
+              status: "active" as const,
+              tokenBudget: null,
+              tokensUsed: 0,
+              timeUsedSeconds: 0,
+              createdAt: 0,
+              updatedAt: 0,
+            },
+          },
+          precise: preciseSnapshot({ available: true }),
+        }),
+      },
+    });
+    const realExecutePlan = useStore.getState().executePlan;
+    const executePlanSpy = vi.fn();
+    useStore.setState({ executePlan: executePlanSpy });
+    try {
+      render();
+      openSetup();
+      const sw = preciseSwitch()!;
+      expect(sw.disabled).toBe(true);
+      expect(sw.getAttribute("data-tip")).toBe(
+        "This session already has a goal — drop it before enabling precise mode.",
+      );
+      await act(async () => {
+        sw.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        await Promise.resolve();
+      });
+      expect(sw.getAttribute("aria-checked")).toBe("false");
+      await act(async () => {
+        executeButton().click();
+        await Promise.resolve();
+      });
+      expect(executePlanSpy).toHaveBeenCalledWith(
+        TAB,
+        "existing",
+        expect.objectContaining({ precise: false }),
+      );
+    } finally {
+      useStore.setState({ executePlan: realExecutePlan });
+    }
   });
 });

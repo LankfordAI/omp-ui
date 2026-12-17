@@ -2340,6 +2340,12 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    */
   setPreciseMode(tabId: string, enabled: boolean): Promise<void>;
   /**
+   * Enables precise mode on a ready Build session and confirms the bridge
+   * published enabled=true. Never exits Plan, Vibe, or Goal; the caller waits
+   * for Build and idle first.
+   */
+  ensurePreciseMode(tabId: string, timeoutMs?: number): Promise<boolean>;
+  /**
    * One `/precise` line as a command against the session's own precise bridge
    * (issue #1747). Supports `/precise`, `/precise on`, `/precise off`, and
    * `/precise <initial prompt>`.
