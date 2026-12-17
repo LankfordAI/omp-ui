@@ -7,6 +7,11 @@ import {
   DISPLAY_STEP_SUMMARIES_KEY,
   DISPLAY_USAGE_ENABLED_KEY,
   DISPLAY_USAGE_ITEMS_KEY,
+  LIVE_AUTO_GAIN_KEY,
+  LIVE_ECHO_CANCELLATION_KEY,
+  LIVE_INPUT_DEVICE_KEY,
+  LIVE_NOISE_SUPPRESSION_KEY,
+  LIVE_OUTPUT_DEVICE_KEY,
   LIVE_VOICE_SETTING_KEY,
   SPEECH_CLOUD_SETTING_KEY,
   SPEECH_SPEED_SETTING_KEY,
@@ -174,6 +179,11 @@ function NotificationsVoiceTab({ ctx }: { ctx: DomainViewContext }) {
             speechCloudEntry={byKey.get(SPEECH_CLOUD_SETTING_KEY)}
             speechSpeedEntry={byKey.get(SPEECH_SPEED_SETTING_KEY)}
             localSpeedEntry={byKey.get(TTS_LOCAL_SPEED_SETTING_KEY)}
+            inputDeviceEntry={byKey.get(LIVE_INPUT_DEVICE_KEY)}
+            outputDeviceEntry={byKey.get(LIVE_OUTPUT_DEVICE_KEY)}
+            echoCancellationEntry={byKey.get(LIVE_ECHO_CANCELLATION_KEY)}
+            noiseSuppressionEntry={byKey.get(LIVE_NOISE_SUPPRESSION_KEY)}
+            autoGainEntry={byKey.get(LIVE_AUTO_GAIN_KEY)}
             pendingKey={ctx.pendingKey}
             commit={ctx.commit}
           />

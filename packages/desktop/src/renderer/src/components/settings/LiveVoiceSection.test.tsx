@@ -5,6 +5,11 @@ import type { Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
 import {
+  LIVE_AUTO_GAIN_KEY,
+  LIVE_ECHO_CANCELLATION_KEY,
+  LIVE_INPUT_DEVICE_KEY,
+  LIVE_NOISE_SUPPRESSION_KEY,
+  LIVE_OUTPUT_DEVICE_KEY,
   LIVE_VOICE_SETTING_KEY,
   SPEECH_CLOUD_SETTING_KEY,
   SPEECH_SPEED_SETTING_KEY,
@@ -117,6 +122,11 @@ function mountWith(
   props: {
     entry?: OmpSettingEntry;
     speechCloudEntry?: OmpSettingEntry;
+    inputDeviceEntry?: OmpSettingEntry;
+    outputDeviceEntry?: OmpSettingEntry;
+    echoCancellationEntry?: OmpSettingEntry;
+    noiseSuppressionEntry?: OmpSettingEntry;
+    autoGainEntry?: OmpSettingEntry;
   },
   commit = vi.fn(),
 ): void {
@@ -128,12 +138,126 @@ function mountWith(
       <LiveVoiceSection
         entry={props.entry}
         speechCloudEntry={props.speechCloudEntry}
+        inputDeviceEntry={props.inputDeviceEntry}
+        outputDeviceEntry={props.outputDeviceEntry}
+        echoCancellationEntry={props.echoCancellationEntry}
+        noiseSuppressionEntry={props.noiseSuppressionEntry}
+        autoGainEntry={props.autoGainEntry}
         pendingKey={null}
         commit={commit}
       />,
     ),
   );
 }
+
+function liveStringEntry(key: string, value: string): OmpSettingEntry {
+  return {
+    key,
+    type: "string",
+    description: `${key} description`,
+    value,
+    globalValue: value,
+    options: null,
+    layer: "global",
+  };
+}
+
+function liveBooleanEntry(key: string, value: boolean): OmpSettingEntry {
+  return {
+    key,
+    type: "boolean",
+    description: `${key} description`,
+    value,
+    globalValue: value,
+    options: null,
+    layer: "global",
+  };
+}
+
+describe("LiveVoiceSection omp 19.7.0 rows (#1765)", () => {
+  it("renders live device and audio-processing rows (#1765)", async () => {
+    const commit = vi.fn();
+    mountWith(
+      {
+        entry: voiceEntry(),
+        inputDeviceEntry: liveStringEntry(LIVE_INPUT_DEVICE_KEY, "mic-0"),
+        outputDeviceEntry: liveStringEntry(LIVE_OUTPUT_DEVICE_KEY, ""),
+        echoCancellationEntry: liveBooleanEntry(LIVE_ECHO_CANCELLATION_KEY, true),
+        noiseSuppressionEntry: liveBooleanEntry(LIVE_NOISE_SUPPRESSION_KEY, true),
+        autoGainEntry: liveBooleanEntry(LIVE_AUTO_GAIN_KEY, true),
+      },
+      commit,
+    );
+
+    const inputField = document.body.querySelector<HTMLInputElement>(
+      `input[aria-label="${LIVE_INPUT_DEVICE_KEY}"]`,
+    );
+    const outputField = document.body.querySelector<HTMLInputElement>(
+      `input[aria-label="${LIVE_OUTPUT_DEVICE_KEY}"]`,
+    );
+    const echo = document.body.querySelector<HTMLButtonElement>(
+      `button[role="switch"][aria-label="${LIVE_ECHO_CANCELLATION_KEY}"]`,
+    );
+    const noise = document.body.querySelector<HTMLButtonElement>(
+      `button[role="switch"][aria-label="${LIVE_NOISE_SUPPRESSION_KEY}"]`,
+    );
+    const gain = document.body.querySelector<HTMLButtonElement>(
+      `button[role="switch"][aria-label="${LIVE_AUTO_GAIN_KEY}"]`,
+    );
+    expect(inputField).not.toBeNull();
+    expect(outputField).not.toBeNull();
+    expect(echo).not.toBeNull();
+    expect(noise).not.toBeNull();
+    expect(gain).not.toBeNull();
+
+    await typeInto(inputField!, "mic-1");
+    await pressEnter(inputField!);
+    expect(commit).toHaveBeenCalledWith(LIVE_INPUT_DEVICE_KEY, "mic-1");
+
+    commit.mockClear();
+    await typeInto(inputField!, "");
+    await pressEnter(inputField!);
+    expect(commit).toHaveBeenCalledWith(LIVE_INPUT_DEVICE_KEY, "");
+
+    commit.mockClear();
+    await act(async () => {
+      echo!.click();
+    });
+    expect(commit).toHaveBeenCalledWith(LIVE_ECHO_CANCELLATION_KEY, false);
+    await act(async () => {
+      noise!.click();
+    });
+    expect(commit).toHaveBeenCalledWith(LIVE_NOISE_SUPPRESSION_KEY, false);
+    await act(async () => {
+      gain!.click();
+    });
+    expect(commit).toHaveBeenCalledWith(LIVE_AUTO_GAIN_KEY, false);
+  });
+
+  it("renders when only a new live entry is known", () => {
+    mountWith({ inputDeviceEntry: liveStringEntry(LIVE_INPUT_DEVICE_KEY, "") });
+    expect(document.body.textContent).toContain("Live voice");
+    expect(
+      document.body.querySelector(`input[aria-label="${LIVE_INPUT_DEVICE_KEY}"]`),
+    ).not.toBeNull();
+  });
+
+  it("omits device and audio-processing rows when omp predates them", () => {
+    mountWith({ entry: voiceEntry() });
+    for (const label of [
+      LIVE_INPUT_DEVICE_KEY,
+      LIVE_OUTPUT_DEVICE_KEY,
+      LIVE_ECHO_CANCELLATION_KEY,
+      LIVE_NOISE_SUPPRESSION_KEY,
+      LIVE_AUTO_GAIN_KEY,
+    ]) {
+      expect(document.body.querySelector(`[aria-label="${label}"]`)).toBeNull();
+    }
+    expect(
+      document.body.querySelector(`select[aria-label="${LIVE_VOICE_SETTING_KEY}"]`),
+    ).not.toBeNull();
+  });
+});
 
 describe("LiveVoiceSection speech.cloud row (issue #1511)", () => {
   it("renders the switch and commits boolean writes", async () => {

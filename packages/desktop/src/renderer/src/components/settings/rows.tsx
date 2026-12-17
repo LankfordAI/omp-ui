@@ -7,6 +7,8 @@ import type {
 import {
   BINJA_INSTALL_DIR_KEY,
   EDIT_MAGIC_MODEL_KEY,
+  LIVE_INPUT_DEVICE_KEY,
+  LIVE_OUTPUT_DEVICE_KEY,
   PYTHON_INTERPRETER_KEY,
   TUI_TITLE_PREFIX_KEY,
 } from "@omp-ui/core/omp-settings-keys";
@@ -197,14 +199,16 @@ export function SettingControl({
       // clears the override (`python.interpreter` → auto-detect,
       // `edit.magic.model` → fall back to the `smol` role,
       // `binja.installDir` → auto-detect, `tui.titlePrefix` → no prefix — its
-      // omp 19.4.3 default is ""). Every other string key keeps an empty draft
-      // a no-op.
+      // omp 19.4.3 default is "", `live.inputDevice` / `live.outputDevice` →
+      // system default). Every other string key keeps an empty draft a no-op.
       if (
         raw === "" &&
         entry.key !== PYTHON_INTERPRETER_KEY &&
         entry.key !== EDIT_MAGIC_MODEL_KEY &&
         entry.key !== BINJA_INSTALL_DIR_KEY &&
-        entry.key !== TUI_TITLE_PREFIX_KEY
+        entry.key !== TUI_TITLE_PREFIX_KEY &&
+        entry.key !== LIVE_INPUT_DEVICE_KEY &&
+        entry.key !== LIVE_OUTPUT_DEVICE_KEY
       ) {
         return;
       }
