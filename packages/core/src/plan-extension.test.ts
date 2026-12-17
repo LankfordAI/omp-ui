@@ -163,7 +163,7 @@ interface PlanUi {
 }
 
 interface ExtensionApi {
-  pi: { AgentSession: { prototype: Record<string, unknown> } };
+  pi: { AgentSession: { prototype: Record<string, unknown> }; VERSION?: string };
   registerCommand: (
     name: string,
     options: {
@@ -915,7 +915,7 @@ function runtimeHarness(options: RuntimeOptions = {}) {
         this.setActiveToolPresentation = async (
           enabled: string[],
           mounted: string[],
-          force?: boolean,
+          force = false,
         ): Promise<void> => {
           log.push("apply:presentation");
           applies.push({ via: "presentation", enabled: [...enabled], mounted: [...mounted], force });
@@ -1001,6 +1001,7 @@ function runtimeHarness(options: RuntimeOptions = {}) {
   executableExtension()({
     pi: {
       AgentSession: { prototype: RuntimeSession.prototype as unknown as Record<string, unknown> },
+      VERSION: "19.6.1",
     },
     registerCommand: (name, opts) => {
       if (name === PLAN_COMMAND) handler = opts.handler;

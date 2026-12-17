@@ -17,6 +17,7 @@ import {
   generatedPollTimerSource,
   generatedRootBindingSource,
   generatedSessionIdSource,
+  generatedToolPresentationSource,
   generatedUtf8LengthSource,
 } from "./generated-extension-source";
 
@@ -335,6 +336,7 @@ export default function (pi: ExtensionApi) {
   const processKey = "omp-ui-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
   let rootSession: SessionLike | null = null;
   ${generatedRootBindingSource("SessionLike", "bindRootShutdown(candidate);")}
+  ${generatedToolPresentationSource()}
   let ui: StatusUi | null = null;
   let pollTimer: PollTimer | null = null;
   /** False once the digest stopped moving; see POLL_IDLE_MS. */
@@ -1007,7 +1009,7 @@ export default function (pi: ExtensionApi) {
       .concat(restored.filter((name) => !enabledStrings.includes(name)));
     const nextMounted = [...mountedSet].filter((name) => nextEnabled.indexOf(name) >= 0);
     try {
-      await root.setActiveToolPresentation?.(nextEnabled, nextMounted, false, signal);
+      await applyToolPresentation(root, nextEnabled, nextMounted, false, signal, pi.pi?.VERSION);
     } catch {
       return signalAborted(signal) ? "expired" : "apply-failed";
     }
@@ -1145,7 +1147,7 @@ export default function (pi: ExtensionApi) {
       .filter(isString)
       .filter((name) => nextEnabled.indexOf(name) >= 0);
     try {
-      await root.setActiveToolPresentation?.(nextEnabled, nextMounted, false, signal);
+      await applyToolPresentation(root, nextEnabled, nextMounted, false, signal, pi.pi?.VERSION);
     } catch {
       return signalAborted(signal) || expiredRequest(request) ? "expired" : "apply-failed";
     }

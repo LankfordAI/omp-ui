@@ -50,13 +50,13 @@ describe("writeRoutineGuardExtension (U7)", () => {
     class FakeSession {
       getEnabledToolNames(): string[] { return ["read", "eval", "learn", "lsp"]; }
       getMountedToolCommandNames(): string[] { return ["learn", "lsp"]; }
-      setActiveToolPresentation(enabled: string[], mounted: string[], force?: boolean): void {
+      setActiveToolPresentation(enabled: string[], mounted: string[], force = false): void {
         applies.push([[...enabled], [...mounted], force === true]);
       }
       prompt(): Promise<void> { return Promise.resolve(); }
     }
     mod.exports.default!({
-      pi: { AgentSession: { prototype: FakeSession.prototype } },
+      pi: { AgentSession: { prototype: FakeSession.prototype }, VERSION: "19.6.1" },
       registerCommand: (_name: string, opts: { handler: typeof handler }) => { handler = opts.handler; },
     });
     await new FakeSession().prompt();

@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 interface ExtensionApi {
-  pi?: { AgentSession?: { prototype?: Record<string, unknown> } };
+  pi?: { AgentSession?: { prototype?: Record<string, unknown> }; VERSION?: string };
   registerCommand: (
     name: string,
     options: {
@@ -54,6 +54,8 @@ interface Harness {
   tools: () => string[];
   /** Every presentation-setter apply: [enabled, mounted, force]. */
   applies: Array<[string[], string[], boolean]>;
+  /** Signals passed to a signal-era presentation setter. */
+  signals: Array<AbortSignal | undefined>;
   /** Every by-name apply. */
   byName: string[][];
   notices: string[];
@@ -74,6 +76,10 @@ function harness(
     mounted?: string[];
     /** Model an omp 19.1+ session: mounts come from getMountedToolCommandNames. */
     toolCommands?: boolean;
+    /** omp version exposed through pi.pi.VERSION; defaults to 19.6.1. */
+    version?: string;
+    /** Model omp 19.7's signal-era presentation setter. */
+    signalSetter?: boolean;
   },
 ): Harness {
   let tools = options?.enabled ?? [
@@ -86,6 +92,7 @@ function harness(
     "reflect",
   ];
   const applies: Array<[string[], string[], boolean]> = [];
+  const signals: Array<AbortSignal | undefined> = [];
   const byName: string[][] = [];
   const notices: string[] = [];
   let handler: ((args: string, ctx: { ui: { notify: (m: string, l?: string) => void } }) => Promise<void>) | null = null;
@@ -103,14 +110,27 @@ function harness(
   }
   const proto = FakeSession.prototype as unknown as Record<string, unknown>;
   if (options?.presentation !== false && options?.byName !== true) {
-    proto.setActiveToolPresentation = (
-      enabled: string[],
-      mounted: string[],
-      force?: boolean,
-    ): void => {
-      applies.push([[...enabled], [...mounted], force === true]);
-      tools = [...enabled];
-    };
+    if (options?.signalSetter === true) {
+      proto.setActiveToolPresentation = (
+        enabled: string[],
+        mounted: string[],
+        signal?: AbortSignal,
+      ): void => {
+        if (typeof signal === "boolean") throw new TypeError("signal.throwIfAborted is not a function");
+        signals.push(signal);
+        applies.push([[...enabled], [...mounted], false]);
+        tools = [...enabled];
+      };
+    } else {
+      proto.setActiveToolPresentation = (
+        enabled: string[],
+        mounted: string[],
+        force = false,
+      ): void => {
+        applies.push([[...enabled], [...mounted], force === true]);
+        tools = [...enabled];
+      };
+    }
   }
   if (options?.byName === true) {
     proto.setActiveToolsByName = async (names: string[]): Promise<void> => {
@@ -126,7 +146,7 @@ function harness(
   }
 
   factory({
-    pi: { AgentSession: { prototype: proto } },
+    pi: { AgentSession: { prototype: proto }, VERSION: options?.version ?? "19.6.1" },
     registerCommand: (_name, opts) => {
       handler = opts.handler;
     },
@@ -143,6 +163,7 @@ function harness(
     },
     tools: () => [...tools],
     applies,
+    signals,
     byName,
     notices,
   };
@@ -210,6 +231,18 @@ describe("the private guard arm", () => {
     expect(mounted).toEqual(["recall"]);
     expect(force).toBe(true);
     expect(enabled).not.toContain("memory_edit");
+  });
+
+  it("uses the signal-era setter on omp 19.7+ without passing a boolean signal", async () => {
+    const h = harness(await loadExtension(), {
+      version: "19.7.0",
+      signalSetter: true,
+      mounted: ["recall"],
+    });
+    await h.run();
+    expect(h.applies).toHaveLength(1);
+    expect(h.signals).toEqual([undefined]);
+    expect(h.tools().sort()).toEqual(["read", "recall", "reflect"]);
   });
 
   it("takes the by-name ladder on an omp without the presentation setter", async () => {
