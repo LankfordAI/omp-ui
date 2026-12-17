@@ -35,6 +35,11 @@ import {
   EVAL_ENV_PASSTHROUGH_NAMES_KEY,
   EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
   INPUT_CONTINUE_SHORTCUTS_KEY,
+  LIVE_AUTO_GAIN_KEY,
+  LIVE_ECHO_CANCELLATION_KEY,
+  LIVE_INPUT_DEVICE_KEY,
+  LIVE_NOISE_SUPPRESSION_KEY,
+  LIVE_OUTPUT_DEVICE_KEY,
   MCP_ACP_SERVERS_KEY,
   MCP_ALLOWED_SERVERS_KEY,
   SESSION_MAX_COST_KEY,
@@ -2660,6 +2665,150 @@ describe("readWebSearchProviders", () => {
     expect(older.entries.find((e) => e.key === DISPLAY_USAGE_ITEMS_KEY)).toBeUndefined();
   });
 
+  it("reads and writes the omp 19.7.0 keys (#1765) and skips absent ones on older binaries", async () => {
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            [LIVE_INPUT_DEVICE_KEY]: entry(
+              "mic-1",
+              "string",
+              "Microphone of live voice sessions on this machine, by device id; empty uses the system default",
+            ),
+            [LIVE_OUTPUT_DEVICE_KEY]: entry(
+              "",
+              "string",
+              "Speaker of live voice sessions on this machine, by device id; empty uses the system default",
+            ),
+            [LIVE_ECHO_CANCELLATION_KEY]: entry(
+              false,
+              "boolean",
+              "Remove the call's own voice from this machine's microphone, so speakers work without headphones",
+            ),
+            [LIVE_NOISE_SUPPRESSION_KEY]: entry(
+              false,
+              "boolean",
+              "Suppress steady background noise in this machine's microphone during live calls",
+            ),
+            [LIVE_AUTO_GAIN_KEY]: entry(
+              false,
+              "boolean",
+              "Level this machine's microphone volume automatically during live calls",
+            ),
+            "providers.geminiStreamToolArguments": entry(
+              true,
+              "boolean",
+              "Stream Gemini 3+ tool-call arguments as they are generated (Vertex AI, Google AI Ultra). Long calls show progress instead of a silent stream, but fail as malformed far more often",
+            ),
+            "images.evictionStep": entry(
+              0,
+              "number",
+              "When a conversation holds more images (or image bytes) than the provider accepts, drop the oldest ones in steps of this percent of the limit. Larger steps drop more at once but rewrite the cached prompt less often; 0 drops exactly what is over, which breaks the prompt cache on every new image past the limit.",
+            ),
+            "computer.agentCursor": entry(
+              false,
+              "boolean",
+              "Show a separate animated cursor where the agent points, clicks and drags (never moves your pointer; hidden from screenshots). Applies to the next desktop session",
+            ),
+            "context.applyToolChangesImmediately": entry(
+              true,
+              "boolean",
+              "Enabling, disabling or connecting tools and MCP servers reaches the model at once. Each change rewrites the cached prompt prefix, so the next request pays full input price (a prompt cache break). Off holds changes while the cache is warm and tells the model what changed; they apply at the next refresh, compaction, or /refresh. Models whose prompt cache does not expire apply changes immediately either way.",
+            ),
+          },
+          pristine: {
+            [LIVE_ECHO_CANCELLATION_KEY]: entry(true),
+            [LIVE_NOISE_SUPPRESSION_KEY]: entry(true),
+            [LIVE_AUTO_GAIN_KEY]: entry(true),
+            "providers.geminiStreamToolArguments": entry(false),
+            "images.evictionStep": entry(25, "number"),
+            "computer.agentCursor": entry(true),
+            "context.applyToolChangesImmediately": entry(false),
+          },
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    const expectations = [
+      [LIVE_INPUT_DEVICE_KEY, "string", "mic-1"],
+      [LIVE_OUTPUT_DEVICE_KEY, "string", ""],
+      [LIVE_ECHO_CANCELLATION_KEY, "boolean", false],
+      [LIVE_NOISE_SUPPRESSION_KEY, "boolean", false],
+      [LIVE_AUTO_GAIN_KEY, "boolean", false],
+      ["providers.geminiStreamToolArguments", "boolean", true],
+      ["images.evictionStep", "number", 0],
+      ["computer.agentCursor", "boolean", false],
+      ["context.applyToolChangesImmediately", "boolean", true],
+    ] as const;
+    for (const [key, type, value] of expectations) {
+      expect(snapshot.entries.find((e) => e.key === key)).toMatchObject({
+        type,
+        value,
+        layer: "global",
+      });
+    }
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting(
+      { ompPath: OMP, key: LIVE_INPUT_DEVICE_KEY, value: "mic-1" },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: LIVE_OUTPUT_DEVICE_KEY, value: "" },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: LIVE_ECHO_CANCELLATION_KEY, value: false },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: LIVE_NOISE_SUPPRESSION_KEY, value: false },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: LIVE_AUTO_GAIN_KEY, value: false },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: "providers.geminiStreamToolArguments", value: true },
+      writeRunner,
+    );
+    await writeOmpSetting({ ompPath: OMP, key: "images.evictionStep", value: 0 }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: "computer.agentCursor", value: false },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: "context.applyToolChangesImmediately", value: true },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", "live.inputDevice", "mic-1", "--json"],
+      ["config", "set", "live.outputDevice", "", "--json"],
+      ["config", "set", "live.echoCancellation", "false", "--json"],
+      ["config", "set", "live.noiseSuppression", "false", "--json"],
+      ["config", "set", "live.autoGain", "false", "--json"],
+      ["config", "set", "providers.geminiStreamToolArguments", "true", "--json"],
+      ["config", "set", "images.evictionStep", "0", "--json"],
+      ["config", "set", "computer.agentCursor", "false", "--json"],
+      ["config", "set", "context.applyToolChangesImmediately", "true", "--json"],
+    ]);
+
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    for (const [key] of expectations) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
@@ -2773,6 +2922,35 @@ describe("readWebSearchProviders", () => {
       expect(snapshot.entries.find((e) => e.key === "mnemopi.denseMinCosine")).toMatchObject({
         type: "number",
       });
+    }
+    if (version !== null && compareVersions(version, "19.7.0") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "live.inputDevice")).toMatchObject({
+        type: "string",
+      });
+      expect(snapshot.entries.find((e) => e.key === "live.outputDevice")).toMatchObject({
+        type: "string",
+      });
+      expect(snapshot.entries.find((e) => e.key === "live.echoCancellation")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "live.noiseSuppression")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "live.autoGain")).toMatchObject({
+        type: "boolean",
+      });
+      expect(
+        snapshot.entries.find((e) => e.key === "providers.geminiStreamToolArguments"),
+      ).toMatchObject({ type: "boolean" });
+      expect(snapshot.entries.find((e) => e.key === "images.evictionStep")).toMatchObject({
+        type: "number",
+      });
+      expect(snapshot.entries.find((e) => e.key === "computer.agentCursor")).toMatchObject({
+        type: "boolean",
+      });
+      expect(
+        snapshot.entries.find((e) => e.key === "context.applyToolChangesImmediately"),
+      ).toMatchObject({ type: "boolean" });
     }
   }, 30_000);
 });

@@ -216,6 +216,15 @@ export const TTS_LOCAL_SPEED_SETTING_KEY = "tts.localSpeed";
  *  locking is unaffected). Rendered in the same dedicated section as the voice
  *  rows; its options ride in from `omp config list` via parseEnumOptions. */
 export const LIVE_SLEEP_PREVENTION_SETTING_KEY = "live.sleepPrevention";
+/** omp 19.7.0 (issue #1765): live voice device and microphone processing
+ *  settings, rendered in the dedicated Live voice section. The two device ids
+ *  are strings; empty uses the system default. The three processing toggles
+ *  are plain booleans. */
+export const LIVE_INPUT_DEVICE_KEY = "live.inputDevice";
+export const LIVE_OUTPUT_DEVICE_KEY = "live.outputDevice";
+export const LIVE_ECHO_CANCELLATION_KEY = "live.echoCancellation";
+export const LIVE_NOISE_SUPPRESSION_KEY = "live.noiseSuppression";
+export const LIVE_AUTO_GAIN_KEY = "live.autoGain";
 export const LIVE_VOICE_SETTING_GROUP: OmpSettingGroup = {
   title: "Live voice",
   keys: [
@@ -224,6 +233,11 @@ export const LIVE_VOICE_SETTING_GROUP: OmpSettingGroup = {
     SPEECH_SPEED_SETTING_KEY,
     TTS_LOCAL_SPEED_SETTING_KEY,
     LIVE_SLEEP_PREVENTION_SETTING_KEY,
+    LIVE_INPUT_DEVICE_KEY,
+    LIVE_OUTPUT_DEVICE_KEY,
+    LIVE_ECHO_CANCELLATION_KEY,
+    LIVE_NOISE_SUPPRESSION_KEY,
+    LIVE_AUTO_GAIN_KEY,
   ],
 };
 
@@ -583,6 +597,12 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       "compaction.enabled",
       "compaction.idleEnabled",
       "autoResume",
+      // omp 19.7.0 (issue #1765): boolean, default false. Applies tool/MCP
+      // enable/disable/connect changes immediately by rewriting the cached
+      // prompt prefix; a prompt-cache break makes the next request pay full
+      // input price. Off holds changes until the next refresh, compaction, or
+      // /refresh; non-expiring prompt caches apply immediately either way.
+      "context.applyToolChangesImmediately",
       "compaction.thresholdPercent",
       "compaction.thresholdTokens",
       "compaction.reserveTokens",
@@ -640,6 +660,11 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // OmpPage.tsx's row hint, because omp's own description cannot be
       // edited to carry them.
       "providers.openaiResponsesWebsockets",
+      // omp 19.7.0 (issue #1765): boolean, default false. Streams Gemini 3+
+      // tool-call arguments as generated on Vertex AI and Google AI Ultra;
+      // long calls show progress instead of a silent stream, but long
+      // streamed calls fail as malformed more often.
+      "providers.geminiStreamToolArguments",
       // omp 19.4.1 (issue #1511): processing tier for Devin requests; enum
       // none|priority whose options ride in from `omp config list` via
       // parseEnumOptions. `priority` sends the model's fast lane where it
@@ -805,6 +830,11 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       "disassembler.backend",
       BINJA_INSTALL_DIR_KEY,
       "computer.takeover",
+      // omp 19.7.0 (issue #1765): boolean, default true. Shows a separate
+      // animated agent cursor on macOS, Windows, and composited X11 (not
+      // Wayland); never moves the user's pointer and is excluded from
+      // screenshots; applies to the next desktop session.
+      "computer.agentCursor",
       "find.verifyModel",
       "find.hitThreshold",
       // omp 19.3 (issue #1417): per-call deadline of one find invocation in
@@ -991,7 +1021,17 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     // remaining headroom. git.childRepoDiscovery (default true) adopts a lone
     // direct-child checkout when cwd is outside any repository.
     title: "Misc",
-    keys: ["images.questionRouting", "codexResets.expirySalvage", "git.childRepoDiscovery"],
+    keys: [
+      "images.questionRouting",
+      // omp 19.7.0 (issue #1765): number, default 25. Percent of the provider
+      // image limit dropped at once when a conversation exceeds it; larger
+      // steps rewrite the cached prompt less often, while 0 drops exactly the
+      // excess and breaks the prompt cache with every new image past the
+      // limit. Generic raw number row; no custom enum or clamp.
+      "images.evictionStep",
+      "codexResets.expirySalvage",
+      "git.childRepoDiscovery",
+    ],
   },
 ];
 export const OMP_SETTING_KEYS: readonly string[] = [

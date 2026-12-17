@@ -52,6 +52,11 @@ export function LiveVoiceSection({
   speechSpeedEntry,
   localSpeedEntry,
   sleepPreventionEntry,
+  inputDeviceEntry,
+  outputDeviceEntry,
+  echoCancellationEntry,
+  noiseSuppressionEntry,
+  autoGainEntry,
   pendingKey,
   commit,
 }: {
@@ -65,6 +70,16 @@ export function LiveVoiceSection({
   localSpeedEntry?: OmpSettingEntry;
   /** The live.sleepPrevention snapshot entry (omp 19.4.3, issue #1576). */
   sleepPreventionEntry?: OmpSettingEntry;
+  /** The live.inputDevice snapshot entry (omp 19.7.0, issue #1765). */
+  inputDeviceEntry?: OmpSettingEntry;
+  /** The live.outputDevice snapshot entry (omp 19.7.0, issue #1765). */
+  outputDeviceEntry?: OmpSettingEntry;
+  /** The live.echoCancellation snapshot entry (omp 19.7.0, issue #1765). */
+  echoCancellationEntry?: OmpSettingEntry;
+  /** The live.noiseSuppression snapshot entry (omp 19.7.0, issue #1765). */
+  noiseSuppressionEntry?: OmpSettingEntry;
+  /** The live.autoGain snapshot entry (omp 19.7.0, issue #1765). */
+  autoGainEntry?: OmpSettingEntry;
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
 }) {
@@ -86,7 +101,12 @@ export function LiveVoiceSection({
     speechCloudEntry === undefined &&
     speechSpeedEntry === undefined &&
     localSpeedEntry === undefined &&
-    sleepPreventionEntry === undefined
+    sleepPreventionEntry === undefined &&
+    inputDeviceEntry === undefined &&
+    outputDeviceEntry === undefined &&
+    echoCancellationEntry === undefined &&
+    noiseSuppressionEntry === undefined &&
+    autoGainEntry === undefined
   ) {
     return null;
   }
@@ -151,6 +171,29 @@ export function LiveVoiceSection({
               commit={commit}
             />
           </Row>
+        )}
+        {[
+          inputDeviceEntry,
+          outputDeviceEntry,
+          echoCancellationEntry,
+          noiseSuppressionEntry,
+          autoGainEntry,
+        ].map((rowEntry) =>
+          rowEntry === undefined ? null : (
+            <Row
+              key={rowEntry.key}
+              settingId={`omp:${rowEntry.key}`}
+              title={rowEntry.key}
+              hint={rowEntry.description}
+              badge={layerBadge(rowEntry.layer)}
+            >
+              <SettingControl
+                entry={rowEntry}
+                pendingKey={pendingKey}
+                commit={commit}
+              />
+            </Row>
+          ),
         )}
         {samples.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 py-2.5">

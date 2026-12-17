@@ -19,6 +19,11 @@ import {
   EVAL_ENV_PASSTHROUGH_NAMES_KEY,
   EVAL_ENV_PASSTHROUGH_PREFIXES_KEY,
   INPUT_CONTINUE_SHORTCUTS_KEY,
+  LIVE_AUTO_GAIN_KEY,
+  LIVE_ECHO_CANCELLATION_KEY,
+  LIVE_INPUT_DEVICE_KEY,
+  LIVE_NOISE_SUPPRESSION_KEY,
+  LIVE_OUTPUT_DEVICE_KEY,
   LIVE_SLEEP_PREVENTION_SETTING_KEY,
   LIVE_VOICE_SETTING_KEY,
   MCP_ACP_SERVERS_KEY,
@@ -135,6 +140,19 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp 19.6.1 (issue #1753): opt-in watchdog for stalled waits.
   "wait.watchdog":
     "Interrupts long main-agent waits when a background job or subagent goes quiet, no update reaches you, or completed results are waiting to be processed (omp 19.6.1+). Off by default. Changes apply to sessions started afterwards.",
+  // omp 19.7.0 (issue #1765): Gemini 3+ streamed tool arguments.
+  "providers.geminiStreamToolArguments":
+    "Streams Gemini 3+ tool-call arguments as they are generated on Vertex AI and Google AI Ultra, so long calls show progress instead of a silent stream. Off by default: long streamed calls fail as malformed far more often.",
+  // omp 19.7.0 (issue #1765): image eviction step.
+  "images.evictionStep":
+    "Percent of the provider's image limit dropped at once when a conversation exceeds it (default 25). Larger steps drop more images at once but rewrite the cached prompt less often; 0 drops exactly the excess and breaks the prompt cache with every new image past the limit.",
+  // omp 19.7.0 (issue #1765): separate animated agent cursor.
+  "computer.agentCursor":
+    "Show a separate animated cursor where the agent points, clicks, and drags; it never moves your pointer and is excluded from screenshots. Available on macOS, Windows, and composited X11 (not Wayland); applies to the next desktop session.",
+  // omp 19.7.0 (issue #1765): immediate tool/MCP change application and its
+  // prompt-cache cost.
+  "context.applyToolChangesImmediately":
+    "Apply tool and MCP enable/disable/connect changes immediately instead of holding them while the cache is warm. Each change rewrites the cached prompt prefix, so the next request pays full input price (a prompt cache break); off applies them at the next refresh, compaction, or /refresh. Models with non-expiring prompt caches apply changes immediately either way.",
 };
 
 export function OmpPage({
@@ -324,6 +342,11 @@ export function OmpPage({
         speechSpeedEntry={byKey.get(SPEECH_SPEED_SETTING_KEY)}
         localSpeedEntry={byKey.get(TTS_LOCAL_SPEED_SETTING_KEY)}
         sleepPreventionEntry={byKey.get(LIVE_SLEEP_PREVENTION_SETTING_KEY)}
+        inputDeviceEntry={byKey.get(LIVE_INPUT_DEVICE_KEY)}
+        outputDeviceEntry={byKey.get(LIVE_OUTPUT_DEVICE_KEY)}
+        echoCancellationEntry={byKey.get(LIVE_ECHO_CANCELLATION_KEY)}
+        noiseSuppressionEntry={byKey.get(LIVE_NOISE_SUPPRESSION_KEY)}
+        autoGainEntry={byKey.get(LIVE_AUTO_GAIN_KEY)}
         pendingKey={pendingKey}
         commit={commit}
       />

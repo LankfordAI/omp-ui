@@ -6033,3 +6033,316 @@ describe("Settings AB-3 unified search, filters, and scope switcher", () => {
     expect(itemsWithout.find((i) => i.ompKey === "wait.watchdog")).toBeUndefined();
   });
 });
+
+describe("Settings omp 19.7.0 rows (#1765)", () => {
+  function seedTarget(
+    domain: "models" | "sessions" | "safety" | "appearance",
+    subTab: string,
+    entries: OmpSettingsSnapshot["entries"],
+  ): void {
+    backendMock.readOmpSettings.mockResolvedValue({ ...emptyOmpSettings, entries });
+    useStore.setState({
+      settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain,
+        subTab,
+        projectCwd: null,
+        instanceId: null,
+      },
+      state: backendState(),
+      tabs: [],
+      activeTabId: null,
+      appUpdate: appUpdateState({}),
+      ompUpdate: idleOmpUpdate,
+    });
+  }
+
+  function boolEntry(
+    key: string,
+    value: boolean,
+  ): OmpSettingsSnapshot["entries"][number] {
+    return {
+      key,
+      type: "boolean",
+      description: "",
+      value,
+      globalValue: value,
+      options: null,
+      layer: "default",
+    };
+  }
+
+  function numberEntry(
+    key: string,
+    value: number,
+  ): OmpSettingsSnapshot["entries"][number] {
+    return {
+      key,
+      type: "number",
+      description: "",
+      value,
+      globalValue: value,
+      options: null,
+      layer: "default",
+    };
+  }
+
+  function stringEntry(
+    key: string,
+    value: string,
+  ): OmpSettingsSnapshot["entries"][number] {
+    return {
+      key,
+      type: "string",
+      description: "",
+      value,
+      globalValue: value,
+      options: null,
+      layer: "global",
+    };
+  }
+
+  function voiceEntry(): OmpSettingsSnapshot["entries"][number] {
+    return {
+      key: "live.voice",
+      type: "enum",
+      description: "",
+      value: "sol",
+      globalValue: "sol",
+      options: ["sol"],
+      layer: "default",
+    };
+  }
+
+  async function typeAndEnter(label: string, value: string): Promise<void> {
+    const input = document.querySelector<HTMLInputElement>(
+      `input[aria-label="${label}"]`,
+    );
+    if (input === null) throw new Error(`input not found: ${label}`);
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      setter.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  }
+
+  it("renders and writes providers.geminiStreamToolArguments in Models & Providers → Transport", async () => {
+    seedTarget("models", "transport", [
+      boolEntry("providers.geminiStreamToolArguments", false),
+    ]);
+    await renderSettings();
+
+    expect(
+      document.body.querySelector(
+        '[data-setting-id="omp:providers.geminiStreamToolArguments"]',
+      ),
+    ).not.toBeNull();
+    expect(document.body.textContent).toContain("Vertex AI");
+    expect(document.body.textContent).toContain("malformed");
+    const toggle = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="providers.geminiStreamToolArguments"]',
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle!.getAttribute("aria-checked")).toBe("false");
+    click(toggle!);
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith(
+      "providers.geminiStreamToolArguments",
+      true,
+    );
+  });
+
+  it("renders and writes images.evictionStep in Sessions → Lifecycle & Stalls", async () => {
+    seedTarget("sessions", "lifecycle", [numberEntry("images.evictionStep", 25)]);
+    await renderSettings();
+
+    expect(
+      document.body.querySelector('[data-setting-id="omp:images.evictionStep"]'),
+    ).not.toBeNull();
+    expect(document.body.textContent).toContain("default 25");
+    expect(document.body.textContent).toContain("prompt cache");
+    const input = document.querySelector<HTMLInputElement>(
+      'input[aria-label="images.evictionStep"]',
+    );
+    expect(input).not.toBeNull();
+    expect(input!.value).toBe("25");
+    await typeAndEnter("images.evictionStep", "0");
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("images.evictionStep", 0);
+  });
+
+  it("renders and writes computer.agentCursor in Tools & Safety → Tools & Runtime", async () => {
+    seedTarget("safety", "runtime", [boolEntry("computer.agentCursor", true)]);
+    await renderSettings();
+
+    expect(
+      document.body.querySelector('[data-setting-id="omp:computer.agentCursor"]'),
+    ).not.toBeNull();
+    expect(document.body.textContent).toContain("composited X11");
+    expect(document.body.textContent).toContain("screenshots");
+    const toggle = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="computer.agentCursor"]',
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle!.getAttribute("aria-checked")).toBe("true");
+    click(toggle!);
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("computer.agentCursor", false);
+  });
+
+  it("renders and writes context.applyToolChangesImmediately in Sessions → Context & Advisor", async () => {
+    seedTarget("sessions", "context", [
+      boolEntry("context.applyToolChangesImmediately", false),
+    ]);
+    await renderSettings();
+
+    expect(
+      document.body.querySelector(
+        '[data-setting-id="omp:context.applyToolChangesImmediately"]',
+      ),
+    ).not.toBeNull();
+    expect(document.body.textContent).toContain("prompt cache break");
+    expect(document.body.textContent).toContain("/refresh");
+    const toggle = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="context.applyToolChangesImmediately"]',
+    );
+    expect(toggle).not.toBeNull();
+    expect(toggle!.getAttribute("aria-checked")).toBe("false");
+    click(toggle!);
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith(
+      "context.applyToolChangesImmediately",
+      true,
+    );
+  });
+
+  it("renders live device and audio-processing rows in Appearance → Notifications and writes clears and toggles", async () => {
+    seedTarget("appearance", "notifications", [
+      voiceEntry(),
+      stringEntry("live.inputDevice", "mic-old"),
+      stringEntry("live.outputDevice", ""),
+      boolEntry("live.echoCancellation", false),
+      boolEntry("live.noiseSuppression", false),
+      boolEntry("live.autoGain", false),
+    ]);
+    await renderSettings();
+
+    expect(
+      document.body.querySelector('input[aria-label="live.inputDevice"]'),
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector('input[aria-label="live.outputDevice"]'),
+    ).not.toBeNull();
+    for (const key of [
+      "live.echoCancellation",
+      "live.noiseSuppression",
+      "live.autoGain",
+    ]) {
+      expect(
+        document.body.querySelector(`button[role="switch"][aria-label="${key}"]`),
+      ).not.toBeNull();
+    }
+
+    await typeAndEnter("live.inputDevice", "");
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("live.inputDevice", "");
+
+    backendMock.writeOmpSetting.mockClear();
+    const echo = document.body.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="live.echoCancellation"]',
+    );
+    expect(echo).not.toBeNull();
+    click(echo!);
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith(
+      "live.echoCancellation",
+      true,
+    );
+  });
+
+  it("omits the five new live rows when omp publishes only live.voice", async () => {
+    seedTarget("appearance", "notifications", [voiceEntry()]);
+    await renderSettings();
+
+    expect(
+      document.body.querySelector('select[aria-label="live.voice"]'),
+    ).not.toBeNull();
+    expect(
+      document.body.querySelector('input[aria-label="live.inputDevice"]'),
+    ).toBeNull();
+    expect(
+      document.body.querySelector('input[aria-label="live.outputDevice"]'),
+    ).toBeNull();
+    for (const key of [
+      "live.echoCancellation",
+      "live.noiseSuppression",
+      "live.autoGain",
+    ]) {
+      expect(
+        document.body.querySelector(`button[role="switch"][aria-label="${key}"]`),
+      ).toBeNull();
+    }
+  });
+
+  it("maps all nine omp 19.7.0 entries in the global search index", () => {
+    const snapshot: OmpSettingsSnapshot = {
+      ...emptyOmpSettings,
+      entries: [
+        boolEntry("providers.geminiStreamToolArguments", false),
+        numberEntry("images.evictionStep", 25),
+        boolEntry("computer.agentCursor", true),
+        boolEntry("context.applyToolChangesImmediately", false),
+        stringEntry("live.inputDevice", ""),
+        stringEntry("live.outputDevice", ""),
+        boolEntry("live.echoCancellation", true),
+        boolEntry("live.noiseSuppression", true),
+        boolEntry("live.autoGain", true),
+      ],
+    };
+    const items = buildSearchIndex("global", {
+      state: backendState(),
+      snapshot,
+      project: null,
+      isRemote: false,
+      councilEnabled: false,
+      swarmEnabled: false,
+      transcriptScale: 1,
+    });
+    for (const key of [
+      "providers.geminiStreamToolArguments",
+      "images.evictionStep",
+      "computer.agentCursor",
+      "context.applyToolChangesImmediately",
+      "live.inputDevice",
+      "live.outputDevice",
+      "live.echoCancellation",
+      "live.noiseSuppression",
+      "live.autoGain",
+    ]) {
+      expect(items.find((item) => item.id === `omp:${key}`)).toBeDefined();
+    }
+    expect(
+      items.find((item) => item.id === "omp:providers.geminiStreamToolArguments"),
+    ).toMatchObject({ domain: "models", subTab: "transport" });
+    expect(
+      items.find((item) => item.id === "omp:images.evictionStep"),
+    ).toMatchObject({ domain: "sessions", subTab: "lifecycle" });
+    expect(
+      items.find((item) => item.id === "omp:computer.agentCursor"),
+    ).toMatchObject({ domain: "safety", subTab: "runtime" });
+    expect(
+      items.find((item) => item.id === "omp:context.applyToolChangesImmediately"),
+    ).toMatchObject({ domain: "sessions", subTab: "context" });
+    expect(items.find((item) => item.id === "omp:live.inputDevice")).toMatchObject({
+      domain: "appearance",
+      subTab: "notifications",
+    });
+  });
+});
