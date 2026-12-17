@@ -358,7 +358,16 @@ export function CustomizationsView() {
         skippedBusy += 1;
         continue;
       }
+      const refreshAdvertised =
+        rpc?.commands.some(
+          (command) => command.name === "refresh" && command.source === "builtin",
+        ) ?? false;
+      // omp 19.7.0: /reload-plugins and /mcp reload stage changes without forcing a
+      // context refresh. `/refresh` applies them immediately and is a no-op when
+      // current. Send it only when this tab advertises the builtin command, so
+      // forwardSlashCommand cannot fall back to sending it as a model prompt.
       await runSlashCommand(tab.tabId, cmd).catch(() => {});
+      if (refreshAdvertised) await runSlashCommand(tab.tabId, "/refresh").catch(() => {});
       reloaded += 1;
     }
 
