@@ -1061,7 +1061,7 @@ export function Sidebar() {
             {/* The flagged-but-filtered / section-hidden case still owns the
                 scroll container (#1037): a non-empty stack renders even when
                 pinned and active are both empty. */}
-            {lists.pinned.length > 0 || lists.active.length > 0 || attention.length > 0 || agentAttention.length > 0 || state?.persistentAgentsEnabled ? (
+            {lists.pinned.length > 0 || lists.active.length > 0 || attention.length > 0 || agentAttention.length > 0 ? (
               /* The main list owns the free height, so Working and Settled
                  stay docked to the bottom edge of the sidebar whatever the
                  row count (issue #1044, restoring #937). */
@@ -1096,7 +1096,7 @@ export function Sidebar() {
                     });
                   }}
                 />
-                {state?.persistentAgentsEnabled && <AgentSection onActivate={closeCompactSurface} />}
+
                 {/* Pinned (#981) heads the main list in pin order; it never
                     collapses, since a pin means "keep this in view". */}
                 {lists.pinned.length > 0 && (
@@ -1185,6 +1185,14 @@ export function Sidebar() {
                 section="settled"
                 selection={rowSelection}
               />
+            )}
+            {state?.persistentAgentsEnabled && (
+              <div
+                data-sidebar-scroller
+                className="max-h-[40%] min-h-0 shrink-0 overflow-y-auto border-t border-line"
+              >
+                <AgentSection onActivate={closeCompactSurface} />
+              </div>
             )}
           </>
         )}

@@ -1940,6 +1940,59 @@ describe("Sidebar Agents navigation and Attention", () => {
     act(() => useStore.setState({ refreshAgents, submitAgent, agentsView: null, agentsPage: null, agentsByHost: {}, agentsHostId: null }));
   });
 
+  it("docks Agents below Settled in the sidebar body", () => {
+    const session = state.projects[0]!.sessions[0]!;
+    useStore.setState({
+      state: {
+        ...enabled,
+        projects: [{
+          project: state.projects[0]!.project,
+          sessions: [{
+            ...session,
+            tabId: "settled-1",
+            title: "Settled one",
+            cachedTitle: "Settled one",
+            live: "dormant",
+            settledAtMs: 1_000,
+          }],
+        }],
+      },
+      agentsByHost: { local, joined },
+      refreshAgents: vi.fn(async () => {}),
+    });
+    renderSidebar();
+
+    const settled = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")]
+      .find((b) => b.textContent?.startsWith("Settled"));
+    const agents = document.querySelector<HTMLElement>('[role="region"][aria-label="Agents"]');
+
+    expect(settled).toBeDefined();
+    expect(agents).not.toBeNull();
+    expect(Boolean(settled!.compareDocumentPosition(agents!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  });
+
+  it("keeps the empty sidebar states above docked Agents", () => {
+    useStore.setState({
+      state: enabled,
+      agentsByHost: { local },
+      refreshAgents: vi.fn(async () => {}),
+    });
+    renderSidebar();
+
+    expect(document.body.textContent).toContain("No sessions running");
+    expect(document.querySelector<HTMLElement>('[role="region"][aria-label="Agents"]')).not.toBeNull();
+
+    const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(input, "no-match");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(document.body.textContent).toContain("Nothing matches “no-match”");
+    expect(document.querySelector<HTMLElement>('[role="region"][aria-label="Agents"]')).not.toBeNull();
+  });
+
   it("hides cached work when disabled and opens the workspace or the primary's own Home across hosts", () => {
     useStore.setState({ state: { ...enabled, persistentAgentsEnabled: false }, agentsByHost: { local, joined }, refreshAgents: vi.fn(async () => {}) });
     renderSidebar();
