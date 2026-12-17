@@ -298,12 +298,86 @@ describe("ensurePreciseMode plan execution helper", () => {
     await expectRefusedWithoutCommand({ vibe: vibeState });
   });
 
-  it("returns false and sends no command while the session is streaming", async () => {
-    const tab = rpcTabState({ precise: preciseSnapshot() });
-    tab.session = { ...tab.session, isStreaming: true };
-    h.useStore.setState({ rpc: { [h.TAB]: tab } });
-    await expect(h.useStore.getState().ensurePreciseMode(h.TAB)).resolves.toBe(false);
+  it("waits for readiness before sending the command", async () => {
+    const initial = rpcTabState({ precise: preciseSnapshot(), status: "running" });
+    initial.session = { ...initial.session, isStreaming: true };
+    h.useStore.setState({ rpc: { [h.TAB]: initial } });
+    const enabling = h.useStore.getState().ensurePreciseMode(h.TAB);
+    await h.flushMicrotasks();
     expect(precisePrompts()).toEqual([]);
+
+    h.useStore.setState({
+      rpc: {
+        [h.TAB]: {
+          ...initial,
+          status: "ready",
+          session: { ...initial.session, isStreaming: false },
+        },
+      },
+    });
+    await h.flushMicrotasks();
+    expect(precisePrompts()).toHaveLength(1);
+    const sentMsg = precisePrompts()[0]!;
+    const request = requestOf(sentMsg);
+    h.respond(h.TAB, commandFrame(sentMsg).cmd, {});
+    publishPrecise(
+      h.TAB,
+      preciseSnapshot({
+        revision: 2,
+        enabled: true,
+        result: { requestId: request.requestId, ok: true, text: "Precise mode enabled." },
+      }),
+    );
+    await expect(enabling).resolves.toBe(true);
+    expect(precisePrompts()).toHaveLength(1);
+  });
+
+  it("returns false after the readiness timeout while the session stays streaming", async () => {
+    vi.useFakeTimers();
+    try {
+      const tab = rpcTabState({ precise: preciseSnapshot() });
+      tab.session = { ...tab.session, isStreaming: true };
+      h.useStore.setState({ rpc: { [h.TAB]: tab } });
+      const enabling = h.useStore.getState().ensurePreciseMode(h.TAB);
+      await h.flushMicrotasks();
+      expect(precisePrompts()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(enabling).resolves.toBe(false);
+      expect(precisePrompts()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses one shared deadline across snapshot and confirmation waits", async () => {
+    vi.useFakeTimers();
+    try {
+      seedRpc({ precise: null });
+      const enabling = h.useStore.getState().ensurePreciseMode(h.TAB, 5_000);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(precisePrompts()).toEqual([]);
+
+      publishPrecise(
+        h.TAB,
+        preciseSnapshot({
+          revision: 2,
+          sessionId: "sess-late",
+          processKey: "proc-late",
+          enabled: false,
+        }),
+      );
+      await h.flushMicrotasks();
+      expect(precisePrompts()).toHaveLength(1);
+      const sentMsg = precisePrompts()[0]!;
+      h.respond(h.TAB, commandFrame(sentMsg).cmd, {});
+      await h.flushMicrotasks();
+
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(enabling).resolves.toBe(false);
+      expect(precisePrompts()).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("returns false after a correlated bridge result reports failure", async () => {

@@ -3459,18 +3459,40 @@ export function createSessionParamsSlice(
     tabId: string,
     timeoutMs = 5_000,
   ): Promise<boolean> => {
+    const deadlineAt = Date.now() + timeoutMs;
     // A fresh spawn's arm command can land after its ready frame. Wait for the
-    // bridge snapshot; never silently return on a null snapshot.
+    // bridge snapshot within the shared budget; never silently return on a
+    // null snapshot.
     if ((get().rpc[tabId]?.precise ?? null) === null) {
       await m.pollUntil(
         tabId,
-        (t) => t?.precise != null || get().exited[tabId] !== undefined,
-        timeoutMs,
+        (t) =>
+          t?.precise != null ||
+          t?.status === "error" ||
+          get().exited[tabId] !== undefined,
+        Math.max(0, deadlineAt - Date.now()),
       );
     }
     const snapshot = get().rpc[tabId]?.precise ?? null;
     if (snapshot === null || !snapshot.available) return false;
     if (snapshot.enabled) return true;
+
+    // A mode-change turn or fresh boot can publish the snapshot before the
+    // tab is ready. Wait for readiness inside the same budget before refusing;
+    // a genuinely stuck session still fails closed at the deadline.
+    if (
+      get().rpc[tabId]?.status !== "ready" ||
+      get().rpc[tabId]?.session.isStreaming === true
+    ) {
+      await m.pollUntil(
+        tabId,
+        (t) =>
+          t?.status === "error" ||
+          get().exited[tabId] !== undefined ||
+          (t?.status === "ready" && !t.session.isStreaming),
+        Math.max(0, deadlineAt - Date.now()),
+      );
+    }
 
     const tab = get().rpc[tabId];
     if (
@@ -3508,7 +3530,11 @@ export function createSessionParamsSlice(
       if (!p || p.processKey !== snapshot.processKey) return false;
       return p.enabled === true || p.result?.requestId === request.requestId;
     };
-    await m.pollUntil(tabId, settled, timeoutMs);
+    await m.pollUntil(
+      tabId,
+      settled,
+      Math.max(0, deadlineAt - Date.now()),
+    );
 
     const latest = get().rpc[tabId]?.precise ?? null;
     return (
