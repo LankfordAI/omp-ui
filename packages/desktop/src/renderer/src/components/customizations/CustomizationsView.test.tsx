@@ -607,7 +607,7 @@ describe("CustomizationsView", () => {
   });
 
   it("Plugin reload sends refresh when builtin refresh is advertised", async () => {
-    const runSlashCommand = vi.fn(async (_tabId: string, _line: string) => {});
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
     seedReload({
       reloadPending: {
         kind: "plugin",
@@ -635,7 +635,7 @@ describe("CustomizationsView", () => {
   });
 
   it("MCP reload sends refresh when builtin refresh is advertised", async () => {
-    const runSlashCommand = vi.fn(async (_tabId: string, _line: string) => {});
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
     seedReload({
       reloadPending: {
         kind: "mcp",
@@ -671,7 +671,7 @@ describe("CustomizationsView", () => {
   ])(
     "No refresh when the tab does not advertise a builtin refresh ($label)",
     async ({ commands }) => {
-      const runSlashCommand = vi.fn(async (_tabId: string, _line: string) => {});
+      const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
       seedReload({
         reloadPending: {
           kind: "plugin",
@@ -696,7 +696,7 @@ describe("CustomizationsView", () => {
   );
 
   it("Each tab uses its own catalog", async () => {
-    const runSlashCommand = vi.fn(async (_tabId: string, _line: string) => {});
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
     seedReload({
       reloadPending: {
         kind: "plugin",
@@ -730,7 +730,7 @@ describe("CustomizationsView", () => {
   });
 
   it("Busy and terminal tabs stay skipped and get no refresh", async () => {
-    const runSlashCommand = vi.fn(async (_tabId: string, _line: string) => {});
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
     seedReload({
       reloadPending: {
         kind: "plugin",
