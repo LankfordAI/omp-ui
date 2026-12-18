@@ -7,6 +7,8 @@ export const SIDEBAR_FLIP_DURATION_MS = 240;
 export const SIDEBAR_ENTER_DURATION_MS = 220;
 /** Clamp extreme off-screen flight distances so rows never streak across long lists. */
 const MAX_FLIP_DELTA_PX = 560;
+/** Skip FLIP animations when more than this many rows move in one commit (bulk sort/group flush). */
+export const SIDEBAR_FLIP_BULK_THRESHOLD = 12;
 const FLIP_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 interface CapturedRow {
@@ -30,6 +32,7 @@ function clampDelta(value: number): number {
 export function useSidebarRowFlip(
   containerRef: RefObject<HTMLElement | null>,
   layoutKey: string,
+  suppressFlip = false,
 ): void {
   const prevRef = useRef<Map<string, CapturedRow> | null>(null);
   const activeAnimsRef = useRef<WeakMap<HTMLElement, Animation>>(new WeakMap());
@@ -77,7 +80,10 @@ export function useSidebarRowFlip(
     const prevMap = prevRef.current;
     prevRef.current = nextMap;
 
-    if (!animate || prevMap === null) return;
+    if (!animate || suppressFlip || prevMap === null) return;
+
+    const moves: Array<{ el: HTMLElement; dx: number; dy: number }> = [];
+    const enters: HTMLElement[] = [];
 
     for (const [key, next] of nextMap) {
       const el = elements.get(key);
@@ -93,35 +99,45 @@ export function useSidebarRowFlip(
         const dx = clampDelta(prev.leftRel - next.leftRel);
         const dy = clampDelta(prevVisualTop - next.topRel);
         if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
-
-        const anim = el.animate(
-          [
-            { transform: `translate3d(${dx}px, ${dy}px, 0)` },
-            { transform: "translate3d(0, 0, 0)" },
-          ],
-          { duration: SIDEBAR_FLIP_DURATION_MS, easing: FLIP_EASING },
-        );
-        activeAnims.set(el, anim);
-        const clear = () => {
-          if (activeAnims.get(el) === anim) activeAnims.delete(el);
-        };
-        anim.addEventListener("finish", clear, { once: true });
-        anim.addEventListener("cancel", clear, { once: true });
+        moves.push({ el, dx, dy });
       } else {
-        const anim = el.animate(
-          [
-            { opacity: 0, transform: "translate3d(0, -6px, 0)" },
-            { opacity: 1, transform: "translate3d(0, 0, 0)" },
-          ],
-          { duration: SIDEBAR_ENTER_DURATION_MS, easing: FLIP_EASING },
-        );
-        activeAnims.set(el, anim);
-        const clear = () => {
-          if (activeAnims.get(el) === anim) activeAnims.delete(el);
-        };
-        anim.addEventListener("finish", clear, { once: true });
-        anim.addEventListener("cancel", clear, { once: true });
+        enters.push(el);
       }
     }
-  }, [containerRef, layoutKey]);
+
+    // Bulk reorder safeguard (#1807): flushing a deferred sort or broad filter
+    // shift never launches dozens of simultaneous WAAPI flights.
+    if (moves.length > SIDEBAR_FLIP_BULK_THRESHOLD) return;
+
+    for (const { el, dx, dy } of moves) {
+      const anim = el.animate(
+        [
+          { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+          { transform: "translate3d(0, 0, 0)" },
+        ],
+        { duration: SIDEBAR_FLIP_DURATION_MS, easing: FLIP_EASING },
+      );
+      activeAnims.set(el, anim);
+      const clear = () => {
+        if (activeAnims.get(el) === anim) activeAnims.delete(el);
+      };
+      anim.addEventListener("finish", clear, { once: true });
+      anim.addEventListener("cancel", clear, { once: true });
+    }
+    for (const el of enters) {
+      const anim = el.animate(
+        [
+          { opacity: 0, transform: "translate3d(0, -6px, 0)" },
+          { opacity: 1, transform: "translate3d(0, 0, 0)" },
+        ],
+        { duration: SIDEBAR_ENTER_DURATION_MS, easing: FLIP_EASING },
+      );
+      activeAnims.set(el, anim);
+      const clear = () => {
+        if (activeAnims.get(el) === anim) activeAnims.delete(el);
+      };
+      anim.addEventListener("finish", clear, { once: true });
+      anim.addEventListener("cancel", clear, { once: true });
+    }
+  }, [containerRef, layoutKey, suppressFlip]);
 }

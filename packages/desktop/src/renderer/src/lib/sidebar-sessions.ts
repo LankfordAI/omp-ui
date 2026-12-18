@@ -1,8 +1,20 @@
 import type { BackendState, PlanReviewSummary, SessionSummary, SwarmSummary } from "@omp-ui/core/types";
+import type { SidebarSessionState } from "../store/types";
 import type { UnreadMark } from "../store/slices/unread";
 import { ephemeralProjectFace, projectFaceFor, projectIconUrl, type ProjectFace } from "./repository-members";
 import { NO_HANDOFF, resolveSessionHandoffs, type SessionHandoff } from "./session-handoffs";
 import { NO_DISPATCH, resolveDispatchLinks, type SessionDispatch } from "./dispatched-sessions";
+import {
+  CHATS_PROJECT_SEED,
+  LOCAL_MACHINE_ID,
+  type SidebarFlagFilter,
+  type SidebarGroupBy,
+  type SidebarKindFilter,
+  type SidebarPrFilter,
+  type SidebarSort,
+  type SidebarStateFilter,
+  type SidebarView,
+} from "./sidebar-view";
 
 export interface SidebarEntry {
   session: SessionSummary;
@@ -19,21 +31,58 @@ export interface SidebarEntry {
   dispatch: SessionDispatch;
 }
 
+export interface SidebarGroup {
+  /** Stable identifier within a section + groupBy (e.g. ProjectFace.seed, "__chats__", "local", instanceId, "today", "native", or "__all__" when ungrouped). */
+  key: string;
+  /** Visible heading label, or null when groupBy === "none". */
+  label: string | null;
+  /** Optional monogram face when groupBy === "project" (null for Chats / other group modes). */
+  project: ProjectFace | null;
+  /** False only for an unreachable remote machine group under groupBy === "machine". */
+  reachable?: boolean;
+  entries: SidebarEntry[];
+}
+
 export interface SidebarLists {
-  /** live and pinned (`pinnedAtMs !== null`), whatever its turn or snooze —
-   *  earliest pin first, so pinning a row never moves another (issue #981). */
+  /** Unsettled, non-snoozed pinned sessions — flat, earliest pin first (ADR-0068, #981). */
   pinned: SidebarEntry[];
-  /** live and either not in a turn or blocked on the user (pending plan / human answer), not pinned or snoozed — newest open first. */
-  active: SidebarEntry[];
-  /** live with a running turn or a running background job and not blocked on
-   *  the user, not pinned or snoozed — newest open first. */
-  working: SidebarEntry[];
-  /** snoozed === true and not live-pinned — newest open first. Always empty
-   *  while the snoozedSectionEnabled setting is off (issue #935). */
+  /** Unsettled, non-working, non-pinned, non-snoozed sessions — grouped when groupBy !== "none". */
+  active: SidebarGroup[];
+  /** Live sessions with running turn / swarm / planReview / background work and not blocked on user — grouped. */
+  working: SidebarGroup[];
+  /** Snoozed sessions — flat, ordered by active sort (ADR-0068). */
   snoozed: SidebarEntry[];
-  /** Not live and not snoozed (dormant, archived, missing) — newest open
-   *  first. A pinned record that is not live lands here, pin intact. */
-  settled: SidebarEntry[];
+  /** Settled / archived / missing, non-snoozed sessions — grouped. */
+  settled: SidebarGroup[];
+  /** Precomputed row counts across each section's groups so callers avoid repeated reductions. */
+  counts: {
+    active: number;
+    working: number;
+    settled: number;
+    total: number;
+  };
+}
+
+export interface BuildSidebarOptions {
+  backgroundWorkTabIds?: ReadonlySet<string>;
+  /** Rows surfaced as attention-stack cards (#1038): suppressed from every
+   *  list while their card heads the stack, so a flagged session reads once. */
+  suppressTabIds?: ReadonlySet<string>;
+  /** Renderer-local derived states for mounted live tabs (covers stalled/error/extensionQueue for the State facet). */
+  derivedStateByTabId?: ReadonlyMap<string, SidebarSessionState>;
+  /** Current timestamp in ms for Opened filter and Date opened grouping; defaults to Date.now(). */
+  nowMs?: number;
+  /**
+   * Frozen rowKey -> rank map captured while pointer or focus sits inside the sidebar
+   * under sort === "activity". Existing rows keep their captured rank; newly appearing
+   * rows sort above frozen rows by live activity descending.
+   */
+  frozenActivityOrder?: ReadonlyMap<string, number> | null;
+}
+
+/** Stable sidebar row identifier shared by DOM keys, FLIP, and activity-sort freeze. */
+export function sidebarRowKey(entry: Pick<SidebarEntry, "instanceId" | "session">): string {
+  return `${entry.instanceId ?? LOCAL_MACHINE_ID}:${entry.session.tabId}`;
 }
 
 /** Open-order key (#921): when omp-ui opened the session. An unparseable stamp sorts last. */
@@ -42,45 +91,307 @@ function openOrderOf(s: SessionSummary): number {
   return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
 }
 
-function matches(entry: SidebarEntry, q: string): boolean {
-  // Saved plan metadata is unvalidated on disk; read the title only when it is a string.
-  const planTitle = entry.session.planImplementationSource?.planTitle;
-  return (
-    entry.session.title.toLowerCase().includes(q) ||
-    (typeof planTitle === "string" && planTitle.toLowerCase().includes(q)) ||
-    (entry.project?.name.toLowerCase().includes(q) ?? false) ||
-    (entry.nickname?.toLowerCase().includes(q) ?? false)
-  );
+/** Activity-order key (#1807): cachedModified falling back to launchedAt; unparseable sorts last. */
+function activityOrderOf(s: SessionSummary): number {
+  if (typeof s.cachedModified === "string" && s.cachedModified.length > 0) {
+    const t = Date.parse(s.cachedModified);
+    if (!Number.isNaN(t)) return t;
+  }
+  return openOrderOf(s);
+}
+
+/** Compare two finite-or-negInfinity numbers descending without subtracting (-Infinity - -Infinity === NaN). */
+function compareDesc(a: number, b: number): number {
+  return a === b ? 0 : b > a ? 1 : -1;
+}
+
+export function sidebarKindOf(s: SessionSummary): SidebarKindFilter {
+  if (s.chat === true) return "chat";
+  return s.mode === "pty" ? "terminal" : "native";
+}
+
+export function sidebarStateBucket(
+  s: SessionSummary,
+  backgroundWorkTabIds: ReadonlySet<string>,
+  derivedStateByTabId?: ReadonlyMap<string, SidebarSessionState>,
+): SidebarStateFilter {
+  if (s.live !== "live") return "dormant";
+  const derived = derivedStateByTabId?.get(s.tabId);
+  if (
+    s.pendingPlan !== null ||
+    s.awaitingHumanAnswer === true ||
+    derived === "awaiting-answer" ||
+    derived === "stalled" ||
+    derived === "error" ||
+    (typeof s.reminderAtMs === "number" && !isSessionSettled(s))
+  ) {
+    return "needs-you";
+  }
+  if (
+    s.planReviewWorking === true ||
+    s.turnRunning === true ||
+    s.swarmWorking === true ||
+    backgroundWorkTabIds.has(s.tabId) ||
+    derived === "working" ||
+    derived === "awaiting-work"
+  ) {
+    return "working";
+  }
+  return "ready";
+}
+
+function matchesFlag(s: SessionSummary, flag: SidebarFlagFilter): boolean {
+  switch (flag) {
+    case "pinned":
+      return typeof s.pinnedAtMs === "number";
+    case "private":
+      return s.private === true;
+    case "worktree":
+      return s.worktree !== null;
+    case "fork":
+      return typeof s.forkSourceTabId === "string" && s.forkSourceTabId.length > 0;
+    case "snoozed":
+      return s.snoozed === true;
+  }
+}
+
+function matchesPr(s: SessionSummary, values: readonly SidebarPrFilter[]): boolean {
+  const first = (s.pullRequests ?? [])[0];
+  if (first === undefined) return false;
+  for (const v of values) {
+    if (v === "any") return true;
+    if (v === "failing") {
+      if ((first.state === "open" || first.state === "draft") && first.checks === "failing") return true;
+    } else if (first.state === v) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const DAY_MS = 86_400_000;
+
+interface FilterContext {
+  q: string;
+  backgroundWorkTabIds: ReadonlySet<string>;
+  derivedStateByTabId?: ReadonlyMap<string, SidebarSessionState>;
+  todayStartMs: number;
+}
+
+function matchesView(entry: SidebarEntry, view: SidebarView, ctx: FilterContext): boolean {
+  const s = entry.session;
+  if (ctx.q.length > 0) {
+    // Saved plan metadata is unvalidated on disk; read the title only when it is a string.
+    const planTitle = s.planImplementationSource?.planTitle;
+    const textHit =
+      s.title.toLowerCase().includes(ctx.q) ||
+      (typeof planTitle === "string" && planTitle.toLowerCase().includes(ctx.q)) ||
+      (entry.project?.name.toLowerCase().includes(ctx.q) ?? false) ||
+      (entry.nickname?.toLowerCase().includes(ctx.q) ?? false);
+    if (!textHit) return false;
+  }
+
+  const f = view.filters;
+  if (f.state.length > 0) {
+    const bucket = sidebarStateBucket(s, ctx.backgroundWorkTabIds, ctx.derivedStateByTabId);
+    if (!f.state.includes(bucket)) return false;
+  }
+  if (f.kind.length > 0 && !f.kind.includes(sidebarKindOf(s))) return false;
+  if (f.project.length > 0) {
+    const seed = entry.project === null ? CHATS_PROJECT_SEED : entry.project.seed;
+    if (!f.project.includes(seed)) return false;
+  }
+  if (f.machine.length > 0) {
+    const machineId = entry.instanceId ?? LOCAL_MACHINE_ID;
+    if (!f.machine.includes(machineId)) return false;
+  }
+  if (f.flags.length > 0) {
+    for (const flag of f.flags) {
+      if (!matchesFlag(s, flag)) return false;
+    }
+  }
+  if (f.pr.length > 0 && !matchesPr(s, f.pr)) return false;
+  if (f.opened !== "any") {
+    const t = openOrderOf(s);
+    if (!Number.isFinite(t)) return false;
+    const cutoff =
+      f.opened === "today"
+        ? ctx.todayStartMs
+        : f.opened === "7d"
+          ? ctx.todayStartMs - 6 * DAY_MS
+          : ctx.todayStartMs - 29 * DAY_MS;
+    if (t < cutoff) return false;
+  }
+  return true;
+}
+
+function sortEntries(
+  entries: SidebarEntry[],
+  sort: SidebarSort,
+  frozenActivityOrder?: ReadonlyMap<string, number> | null,
+): void {
+  if (sort === "open") {
+    entries.sort((a, b) => compareDesc(openOrderOf(a.session), openOrderOf(b.session)));
+    return;
+  }
+  if (sort === "title") {
+    entries.sort((a, b) => {
+      const cmp = a.session.title.localeCompare(b.session.title, undefined, {
+        sensitivity: "base",
+        numeric: true,
+      });
+      return cmp !== 0 ? cmp : compareDesc(openOrderOf(a.session), openOrderOf(b.session));
+    });
+    return;
+  }
+  // sort === "activity"
+  if (frozenActivityOrder != null && frozenActivityOrder.size > 0) {
+    entries.sort((a, b) => {
+      const ra = frozenActivityOrder.get(sidebarRowKey(a));
+      const rb = frozenActivityOrder.get(sidebarRowKey(b));
+      if (ra !== undefined && rb !== undefined) return ra - rb;
+      // Newly appearing rows sort above frozen rows by live activity descending.
+      if (ra === undefined && rb !== undefined) return -1;
+      if (ra !== undefined && rb === undefined) return 1;
+      return compareDesc(activityOrderOf(a.session), activityOrderOf(b.session));
+    });
+    return;
+  }
+  entries.sort((a, b) => compareDesc(activityOrderOf(a.session), activityOrderOf(b.session)));
+}
+
+const DATE_BUCKETS: readonly { key: string; label: string }[] = [
+  { key: "today", label: "Today" },
+  { key: "yesterday", label: "Yesterday" },
+  { key: "week", label: "This week" },
+  { key: "older", label: "Older" },
+];
+
+const KIND_BUCKETS: readonly { key: SidebarKindFilter; label: string }[] = [
+  { key: "native", label: "Native" },
+  { key: "terminal", label: "Terminal" },
+  { key: "chat", label: "Chats" },
+];
+
+function dateBucketOf(s: SessionSummary, todayStartMs: number): string {
+  const t = openOrderOf(s);
+  if (!Number.isFinite(t)) return "older";
+  if (t >= todayStartMs) return "today";
+  if (t >= todayStartMs - DAY_MS) return "yesterday";
+  if (t >= todayStartMs - 6 * DAY_MS) return "week";
+  return "older";
+}
+
+function groupEntries(
+  entries: SidebarEntry[],
+  groupBy: SidebarGroupBy,
+  todayStartMs: number,
+): SidebarGroup[] {
+  if (entries.length === 0) return [];
+  if (groupBy === "none") {
+    return [{ key: "__all__", label: null, project: null, entries }];
+  }
+  if (groupBy === "project") {
+    const map = new Map<string, SidebarGroup>();
+    for (const entry of entries) {
+      const key = entry.project === null ? CHATS_PROJECT_SEED : entry.project.seed;
+      let grp = map.get(key);
+      if (grp === undefined) {
+        grp = {
+          key,
+          label: entry.project === null ? "Chats" : entry.project.name,
+          project: entry.project,
+          entries: [],
+        };
+        map.set(key, grp);
+      }
+      grp.entries.push(entry);
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === CHATS_PROJECT_SEED) return 1;
+      if (b.key === CHATS_PROJECT_SEED) return -1;
+      return (a.label ?? "").localeCompare(b.label ?? "", undefined, { sensitivity: "base" });
+    });
+  }
+  if (groupBy === "machine") {
+    const map = new Map<string, SidebarGroup>();
+    for (const entry of entries) {
+      const key = entry.instanceId ?? LOCAL_MACHINE_ID;
+      let grp = map.get(key);
+      if (grp === undefined) {
+        grp = {
+          key,
+          label: entry.instanceId === null ? "This computer" : (entry.nickname ?? entry.instanceId),
+          project: null,
+          reachable: entry.reachable,
+          entries: [],
+        };
+        map.set(key, grp);
+      }
+      grp.entries.push(entry);
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.key === LOCAL_MACHINE_ID) return -1;
+      if (b.key === LOCAL_MACHINE_ID) return 1;
+      const aReach = a.reachable !== false;
+      const bReach = b.reachable !== false;
+      if (aReach !== bReach) return aReach ? -1 : 1;
+      return (a.label ?? "").localeCompare(b.label ?? "", undefined, { sensitivity: "base" });
+    });
+  }
+  if (groupBy === "date") {
+    const map = new Map<string, SidebarEntry[]>();
+    for (const entry of entries) {
+      const key = dateBucketOf(entry.session, todayStartMs);
+      const list = map.get(key);
+      if (list === undefined) map.set(key, [entry]);
+      else list.push(entry);
+    }
+    const out: SidebarGroup[] = [];
+    for (const bucket of DATE_BUCKETS) {
+      const list = map.get(bucket.key);
+      if (list !== undefined && list.length > 0) {
+        out.push({ key: bucket.key, label: bucket.label, project: null, entries: list });
+      }
+    }
+    return out;
+  }
+  // groupBy === "kind"
+  const map = new Map<SidebarKindFilter, SidebarEntry[]>();
+  for (const entry of entries) {
+    const key = sidebarKindOf(entry.session);
+    const list = map.get(key);
+    if (list === undefined) map.set(key, [entry]);
+    else list.push(entry);
+  }
+  const out: SidebarGroup[] = [];
+  for (const bucket of KIND_BUCKETS) {
+    const list = map.get(bucket.key);
+    if (list !== undefined && list.length > 0) {
+      out.push({ key: bucket.key, label: bucket.label, project: null, entries: list });
+    }
+  }
+  return out;
 }
 
 const EMPTY_TAB_IDS: ReadonlySet<string> = new Set();
 
 /**
- * Content signature of every input `buildSidebarLists`, `buildAttentionEntries`,
- * and the row renderers read: per-session summaries in full (a hand-picked
- * field list drifts — SessionRow renders `snoozedUntilMs`, `model`, PR links,
- * and more, so any enumeration is one broadcast away from a stale row),
+ * Content signature of backend inputs read by `buildAttentionEntries`,
+ * `buildSidebarLists`, and the row renderers: per-session summaries in full,
  * project faces (name, repository key, icon), remote instance metadata
- * (nickname, reachability, dispatch), the search query, background-work ids,
- * and suppression ids. Equal string ⇒ equal rendered output, so the Sidebar
- * can gate its rebuilds on this primitive instead of `BackendState` identity —
- * every broadcast delivers fresh IPC-deserialized summaries whose object
- * identities all change, while the content usually does not. Key order is the
- * constructor's on every host (same JSON.parse/serialize path), so plain
- * JSON.stringify is a faithful per-row encoding; cheap string work over the
- * rows, no React commit.
+ * (nickname, reachability, dispatch), and background-work ids. View state
+ * (`query`, `sort`, `groupBy`, `filters`, `dayKey`, `frozenActivityOrder`) and
+ * `suppressTabIds` are intentionally excluded so toggling sidebar view controls
+ * never recomputes `buildAttentionEntries`.
  */
 export function sidebarListsSignature(
   state: BackendState,
-  query: string,
   backgroundWorkTabIds: ReadonlySet<string>,
-  suppressTabIds: ReadonlySet<string>,
 ): string {
   const parts: string[] = [
-    query.trim().toLowerCase(),
     // Membership is all the builder tests, so sorted ids are a faithful encoding.
     [...backgroundWorkTabIds].sort().join(","),
-    [...suppressTabIds].sort().join(","),
   ];
   const visit = (s: SessionSummary): void => {
     parts.push(JSON.stringify(s));
@@ -214,32 +525,26 @@ export function isSessionSettled(s: SessionSummary): boolean {
 }
 
 /**
- * The sidebar's session lists: every local project session and chat plus
- * every non-self remote instance's sessions, filtered by `query`, sorted
- * newest open first by `launchedAt` (ties keep build order), and split into
- * five sections — pinned (live and pinned, earliest pin first), active (live,
- * no running turn or blocked on the user), working (live with a running turn,
- * not blocked on the user), snoozed (parked via the sidebar, when the
- * snoozedSectionEnabled setting is on), and settled (not live, not
- * snoozed). Handoffs resolve per host over that host's full session set,
- * before any filtering or partitioning, so a live implementation still
- * finds its settled planning session.
- *
- * `backgroundWorkTabIds` carries the tabs whose bridge snapshot reports a running
- * background job (issue #1026): like a running turn, that work needs nothing from
- * the user, so those rows join Working. The caller builds the set from its own
- * renderer state: every live rpc-ui tab it holds an async-jobs snapshot for,
- * local or remote. A remote row this renderer never mounted has no snapshot and
- * keeps the host-published `turnRunning` level alone.
+ * The sidebar's session lists: every local project session, chat, and ephemeral
+ * session plus every non-self remote instance's sessions, filtered by `view`
+ * (plain text query + structured facets), sorted by `view.sort` (open order by
+ * default, or opt-in activity/title; pinned always keeps pin-time order), and
+ * partitioned into five sections — pinned, active, working, snoozed, settled —
+ * with active, working, and settled optionally grouped by `view.groupBy`.
+ * Handoffs resolve per host over that host's full session set, before any
+ * filtering or partitioning, so a live implementation still finds its settled
+ * planning session.
  */
 export function buildSidebarLists(
   state: BackendState,
-  query: string,
-  backgroundWorkTabIds: ReadonlySet<string> = EMPTY_TAB_IDS,
-  /** Rows surfaced as attention-stack cards (#1038): suppressed from every
-   *  list while their card heads the stack, so a flagged session reads once. */
-  suppressTabIds: ReadonlySet<string> = EMPTY_TAB_IDS,
+  view: SidebarView,
+  options?: BuildSidebarOptions,
 ): SidebarLists {
+  const backgroundWorkTabIds = options?.backgroundWorkTabIds ?? EMPTY_TAB_IDS;
+  const suppressTabIds = options?.suppressTabIds ?? EMPTY_TAB_IDS;
+  const derivedStateByTabId = options?.derivedStateByTabId;
+  const now = new Date(options?.nowMs ?? Date.now());
+  const todayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const entries: SidebarEntry[] = [];
   const dispatch = resolveDispatchLinks(state);
 
@@ -321,22 +626,20 @@ export function buildSidebarLists(
       });
     }
   }
-  const q = query.trim().toLowerCase();
-  const kept = q.length === 0 ? entries : entries.filter((entry) => matches(entry, q));
-
-  // Never subtract: -Infinity - -Infinity is NaN. Array#sort is stable, so ties
-  // keep build order.
-  kept.sort((a, b) => {
-    const x = openOrderOf(b.session);
-    const y = openOrderOf(a.session);
-    return x === y ? 0 : x > y ? 1 : -1;
-  });
+  const ctx: FilterContext = {
+    q: view.query.trim().toLowerCase(),
+    backgroundWorkTabIds,
+    derivedStateByTabId,
+    todayStartMs,
+  };
+  const kept = entries.filter((entry) => matchesView(entry, view, ctx));
+  sortEntries(kept, view.sort, options?.frozenActivityOrder);
 
   const pinned: SidebarEntry[] = [];
-  const active: SidebarEntry[] = [];
-  const working: SidebarEntry[] = [];
+  const activeFlat: SidebarEntry[] = [];
+  const workingFlat: SidebarEntry[] = [];
   const snoozed: SidebarEntry[] = [];
-  const settled: SidebarEntry[] = [];
+  const settledFlat: SidebarEntry[] = [];
   for (const entry of kept) {
     const s = entry.session;
     // A flagged session reads once (#1038): the caller suppresses exactly the
@@ -362,32 +665,39 @@ export function buildSidebarLists(
       continue;
     }
     if (isSettled) {
-      settled.push(entry);
+      settledFlat.push(entry);
       continue;
     }
-    // the main list even mid-turn: Working is for sessions that need nothing
-    // from the user (issue #944). Both are host-published levels, so remote rows
-    // move too. A terminal or dormant session never reports turnRunning, so it
-    // can never land in Working; an older remote host's absent latch reads the
-    // same way. Background work that outlives its dispatching turn counts
-    // exactly as the row's chip counts it (issue #851, placement fixed by issue
-    // #1026): the caller passes the local tabs whose async-jobs snapshot has a
-    // running job.
+    // Working is for sessions that need nothing from the user (issue #944).
     const needsUser = s.pendingPlan !== null || s.awaitingHumanAnswer === true;
-    // An active swarm works while its members run even with no turn of the
-    // coordinator itself in flight (ADR-0103): the host's ephemeral
-    // `swarmWorking` level counts exactly like a running turn here.
     const workInFlight =
       s.planReviewWorking === true ||
       (s.live === "live" &&
         (s.turnRunning === true || s.swarmWorking === true || backgroundWorkTabIds.has(s.tabId)));
-    if (workInFlight && !needsUser) working.push(entry);
-    else active.push(entry);
+    if (workInFlight && !needsUser) workingFlat.push(entry);
+    else activeFlat.push(entry);
   }
   // Pin time is a fixed rule, not a hand-kept order (ADR-0067 rejects manual
-  // reordering). Stable sort: equal stamps keep open order.
+  // reordering). Stable sort: equal stamps keep active sort tie-break.
   pinned.sort((a, b) => (a.session.pinnedAtMs as number) - (b.session.pinnedAtMs as number));
-  return { pinned, active, working, snoozed, settled };
+
+  const active = groupEntries(activeFlat, view.groupBy, todayStartMs);
+  const working = groupEntries(workingFlat, view.groupBy, todayStartMs);
+  const settled = groupEntries(settledFlat, view.groupBy, todayStartMs);
+
+  return {
+    pinned,
+    active,
+    working,
+    snoozed,
+    settled,
+    counts: {
+      active: activeFlat.length,
+      working: workingFlat.length,
+      settled: settledFlat.length,
+      total: pinned.length + activeFlat.length + workingFlat.length + snoozed.length + settledFlat.length,
+    },
+  };
 }
 
 /** One attention-stack card (#1037): a flagged session, its mark, and the

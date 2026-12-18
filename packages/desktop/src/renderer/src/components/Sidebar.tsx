@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import type { SessionSummary } from "@omp-ui/core/types";
 import { backgroundWorkInFlight } from "../lib/async-jobs";
@@ -14,7 +14,38 @@ import {
   resolveDesktopPanelWidths,
   resolveDockedSidebarWidth,
 } from "../lib/panel-layout";
-import { buildAttentionEntries, buildSidebarLists, isActiveSwarmSession, isLinkedPlanPlanner, isRoutineRun, isSessionSettled, isSwarmWorker, sidebarListsSignature, type AttentionEntry, type SidebarEntry, type SidebarLists } from "../lib/sidebar-sessions";
+import {
+  buildAttentionEntries,
+  buildSidebarLists,
+  isActiveSwarmSession,
+  isLinkedPlanPlanner,
+  isRoutineRun,
+  isSessionSettled,
+  isSwarmWorker,
+  sidebarListsSignature,
+  sidebarRowKey,
+  type AttentionEntry,
+  type SidebarEntry,
+  type SidebarGroup,
+  type SidebarLists,
+} from "../lib/sidebar-sessions";
+import {
+  EMPTY_SIDEBAR_FILTERS,
+  hasActiveFacets,
+  hasNonDefaultSidebarView,
+  isSidebarFiltered,
+  localDayKey,
+  resetSidebarViewPrefs,
+  setSidebarGroupBy,
+  setSidebarSort,
+  sidebarViewSignature,
+  toggleSidebarGroupCollapsed,
+  useSidebarCollapsedGroups,
+  useSidebarViewPrefs,
+  type SidebarFilters,
+  type SidebarGroupBy,
+  type SidebarView,
+} from "../lib/sidebar-view";
 import { useSidebarRowFlip } from "../lib/sidebar-flip";
 import type { UnreadMark } from "../store/slices/unread";
 import { setSettledOpen, useSettledOpen } from "../lib/sidebar-settled";
@@ -22,13 +53,15 @@ import { setSidebarSectionOpen, useSidebarSectionOpen } from "../lib/sidebar-sec
 import { supportsSessionMigrate } from "../lib/session-migrate";
 import { formatSnoozeUntil, fromDateTimeLocal, snoozeDaysFromNow, snoozePresets, toDateTimeLocal, type SnoozePreset } from "../lib/snooze-until";
 import { useShallow } from "zustand/react/shallow";
-import { canSettle, deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, isHomeView, supportsBulkAction, useStore } from "../store";
+import { canSettle, deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, isHomeView, supportsBulkAction, useStore, type SidebarSessionState } from "../store";
 import { AttentionStack } from "./AttentionStack";
 import { useAgentAttention } from "./sidebar-agent-attention";
 import { AgentSection } from "./agents/AgentSection";
+import { ProjectMonogram } from "./ProjectMonogram";
 import { SessionRow } from "./SessionRow";
+import { SidebarFilterChips, SidebarViewMetaBar, SidebarViewPopover } from "./SidebarViewMenu";
 import { useSplitSlot } from "./split-slot";
-import { Button, Chevron, Collapsible, ConfirmDialog, Empty, ICON_STROKE, IconArtifacts, IconButton, IconClose, IconCustomizations, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, Menu, MenuItem, MenuSeparator, Panel, ResizeHandle, Sheet, useAnimatedPresence } from "./ui";
+import { Button, Chevron, Collapsible, ConfirmDialog, Empty, ICON_STROKE, IconArtifacts, IconButton, IconClose, IconCustomizations, IconFleet, IconHome, IconPlus, IconRefresh, IconSearch, IconTune, Menu, MenuItem, MenuSeparator, Panel, ResizeHandle, Sheet, tipProps, useAnimatedPresence } from "./ui";
 import { FIELD } from "./settings/rows";
 
 /* ------------------------------------------------------------------- icons */
@@ -277,14 +310,16 @@ function SnoozeUntilDialog({
     </ConfirmDialog>
   );
 }
-/** The sidebar sections a Shift+click range stays inside (issue #988); the main list is Pinned plus the rest. */
-type SelectionSection = "main" | "snoozed" | "working" | "settled";
+/** The sidebar scope a Shift+click range stays inside (#988, #1807).
+ *  Ungrouped: "main" (Pinned + active), "snoozed", "working", "settled".
+ *  Grouped: "pinned", "snoozed", or `${section}:${groupKey}` per group. */
+type SelectionScope = string;
 
 /** The multi-selection a row reads and writes (issue #988); Sidebar-local, never in the store. */
 interface RowSelection {
   selected: ReadonlySet<string>;
   /** Mod/Shift+click on a row; true = consumed as a selection gesture. */
-  onModifierClick: (entry: SidebarEntry, section: SelectionSection, event: ReactMouseEvent<HTMLButtonElement>) => boolean;
+  onModifierClick: (entry: SidebarEntry, scope: SelectionScope, event: ReactMouseEvent<HTMLButtonElement>) => boolean;
 }
 
 /** One sidebar row: a session from this app or a joined instance, any project or a chat. */
@@ -293,14 +328,14 @@ function Row({
   onActivate,
   openSessionMenu,
   slim,
-  section,
+  scope,
   selection,
 }: {
   entry: SidebarEntry;
   onActivate: () => void;
   openSessionMenu: OpenSessionMenu;
   slim: boolean;
-  section: SelectionSection;
+  scope: SelectionScope;
   selection: RowSelection;
 }) {
   // Issue #888: gate the row context menu on the local binary's floor.
@@ -308,7 +343,7 @@ function Row({
   // Settle (#980): the same eligibility as the row's hover action.
   const settle = canSettle(entry.session);
   return (
-    <div data-sidebar-row-key={rowKey(entry)} className={cn(!entry.reachable && "opacity-60")}>
+    <div data-sidebar-row-key={sidebarRowKey(entry)} className={cn(!entry.reachable && "opacity-60")}>
       <SessionRow
         s={entry.session}
         onActivate={onActivate}
@@ -318,7 +353,7 @@ function Row({
         instanceNickname={entry.nickname}
         density={slim ? "slim" : "tile"}
         multiSelected={selection.selected.has(entry.session.tabId)}
-        onModifierClick={(event) => selection.onModifierClick(entry, section, event)}
+        onModifierClick={(event) => selection.onModifierClick(entry, scope, event)}
         onContextMenu={(event) => {
           // A row opens the menu only with an item it can accept; it never
           // opens an empty one (issue #888). Migrate: omp refuses to pack a
@@ -352,8 +387,6 @@ function Row({
     </div>
   );
 }
-
-const rowKey = (entry: SidebarEntry): string => `${entry.instanceId ?? "local"}:${entry.session.tabId}`;
 
 /** One collapsible section heading: chevron + caps label, the whole strip a
  *  toggle button. The search forces sections open, so the toggle is inert
@@ -390,6 +423,105 @@ function SectionHeading({
   );
 }
 
+/** Renders a section's groups: flat rows when groupBy === "none" (zero extra
+ *  wrapper chrome), or collapsible subheaders when grouped (#1807). */
+function SidebarGroupList({
+  section,
+  groups,
+  groupBy,
+  filtering,
+  collapsedGroups,
+  onActivate,
+  openSessionMenu,
+  slim,
+  selection,
+}: {
+  section: "active" | "working" | "settled";
+  groups: readonly SidebarGroup[];
+  groupBy: SidebarGroupBy;
+  filtering: boolean;
+  collapsedGroups: ReadonlySet<string>;
+  onActivate: () => void;
+  openSessionMenu: OpenSessionMenu;
+  slim: boolean;
+  selection: RowSelection;
+}) {
+  const rowGap = slim ? "space-y-px" : "space-y-1";
+  const flatScope = section === "active" ? "main" : section;
+  return (
+    <>
+      {groups.map((group, idx) => {
+        if (group.label === null) {
+          return group.entries.map((entry) => (
+            <Row
+              key={sidebarRowKey(entry)}
+              entry={entry}
+              onActivate={onActivate}
+              openSessionMenu={openSessionMenu}
+              slim={slim}
+              scope={flatScope}
+              selection={selection}
+            />
+          ));
+        }
+        const collapseKey = `${section}:${groupBy}:${group.key}`;
+        const isOpen = filtering || !collapsedGroups.has(collapseKey);
+        const groupScope = `${section}:${group.key}`;
+        return (
+          <div
+            key={group.key}
+            data-sidebar-group={group.key}
+            className={cn(idx > 0 && "pt-1.5")}
+          >
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              disabled={filtering}
+              onClick={() => toggleSidebarGroupCollapsed(collapseKey)}
+              className={cn(
+                "flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs font-medium text-ink-dim transition-colors duration-150 hover:text-ink focus-visible:text-ink disabled:hover:text-ink-dim",
+                group.reachable === false && "opacity-60",
+              )}
+            >
+              <Chevron open={isOpen} />
+              {group.project !== null && (
+                <ProjectMonogram
+                  seed={group.project.seed}
+                  name={group.project.name}
+                  icon={group.project.icon}
+                  className="size-3.5 rounded-sm text-[0.45rem]"
+                />
+              )}
+              <span className="min-w-0 truncate">{group.label}</span>
+              {group.reachable === false && (
+                <span className="shrink-0 text-[0.6875rem] text-ink-faint">(offline)</span>
+              )}
+              <span className="ml-auto shrink-0 font-mono text-[0.6875rem] tabular-nums text-ink-faint">
+                ({group.entries.length})
+              </span>
+            </button>
+            <Collapsible open={isOpen} className="min-h-0" innerClassName="flex min-h-0 flex-col">
+              <div className={cn("pt-0.5", rowGap)}>
+                {group.entries.map((entry) => (
+                  <Row
+                    key={sidebarRowKey(entry)}
+                    entry={entry}
+                    onActivate={onActivate}
+                    openSessionMenu={openSessionMenu}
+                    slim={slim}
+                    scope={groupScope}
+                    selection={selection}
+                  />
+                ))}
+              </div>
+            </Collapsible>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 /** One collapsible sidebar section: a heading toggle and its row list. The
  *  search forces the block open, so the toggle is inert while filtering and
  *  the stored choice stays untouched (issue #935). An open `grow` section
@@ -399,6 +531,11 @@ function SectionHeading({
 function SidebarSection({
   heading,
   entries,
+  groups,
+  totalCount,
+  groupBy,
+  filtering,
+  collapsedGroups,
   shown,
   grow,
   disabled,
@@ -410,7 +547,12 @@ function SidebarSection({
   selection,
 }: {
   heading: string;
-  entries: SidebarEntry[];
+  entries?: SidebarEntry[];
+  groups?: readonly SidebarGroup[];
+  totalCount: number;
+  groupBy?: SidebarGroupBy;
+  filtering?: boolean;
+  collapsedGroups?: ReadonlySet<string>;
   shown: boolean;
   grow: boolean;
   disabled: boolean;
@@ -419,10 +561,10 @@ function SidebarSection({
   openSessionMenu: OpenSessionMenu;
   /** Settled rows render slim; every other section renders tiles (issue #938). */
   slim: boolean;
-  section: SelectionSection;
+  section: "snoozed" | "working" | "settled";
   selection: RowSelection;
 }) {
-  const open = shown && entries.length > 0;
+  const open = shown && totalCount > 0;
   return (
     <div
       className={cn(
@@ -444,17 +586,31 @@ function SidebarSection({
           data-sidebar-scroller
           className={cn("min-h-0 flex-1 overflow-y-auto px-1.5 py-1", slim ? "space-y-px" : "space-y-1")}
         >
-          {entries.map((entry) => (
-            <Row
-              key={rowKey(entry)}
-              entry={entry}
+          {groups !== undefined && section !== "snoozed" ? (
+            <SidebarGroupList
+              section={section}
+              groups={groups}
+              groupBy={groupBy ?? "none"}
+              filtering={filtering ?? false}
+              collapsedGroups={collapsedGroups ?? EMPTY_TAB_IDS}
               onActivate={onActivate}
               openSessionMenu={openSessionMenu}
               slim={slim}
-              section={section}
               selection={selection}
             />
-          ))}
+          ) : (
+            (entries ?? []).map((entry) => (
+              <Row
+                key={sidebarRowKey(entry)}
+                entry={entry}
+                onActivate={onActivate}
+                openSessionMenu={openSessionMenu}
+                slim={slim}
+                scope={section}
+                selection={selection}
+              />
+            ))
+          )}
         </div>
       </Collapsible>
     </div>
@@ -633,6 +789,50 @@ export function Sidebar() {
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   const [resizing, setResizing] = useState(false);
   const [query, setQuery] = useState("");
+  const { sort, groupBy } = useSidebarViewPrefs();
+  const collapsedGroups = useSidebarCollapsedGroups();
+  const [filters, setFilters] = useState<SidebarFilters>(EMPTY_SIDEBAR_FILTERS);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewTriggerRef = useRef<HTMLButtonElement>(null);
+  const asideRef = useRef<HTMLElement>(null);
+  const view: SidebarView = useMemo(
+    () => ({ query, sort, groupBy, filters }),
+    [query, sort, groupBy, filters],
+  );
+  const needsDayKey = filters.opened !== "any" || groupBy === "date";
+  const [dayKey, setDayKey] = useState<string>(() => localDayKey());
+  useEffect(() => {
+    if (!needsDayKey) return;
+    let timer = 0;
+    const syncAndSchedule = (): void => {
+      const now = new Date();
+      setDayKey((prev) => {
+        const next = localDayKey(now);
+        return prev === next ? prev : next;
+      });
+      const nextMidnight = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() + 1,
+        0,
+        0,
+        1,
+      ).getTime();
+      const delay = Math.max(1_000, nextMidnight - now.getTime());
+      window.clearTimeout(timer);
+      timer = window.setTimeout(syncAndSchedule, delay);
+    };
+    syncAndSchedule();
+    const onVisibility = (): void => {
+      if (!document.hidden) syncAndSchedule();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [needsDayKey]);
+
   // The session row's context menu (issue #888); Sidebar-local, never in the store.
   const [sessionMenu, setSessionMenu] = useState<SessionMenuRequest | null>(null);
   // The row menu's Snooze submenu: a hover opens it in place; a click or
@@ -644,11 +844,26 @@ export function Sidebar() {
   // row's menu or the selection bar (#988) — or closed.
   const [snoozeCustomTabIds, setSnoozeCustomTabIds] = useState<string[] | null>(null);
   // Multi-select (issue #988): Mod+click toggles, Shift+click extends from the
-  // anchor within its section. Sidebar-local, never in the store.
+  // anchor within its section/group. Sidebar-local, never in the store.
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set());
-  const selectionAnchor = useRef<{ section: SelectionSection; tabId: string } | null>(null);
+  const selectionAnchor = useRef<{ scope: SelectionScope; tabId: string } | null>(null);
   const [bulkSnoozeOpen, setBulkSnoozeOpen] = useState(false);
   const ompInstalledVersion = useStore((st) => st.ompUpdate.installedVersion);
+
+  // Activity-sort hover/focus freeze (#1807, ADR-0110): keep row order stable
+  // under the pointer/keyboard focus (and while compact sheet or menus stay open),
+  // flushing pending activity reorders on leave.
+  const pointerInsideRef = useRef(false);
+  const focusInsideRef = useRef(false);
+  const frozenOrderRef = useRef<Map<string, number> | null>(null);
+  const [frozenEpoch, setFrozenEpoch] = useState(0);
+  const prevSortGroupRef = useRef<{ sort: typeof sort; groupBy: typeof groupBy }>({ sort, groupBy });
+  const viewLayoutChanged =
+    prevSortGroupRef.current.sort !== sort || prevSortGroupRef.current.groupBy !== groupBy;
+  if (viewLayoutChanged) {
+    prevSortGroupRef.current = { sort, groupBy };
+    frozenOrderRef.current = null;
+  }
 
   // Issue #888/#895/#1323: the per-row Migrate/Ask/Snooze/Pin/Settle menu.
   const openSessionMenu: OpenSessionMenu = (
@@ -695,7 +910,10 @@ export function Sidebar() {
     },
   });
 
-  const filtering = query.trim().length > 0;
+  const filtering = isSidebarFiltered(view);
+  const facetsActive = hasActiveFacets(filters);
+  const nonDefaultView = hasNonDefaultSidebarView(view);
+  const stateFacetActive = filters.state.length > 0;
   // Tabs whose bridge snapshot reports a running background job (issues #1026,
   // #1153): the same signal `deriveSidebarSessionState` calls working, so the
   // section and the chip agree on every row. A remote tab this renderer has
@@ -775,14 +993,34 @@ export function Sidebar() {
     }
     return parts.join(";");
   });
-  // Content signature of everything buildSidebarLists/buildAttentionEntries
-  // read (plan #cut-lag): every broadcast delivers fresh IPC-deserialized
-  // summaries, so gating on `state` identity recomputed both at broadcast
-  // rate. Equal string ⇒ equal output; the suppression ids are appended for
-  // the lists gate only, since buildAttentionEntries never reads them.
+  // Narrow string selector over rpc derived states ONLY when the State facet is
+  // active (zero extra store churn when unused).
+  const stateFacetKey = useStore((st) => {
+    if (!stateFacetActive || st.state === null) return "";
+    const parts: string[] = [];
+    const push = (s: SessionSummary): void => {
+      if (s.live !== "live") return;
+      const rpc = st.rpc[s.tabId];
+      if (rpc === undefined) return;
+      parts.push(`${s.tabId}:${deriveSidebarSessionState(s, rpc)}`);
+    };
+    for (const g of st.state.projects) for (const s of g.sessions) push(s);
+    for (const s of st.state.chats) push(s);
+    for (const s of st.state.ephemeralSessions ?? []) push(s);
+    for (const inst of st.state.remoteInstances) {
+      if (inst.status === "self") continue;
+      for (const g of inst.projects) for (const s of g.sessions) push(s);
+      for (const s of inst.ephemeralSessions ?? []) push(s);
+    }
+    return parts.join(",");
+  });
+
+  // Content signature of backend inputs read by buildAttentionEntries and
+  // buildSidebarLists (plan #cut-lag, #1807): excludes view state so toggling
+  // filters, sort, or group-by never recomputes buildAttentionEntries.
   const baseSig = useMemo(
-    () => (state === null ? "" : sidebarListsSignature(state, query, backgroundWorkTabIds, EMPTY_TAB_IDS)),
-    [state, query, backgroundWorkTabIds],
+    () => (state === null ? "" : sidebarListsSignature(state, backgroundWorkTabIds)),
+    [state, backgroundWorkTabIds],
   );
   const attentionSig = `${attentionKey}\u0000${baseSig}`;
   const attentionKeyRef = useRef<string | null>(null);
@@ -810,39 +1048,147 @@ export function Sidebar() {
     () => new Set(attention.map((a) => a.entry.session.tabId)),
     [attention],
   );
+  const viewSig = useMemo(() => sidebarViewSignature(view), [view]);
+  const activeFrozenOrder = sort === "activity" ? frozenOrderRef.current : null;
+  const frozenKey = activeFrozenOrder !== null ? `f:${frozenEpoch}` : `u:${frozenEpoch}`;
   const listsSig =
-    baseSig === "" ? "" : `${baseSig}\u0002${[...attentionTabIds].sort().join(",")}`;
+    baseSig === ""
+      ? ""
+      : `${baseSig}\u0002${viewSig}\u0002${needsDayKey ? dayKey : ""}\u0002${frozenKey}\u0002${stateFacetKey}\u0002${[...attentionTabIds].sort().join(",")}`;
   const listsSigRef = useRef<string | null>(null);
   const listsRef = useRef<SidebarLists | null>(null);
   if (listsSigRef.current !== listsSig) {
     listsSigRef.current = listsSig;
+    let derivedStateByTabId: Map<string, SidebarSessionState> | undefined;
+    if (stateFacetActive && state !== null) {
+      const rpcMap = useStore.getState().rpc;
+      derivedStateByTabId = new Map();
+      const collect = (s: SessionSummary): void => {
+        if (s.live !== "live") return;
+        const rpc = rpcMap[s.tabId];
+        if (rpc !== undefined) derivedStateByTabId!.set(s.tabId, deriveSidebarSessionState(s, rpc));
+      };
+      for (const g of state.projects) for (const s of g.sessions) collect(s);
+      for (const s of state.chats) collect(s);
+      for (const s of state.ephemeralSessions ?? []) collect(s);
+      for (const inst of state.remoteInstances) {
+        if (inst.status === "self") continue;
+        for (const g of inst.projects) for (const s of g.sessions) collect(s);
+        for (const s of inst.ephemeralSessions ?? []) collect(s);
+      }
+    }
     listsRef.current =
       state === null
         ? null
-        : buildSidebarLists(state, query, backgroundWorkTabIds, attentionTabIds);
+        : buildSidebarLists(state, view, {
+            backgroundWorkTabIds,
+            suppressTabIds: attentionTabIds,
+            derivedStateByTabId,
+            frozenActivityOrder: activeFrozenOrder,
+          });
   }
   const lists = listsRef.current;
-  // The rows a Shift+click range walks, per section, in display order.
-  const sectionEntries = useMemo(
-    () =>
-      lists === null
-        ? null
-        : {
-            main: [...lists.pinned, ...lists.active],
-            snoozed: lists.snoozed,
-            working: lists.working,
-            settled: lists.settled,
-          },
-    [lists],
-  );
+
+  const captureFrozenOrder = useCallback((): void => {
+    if (sort !== "activity" || frozenOrderRef.current !== null) return;
+    const current = listsRef.current;
+    if (current === null) return;
+    const order = new Map<string, number>();
+    let rank = 0;
+    const add = (rows: readonly SidebarEntry[]): void => {
+      for (const entry of rows) order.set(sidebarRowKey(entry), rank++);
+    };
+    const addGroups = (groups: readonly SidebarGroup[]): void => {
+      for (const g of groups) add(g.entries);
+    };
+    addGroups(current.active);
+    add(current.snoozed);
+    addGroups(current.working);
+    addGroups(current.settled);
+    frozenOrderRef.current = order;
+    setFrozenEpoch((n) => n + 1);
+  }, [sort]);
+
+  const releaseFrozenOrderIfIdle = useCallback((): void => {
+    if (frozenOrderRef.current === null) return;
+    if (sheet && surface === "sessions") return;
+    if (pointerInsideRef.current || focusInsideRef.current || viewMenuOpen || sessionMenu !== null) return;
+    frozenOrderRef.current = null;
+    setFrozenEpoch((n) => n + 1);
+  }, [sheet, surface, viewMenuOpen, sessionMenu]);
+
+  // Keep compact sheet frozen while open on activity sort, and release when
+  // menus close or sort leaves activity.
+  useEffect(() => {
+    if (sort !== "activity") {
+      if (frozenOrderRef.current !== null) {
+        frozenOrderRef.current = null;
+        setFrozenEpoch((n) => n + 1);
+      }
+      return;
+    }
+    if (sheet && surface === "sessions") {
+      captureFrozenOrder();
+      return;
+    }
+    if (viewMenuOpen || sessionMenu !== null) {
+      captureFrozenOrder();
+      return;
+    }
+    releaseFrozenOrderIfIdle();
+  }, [sort, sheet, surface, viewMenuOpen, sessionMenu, captureFrozenOrder, releaseFrozenOrderIfIdle]);
+
+  // Release compact-sheet freeze when filters change while sheet is open so new
+  // results settle into live activity order immediately, then re-freeze.
+  const prevViewSigRef = useRef(viewSig);
+  useEffect(() => {
+    if (prevViewSigRef.current === viewSig) return;
+    prevViewSigRef.current = viewSig;
+    if (sort === "activity" && sheet && surface === "sessions") {
+      frozenOrderRef.current = null;
+      setFrozenEpoch((n) => n + 1);
+    }
+  }, [viewSig, sort, sheet, surface]);
+
+  // The rows a Shift+click range walks, per selection scope, in display order.
+  const scopeEntries = useMemo(() => {
+    if (lists === null) return null;
+    const map: Record<SelectionScope, SidebarEntry[]> = {};
+    if (groupBy === "none") {
+      const flat = (groups: readonly SidebarGroup[]): SidebarEntry[] => groups.flatMap((g) => g.entries);
+      map.main = [...lists.pinned, ...flat(lists.active)];
+      map.snoozed = lists.snoozed;
+      map.working = flat(lists.working);
+      map.settled = flat(lists.settled);
+    } else {
+      map.pinned = lists.pinned;
+      map.snoozed = lists.snoozed;
+      const addSection = (sec: "active" | "working" | "settled", groups: readonly SidebarGroup[]): void => {
+        for (const g of groups) {
+          const cKey = `${sec}:${groupBy}:${g.key}`;
+          const isOpen = filtering || !collapsedGroups.has(cKey);
+          map[`${sec}:${g.key}`] = isOpen ? g.entries : [];
+        }
+      };
+      addSection("active", lists.active);
+      addSection("working", lists.working);
+      addSection("settled", lists.settled);
+    }
+    return map;
+  }, [lists, groupBy, filtering, collapsedGroups]);
   // The selection as it stands now: a row deleted, filtered out, or on an
   // instance that dropped leaves it without a stale entry acting on it.
   const selectedEntries = useMemo(() => {
-    if (sectionEntries === null || selection.size === 0) return [];
-    return [...sectionEntries.main, ...sectionEntries.snoozed, ...sectionEntries.working, ...sectionEntries.settled].filter(
-      (entry) => entry.reachable && selection.has(entry.session.tabId),
-    );
-  }, [sectionEntries, selection]);
+    if (lists === null || selection.size === 0) return [];
+    const all: SidebarEntry[] = [
+      ...lists.pinned,
+      ...lists.active.flatMap((g) => g.entries),
+      ...lists.snoozed,
+      ...lists.working.flatMap((g) => g.entries),
+      ...lists.settled.flatMap((g) => g.entries),
+    ];
+    return all.filter((entry) => entry.reachable && selection.has(entry.session.tabId));
+  }, [lists, selection]);
   const selectedIds = useMemo(() => new Set(selectedEntries.map((entry) => entry.session.tabId)), [selectedEntries]);
   const clearSelection = (): void => {
     setSelection(new Set());
@@ -851,15 +1197,15 @@ export function Sidebar() {
   };
   const rowSelection: RowSelection = {
     selected: selectedIds,
-    onModifierClick: (entry, section, event) => {
+    onModifierClick: (entry, scope, event) => {
       const toggle = event.metaKey || event.ctrlKey;
       if (!toggle && !event.shiftKey) return false;
       // An unreachable row's actions cannot reach its host: never selectable.
-      if (!entry.reachable || sectionEntries === null) return true;
+      if (!entry.reachable || scopeEntries === null) return true;
       const tabId = entry.session.tabId;
       const anchor = selectionAnchor.current;
-      if (event.shiftKey && anchor !== null && anchor.section === section) {
-        const rows = sectionEntries[section];
+      if (event.shiftKey && anchor !== null && anchor.scope === scope) {
+        const rows = scopeEntries[scope] ?? [];
         const from = rows.findIndex((e) => e.session.tabId === anchor.tabId);
         const to = rows.findIndex((e) => e.session.tabId === tabId);
         if (from !== -1 && to !== -1) {
@@ -871,11 +1217,11 @@ export function Sidebar() {
           return true;
         }
       }
-      // Mod+click, or a Shift+click with no anchor in this section, toggles
+      // Mod+click, or a Shift+click with no anchor in this scope, toggles
       // the row and makes it the anchor. Functional updates: two clicks
       // before a render must both land. An id whose row has since gone stays
       // in state but never acts — selectedEntries reads only live rows.
-      selectionAnchor.current = { section, tabId };
+      selectionAnchor.current = { scope, tabId };
       setSelection((prev) => {
         const next = new Set(prev);
         if (next.has(tabId)) next.delete(tabId);
@@ -889,7 +1235,7 @@ export function Sidebar() {
   // Escape clears the selection, unless a menu it would close is open or
   // focus sits in a text field (the filter box keeps its own Escape).
   const selecting = selection.size > 0;
-  const menuOpen = sessionMenu !== null || bulkSnoozeOpen;
+  const menuOpen = sessionMenu !== null || bulkSnoozeOpen || viewMenuOpen;
   useEffect(() => {
     if (!selecting || menuOpen) return;
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -907,16 +1253,12 @@ export function Sidebar() {
   const liveAnywhere =
     lists !== null &&
     (lists.pinned.length > 0 ||
-      lists.active.length > 0 ||
-      lists.working.length > 0 ||
+      lists.counts.active > 0 ||
+      lists.counts.working > 0 ||
       lists.snoozed.some((e) => !isSessionSettled(e.session)));
-  const anyRow =
-    lists !== null &&
-    (lists.pinned.length > 0 ||
-      lists.active.length > 0 ||
-      lists.working.length > 0 ||
-      lists.snoozed.length > 0 ||
-      lists.settled.length > 0);
+  const anyRow = lists !== null && lists.counts.total > 0;
+  const onlyAttentionMatches =
+    filtering && !anyRow && attention.length > 0 && filters.state.includes("needs-you");
 
   const instances = state?.remoteInstances ?? [];
   // Routine runs (ADR-0100, #1304, #1306) are attention-only on every host:
@@ -953,21 +1295,31 @@ export function Sidebar() {
   // dead chrome, so an empty Working (or Snoozed) never shows expanded no
   // matter the stored choice. Settled stays collapsed until the user opens it.
   const settledShown = settledOpen || filtering;
-  const workingShown = (workingOpen || filtering) && (lists?.working.length ?? 0) > 0;
+  const workingShown = (workingOpen || filtering) && (lists?.counts.working ?? 0) > 0;
   const snoozedShown = (snoozedOpen || filtering) && (lists?.snoozed.length ?? 0) > 0;
   const flipLayoutKey = useMemo(() => {
     if (lists === null) return "";
-    const keys = (rows: readonly SidebarEntry[]) => rows.map(rowKey).join(",");
+    const keys = (rows: readonly SidebarEntry[]) => rows.map(sidebarRowKey).join(",");
+    const groupKeys = (sec: "active" | "working" | "settled", groups: readonly SidebarGroup[]) =>
+      groups
+        .flatMap((g) => {
+          if (g.label !== null && !filtering && collapsedGroups.has(`${sec}:${groupBy}:${g.key}`)) {
+            return [];
+          }
+          return g.entries.map(sidebarRowKey);
+        })
+        .join(",");
     return [
-      attention.map((a) => `${a.entry.instanceId ?? "local"}:${a.entry.session.tabId}`).join(","),
+      `${sort}:${groupBy}`,
+      attention.map((a) => sidebarRowKey(a.entry)).join(","),
       keys(lists.pinned),
-      keys(lists.active),
+      groupKeys("active", lists.active),
       snoozedShown ? keys(lists.snoozed) : "",
-      workingShown ? keys(lists.working) : "",
-      settledShown ? keys(lists.settled) : "",
+      workingShown ? groupKeys("working", lists.working) : "",
+      settledShown ? groupKeys("settled", lists.settled) : "",
     ].join("|");
-  }, [attention, lists, snoozedShown, workingShown, settledShown]);
-  useSidebarRowFlip(bodyRef, flipLayoutKey);
+  }, [attention, lists, snoozedShown, workingShown, settledShown, sort, groupBy, filtering, collapsedGroups]);
+  useSidebarRowFlip(bodyRef, flipLayoutKey, viewLayoutChanged);
   if (!sheet && !sidebarPresence.mounted) return null;
 
   const resolved = docked
@@ -991,10 +1343,41 @@ export function Sidebar() {
     compact ? "min-h-11 min-w-11" : "h-7",
   );
 
+  const clearAllFilters = (): void => {
+    setQuery("");
+    setFilters(EMPTY_SIDEBAR_FILTERS);
+  };
+  const resetViewControls = (): void => {
+    setFilters(EMPTY_SIDEBAR_FILTERS);
+    resetSidebarViewPrefs();
+  };
+  const pinnedScope: SelectionScope = groupBy === "none" ? "main" : "pinned";
+
   const sidebar = (
     <aside
+      ref={asideRef}
       inert={(!sheet && collapsed) || undefined}
       onTransitionEnd={sheet ? undefined : sidebarPresence.onTransitionEnd}
+      onPointerEnter={(event) => {
+        if (event.pointerType !== "mouse") return;
+        pointerInsideRef.current = true;
+        captureFrozenOrder();
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType !== "mouse") return;
+        pointerInsideRef.current = false;
+        releaseFrozenOrderIfIdle();
+      }}
+      onFocus={() => {
+        focusInsideRef.current = true;
+        captureFrozenOrder();
+      }}
+      onBlur={(event) => {
+        const next = event.relatedTarget as Node | null;
+        if (next !== null && asideRef.current?.contains(next)) return;
+        focusInsideRef.current = false;
+        releaseFrozenOrderIfIdle();
+      }}
       className={cn(
         "ambient relative flex shrink-0 flex-col chrome-sunken",
         !resizing && "transition-[width,opacity] duration-200 ease-out-quint motion-reduce:transition-none",
@@ -1008,7 +1391,7 @@ export function Sidebar() {
     >
       {/* -------- header -------- */}
       <div className="shrink-0 border-b border-line px-3 py-2.5">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-nowrap items-center gap-1.5">
           <div
             className={cn(
               "flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-transparent bg-raised px-2",
@@ -1031,16 +1414,40 @@ export function Sidebar() {
             {filtering && (
               <>
                 <span className="shrink-0 font-mono text-xs text-ink-dim tabular-nums">
-                  {lists === null
-                    ? 0
-                    : lists.pinned.length + lists.active.length + lists.working.length + lists.snoozed.length + lists.settled.length}
+                  {lists === null ? 0 : lists.counts.total}
                 </span>
-                <IconButton label="Clear filter" onClick={() => setQuery("")} className="size-5">
-                  <IconClose className="size-3.5" />
-                </IconButton>
+                {query.length > 0 && (
+                  <IconButton label="Clear filter" onClick={() => setQuery("")} className="size-5">
+                    <IconClose className="size-3.5" />
+                  </IconButton>
+                )}
               </>
             )}
           </div>
+          <button
+            ref={viewTriggerRef}
+            type="button"
+            aria-label="View — filter, sort, and group sessions"
+            aria-pressed={viewMenuOpen}
+            aria-haspopup="dialog"
+            {...tipProps("View — filter, sort, and group sessions")}
+            onClick={() => setViewMenuOpen((open) => !open)}
+            className={cn(
+              "relative grid shrink-0 place-items-center rounded-md text-ink-dim",
+              "transition-[background-color,color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.94] motion-reduce:active:scale-100",
+              (viewMenuOpen || nonDefaultView) && "bg-raised text-ink",
+              headerButton,
+            )}
+          >
+            <IconTune />
+            {nonDefaultView && (
+              <span
+                data-sidebar-view-dot
+                aria-hidden
+                className="pointer-events-none absolute right-1 top-1 size-1.5 rounded-full bg-iris"
+              />
+            )}
+          </button>
           <IconButton
             label="New session — pick a project"
             keys={newSessionKeys}
@@ -1050,7 +1457,22 @@ export function Sidebar() {
             <IconPlus />
           </IconButton>
         </div>
+        <SidebarFilterChips state={state} filters={filters} onChange={setFilters} />
+        <SidebarViewMetaBar sort={sort} groupBy={groupBy} onReset={resetSidebarViewPrefs} />
       </div>
+      <SidebarViewPopover
+        open={viewMenuOpen}
+        compact={compact}
+        triggerRef={viewTriggerRef}
+        state={state}
+        view={view}
+        hasInstances={hasInstances}
+        onSortChange={setSidebarSort}
+        onGroupByChange={setSidebarGroupBy}
+        onFiltersChange={setFilters}
+        onResetAll={resetViewControls}
+        onClose={() => setViewMenuOpen(false)}
+      />
 
       {/* -------- body -------- */}
       <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
@@ -1061,7 +1483,7 @@ export function Sidebar() {
             {/* The flagged-but-filtered / section-hidden case still owns the
                 scroll container (#1037): a non-empty stack renders even when
                 pinned and active are both empty. */}
-            {lists.pinned.length > 0 || lists.active.length > 0 || attention.length > 0 || agentAttention.length > 0 ? (
+            {lists.pinned.length > 0 || lists.counts.active > 0 || attention.length > 0 || agentAttention.length > 0 ? (
               /* The main list owns the free height, so Working and Settled
                  stay docked to the bottom edge of the sidebar whatever the
                  row count (issue #1044, restoring #937). */
@@ -1097,6 +1519,12 @@ export function Sidebar() {
                   }}
                 />
 
+                {onlyAttentionMatches && (
+                  <p className="px-2 py-2 text-xs text-ink-faint">
+                    All matching sessions are in Needs attention above
+                  </p>
+                )}
+
                 {/* Pinned (#981) heads the main list in pin order; it never
                     collapses, since a pin means "keep this in view". */}
                 {lists.pinned.length > 0 && (
@@ -1105,17 +1533,33 @@ export function Sidebar() {
                       {`Pinned (${lists.pinned.length})`}
                     </div>
                     {lists.pinned.map((entry) => (
-                      <Row key={rowKey(entry)} entry={entry} onActivate={closeCompactSurface} openSessionMenu={openSessionMenu} slim={false} section="main" selection={rowSelection} />
+                      <Row
+                        key={sidebarRowKey(entry)}
+                        entry={entry}
+                        onActivate={closeCompactSurface}
+                        openSessionMenu={openSessionMenu}
+                        slim={false}
+                        scope={pinnedScope}
+                        selection={rowSelection}
+                      />
                     ))}
                   </div>
                 )}
                 {/* Active rows carry no heading (issue #1043): a live session
                     outside Working and Settled is active by definition. */}
-                {lists.active.length > 0 && (
+                {lists.counts.active > 0 && (
                   <div className={cn("space-y-1", lists.pinned.length > 0 && "mt-1.5 border-t border-line-soft pt-1.5")}>
-                    {lists.active.map((entry) => (
-                      <Row key={rowKey(entry)} entry={entry} onActivate={closeCompactSurface} openSessionMenu={openSessionMenu} slim={false} section="main" selection={rowSelection} />
-                    ))}
+                    <SidebarGroupList
+                      section="active"
+                      groups={lists.active}
+                      groupBy={groupBy}
+                      filtering={filtering}
+                      collapsedGroups={collapsedGroups}
+                      onActivate={closeCompactSurface}
+                      openSessionMenu={openSessionMenu}
+                      slim={false}
+                      selection={rowSelection}
+                    />
                   </div>
                 )}
               </div>
@@ -1129,11 +1573,15 @@ export function Sidebar() {
             ) : filtering && !anyRow ? (
               <div className="min-h-0 flex-1 overflow-y-auto">
                 <Empty
-                  title={`Nothing matches “${query.trim()}”`}
-                  hint="No session title, plan, project, or machine name contains that."
+                  title={facetsActive ? "Nothing matches these filters" : `Nothing matches “${query.trim()}”`}
+                  hint={
+                    facetsActive
+                      ? "No session matches every active filter."
+                      : "No session title, plan, project, or machine name contains that."
+                  }
                   action={
-                    <Button variant="ghost" onClick={() => setQuery("")}>
-                      Clear filter
+                    <Button variant="ghost" onClick={clearAllFilters}>
+                      {facetsActive ? "Clear filters" : "Clear filter"}
                     </Button>
                   }
                 />
@@ -1147,6 +1595,7 @@ export function Sidebar() {
               <SidebarSection
                 heading={`Snoozed (${lists.snoozed.length})`}
                 entries={lists.snoozed}
+                totalCount={lists.snoozed.length}
                 shown={snoozedShown}
                 grow
                 disabled={filtering}
@@ -1159,8 +1608,12 @@ export function Sidebar() {
               />
             )}
             <SidebarSection
-              heading={`Working (${lists.working.length})`}
-              entries={lists.working}
+              heading={`Working (${lists.counts.working})`}
+              groups={lists.working}
+              totalCount={lists.counts.working}
+              groupBy={groupBy}
+              filtering={filtering}
+              collapsedGroups={collapsedGroups}
               shown={workingShown}
               grow={false}
               disabled={filtering}
@@ -1171,10 +1624,14 @@ export function Sidebar() {
               section="working"
               selection={rowSelection}
             />
-            {lists.settled.length > 0 && (
+            {lists.counts.settled > 0 && (
               <SidebarSection
-                heading={`Settled (${lists.settled.length})`}
-                entries={lists.settled}
+                heading={`Settled (${lists.counts.settled})`}
+                groups={lists.settled}
+                totalCount={lists.counts.settled}
+                groupBy={groupBy}
+                filtering={filtering}
+                collapsedGroups={collapsedGroups}
                 shown={settledShown}
                 grow
                 disabled={filtering}
