@@ -81,7 +81,8 @@ type AfterCommitEffect =
     }
   | { phase: "after-commit"; type: "trigger-stall-continue"; repetition?: true }
   | { phase: "after-commit"; type: "store-live-pending-feedback"; callOpen: boolean }
-  | { phase: "after-commit"; type: "speak-live-buffered-answer" };
+  | { phase: "after-commit"; type: "speak-live-buffered-answer" }
+  | { phase: "after-commit"; type: "settle-aside-cards" };
 /**
  * Effects are ordered within each phase. The explicit pre-commit phase keeps
  * the advisor cursor's agent_end ordering visible rather than hiding it in the
@@ -619,6 +620,9 @@ export function reduceAgentEvent(
       // re-checks open + agent custody + detached, so this push is a no-op for
       // every tab whose agent never held the pane.
       effects.push({ phase: "after-commit", type: "settle-browser-pane-close" });
+      if (tab.asideCards?.some((c) => c.status === "running" && c.delivery === "pending")) {
+        effects.push({ phase: "after-commit", type: "settle-aside-cards" });
+      }
 
       const providerStall =
         tab.lastTurn !== undefined && isStreamStallEnd(tab.lastTurn);

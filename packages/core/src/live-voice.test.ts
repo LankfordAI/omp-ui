@@ -3,6 +3,8 @@ import {
   agentFinalMessageAppends,
   bufferedUserContextAppends,
   liveContextAppendEvent,
+  parseLivePeerDataChannelEvent,
+  resolveLiveWireDialect,
 } from "./live-voice";
 import { randomUUID } from "node:crypto";
 import {
@@ -619,5 +621,99 @@ describe("buffered long-turn context appends (ADR-0109)", () => {
     expect(agentFinalMessageAppends("  ")).toEqual([]);
     const finalAppends = agentFinalMessageAppends("Done: all tests pass.");
     expect(finalAppends).toEqual([{ text: '"Agent Final Message":\n\nDone: all tests pass.' }]);
+  });
+});
+
+describe("Stencil Cloud live voice dialect (#1829)", () => {
+  it("formats liveContextAppendEvent for both frameless and public dialects", () => {
+    expect(liveContextAppendEvent({ text: "Recap", channel: "commentary" }, "frameless")).toEqual({
+      type: "session.context.append",
+      channel: "commentary",
+      content: [{ type: "input_text", text: "Recap" }],
+    });
+    expect(liveContextAppendEvent({ text: "Recap", channel: "commentary" }, "public")).toEqual({
+      type: "session.commentary.append",
+      delegation_id: null,
+      content: "Recap",
+    });
+  });
+
+  it("resolves dialect across responseProvider, endpoint, provider, and OAuth combos", () => {
+    expect(
+      resolveLiveWireDialect({
+        responseProvider: "stencil",
+        liveEndpoint: "https://custom.local",
+        liveProvider: "codex",
+        hasCodexAuth: true,
+        hasStencilAuth: false,
+      }),
+    ).toBe("public");
+    expect(
+      resolveLiveWireDialect({
+        liveEndpoint: "https://custom.local",
+        liveProvider: "stencil",
+        hasCodexAuth: false,
+        hasStencilAuth: true,
+      }),
+    ).toBe("frameless");
+    expect(
+      resolveLiveWireDialect({
+        liveProvider: "stencil",
+        hasCodexAuth: true,
+        hasStencilAuth: false,
+      }),
+    ).toBe("public");
+    expect(
+      resolveLiveWireDialect({
+        liveProvider: "codex",
+        hasCodexAuth: false,
+        hasStencilAuth: true,
+      }),
+    ).toBe("frameless");
+    expect(
+      resolveLiveWireDialect({
+        liveProvider: "auto",
+        hasCodexAuth: false,
+        hasStencilAuth: true,
+      }),
+    ).toBe("public");
+    expect(
+      resolveLiveWireDialect({
+        liveProvider: "auto",
+        hasCodexAuth: true,
+        hasStencilAuth: true,
+      }),
+    ).toBe("frameless");
+  });
+
+  it("classifies frameless and Stencil Cloud data-channel events", () => {
+    expect(parseLivePeerDataChannelEvent(JSON.stringify({ type: "session.started" }))).toEqual({
+      kind: "session_started",
+    });
+    expect(parseLivePeerDataChannelEvent(JSON.stringify({ type: "session.created" }))).toEqual({
+      kind: "session_started",
+      dialect: "public",
+    });
+    expect(
+      parseLivePeerDataChannelEvent(JSON.stringify({ type: "turn.done", turn: { role: "user" } })),
+    ).toEqual({ kind: "user_turn_done", dialect: "frameless" });
+    expect(
+      parseLivePeerDataChannelEvent(
+        JSON.stringify({
+          type: "session.input_transcript.delta",
+          start_ms: 100,
+          end_ms: 450,
+        }),
+      ),
+    ).toEqual({
+      kind: "public_transcript_delta",
+      role: "user",
+      startMs: 100,
+      endMs: 450,
+    });
+    expect(
+      parseLivePeerDataChannelEvent(JSON.stringify({ type: "session.delegation.created" })),
+    ).toEqual({ kind: "public_delegation" });
+    expect(parseLivePeerDataChannelEvent("not-json")).toBeNull();
   });
 });

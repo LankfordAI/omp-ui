@@ -113,7 +113,12 @@ vi.mock("../backend", () => ({
     ptyWrite: mocks.ptyWrite,
   },
 }));
+const EXPECTED_DOCUMENT_ACCEPT = vi.hoisted(
+  () =>
+    "image/*,application/pdf,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/opus,audio/flac,audio/aac,audio/aiff,audio/x-ms-wma,.mp4,.webm,.mov,.mp3,.wav,.m4a,.ogg,.opus,.flac,.aac,.aiff,.aif,.wma",
+);
 vi.mock("../lib/clipboard-image", () => ({
+  DOCUMENT_ACCEPT: EXPECTED_DOCUMENT_ACCEPT,
   hasClipboardImage: mocks.hasClipboardImage,
   hasClipboardDocument: mocks.hasClipboardDocument,
   readClipboardImages: mocks.readClipboardImages,
@@ -269,7 +274,7 @@ describe("TerminalTab attachment picker", () => {
       .mockResolvedValueOnce({ images: [IMAGE_ONE], rejected: [] });
 
     const input = renderTerminal();
-    expect(input.accept).toBe("image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov");
+    expect(input.accept).toBe(EXPECTED_DOCUMENT_ACCEPT);
     expect(input.multiple).toBe(true);
     const openPicker = vi.spyOn(input, "click");
     act(() => {

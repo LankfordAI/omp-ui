@@ -58,6 +58,16 @@ describe("parseModelInfo service tiers", () => {
     expect(parsed).not.toBeNull();
     expect(parsed!.serviceTiers).toBeUndefined();
   });
+
+  it("parses non-fixed pricingStatus values and omits fixed/unknown-shape values (#1825)", () => {
+    expect(parseModelInfo({ id: "m", pricingStatus: "included" })?.pricingStatus).toBe("included");
+    expect(parseModelInfo({ id: "m", pricingStatus: "free" })?.pricingStatus).toBe("free");
+    expect(parseModelInfo({ id: "m", pricingStatus: "variable" })?.pricingStatus).toBe("variable");
+    expect(parseModelInfo({ id: "m", pricingStatus: "unknown" })?.pricingStatus).toBe("unknown");
+    expect(parseModelInfo({ id: "m", pricingStatus: "fixed" })?.pricingStatus).toBeUndefined();
+    expect(parseModelInfo({ id: "m", pricingStatus: "bogus" })?.pricingStatus).toBeUndefined();
+    expect(parseModelInfo({ id: "m" })).not.toHaveProperty("pricingStatus");
+  });
 });
 
 describe("modelFastTier", () => {

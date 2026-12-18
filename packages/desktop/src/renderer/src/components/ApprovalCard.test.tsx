@@ -482,4 +482,31 @@ describe("ApprovalCard on a Routine run (ADR-0100, issue #1261)", () => {
     const texts = [...document.querySelectorAll("[data-approval-card] button")].map((b) => b.textContent);
     expect(texts).toEqual(["Deny", "Approve Bash for this session", "Allow"]);
   });
+
+  it("renders inline variant with data-approval-attached and nested call chip (#1817)", () => {
+    seed(false);
+    const nestedPrompt: ApprovalPrompt = {
+      ...SESSION_PROMPT,
+      toolName: "bash",
+      toolCallId: "child-1",
+      parentToolCallId: "eval-1",
+    };
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          approvalPrompt: { prompt: nestedPrompt, frame: SESSION_FRAME },
+        },
+      },
+    }));
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<ApprovalCard tabId={TAB} variant="inline" />));
+    const card = host.querySelector<HTMLElement>("[data-approval-card]");
+    expect(card).not.toBeNull();
+    expect(card!.getAttribute("data-approval-attached")).toBe("eval-1");
+    expect(card!.textContent).toContain("Nested call: bash");
+  });
 });

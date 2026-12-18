@@ -5,6 +5,7 @@ import "@xterm/xterm/css/xterm.css";
 import { backend } from "../backend";
 import { cn } from "../lib/cn";
 import {
+  DOCUMENT_ACCEPT,
   hasClipboardDocument,
   hasClipboardImage,
   readClipboardDocuments,
@@ -441,7 +442,7 @@ export const TerminalTab = memo(function TerminalTab({ tabId, active }: { tabId:
       <input
         ref={filePickerRef}
         type="file"
-        accept="image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+        accept={DOCUMENT_ACCEPT}
         multiple
         tabIndex={-1}
         aria-hidden

@@ -94,6 +94,22 @@ export interface ApprovalPrompt {
   sessionLabel: string | null;
   /** In omp's order, folder before target; empty on the 2- and 3-option shapes. */
   grants: ApprovalGrant[];
+  /** omp 19.7.1+: id of the gated tool call, when the frame supplied one (#1817). */
+  toolCallId?: string;
+  /** omp 19.7.1+: id of the enclosing eval/bash call for a nested tool approval (#1817). */
+  parentToolCallId?: string;
+}
+
+/** Optional omp 19.7.1+ approval metadata from an `extension_ui_request` frame. */
+export interface ApprovalPromptMeta {
+  approval?: unknown;
+  toolCallId?: unknown;
+  parentToolCallId?: unknown;
+}
+
+/** The transcript tool-card call id this approval attaches to (parent wins for nested calls). */
+export function approvalAnchorToolCallId(prompt: ApprovalPrompt): string | null {
+  return prompt.parentToolCallId ?? prompt.toolCallId ?? null;
 }
 
 // Compound bash approval segment rows (omp ≥ 18.20.1, issue #1208). When
@@ -253,15 +269,34 @@ export function approvalReply(prompt: ApprovalPrompt, choice: ApprovalChoice): s
  * confirm/input frame — returns null and the generic dialog renders the
  * frame. The card is provably omp's own protocol or nothing.
  */
-export function parseApprovalPrompt(title: unknown, options: unknown): ApprovalPrompt | null {
+export function parseApprovalPrompt(
+  title: unknown,
+  options: unknown,
+  meta?: ApprovalPromptMeta,
+): ApprovalPrompt | null {
+  if (meta?.approval === false) return null;
   if (typeof title !== "string") return null;
   const [firstLine = "", ...restLines] = title.split("\n");
   const match = /^Allow tool: (.+)$/.exec(firstLine);
-  if (match === null) return null;
-  const toolName = match[1]!.trim();
+  let toolName: string;
+  if (match !== null) {
+    toolName = match[1]!.trim();
+  } else if (meta?.approval === true) {
+    toolName = firstLine.trim();
+  } else {
+    return null;
+  }
   if (toolName === "") return null;
   const read = readOptions(options);
   if (read === null) return null;
+  const toolCallId =
+    typeof meta?.toolCallId === "string" && meta.toolCallId.trim() !== ""
+      ? meta.toolCallId.trim()
+      : undefined;
+  const parentToolCallId =
+    typeof meta?.parentToolCallId === "string" && meta.parentToolCallId.trim() !== ""
+      ? meta.parentToolCallId.trim()
+      : undefined;
   const prompt: ApprovalPrompt = {
     toolName,
     origin: null,
@@ -271,6 +306,8 @@ export function parseApprovalPrompt(title: unknown, options: unknown): ApprovalP
     providerSafety: [],
     sessionLabel: read.sessionLabel,
     grants: read.grants,
+    ...(toolCallId !== undefined ? { toolCallId } : {}),
+    ...(parentToolCallId !== undefined ? { parentToolCallId } : {}),
   };
   let safety = false;
   for (const line of restLines) {

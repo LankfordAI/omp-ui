@@ -8,6 +8,15 @@
 import { arrField, boolField, field, isObj, numField, strField } from "./fields";
 import { parseTapeCommands, type BashProgramEntry } from "@omp-ui/core/bash-trace-commands";
 
+export type ModelPricingStatus = "fixed" | "free" | "included" | "variable" | "unknown";
+
+const NON_FIXED_PRICING_STATUSES: Record<string, true> = {
+  free: true,
+  included: true,
+  variable: true,
+  unknown: true,
+};
+
 export interface ModelInfo {
   id: string;
   name: string;
@@ -16,6 +25,8 @@ export interface ModelInfo {
   reasoning?: boolean;
   input?: string[];
   cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  /** omp 19.8.1+: pricing status (omitted when "fixed" or absent, #1825). */
+  pricingStatus?: ModelPricingStatus;
   contextWindow?: number;
   maxTokens?: number;
   thinking?: { mode?: string; efforts?: string[] } | null;
@@ -320,6 +331,11 @@ export function parseModelInfo(value: unknown): ModelInfo | null {
       ? { mode: strField(thinkingRaw, "mode"), efforts: strList(field(thinkingRaw, "efforts")) }
       : null;
   const serviceTiers = strList(field(value, "serviceTiers"));
+  const rawPricingStatus = strField(value, "pricingStatus");
+  const pricingStatus =
+    rawPricingStatus !== undefined && Object.hasOwn(NON_FIXED_PRICING_STATUSES, rawPricingStatus)
+      ? (rawPricingStatus as Exclude<ModelPricingStatus, "fixed">)
+      : undefined;
   return {
     id,
     // omp always sends `name`, but a bare id beats rendering "undefined".
@@ -329,6 +345,7 @@ export function parseModelInfo(value: unknown): ModelInfo | null {
     reasoning: boolField(value, "reasoning"),
     input: strList(field(value, "input")),
     cost,
+    ...(pricingStatus !== undefined ? { pricingStatus } : {}),
     contextWindow: numField(value, "contextWindow"),
     maxTokens: numField(value, "maxTokens"),
     thinking,

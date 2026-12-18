@@ -11,6 +11,7 @@ import {
   type SkillsShItem,
 } from "@omp-ui/core/customizations-types";
 import { backend, displayMessage } from "../../backend";
+import type { SlashCommandInfo } from "../../lib/rpc-types";
 import { findRecord, sessionCwd, useStore } from "../../store";
 import { Button, ChoiceCapsule, IconButton, IconClose, IconSearch } from "../ui";
 import { CategoryDrillDown } from "./CategoryDrillDown";
@@ -19,6 +20,48 @@ import { DiscoverShelves, type SelectedCustomization } from "./DiscoverShelves";
 import { InstalledList } from "./InstalledList";
 import { buildInstalledIndex, shortProjectName } from "./shared";
 import { SourcesDrawer } from "./SourcesDrawer";
+
+function hasBuiltinCommand(
+  commands: readonly SlashCommandInfo[] | undefined,
+  name: string,
+): boolean {
+  return (
+    commands?.some(
+      (c) =>
+        c.source === "builtin" &&
+        (c.name === name || (c.aliases?.includes(name) ?? false)),
+    ) ?? false
+  );
+}
+
+/**
+ * Resolve the ordered slash commands to reload an idle rpc-ui tab (issue #1814):
+ * - omp 19.7.1+ advertises builtin `reload` (alias `refresh`):
+ *   - plugin: `["/reload keep"]` (never removed `/reload-plugins`)
+ *   - mcp: `["/mcp reload", "/reload"]` (or `["/reload"]` if `/mcp` is not advertised)
+ * - omp 19.7.0 (legacy fallback, `refresh` without `reload`):
+ *   - plugin: `["/reload-plugins", "/refresh"]` (only if `reload-plugins` is advertised)
+ *   - mcp: `["/mcp reload", "/refresh"]`
+ */
+export function resolveReloadCommands(
+  kind: "mcp" | "plugin",
+  commands: readonly SlashCommandInfo[] | undefined,
+): string[] {
+  const hasReload = hasBuiltinCommand(commands, "reload");
+  const hasRefresh = hasBuiltinCommand(commands, "refresh");
+  if (kind === "plugin") {
+    if (hasReload) return ["/reload keep"];
+    const cmds: string[] = [];
+    if (hasBuiltinCommand(commands, "reload-plugins")) cmds.push("/reload-plugins");
+    if (hasRefresh) cmds.push("/refresh");
+    return cmds;
+  }
+  const cmds: string[] = [];
+  if (commands === undefined || hasBuiltinCommand(commands, "mcp")) cmds.push("/mcp reload");
+  if (hasReload) cmds.push("/reload");
+  else if (hasRefresh) cmds.push("/refresh");
+  return cmds;
+}
 
 export function CustomizationsView() {
   const route = useStore((s) => s.customizationsRoute);
@@ -338,10 +381,12 @@ export function CustomizationsView() {
     if (!reloadPending || reloadPending.needsRestart || reloadPending.kind === "skill") return;
     setReloadingSessions(true);
     setReloadNotice(null);
-    const cmd = reloadPending.kind === "mcp" ? "/mcp reload" : "/reload-plugins";
+    const manualHint =
+      reloadPending.kind === "mcp" ? "/mcp reload then /reload" : "/reload keep";
     let reloaded = 0;
     let skippedBusy = 0;
     let skippedTerminal = 0;
+    let skippedUnsupported = 0;
 
     for (const tab of tabs) {
       const record = findRecord(state, tab.tabId);
@@ -358,28 +403,33 @@ export function CustomizationsView() {
         skippedBusy += 1;
         continue;
       }
-      const refreshAdvertised =
-        rpc?.commands.some(
-          (command) => command.name === "refresh" && command.source === "builtin",
-        ) ?? false;
-      // omp 19.7.0: /reload-plugins and /mcp reload stage changes without forcing a
-      // context refresh. `/refresh` applies them immediately and is a no-op when
-      // current. Send it only when this tab advertises the builtin command, so
-      // forwardSlashCommand cannot fall back to sending it as a model prompt.
-      await runSlashCommand(tab.tabId, cmd).catch(() => {});
-      if (refreshAdvertised) await runSlashCommand(tab.tabId, "/refresh").catch(() => {});
+      // Send only builtin commands this tab advertises so forwardSlashCommand
+      // can never emit a removed command string as a literal user prompt (#1814).
+      const cmds = resolveReloadCommands(reloadPending.kind, rpc?.commands);
+      if (cmds.length === 0) {
+        skippedUnsupported += 1;
+        continue;
+      }
+      for (const cmd of cmds) {
+        await runSlashCommand(tab.tabId, cmd).catch(() => {});
+      }
       reloaded += 1;
     }
 
     setReloadingSessions(false);
-    if (skippedBusy > 0 || skippedTerminal > 0) {
+    if (skippedBusy > 0 || skippedTerminal > 0 || skippedUnsupported > 0) {
       const parts: string[] = [];
       if (skippedBusy > 0) {
         parts.push(`${skippedBusy} busy session${skippedBusy === 1 ? "" : "s"} skipped`);
       }
       if (skippedTerminal > 0) {
         parts.push(
-          `${skippedTerminal} terminal session${skippedTerminal === 1 ? "" : "s"} skipped (run ${cmd} manually)`,
+          `${skippedTerminal} terminal session${skippedTerminal === 1 ? "" : "s"} skipped (run ${manualHint} manually)`,
+        );
+      }
+      if (skippedUnsupported > 0) {
+        parts.push(
+          `${skippedUnsupported} session${skippedUnsupported === 1 ? "" : "s"} without a reload command skipped`,
         );
       }
       setReloadNotice(

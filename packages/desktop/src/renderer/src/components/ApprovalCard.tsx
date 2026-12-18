@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { ApprovalDetailLine, ApprovalPrompt } from "@omp-ui/core/approval";
-import { classifyApprovalDetails } from "@omp-ui/core/approval";
+import { approvalAnchorToolCallId, classifyApprovalDetails } from "@omp-ui/core/approval";
 import { routineToolKeyFromApprovalName } from "@omp-ui/core/routine";
 import { useAndroidBack } from "../lib/android-back";
+import { cn } from "../lib/cn";
 import { findOwner, useStore } from "../store";
 import { Button, Chip, Label, Switch } from "./ui";
 
@@ -56,7 +57,13 @@ function renderDetailLines(lines: readonly ApprovalDetailLine[]): ReactNode {
  * composer: the transcript keeps streaming around it while the single tool
  * call waits.
  */
-export function ApprovalCard({ tabId }: { tabId: string }) {
+export function ApprovalCard({
+  tabId,
+  variant = "floating",
+}: {
+  tabId: string;
+  variant?: "floating" | "inline";
+}) {
   const held = useStore((s) => s.rpc[tabId]?.approvalPrompt ?? null);
   const answerApprovalPrompt = useStore((s) => s.answerApprovalPrompt);
   // A Routine run's card answers once only (ADR-0100, #1252): granting a
@@ -126,6 +133,8 @@ export function ApprovalCard({ tabId }: { tabId: string }) {
   const sessionLabel = routine === null ? prompt.sessionLabel : null;
   const policyKey = routine !== null ? routineToolKeyFromApprovalName(prompt.toolName) : "";
   const restrictedFolder = prompt.restrictedFolder;
+  const anchorCallId = approvalAnchorToolCallId(prompt);
+  const inline = variant === "inline";
   return (
     <div
       ref={root}
@@ -133,13 +142,22 @@ export function ApprovalCard({ tabId }: { tabId: string }) {
       aria-modal="false"
       aria-label="Allow tool"
       data-approval-card
-      className="animate-rise pointer-events-auto mx-auto mb-2 w-full max-w-[var(--transcript-max)] rounded-md border border-line ambient glass-surface shadow-float"
+      data-approval-attached={inline ? (anchorCallId ?? "") : undefined}
+      className={cn(
+        "animate-rise pointer-events-auto w-full rounded-md border",
+        inline
+          ? "mt-1.5 border-copper-dim/80 bg-raised shadow-sm"
+          : "ambient mx-auto mb-2 max-w-[var(--transcript-max)] border-line glass-surface shadow-float",
+      )}
     >
-      <div className="flex items-center gap-2 px-4 pt-3">
+      <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
         <Label>Allow tool</Label>
         <span className="min-w-0 truncate font-mono text-xs text-ink" title={prompt.toolName}>
           {prompt.toolName}
         </span>
+        {inline && prompt.parentToolCallId !== undefined && (
+          <Chip tone="copper">Nested call: {prompt.toolName}</Chip>
+        )}
         {prompt.origin === "mcp" && <Chip tone="iris">MCP server tool</Chip>}
         {restrictedFolder !== null && <Chip tone="copper">Restricted folder</Chip>}
       </div>

@@ -3924,3 +3924,45 @@ describe("settled assistant request telemetry (issue #1625)", () => {
     }
   });
 });
+
+describe("btw-inject custom messages (#1828)", () => {
+  it("reduces live message_start + message_end into one deduplicated btwInject row, never a user bubble", () => {
+    const msg = {
+      role: "custom",
+      customType: "btw-inject",
+      content: "Refocus on the parser error path",
+      display: true,
+      attribution: "user",
+      timestamp: 1766050000000,
+    };
+    let items = reduceEvent([], { type: "message_start", message: msg });
+    items = reduceEvent(items, { type: "message_end", message: msg });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "btwInject",
+      text: "Refocus on the parser error path",
+      timestamp: 1766050000000,
+    });
+  });
+
+  it("replays btw-inject block arrays with images and unwraps <inject> envelopes via historyToItems", () => {
+    const items = historyToItems([
+      {
+        role: "custom",
+        customType: "btw-inject",
+        content: [
+          { type: "text", text: "Note <inject>Check line 42\tfirst</inject>" },
+          { type: "image", data: "AAAA", mimeType: "image/png" },
+        ],
+        timestamp: 1766050001000,
+      },
+    ]);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "btwInject",
+      text: "Check line 42   first",
+      images: [{ data: "AAAA", mimeType: "image/png" }],
+      timestamp: 1766050001000,
+    });
+  });
+});

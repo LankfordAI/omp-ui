@@ -173,6 +173,45 @@ describe("Google AI Ultra sign-in (issue #1669)", () => {
   });
 });
 
+describe("Stencil curated OAuth row (issue #1821)", () => {
+  it("places Stencil (omp pass) first ahead of Ultra and Codex when present", () => {
+    const rows = resolveOAuthProviderSpecs([
+      roster("openai-codex", "ChatGPT Plus/Pro"),
+      roster("google-ai-ultra", "Sign in with Google (AI Ultra)"),
+      roster("stencil", "Stencil (omp pass)"),
+      roster("google", "Gemini API key"),
+    ]);
+    expect(rows.map((r) => r.providerId)).toEqual([
+      "stencil",
+      "google-ai-ultra",
+      "openai-codex",
+      "google",
+    ]);
+    expect(rows[0]).toEqual({
+      id: "stencil",
+      providerId: "stencil",
+      label: "Stencil (omp pass)",
+      hint: "omp pass — models appear as stencil/…",
+    });
+  });
+
+  it("omits Stencil when absent or unavailable in the roster", () => {
+    const rows = resolveOAuthProviderSpecs([
+      { id: "stencil", name: "Stencil", available: false, authenticated: false },
+      roster("openai-codex", "ChatGPT Plus/Pro"),
+    ]);
+    expect(rows.map((r) => r.providerId)).toEqual(["openai-codex"]);
+  });
+
+  it("preserves risk-warning stripping on the curated Stencil row", () => {
+    const rows = resolveOAuthProviderSpecs([
+      roster("stencil", `Stencil${OAUTH_LOGIN_RISK_NAME_SUFFIX}`),
+    ]);
+    expect(rows[0]?.riskWarningLogin).toBe(true);
+    expect(rows[0]?.label).toBe("Stencil (omp pass)");
+  });
+});
+
 describe("login-risk providers (issue #1197)", () => {
   it("flags a discovered roster entry whose name carries omp's risk suffix", () => {
     // Names exactly as omp v18.18.7+ getOAuthProviders() reports them.

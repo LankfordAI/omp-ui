@@ -4,12 +4,14 @@ import {
   OMP_JUDGE_ROLE_ID,
   OMP_MODEL_ROLE_IDS,
   OMP_MODEL_ROLES_KEY,
+  OMP_SPEECH_ROLE_ID,
 } from "@omp-ui/core/omp-settings-keys";
 import { useStore } from "../../store";
 import { displayMessage } from "../../backend";
 import { Button, Label } from "../ui";
 import { ModelPalette } from "../ModelSelector";
 import { JudgeRoleRow } from "./JudgeRoleRow";
+import { SpeechRoleRow } from "./SpeechRoleRow";
 import { CommitField, layerBadge } from "./rows";
 
 type ChatCatalogLoad =
@@ -121,6 +123,15 @@ export function ModelRolesSection({
           }
           pending={pending}
           onCommit={(raw) => commitRole(OMP_JUDGE_ROLE_ID, raw)}
+        />
+        <SpeechRoleRow
+          value={
+            typeof rolesRecord[OMP_SPEECH_ROLE_ID] === "string"
+              ? (rolesRecord[OMP_SPEECH_ROLE_ID] as string)
+              : ""
+          }
+          pending={pending}
+          onCommit={(raw) => commitRole(OMP_SPEECH_ROLE_ID, raw)}
         />
       </div>
       {paletteRole !== null && catalog.status === "loading" && (

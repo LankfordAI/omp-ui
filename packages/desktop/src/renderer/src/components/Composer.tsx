@@ -22,6 +22,7 @@ import { STEP_SUMMARIES_COMMAND } from "@omp-ui/core/step-summaries";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { isOutsideSenderKind } from "@omp-ui/core/fleet";
 import { parseSwarmSteerInput } from "@omp-ui/core/swarm";
+import { supportsNativeBtwInject } from "../lib/btw-inject";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
 import { cn } from "../lib/cn";
@@ -44,6 +45,7 @@ import {
 } from "../lib/mentions";
 import { composerPaintRuns } from "../lib/composer-paint";
 import { composerCodeAt, composerFenceAt, type ComposerCode } from "../lib/composer-code";
+import { DOCUMENT_ACCEPT } from "../lib/clipboard-image";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
 import { contextReadout } from "../lib/context-readout";
 import type { DocumentRef } from "../lib/document-context";
@@ -352,6 +354,16 @@ export const Composer = memo(function Composer({
         s.rpc[tabId]?.capabilities?.ompVersion ?? null,
       ),
   );
+  const supportsAsideInject = useStore((s) =>
+    supportsNativeBtwInject(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
+  );
+  const ensureSteeringTargetSetting = useStore((s) => s.ensureSteeringTargetSetting);
+  const steeringTargetKey = projectCwd ?? "";
+  const steeringTarget = useStore((s) => s.steeringTargetSettings[steeringTargetKey] ?? "steer");
+  const askSideQuestion = useStore((s) => s.askSideQuestion);
+  useEffect(() => {
+    if (recordMode === "rpc-ui") void ensureSteeringTargetSetting(steeringTargetKey);
+  }, [recordMode, steeringTargetKey, ensureSteeringTargetSetting]);
   // Live voice gates on the omp version (issue #778): 18.14.0 added the
   // `live_connect` verb (ADR-0071), unknown version hides the feature. It also
   // gates on this client carrying the call's peer (issue #968): the peer runs
@@ -459,6 +471,11 @@ export const Composer = memo(function Composer({
   /** Whether the selection is collapsed — ghost completion needs a bare caret (#715). */
   const [collapsed, setCollapsed] = useState(true);
   const [code, setCode] = useState<ComposerCode>({ inline: [], fences: [] });
+  /** True while the leading `!` arrived from a paste rather than typing (#1818). */
+  const [leadingBangPasted, setLeadingBangPasted] = useState(false);
+  useEffect(() => {
+    setLeadingBangPasted(false);
+  }, [tabId]);
   /**
    * The session's working-tree file listing for the @ picker, fetched on each
    * afterwards so a picked mention paints resolved immediately.
@@ -624,8 +641,9 @@ export const Composer = memo(function Composer({
    * skips nothing). Desktop only: the compact sheet never routes through the
    * skip branch, so its send label never promises what Enter won't do.
    */
-  const skipAskDraft = pendingAsk && !compact && trimmed !== "" && !isSlash && !trimmed.startsWith("!");
-  const literal = isSlash || trimmed.startsWith("!") || answering;
+  const isShellDraft = trimmed.startsWith("!") && !leadingBangPasted;
+  const skipAskDraft = pendingAsk && !compact && trimmed !== "" && !isSlash && !isShellDraft;
+  const literal = isSlash || isShellDraft || answering;
   /**
    * The `?` side-question draft (issue #1233): omp v19's editor treats any
    * leading `?` as the `/btw` shortcut and colors the composer for it
@@ -721,6 +739,9 @@ export const Composer = memo(function Composer({
    * instead of failing quietly.
    */
   const vision = useStore((s) => s.rpc[tabId]?.model?.input?.includes("image") ?? true);
+  const hasLoadedModel = useStore((s) => (s.rpc[tabId]?.model ?? null) !== null);
+  const audioInput = useStore((s) => s.rpc[tabId]?.model?.input?.includes("audio") ?? false);
+  const hasAudioDocument = documents.some((d) => d.mimeType.toLowerCase().startsWith("audio/"));
 
   /**
    * omp's magic keywords ("orchestrate" and friends) each append a hidden
@@ -733,7 +754,7 @@ export const Composer = memo(function Composer({
    */
   const capabilities = useStore((s) => s.rpc[tabId]?.capabilities ?? null);
   const integrationMentionsEnabled = supportsIntegrationMentions(capabilities?.ompVersion ?? null);
-  const allowIntegrations = integrationMentionsEnabled && !text.trimStart().startsWith("!");
+  const allowIntegrations = integrationMentionsEnabled && !isShellDraft;
   const mentionIntegrations = useMemo<readonly IntegrationMention[]>(() => {
     if (!allowIntegrations) return [];
     const mcpItems =
@@ -970,12 +991,13 @@ export const Composer = memo(function Composer({
       // #932: a held session starts no turn; the notice says why, and the
       // draft stays. Slash and bash commands still go out, and so does a side
       // question: it starts no turn on this session (#1233), like /btw today.
-      if (modelHold !== null && !message.startsWith("/") && !message.startsWith("!") && sideQuestionDraft === null) return;
+      const isShellMessage = message.startsWith("!") && !leadingBangPasted;
+      if (modelHold !== null && !message.startsWith("/") && !isShellMessage && sideQuestionDraft === null) return;
       // Send at reset (issue #986) holds a prompt, never a command; the owning
       // host keeps it, so a refusal returns before the draft clears. A side
       // question is held-work neither: refused like a command (#1233).
       const atReset = route === "at-reset";
-      if (atReset && (resetAtMs === null || message.startsWith("/") || message.startsWith("!") || sideQuestionDraft !== null)) return;
+      if (atReset && (resetAtMs === null || message.startsWith("/") || isShellMessage || sideQuestionDraft !== null)) return;
       // A leading "?" is omp v19's side-question shortcut (issue #1233): it
       // rides the native `/btw` route, never the prompt path — no turn, no
       // transcript row, no worktree conversion, and (upstream `#draftSkipsAsk`)
@@ -1006,12 +1028,13 @@ export const Composer = memo(function Composer({
       // images and gets no @-resolution; the draft goes out verbatim. It
       // is never a dialog answer, never a worktree conversion, never a
       // prompt — so the draft is committed here, before those paths run.
-      if (message.startsWith("!")) {
+      if (isShellMessage) {
         // Consecutive duplicates make ↑ recall useless.
         if (history.current[history.current.length - 1] !== message) {
           history.current.push(message);
         }
         recall.current = null;
+        setLeadingBangPasted(false);
         setText("");
         clearDraft();
         // Annotations only ride prompts (ADR-0077): a command keeps them.
@@ -1143,6 +1166,7 @@ export const Composer = memo(function Composer({
       // Retain text before clearing; only the host's accepted handoff retires it.
       const completeSubmission = atReset || message.startsWith("/") ? null : beginSubmission(draftText);
       recall.current = null;
+      setLeadingBangPasted(false);
       setText("");
       clearDraft();
       setDismissedFor(null);
@@ -1180,6 +1204,39 @@ export const Composer = memo(function Composer({
         addReferences(references);
         void runSlashCommand(tabId, message);
         editor.current?.focus({ preventScroll: true });
+        return;
+      }
+
+      // omp 19.8.2 `steeringTarget: "aside"` (#1828): mid-run steers on a
+      // text-only non-slash/non-shell draft route to a `/btw` side turn with
+      // `inject: true`, rendering an inline aside card and auto-steering any
+      // extracted `<inject>` instruction (or handing back verbatim on run end).
+      if (
+        route === "steer" &&
+        running &&
+        steeringTarget === "aside" &&
+        supportsAsideInject &&
+        !atReset &&
+        payload.length === 0 &&
+        docRefs.length === 0 &&
+        annotations.length === 0 &&
+        references.length === 0 &&
+        artifactReferences.length === 0 &&
+        artifactRefreshes.length === 0 &&
+        useStore.getState().rpc[tabId]?.sideQuestions?.active == null
+      ) {
+        editor.current?.focus({ preventScroll: true });
+        const existingAsideTopicId =
+          useStore
+            .getState()
+            .rpc[tabId]?.asideCards?.findLast((c) => c.recordId !== null)?.recordId ?? undefined;
+        const ok = await askSideQuestion(tabId, message, existingAsideTopicId, undefined, {
+          aside: true,
+        });
+        completeSubmission?.(ok);
+        if (!ok) {
+          setText((current) => (current === "" ? draftText : current));
+        }
         return;
       }
 
@@ -1253,6 +1310,10 @@ export const Composer = memo(function Composer({
       text,
       sideQuestionDraft,
       submitSideQuestionDraft,
+      askSideQuestion,
+      steeringTarget,
+      supportsAsideInject,
+      running,
       beginSubmission,
       images,
       documents,
@@ -1321,7 +1382,7 @@ export const Composer = memo(function Composer({
         annotations.length === 0 &&
         references.length === 0 && artifactReferences.length === 0 && artifactRefreshes.length === 0) ||
       message.startsWith("/") ||
-      message.startsWith("!") ||
+      (message.startsWith("!") && !leadingBangPasted) ||
       // A side question belongs to this session's context (issue #1233): it
       // rides the native btw route on Enter, never a new session's first prompt.
       btwDraft ||
@@ -1345,6 +1406,7 @@ export const Composer = memo(function Composer({
     if (message !== "" && history.current[history.current.length - 1] !== message) history.current.push(message);
     const completeSubmission = beginSubmission(draft.text);
     recall.current = null;
+    setLeadingBangPasted(false);
     setText("");
     clearDraft();
     setDismissedFor(null);
@@ -1437,6 +1499,7 @@ export const Composer = memo(function Composer({
         input?.focus({ preventScroll: true });
         return;
       }
+      setLeadingBangPasted(false);
       setText("");
       setDismissedFor(null);
       void runSlashCommand(tabId, `/${name}`);
@@ -1540,6 +1603,7 @@ export const Composer = memo(function Composer({
     stashing.current = true;
     const draft = { text, images, documents, annotations, references, artifactReferences, artifactRefreshes, artifactRefreshTabId: tabId };
     recall.current = null;
+    setLeadingBangPasted(false);
     setText("");
     clearDraft();
     setDismissedFor(null);
@@ -1754,6 +1818,7 @@ export const Composer = memo(function Composer({
       if (at === 0) return;
       e.preventDefault();
       recall.current = at - 1;
+      setLeadingBangPasted(false);
       setText(log[at - 1]);
       return;
     }
@@ -1762,6 +1827,7 @@ export const Composer = memo(function Composer({
       const log = history.current;
       const next = recall.current + 1;
       recall.current = next >= log.length ? null : next;
+      setLeadingBangPasted(false);
       setText(next >= log.length ? "" : log[next]);
     }
   };
@@ -1782,6 +1848,7 @@ export const Composer = memo(function Composer({
     const prefill = strField(pendingFrame, "prefill");
     if (strField(pendingFrame, "method") !== "editor" || prefill === undefined || prefill === "")
       return;
+    setLeadingBangPasted(false);
     setText((current) => (current === "" ? prefill : current));
   }, [compact, pendingFrame, setText]);
   const placeholder = dead
@@ -1813,11 +1880,11 @@ export const Composer = memo(function Composer({
     !unavailable &&
     !converting &&
     moving === null &&
-    (modelHold === null || isSlash || trimmed.startsWith("!") || btwDraft);
+    (modelHold === null || isSlash || isShellDraft || btwDraft);
   // Send at reset (issue #986): a prompt — never a command — for a native
   // session whose provider reports a reset ahead; its label names the reset.
   const atReset =
-    holdsPrompts && resetAtMs !== null && !isSlash && !trimmed.startsWith("!")
+    holdsPrompts && resetAtMs !== null && !isSlash && !isShellDraft
       ? { when: formatSnoozeUntil(resetAtMs, new Date(resetNow)), canHold: canSend && modelHold === null }
       : null;
   const lines = text === "" ? 0 : text.split("\n").length;
@@ -2130,6 +2197,14 @@ export const Composer = memo(function Composer({
               <Label className="ml-0.5">
                 {documents.length} {documents.length === 1 ? "document" : "documents"}
               </Label>
+              {hasAudioDocument && hasLoadedModel && !audioInput && (
+                <Chip
+                  tone="copper"
+                  title="The selected model does not accept audio input — omp will pass metadata only"
+                >
+                  Model has no audio
+                </Chip>
+              )}
             </div>
           )}
           {artifactRefreshes.length > 0 && <ArtifactRefreshChips refreshes={artifactRefreshes} onRemove={dropArtifactRefresh} disabled={unavailable} className="border-b border-line px-2 py-2" />}
@@ -2164,8 +2239,13 @@ export const Composer = memo(function Composer({
               ghostHint={inCode || prediction.ghostSuffix !== null ? null : prediction.hintMore === null ? null : ` · tab ${prediction.hintMore} more`}
               recall={recall.current !== null}
               onCodeChange={setCode}
-              onEdit={(draft, from, to, noteEdit = true, pasted = false) => {
+              onEdit={(draft, from, to, noteEdit = true, pasted = false, leadingChanged = false) => {
                 setMentionOrigin(pasted || recordPrivate ? null : recordSessionId);
+                if (!draft.trimStart().startsWith("!")) {
+                  setLeadingBangPasted(false);
+                } else if (leadingChanged) {
+                  setLeadingBangPasted(pasted);
+                }
                 if (noteEdit) {
                   wordGhost.noteEdit(draft, from);
                   // A user edit closes the alternatives list and ends any
@@ -2398,7 +2478,7 @@ export const Composer = memo(function Composer({
           <input
             ref={filePicker}
             type="file"
-            accept="image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+            accept={DOCUMENT_ACCEPT}
             multiple
             disabled={unavailable}
             tabIndex={-1}

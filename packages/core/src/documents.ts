@@ -37,6 +37,24 @@ const DOCUMENT_EXTENSIONS: Readonly<Record<string, string>> = {
   "video/mp4": "mp4",
   "video/webm": "webm",
   "video/quicktime": "mov",
+  // omp 19.8.0 audio attachments (issue #1820): matches omp's 10-extension
+  // audio-preview table plus common browser/OS MIME aliases.
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/wave": "wav",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/m4a": "m4a",
+  "audio/ogg": "ogg",
+  "audio/opus": "opus",
+  "audio/flac": "flac",
+  "audio/x-flac": "flac",
+  "audio/aac": "aac",
+  "audio/aiff": "aiff",
+  "audio/x-aiff": "aiff",
+  "audio/x-ms-wma": "wma",
 };
 
 /** The scratch extension for a document mime; unknown mimes keep `.pdf`. */
@@ -44,8 +62,28 @@ export function documentExtension(mimeType: string): string {
   return DOCUMENT_EXTENSIONS[mimeType.toLowerCase()] ?? "pdf";
 }
 
+/** True when `mimeType` is an audio attachment mime (issue #1820). */
+export function isAudioDocumentMime(mimeType: string): boolean {
+  return mimeType.toLowerCase().startsWith("audio/");
+}
+
 /** Extensions `readScratchDocument` may read back — scratch files only. */
-const SCRATCH_DOCUMENT_EXTENSIONS = [".pdf", ".mp4", ".webm", ".mov"];
+const SCRATCH_DOCUMENT_EXTENSIONS = [
+  ".pdf",
+  ".mp4",
+  ".webm",
+  ".mov",
+  ".mp3",
+  ".wav",
+  ".m4a",
+  ".ogg",
+  ".opus",
+  ".flac",
+  ".aac",
+  ".aiff",
+  ".aif",
+  ".wma",
+];
 
 /**
  * Where Document Attachments and native-prompt image copies (issue #993)

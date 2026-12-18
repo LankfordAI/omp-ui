@@ -24,6 +24,7 @@ import {
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
+  LIVE_PROVIDER_SETTING_KEY,
   LIVE_SLEEP_PREVENTION_SETTING_KEY,
   LIVE_VOICE_SETTING_KEY,
   MCP_ACP_SERVERS_KEY,
@@ -152,7 +153,31 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp 19.7.0 (issue #1765): immediate tool/MCP change application and its
   // prompt-cache cost.
   "context.applyToolChangesImmediately":
-    "Apply tool and MCP enable/disable/connect changes immediately instead of holding them while the cache is warm. Each change rewrites the cached prompt prefix, so the next request pays full input price (a prompt cache break); off applies them at the next refresh, compaction, or /refresh. Models with non-expiring prompt caches apply changes immediately either way.",
+    "Apply tool and MCP enable/disable/connect changes immediately instead of holding them while the cache is warm. Each change rewrites the cached prompt prefix, so the next request pays full input price (a prompt cache break); off applies them at the next refresh, compaction, or /reload. Models with non-expiring prompt caches apply changes immediately either way.",
+  // omp 19.7.1 (issue #1815): Antigravity CLI idle conversation cleanup.
+  "providers.antigravity-cli.conversationSweep":
+    "Runs a daily sweep that removes idle Antigravity CLI conversations after 14 days (default on). Off keeps saved conversations indefinitely. Changes apply to sessions started afterwards.",
+  // omp 19.8.0 (issue #1821): Stencil WebSocket delta tunnel.
+  "providers.stencilDeltaTunnel":
+    "Sends only changed session content over a WebSocket delta tunnel after the first Stencil request to reduce upload size (default on), falling back to HTTP when disabled or declined. Changes apply to sessions started afterwards.",
+  // omp 19.8.2 (issue #1827): live voice backend selector.
+  "live.provider":
+    "Backend for /live voice calls: auto (default) uses your Codex login when available and falls back to Stencil Cloud; codex or stencil forces that backend. A configured live.endpoint overrides this setting.",
+  // omp 19.4.1 / 19.8.0 (issue #1816): cross-reference modelRoles.speech.
+  "speech.cloud":
+    "Vocalize through cloud TTS models configured under Models → Model roles (modelRoles.speech) instead of local Phonon.",
+  // omp 19.8.2 (issue #1827, #1828): mid-run message target.
+  steeringTarget:
+    "Where messages sent while the agent is working go: steer (default) delivers them directly to the main agent; aside routes them to a /btw side turn that answers beside the transcript and passes any refocus instruction to main. Applies to both terminal tabs and native transcript sessions (explicit Steer/Queue controls still override per message).",
+  // omp 19.8.2 (issue #1827): text-based tool call parsing gate.
+  "tools.textToolCalls":
+    "When off, reports every text-based tool call as failed without running it and automatically disables inline edit recovery. Changes apply to sessions started afterwards.",
+  // omp 19.8.2 (issue #1827): inline edit recovery for text-tool-call models.
+  "edit.recoverInlineEdits":
+    "Recovers inline edits emitted in text by models that use text tool calls (default on). Automatically disabled when tools.textToolCalls is off. Changes apply to sessions started afterwards.",
+  // omp 19.8.2 (issue #1827): MCP server namespacing threshold.
+  "mcp.namespaceThreshold":
+    "MCP servers exposing more tools than this threshold (default 12) present as one mcp-<server> Bash command with subcommands and an eval namespace instead of one command per tool. Changes apply to sessions started afterwards.",
 };
 
 export function OmpPage({
@@ -337,6 +362,7 @@ export function OmpPage({
       />
 
       <LiveVoiceSection
+        providerEntry={byKey.get(LIVE_PROVIDER_SETTING_KEY)}
         entry={byKey.get(LIVE_VOICE_SETTING_KEY)}
         speechCloudEntry={byKey.get(SPEECH_CLOUD_SETTING_KEY)}
         speechSpeedEntry={byKey.get(SPEECH_SPEED_SETTING_KEY)}

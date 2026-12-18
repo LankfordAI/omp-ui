@@ -4767,4 +4767,114 @@ describe("Inline media asset cards integration (#1756/#1757)", () => {
       el.remove();
     }
   });
+
+  it("attaches ApprovalCard inline under matching ToolCard and un-groups from ToolGroupCard (#1817)", () => {
+    const tabId = "tab-inline-approval";
+    const onAttached = vi.fn();
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [tabId]: {
+          ...rpcTabState(),
+          approvalPrompt: {
+            prompt: {
+              toolName: "read",
+              origin: null,
+              reason: "needs approval",
+              restrictedFolder: null,
+              details: ["Path: /etc/hosts"],
+              providerSafety: [],
+              sessionLabel: null,
+              grants: [],
+              toolCallId: "call-r2",
+            },
+            frame: { type: "extension_ui_request", id: "req-1", method: "select" },
+          },
+        },
+      },
+    }));
+    const toolItems: RenderItem[] = [
+      { kind: "tool", id: "t1", toolCallId: "call-r1", name: "read", args: { path: "a.ts" }, status: "done" },
+      { kind: "tool", id: "t2", toolCallId: "call-r2", name: "read", args: { path: "/etc/hosts" }, status: "running" },
+      { kind: "tool", id: "t3", toolCallId: "call-r3", name: "read", args: { path: "c.ts" }, status: "done" },
+    ];
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    try {
+      act(() => {
+        root.render(
+          <TranscriptView
+            items={toolItems}
+            tabId={tabId}
+            onApprovalAttachedChange={onAttached}
+          />,
+        );
+      });
+      const row = el.querySelector<HTMLElement>('[data-item-id="t2"]');
+      expect(row).not.toBeNull();
+      const card = row!.querySelector<HTMLElement>("[data-approval-card]");
+      expect(card).not.toBeNull();
+      expect(card!.getAttribute("data-approval-attached")).toBe("call-r2");
+      expect(onAttached).toHaveBeenCalledWith(true);
+    } finally {
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
+
+  it("renders btwInject rows with btw → main chip and inline BtwAsideCards stripping <inject> (#1828)", () => {
+    const tabId = "tab-btw-aside";
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [tabId]: {
+          ...rpcTabState(),
+          asideCards: [
+            {
+              id: "aside-1",
+              recordId: "rec-1",
+              turnIndex: 0,
+              question: "Can we skip the migration?",
+              answer: "Yes, the column is nullable. <inject>Skip the DB migration step</inject>",
+              injectText: "Skip the DB migration step",
+              status: "complete",
+              delivery: "sent",
+            },
+          ],
+        },
+      },
+    }));
+    const items: RenderItem[] = [
+      {
+        kind: "btwInject",
+        id: "bi-1",
+        fingerprint: "1|skip",
+        text: "Skip the DB migration step",
+      },
+    ];
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    try {
+      act(() => {
+        root.render(<TranscriptView items={items} tabId={tabId} />);
+      });
+      const injectRow = el.querySelector<HTMLElement>("[data-btw-inject]");
+      expect(injectRow).not.toBeNull();
+      expect(injectRow!.textContent).toContain("btw → main");
+      expect(injectRow!.textContent).toContain("Skip the DB migration step");
+
+      const asideCard = el.querySelector<HTMLElement>('[data-btw-aside="aside-1"]');
+      expect(asideCard).not.toBeNull();
+      expect(asideCard!.textContent).toContain("Can we skip the migration?");
+      expect(asideCard!.textContent).toContain("Yes, the column is nullable.");
+      expect(asideCard!.textContent).not.toContain("<inject>");
+      expect(asideCard!.textContent).toContain("→ Skip the DB migration step");
+      expect(asideCard!.textContent).toContain("Passed to the agent");
+    } finally {
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
 });

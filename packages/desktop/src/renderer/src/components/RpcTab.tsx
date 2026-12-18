@@ -257,6 +257,8 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   const compact = useCompactShell();
   const [dismissedFailure, setDismissedFailure] = useState<RpcFailure | null>(null);
   const [dictationActive, setDictationActive] = useState(false);
+  /** True while TranscriptView is rendering this tab's ApprovalCard inline (#1817). */
+  const [approvalAttached, setApprovalAttached] = useState(false);
 
   useEffect(() => {
     if (!rpc) void bootRpcTab(tabId);
@@ -672,6 +674,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                       items={presentation.items}
                       deferredArtifacts={presentation.deferred}
                       tabId={tabId}
+                      onApprovalAttachedChange={setApprovalAttached}
                       find={
                         searchOpen && activeId !== null
                           ? { ids: matches, activeId, nonce }
@@ -706,7 +709,16 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                       scrollbar gutters. The bottom-sheet variant is fixed to
                       the viewport and never sees this box. */}
                   <div className="px-[calc(1rem+var(--scrollbar-w,10px))]">
-                    <ApprovalCard tabId={tabId} />
+                    {!(
+                      approvalAttached &&
+                      !swarmStage &&
+                      !(planReviewOpen && active) &&
+                      !paneColumn &&
+                      !deviceColumn &&
+                      !diffColumn &&
+                      !editorColumn &&
+                      !centered
+                    ) && <ApprovalCard tabId={tabId} />}
                     {active && <CloneProgressBanner tabId={tabId} />}
                     {active && <ProjectRequestCard tabId={tabId} />}
                     {active && <SecretRequestCard tabId={tabId} />}

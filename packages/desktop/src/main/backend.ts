@@ -45,6 +45,7 @@ import {
   readOmpCompactionMethods,
   readWebSearchProviders,
   readJudgeModels,
+  readTtsModels,
   readModelCatalog,
   suggestCouncilMembers,
   readBranchDiff,
@@ -2741,6 +2742,9 @@ export class MainBackend {
         // The judge catalog belongs to the installed omp version and the
         // provider keys: one probe per browse, no cache (issue #669).
         [CH.readJudgeModels]: () => readJudgeModels({ ompPath: this.ompPath, env: this.providerProbeEnv() }),
+        // The TTS catalog belongs to the installed omp version and the
+        // provider keys: one probe per browse, no cache (issue #1816).
+        [CH.readTtsModels]: () => readTtsModels({ ompPath: this.ompPath, env: this.providerProbeEnv() }),
         // The chat catalog for the resume-recovery picker (issue #774): the
         // tabId argument exists only to ride the tab router — the handler
         // runs on whichever host routing picked, and probes that host's omp.

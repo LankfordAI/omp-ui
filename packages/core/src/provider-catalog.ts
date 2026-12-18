@@ -309,7 +309,14 @@ export interface OAuthProviderSpec {
  */
 export const OAUTH_PROVIDER_SPECS: readonly OAuthProviderSpec[] = [
   {
-    // omp 19.4.10's roster lists this row first, ahead of the `google`
+    // omp 19.8.0 lists Stencil (omp pass) first in /login (issue #1821).
+    id: "stencil",
+    providerId: "stencil",
+    label: "Stencil (omp pass)",
+    hint: "omp pass — models appear as stencil/…",
+  },
+  {
+    // omp 19.4.10's roster lists this row ahead of the `google`
     // Gemini-API-key login; table order keeps that relative order here
     // (issue #1669). The device sign-in answers no risk prompt before its
     // auth URL, so no riskWarningLogin path applies.

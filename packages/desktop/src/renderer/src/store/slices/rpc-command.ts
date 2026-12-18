@@ -671,6 +671,7 @@ export function disposeTabRuntime(
     preciseCorrections: null,
     // Likewise the side-question topics: the next process republishes its own.
     sideQuestions: null,
+    asideCards: [],
     // The successor's bridge republishes its own side set.
     sideCommands: null,
     // The live session died with the process; the successor owns its own
@@ -767,6 +768,7 @@ function freshRpcTabState(
     precise: null,
     preciseCorrections: null,
     sideQuestions: null,
+    asideCards: [],
     sideCommands: null,
     live: null,
     autoresearch: null,

@@ -121,13 +121,14 @@ import {
   bufferedUserContextAppends,
   buildLiveInstructions,
   emptyLiveSnapshot,
-  liveContextAppendEvent,
+  resolveLiveWireDialect,
   LIVE_TALK_RELEASE_TAIL_MS,
   LIVE_CONNECT_TIMEOUT_MS,
   type LiveContextAppend,
   type LiveInstructions,
   type LiveSnapshot,
   type LivePlanReviewContext,
+  type LiveWireDialect,
 } from "@omp-ui/core/live-voice";
 import { supportsNativeLive } from "../../lib/live-voice";
 import { canOpenLivePeer, openLivePeer, type LivePeer } from "../../lib/live-peer";
@@ -641,7 +642,13 @@ export function createSessionParamsSlice(
         // renderer's approvalPrompt (issue #681): same split, same reason. The
         // OLDEST held frame wins — parallel tool calls can stack — and each
         // answer releases exactly one blocked runner, the next reconciling in.
-        else if (parseApprovalPrompt(strField(frame, "title"), field(frame, "options")) !== null) {
+        else if (
+          parseApprovalPrompt(strField(frame, "title"), field(frame, "options"), {
+            approval: field(frame, "approval"),
+            toolCallId: strField(frame, "toolCallId"),
+            parentToolCallId: strField(frame, "parentToolCallId"),
+          }) !== null
+        ) {
           if (approvalFrame === undefined) approvalFrame = frame;
         } else generic.push(frame);
       }
@@ -665,6 +672,11 @@ export function createSessionParamsSlice(
         const prompt = parseApprovalPrompt(
           strField(approvalFrame, "title"),
           field(approvalFrame, "options"),
+          {
+            approval: field(approvalFrame, "approval"),
+            toolCallId: strField(approvalFrame, "toolCallId"),
+            parentToolCallId: strField(approvalFrame, "parentToolCallId"),
+          },
         );
         if (prompt !== null) m.patchRpc(tabId, { approvalPrompt: { prompt, frame: approvalFrame } });
       }
@@ -1575,16 +1587,18 @@ export function createSessionParamsSlice(
     tabId: string,
     rt: TabRuntime,
     appends: readonly LiveContextAppend[],
+    initialDialect: LiveWireDialect,
   ): Promise<LivePeer | null> => {
     let pending = appends;
     let opened: LivePeer | undefined;
     try {
       opened = await openLivePeer({
+        initialDialect,
         onSessionStarted: () => {
           if (pending.length === 0 || opened === undefined || rt.livePeer !== opened) return;
           const toSend = pending;
           pending = [];
-          for (const append of toSend) opened.send(liveContextAppendEvent(append));
+          for (const append of toSend) opened.sendContextAppend(append);
         },
         onLevels: (input, output) => {
           if (opened !== undefined && rt.livePeer === opened && peekTabRuntime(tabId) === rt)
@@ -1661,7 +1675,26 @@ export function createSessionParamsSlice(
     // omp its offer, apply the answer. `resp` is omp's success or null;
     // `failure` names why a start that never reached omp's answer failed.
     const start = async (): Promise<{ resp: unknown; failure?: string }> => {
-      const peer = await openCallPeer(tabId, rt, built.contextAppends);
+      const rec = findRecord(get().state, tabId);
+      const liveSettingsKey = rec?.projectCwd ?? "";
+      const cachedLive = get().liveProviderSettings[liveSettingsKey];
+      const initialDialect = resolveLiveWireDialect({
+        liveEndpoint: cachedLive?.endpoint,
+        liveProvider: cachedLive?.provider,
+        hasCodexAuth: false,
+        hasStencilAuth: false,
+      });
+      // Kick off settings + OAuth probe concurrently with peer open + live_connect
+      // so starting a call adds zero extra awaits before `live_connect` goes out.
+      const dialectProbe = Promise.all([
+        cachedLive === undefined
+          ? get().ensureLiveProviderSetting(liveSettingsKey).catch(() => {})
+          : Promise.resolve(),
+        get()
+          .readProviderOAuth()
+          .catch(() => []),
+      ]);
+      const peer = await openCallPeer(tabId, rt, built.contextAppends, initialDialect);
       if (peer === null) return { resp: null, failure: "live voice could not open the microphone" };
       if (!valid() || liveVoiceGeneration(tabId) !== generation || !liveAdmitted(tabId) ||
         peekTabRuntime(tabId) !== rt) {
@@ -1682,9 +1715,43 @@ export function createSessionParamsSlice(
       void get().rpcCommand(tabId, { type: "live_mute", muted: true }, { quiet: true }).catch(() => undefined);
       const resp = await connecting;
       const answer = strField(respData(resp), "sdpAnswer");
+      const responseProvider = strField(respData(resp), "provider");
       if (resp === null) {
         releaseLivePeer(rt, peer);
         return { resp: null };
+      }
+      // Refine dialect from live_connect response or cached settings/OAuth without
+      // stalling accept() if the background probe hasn't settled yet.
+      if (responseProvider !== undefined) {
+        const liveCfg = get().liveProviderSettings[liveSettingsKey];
+        peer.setDialect(
+          resolveLiveWireDialect({
+            responseProvider,
+            liveEndpoint: liveCfg?.endpoint,
+            liveProvider: liveCfg?.provider,
+            hasCodexAuth: false,
+            hasStencilAuth: false,
+          }),
+        );
+      } else {
+        void dialectProbe.then(([, statuses]) => {
+          if (rt.livePeer !== peer || peer.dialect === "public") return;
+          const liveCfg = get().liveProviderSettings[liveSettingsKey];
+          const hasCodexAuth = statuses.some(
+            (p) => p.providerId === "openai-codex" && p.credentials.length > 0,
+          );
+          const hasStencilAuth = statuses.some(
+            (p) => p.providerId === "stencil" && p.credentials.length > 0,
+          );
+          peer.setDialect(
+            resolveLiveWireDialect({
+              liveEndpoint: liveCfg?.endpoint,
+              liveProvider: liveCfg?.provider,
+              hasCodexAuth,
+              hasStencilAuth,
+            }),
+          );
+        });
       }
       try {
         if (answer === undefined) throw new Error("live_connect returned no sdpAnswer");
@@ -2040,7 +2107,7 @@ export function createSessionParamsSlice(
       // with silent `developer` prefix chunks and a trailing `speakable` chunk.
       const appends = bufferedUserContextAppends(trimmed, { speakable: true });
       for (const append of appends) {
-        rt.livePeer?.send(liveContextAppendEvent(append));
+        rt.livePeer?.sendContextAppend(append);
       }
       return;
     }
@@ -2049,7 +2116,7 @@ export function createSessionParamsSlice(
     // RPC `prompt` and mirror silently on `developer` for voice continuity.
     const devAppends = bufferedUserContextAppends(trimmed, { speakable: false });
     for (const append of devAppends) {
-      rt.livePeer?.send(liveContextAppendEvent(append));
+      rt.livePeer?.sendContextAppend(append);
     }
     m.patchRuntime(tabId, { liveBufferedRpcTurnSeen: true });
     const sent = await get().sendPrompt(tabId, trimmed);

@@ -22,6 +22,7 @@ import { splitInterviewDraft } from "../lib/interview-draft";
 import { supportsNarration } from "../lib/narration";
 import { isReplyWrite, replyWriteContent, supportsOutReplies } from "@omp-ui/core/out-replies";
 import { OPENUI_TOOL_NAME } from "@omp-ui/core/openui-contract";
+import { formatBtwInjectText, splitBtwInject } from "@omp-ui/core/side-questions";
 import {
   REQUEST_STALL_DISPLAY_MS,
   formatLiveRetryStatus,
@@ -29,6 +30,8 @@ import {
   type LiveRetryState,
   type ProviderRetryEntry,
 } from "@omp-ui/core/request-telemetry";
+import { resolveApprovalHostItemId } from "../lib/approval-attachment";
+import { ApprovalCard } from "./ApprovalCard";
 import { OpenUiCard } from "./OpenUiCard";
 import { AgentExchangeRow } from "./agents/AgentExchangeRow";
 import { AgentMark } from "./agents/AgentMark";
@@ -49,6 +52,7 @@ import type {
   AgentAdviceItem,
   AssistantItem,
   AsyncNotifyItem,
+  BtwInjectItem,
   CommandItem,
   FleetWakeItem,
   SwarmWakeItem,
@@ -61,6 +65,7 @@ import type {
   ToolItem,
   UserItem,
 } from "../lib/transcript";
+import type { BtwAsideCardState } from "../store/types";
 import {
   buildSessionCitationIndex,
   EMPTY_SESSION_CITATION_INDEX,
@@ -1283,6 +1288,102 @@ function IrcLine({ item }: { item: IrcItem }) {
   );
 }
 
+/** `btw → main` steering prompt row (`customType: "btw-inject"`, #1828). */
+function BtwInjectRow({ item }: { item: BtwInjectItem }) {
+  return (
+    <div
+      data-btw-inject
+      className="animate-rise border-l-[3px] border-signal-dim/80 pl-2.5 py-0.5 text-xs text-ink-mid"
+    >
+      <div className="mb-1 flex items-center gap-1.5">
+        <Chip mono tone="signal">btw → main</Chip>
+      </div>
+      {item.text !== "" && <Markdown text={item.text} className="text-xs" />}
+      {item.images !== undefined && item.images.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {item.images.map((im, idx) => (
+            <img
+              key={idx}
+              src={`data:${im.mimeType};base64,${im.data}`}
+              alt={`Attached image ${idx + 1}`}
+              className="h-14 w-auto rounded border border-line object-cover"
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Inline aside card for `steeringTarget: "aside"` (#1828). */
+function BtwAsideCards({ tabId }: { tabId: string }) {
+  const cards = useStore((s) => s.rpc[tabId]?.asideCards);
+  if (cards === undefined || cards.length === 0) return null;
+  return (
+    <div className={cn("mt-2 flex flex-col gap-2", PROSE_MEASURE)}>
+      {cards.map((card: BtwAsideCardState) => {
+        const split = splitBtwInject(card.answer);
+        const visibleProse = split !== undefined
+          ? `${split.before}${split.after}`.trim()
+          : card.answer.trim();
+        const injectLine =
+          card.injectText ??
+          (split !== undefined ? formatBtwInjectText(split.inject) : null);
+        const injected = card.delivery === "sent";
+        const statusLabel =
+          card.handBack === "agent"
+            ? card.delivery === "sent"
+              ? "Sent to the agent as you wrote it"
+              : card.delivery === "failed"
+                ? "Could not send to the agent"
+                : "Sending to the agent…"
+            : card.delivery === "sent"
+              ? "Passed to the agent"
+              : card.delivery === "sending"
+                ? "Passing to the agent…"
+                : card.delivery === "failed"
+                  ? "Could not pass to the agent"
+                  : card.status === "running"
+                    ? "Answering aside…"
+                    : card.status === "error"
+                      ? (card.error ?? "Side turn failed")
+                      : card.status === "cancelled"
+                        ? "Cancelled"
+                        : null;
+        return (
+          <div
+            key={card.id}
+            data-btw-aside={card.id}
+            className={cn(
+              "animate-rise rounded-r-md border border-l-[3px] border-line bg-raised px-3 py-2 text-xs",
+              injected ? "border-l-signal-dim" : "border-l-iris-dim",
+            )}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium text-ink-mid">{card.question}</span>
+              {statusLabel !== null && (
+                <Chip tone={injected ? "signal" : card.status === "error" || card.delivery === "failed" ? "rose" : "iris"}>
+                  {statusLabel}
+                </Chip>
+              )}
+            </div>
+            {visibleProse !== "" && (
+              <div className="mt-1.5 text-ink">
+                <Markdown text={visibleProse} className="text-xs" streaming={card.status === "running"} />
+              </div>
+            )}
+            {injectLine !== null && injectLine !== "" && (
+              <p className="mt-1.5 font-mono text-xs text-signal">
+                {`→ ${injectLine}`}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function FleetWakeCard({ item }: { item: FleetWakeItem }) {
   const question = item.card.kind === "question";
   return (
@@ -1778,23 +1879,50 @@ const NO_NESTING: NestedToolMaps = {
  *  child's own children nest the same way inside that child's card, so an
  *  eval-inside-eval chain stays one tree and collapsing any card hides
  *  everything called inside it. */
-function NestedToolSection({ nodes, tabId }: { nodes: readonly NestedNode[]; tabId?: string }) {
+function nestedTreeContains(nodes: readonly NestedNode[], targetId: string): boolean {
+  for (const node of nodes) {
+    if (node.item.id === targetId || nestedTreeContains(node.children, targetId)) return true;
+  }
+  return false;
+}
+
+function NestedToolSection({
+  nodes,
+  tabId,
+  approvalHostItemId = null,
+}: {
+  nodes: readonly NestedNode[];
+  tabId?: string;
+  approvalHostItemId?: string | null;
+}) {
   return (
     <div data-nested-tools className="space-y-1.5 border-l-2 border-line-strong pl-2.5">
       <Label>called by this tool</Label>
-      {nodes.map((node) => (
-        <div key={node.item.id} data-nested-tool-id={node.item.id}>
-          <ToolCard
-            item={node.item}
-            tabId={tabId}
-            nestedBody={
-              node.children.length === 0 ? undefined : (
-                <NestedToolSection nodes={node.children} tabId={tabId} />
-              )
-            }
-          />
-        </div>
-      ))}
+      {nodes.map((node) => {
+        const holdsNestedApproval =
+          approvalHostItemId !== null && nestedTreeContains(node.children, approvalHostItemId);
+        return (
+          <div key={node.item.id} data-nested-tool-id={node.item.id}>
+            <ToolCard
+              item={node.item}
+              tabId={tabId}
+              forceOpen={holdsNestedApproval}
+              nestedBody={
+                node.children.length === 0 ? undefined : (
+                  <NestedToolSection
+                    nodes={node.children}
+                    tabId={tabId}
+                    approvalHostItemId={approvalHostItemId}
+                  />
+                )
+              }
+            />
+            {tabId !== undefined && node.item.id === approvalHostItemId && (
+              <ApprovalCard tabId={tabId} variant="inline" />
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -1927,6 +2055,7 @@ const SPEAKER: Record<RenderItem["kind"], string> = {
   advisory: "meta",
   notice: "meta",
   irc: "meta",
+  btwInject: "meta",
   marker: "meta",
   plan: "tool",
   command: "command",
@@ -2188,6 +2317,7 @@ const TranscriptRow = memo(function TranscriptRow({
   stepSummary,
   councilWave,
   councilForceExpanded = false,
+  approvalHostItemId = null,
 }: {
   item: RenderItem;
   count: number;
@@ -2228,6 +2358,8 @@ const TranscriptRow = memo(function TranscriptRow({
   councilWave?: CouncilWave;
   /** True when Cmd+F or reveal targets a folded CouncilChamberCard or its merged trial item. */
   councilForceExpanded?: boolean;
+  /** Tool item id currently hosting an inline ApprovalCard (#1817). */
+  approvalHostItemId?: string | null;
 }) {
   // Children nest inside the generic card's body (collapse follows the parent,
   // issue #1274); the shapes without a collapsible body — reply prose, the
@@ -2239,9 +2371,17 @@ const TranscriptRow = memo(function TranscriptRow({
     item.name !== HTML_ARTIFACT_TOOL_NAME &&
     item.name !== OPENUI_TOOL_NAME &&
     !VAULT_WRITE_TOOLS.some((name) => name === item.name);
+  const nestedApprovalInside =
+    approvalHostItemId !== null &&
+    nestedItems !== undefined &&
+    nestedTreeContains(nestedItems, approvalHostItemId);
   const nested =
     nestedItems === undefined || genericCard ? undefined : (
-      <NestedToolSection nodes={nestedItems} tabId={tabId} />
+      <NestedToolSection
+        nodes={nestedItems}
+        tabId={tabId}
+        approvalHostItemId={approvalHostItemId}
+      />
     );
   switch (item.kind) {
     case "user":
@@ -2263,6 +2403,9 @@ const TranscriptRow = memo(function TranscriptRow({
         return (
           <>
             <ReplyWriteBlock item={item} />
+            {tabId !== undefined && item.id === approvalHostItemId && (
+              <ApprovalCard tabId={tabId} variant="inline" />
+            )}
             {nested}
           </>
         );
@@ -2286,12 +2429,20 @@ const TranscriptRow = memo(function TranscriptRow({
               item={item}
               tabId={tabId}
               defaultOpen={toolDefaultOpen}
+              forceOpen={nestedApprovalInside}
               nestedBody={
                 !genericCard || nestedItems === undefined ? undefined : (
-                  <NestedToolSection nodes={nestedItems} tabId={tabId} />
+                  <NestedToolSection
+                    nodes={nestedItems}
+                    tabId={tabId}
+                    approvalHostItemId={approvalHostItemId}
+                  />
                 )
               }
             />
+          )}
+          {tabId !== undefined && item.id === approvalHostItemId && (
+            <ApprovalCard tabId={tabId} variant="inline" />
           )}
           {nested}
           {item.status === "done" && item.artifactCapture && tabId && (item.artifactCapture.status === "captured"
@@ -2317,6 +2468,8 @@ const TranscriptRow = memo(function TranscriptRow({
       );
     case "irc":
       return <IrcLine item={item} />;
+    case "btwInject":
+      return <BtwInjectRow item={item} />;
     case "marker":
       return <MarkerRule item={item} count={count} />;
     case "plan":
@@ -2361,6 +2514,7 @@ export function TranscriptView({
   tabId,
   find = null,
   deferredArtifacts,
+  onApprovalAttachedChange,
 }: {
   items: RenderItem[];
   /** Owns the tab's stream-stall field (issue #228); omitted for the
@@ -2372,6 +2526,8 @@ export function TranscriptView({
   /** Done render_html items held at their call position until the run's
    *  final reply (lib/artifact-placement). `items` arrive display-ordered. */
   deferredArtifacts?: ReadonlySet<string>;
+  /** Reports whether this view mounted the tab's active ApprovalCard inline (#1817). */
+  onApprovalAttachedChange?: (attached: boolean) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -2674,18 +2830,46 @@ export function TranscriptView({
   // cost is the window's, never the tab's whole history. Nesting resolves the
   // full-list relation against that window so a parent scrolled out never
   // hides its children (issue #1274).
+  const approvalPrompt = useStore((s) =>
+    tabId === undefined ? null : (s.rpc[tabId]?.approvalPrompt?.prompt ?? null),
+  );
   const councilWaves = useMemo(() => buildCouncilWaves(items), [items]);
   const nesting = useMemo(() => resolveToolNesting(items, visible), [items, visible]);
+  const rawApprovalHostItemId = useMemo(
+    () => (tabId === undefined ? null : resolveApprovalHostItemId(items, start, approvalPrompt)),
+    [tabId, items, start, approvalPrompt],
+  );
+  // Merged council trial items do not render a row of their own; fall back to
+  // floating rather than stranding the approval card.
+  const approvalHostItemId =
+    rawApprovalHostItemId !== null && councilWaves.mergedTrialIds.has(rawApprovalHostItemId)
+      ? null
+      : rawApprovalHostItemId;
+  // Top-level row id that renders the gated tool (the host card itself if nested).
+  const approvalTopLevelHostId =
+    approvalHostItemId === null
+      ? null
+      : (nesting.hostByChildId.get(approvalHostItemId) ?? approvalHostItemId);
+  useLayoutEffect(() => {
+    onApprovalAttachedChange?.(approvalHostItemId !== null);
+    return () => onApprovalAttachedChange?.(false);
+  }, [approvalHostItemId, onApprovalAttachedChange]);
+  const groupBlocked = useMemo(() => {
+    if (approvalTopLevelHostId === null) return nesting.groupBlocked;
+    const merged = new Set(nesting.groupBlocked);
+    merged.add(approvalTopLevelHostId);
+    return merged;
+  }, [nesting.groupBlocked, approvalTopLevelHostId]);
   const runs = useMemo(
     () =>
       buildRuns(
         visible,
         replyWrites,
         nesting.nestedOut,
-        nesting.groupBlocked,
+        groupBlocked,
         councilWaves.mergedTrialIds,
       ),
-    [visible, replyWrites, nesting, councilWaves.mergedTrialIds],
+    [visible, replyWrites, nesting.nestedOut, groupBlocked, councilWaves.mergedTrialIds],
   );
   // The rewind correlation's positional key (issue #680): each user item's
   // index among user items. The map is rebuilt with the items, but the value
@@ -2714,6 +2898,7 @@ export function TranscriptView({
           next.kind === "marker" ||
           next.kind === "notice" ||
           next.kind === "irc" ||
+          next.kind === "btwInject" ||
           next.kind === "advisory" ||
           next.kind === "councilLaunch"
         )
@@ -2752,6 +2937,7 @@ export function TranscriptView({
         item.kind !== "marker" &&
         item.kind !== "notice" &&
         item.kind !== "irc" &&
+        item.kind !== "btwInject" &&
         item.kind !== "councilLaunch"
       ) {
         anchor = item.id;
@@ -2821,6 +3007,7 @@ export function TranscriptView({
             toolCardFollows,
             stepSummaries,
             councilWaves,
+            pinnedToolItemId: approvalTopLevelHostId,
           })
         : null,
     [
@@ -2837,6 +3024,7 @@ export function TranscriptView({
       toolCardFollows,
       stepSummaries,
       councilWaves,
+      approvalTopLevelHostId,
     ],
   );
 
@@ -3188,6 +3376,9 @@ export function TranscriptView({
             toolDefaultOpen={options?.toolDefaultOpen}
             councilWave={councilWave}
             councilForceExpanded={councilForceExpanded}
+            approvalHostItemId={
+              approvalTopLevelHostId === item.id ? approvalHostItemId : null
+            }
           />
         </ErrorBoundary>
       </div>
@@ -3585,6 +3776,9 @@ export function TranscriptView({
                                 }
                                 councilWave={councilWave}
                                 councilForceExpanded={councilForceExpanded}
+                                approvalHostItemId={
+                                  approvalTopLevelHostId === item.id ? approvalHostItemId : null
+                                }
                               />
                             </ErrorBoundary>
                           </div>
@@ -3625,6 +3819,8 @@ export function TranscriptView({
               )}
             </>
           )}
+          {/* Inline aside cards for steeringTarget: "aside" (#1828). */}
+          {tabId !== undefined && <BtwAsideCards tabId={tabId} />}
           {/* Operator-only agent consultations (never part of rpc.items or model input). */}
           {tabId !== undefined && <SessionConsultations tabId={tabId} />}
           {/* Send at reset (issue #986): the prompt the host holds goes last. */}

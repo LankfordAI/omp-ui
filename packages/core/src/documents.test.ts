@@ -109,6 +109,37 @@ describe("resolveDocument", () => {
     }
   });
 
+  it("writes audio attachments under omp's 10 supported extensions and round-trips scratch reads (#1820)", () => {
+    const data = Buffer.from("RIFF fake audio bytes");
+    for (const [mimeType, extension] of [
+      ["audio/mpeg", ".mp3"],
+      ["audio/mp3", ".mp3"],
+      ["audio/wav", ".wav"],
+      ["audio/x-wav", ".wav"],
+      ["audio/mp4", ".m4a"],
+      ["audio/x-m4a", ".m4a"],
+      ["audio/ogg", ".ogg"],
+      ["audio/opus", ".opus"],
+      ["audio/flac", ".flac"],
+      ["audio/aac", ".aac"],
+      ["audio/aiff", ".aiff"],
+      ["audio/x-ms-wma", ".wma"],
+    ] as const) {
+      const file = resolveDocument({
+        type: "document",
+        name: "clip",
+        mimeType,
+        data: data.toString("base64"),
+      });
+      try {
+        expect(file.endsWith(extension)).toBe(true);
+        expect(readScratchDocument(file)).toBe(data.toString("base64"));
+      } finally {
+        fs.rmSync(file, { force: true });
+      }
+    }
+  });
+
   it("keeps an unknown mime on the pdf extension", () => {
     const file = resolveDocument({ type: "document", name: "x", mimeType: "application/zip", data: "AAAA" });
     try {

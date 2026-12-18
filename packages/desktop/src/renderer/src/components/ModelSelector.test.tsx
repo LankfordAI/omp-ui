@@ -1048,4 +1048,76 @@ describe("ModelPalette swarm-role variant", () => {
     act(() => buttonByText("Claude Sonnet").click());
     expect(onPick).toHaveBeenCalledWith("anthropic/claude-sonnet");
   });
+
+  it("renders pricingStatus variants including struck-through list price + (included) (#1825)", () => {
+    const models: ModelInfo[] = [
+      {
+        id: "claude-opus",
+        name: "Stencil Opus",
+        provider: "stencil",
+        cost: { input: 15, output: 75 },
+        pricingStatus: "included",
+      },
+      {
+        id: "included-no-cost",
+        name: "Stencil Plan Only",
+        provider: "stencil",
+        pricingStatus: "included",
+      },
+      {
+        id: "free-model",
+        name: "Free Model",
+        provider: "stencil",
+        cost: { input: 1, output: 2 },
+        pricingStatus: "free",
+      },
+      {
+        id: "variable-model",
+        name: "Variable Model",
+        provider: "stencil",
+        pricingStatus: "variable",
+      },
+      {
+        id: "unknown-model",
+        name: "Unknown Model",
+        provider: "stencil",
+        pricingStatus: "unknown",
+      },
+      {
+        id: "fixed-model",
+        name: "Fixed Model",
+        provider: "stencil",
+        cost: { input: 3, output: 15 },
+        pricingStatus: "fixed",
+      },
+    ];
+    mount(
+      <ModelPalette
+        variant="main"
+        instanceId={null}
+        models={models}
+        current={null}
+        onPick={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    act(() => buttonByTitle("stencil").click());
+
+    const opusRow = buttonByText("Stencil Opus");
+    const struck = opusRow.querySelector("s");
+    expect(struck?.textContent).toBe("$15/$75");
+    expect(opusRow.textContent).toContain("(included)");
+
+    const planOnlyRow = buttonByText("Stencil Plan Only");
+    expect(planOnlyRow.querySelector("s")).toBeNull();
+    expect(planOnlyRow.textContent).toContain("included");
+
+    expect(buttonByText("Free Model").textContent).toContain("free");
+    expect(buttonByText("Variable Model").textContent).toContain("varies");
+    expect(buttonByText("Unknown Model").textContent).toContain("unknown");
+
+    const fixedRow = buttonByText("Fixed Model");
+    expect(fixedRow.querySelector("s")).toBeNull();
+    expect(fixedRow.textContent).toContain("$3/$15");
+  });
 });

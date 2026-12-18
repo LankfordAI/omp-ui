@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  approvalAnchorToolCallId,
   approvalReply,
   classifyApprovalDetails,
   parseApprovalPrompt,
@@ -381,5 +382,39 @@ describe("classifyApprovalDetails (issue #1208)", () => {
       "  ? mystery (something else)",
     ]);
     expect(lines.map((l) => l.kind)).toEqual(["plain", "plain", "plain", "plain"]);
+  });
+});
+
+describe("parseApprovalPrompt omp 19.7.1 metadata (#1817)", () => {
+  it("carries toolCallId and parentToolCallId and prefers parentToolCallId as anchor", () => {
+    const direct = parseApprovalPrompt("Allow tool: bash\nCommand: ls", ["Approve", "Deny"], {
+      approval: true,
+      toolCallId: "call-1",
+    });
+    expect(direct?.toolCallId).toBe("call-1");
+    expect(direct?.parentToolCallId).toBeUndefined();
+    expect(approvalAnchorToolCallId(direct!)).toBe("call-1");
+
+    const nested = parseApprovalPrompt("Allow tool: bash\nCommand: rm -rf", ["Approve", "Deny"], {
+      approval: true,
+      toolCallId: "child-call",
+      parentToolCallId: "eval-call",
+    });
+    expect(nested?.toolCallId).toBe("child-call");
+    expect(nested?.parentToolCallId).toBe("eval-call");
+    expect(approvalAnchorToolCallId(nested!)).toBe("eval-call");
+  });
+
+  it("honors explicit approval: false rejection and approval: true extension titles", () => {
+    expect(
+      parseApprovalPrompt("Allow tool: bash", ["Approve", "Deny"], { approval: false }),
+    ).toBeNull();
+    const ext = parseApprovalPrompt("Deploy to production\nReason: manual gate", ["Approve", "Deny"], {
+      approval: true,
+      toolCallId: "call-ext",
+    });
+    expect(ext?.toolName).toBe("Deploy to production");
+    expect(ext?.reason).toBe("manual gate");
+    expect(ext?.toolCallId).toBe("call-ext");
   });
 });

@@ -153,12 +153,13 @@ describe.skipIf(ompPath === null)("Google AI Ultra sign-in on the real runtime (
     const rows = await h.oauth.refresh();
     const ultra = rows.find((row) => row.providerId === ULTRA_ID);
     expect(ultra, `omp ${version ?? "?"} must offer ${ULTRA_ID}`).toBeDefined();
-    // Curated label wins over omp's roster name, and the row leads the page,
-    // matching omp's own /login ordering (Ultra ahead of the Gemini key).
+    // Curated label wins over omp's roster name, and Ultra stays ahead of the
+    // Gemini API-key row (omp 19.8.0 places Stencil first in /login, #1821).
     expect(ultra?.label).toBe("Google AI Ultra");
-    expect(rows[0]?.providerId).toBe(ULTRA_ID);
+    const ultraIdx = rows.findIndex((row) => row.providerId === ULTRA_ID);
     const google = rows.findIndex((row) => row.providerId === "google");
-    expect(google, "the Gemini API-key row must still be listed").toBeGreaterThan(0);
+    expect(ultraIdx).toBeGreaterThanOrEqual(0);
+    expect(google, "the Gemini API-key row must still be listed").toBeGreaterThan(ultraIdx);
     // The probe shows no risk suffix on this roster entry: never terminal-only.
     expect(ultra).not.toHaveProperty("requiresTerminalLogin");
     expect(h.oauth.terminalLoginProviderIds()).not.toContain(ULTRA_ID);

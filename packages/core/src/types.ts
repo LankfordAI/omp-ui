@@ -2091,6 +2091,23 @@ export interface JudgeModelSnapshot {
   error: string | null;
 }
 
+/** One `omp models --kind tts` row for the speech role picker (issue #1816). */
+export interface TtsModelOption {
+  /** omp selector, e.g. "xiaomi/mimo-v2.5-tts"; stored verbatim. */
+  selector: string;
+  name: string;
+}
+
+/** The speech-role picker's whole payload; `discovered` false => probe failed. */
+export interface TtsModelSnapshot {
+  models: TtsModelOption[];
+  discovered: boolean;
+  error: string | null;
+}
+
+/** Upstream omp v19.8.1 pricing status for a catalog/RPC model row (#1825). */
+export type ModelPricingStatus = "fixed" | "free" | "included" | "variable" | "unknown";
+
 /**
  * One picker-ready chat model (issue #774), shaped to be ModelInfo-compatible
  * so ModelPalette renders it with no translation layer.
@@ -2104,6 +2121,7 @@ export interface CatalogModelOption {
   reasoning?: boolean;
   input?: string[];
   cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  pricingStatus?: Exclude<ModelPricingStatus, "fixed">;
   thinking?: { efforts?: string[] };
 }
 

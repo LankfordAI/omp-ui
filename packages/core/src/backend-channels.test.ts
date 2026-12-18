@@ -239,6 +239,7 @@ const VALID_ARGS = {
   readProviderKeys: [null],
   readProviderOAuth: [],
   readJudgeModels: [],
+  readTtsModels: [],
   readLiveAudio: ["tab-1", "v1/01890a2b-3c4d-7e5f-8a1b-2c3d4e5f6a7b/3f2504e0-4f89-41d3-9a0c-0305e82c3301/assistant/0"],
   readChatModels: [],
   readModelCatalog: ["tab-1"],

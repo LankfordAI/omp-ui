@@ -40,6 +40,7 @@ import type { RoutinePatch, RoutineRecord, RoutinesState } from "@omp-ui/core/ro
 import type { BrowserPaneEnsureResult } from "@omp-ui/core/browser-pane";
 import type { DevicePaneEnsureResult, DevicePaneState } from "@omp-ui/core/device-pane";
 import { backendState as makeBackendState } from "./fixtures";
+import { liveContextAppendEvent, type LiveWireDialect } from "@omp-ui/core/live-voice";
 import { setLivePeerFactoryForTests, type LivePeer, type LivePeerEvents, type LivePeerFactory } from "../lib/live-peer";
 
 // --- Live peer fake: node has no WebRTC (ADR-0071) --------------------------
@@ -57,6 +58,7 @@ const livePeers: FakeLivePeer[] = [];
 /** Records every peer in `livePeers`. A suite that re-evaluates the store
  *  (`vi.resetModules`) installs it on its fresh `lib/live-peer` instance. */
 const fakeLivePeerFactory: LivePeerFactory = async (events) => {
+  let dialect: LiveWireDialect = events.initialDialect ?? "frameless";
   const peer: FakeLivePeer = {
     events,
     sentEvents: [],
@@ -65,6 +67,12 @@ const fakeLivePeerFactory: LivePeerFactory = async (events) => {
     closed: false,
     answer: null,
     offer: `v=0 fake-offer-${livePeers.length}`,
+    get dialect() {
+      return dialect;
+    },
+    setDialect: (next) => {
+      dialect = next;
+    },
     accept: async (answer) => {
       peer.answer = answer;
     },
@@ -80,6 +88,7 @@ const fakeLivePeerFactory: LivePeerFactory = async (events) => {
       peer.sentEvents.push(event);
       return true;
     },
+    sendContextAppend: (append) => peer.send(liveContextAppendEvent(append, dialect)),
     close: () => {
       peer.closed = true;
     },

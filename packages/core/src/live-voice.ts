@@ -154,7 +154,108 @@ export interface LiveContextAppend {
  *  speak unprompted: `response.create` is refused on a client-delegation
  *  session, and `session.update` may not change instructions after
  *  initialization. */
-export function liveContextAppendEvent(append: LiveContextAppend): object {
+/**
+ * Realtime WebRTC data-channel wire dialect (omp 19.8.2, issue #1829):
+ * - `"frameless"`: Codex / custom `live.endpoint` (`session.context.append`, `turn.done`).
+ * - `"public"`: Stencil Cloud (`session.commentary.append`, `session.input_transcript.delta`).
+ */
+export type LiveWireDialect = "frameless" | "public";
+
+/** Quiet-turn timeout and timeline gap matching upstream `public-protocol.ts`. */
+export const STENCIL_TURN_QUIET_MS = 2_000;
+export const STENCIL_TURN_GAP_MS = 800;
+
+/**
+ * Deterministic dialect cascade (issue #1829):
+ * 1. Explicit `provider` field on `live_connect` response (forward-compat).
+ * 2. Cached `live.endpoint` / `live.provider` + OAuth login status mirroring
+ *    upstream `resolveLiveProvider`.
+ */
+export function resolveLiveWireDialect(opts: {
+  responseProvider?: string | null;
+  liveEndpoint?: string | null;
+  liveProvider?: string | null;
+  hasCodexAuth: boolean;
+  hasStencilAuth: boolean;
+}): LiveWireDialect {
+  const resp = opts.responseProvider?.trim().toLowerCase();
+  if (resp === "stencil") return "public";
+  if (resp === "codex" || resp === "endpoint") return "frameless";
+  if (typeof opts.liveEndpoint === "string" && opts.liveEndpoint.trim() !== "") {
+    return "frameless";
+  }
+  const configured = opts.liveProvider?.trim().toLowerCase();
+  if (configured === "stencil") return "public";
+  if (configured === "codex") return "frameless";
+  // "auto" or unset: Codex login wins, else Stencil Cloud if signed in.
+  if (opts.hasCodexAuth) return "frameless";
+  if (opts.hasStencilAuth) return "public";
+  return "frameless";
+}
+
+export type ParsedLivePeerEvent =
+  | { kind: "session_started"; dialect?: LiveWireDialect }
+  | { kind: "user_turn_done"; dialect: "frameless" }
+  | { kind: "public_transcript_delta"; role: "user" | "assistant"; startMs?: number; endMs?: number }
+  | { kind: "public_delegation" };
+
+/** Pure classifier for incoming `oai-events` data-channel messages (#1829). */
+export function parseLivePeerDataChannelEvent(raw: string): ParsedLivePeerEvent | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+  const ev = parsed as Record<string, unknown>;
+  const type = ev["type"];
+  if (type === "session.started") {
+    return { kind: "session_started" };
+  }
+  if (type === "session.created") {
+    return { kind: "session_started", dialect: "public" };
+  }
+  if (type === "turn.done") {
+    const turn = ev["turn"];
+    if (
+      typeof turn === "object" &&
+      turn !== null &&
+      !Array.isArray(turn) &&
+      (turn as Record<string, unknown>)["role"] === "user"
+    ) {
+      return { kind: "user_turn_done", dialect: "frameless" };
+    }
+    return null;
+  }
+  if (type === "session.input_transcript.delta" || type === "session.output_transcript.delta") {
+    const role = type === "session.input_transcript.delta" ? "user" : "assistant";
+    const startMs = typeof ev["start_ms"] === "number" ? ev["start_ms"] : undefined;
+    const endMs = typeof ev["end_ms"] === "number" ? ev["end_ms"] : undefined;
+    return {
+      kind: "public_transcript_delta",
+      role,
+      ...(startMs !== undefined ? { startMs } : {}),
+      ...(endMs !== undefined ? { endMs } : {}),
+    };
+  }
+  if (type === "session.delegation.created") {
+    return { kind: "public_delegation" };
+  }
+  return null;
+}
+
+export function liveContextAppendEvent(
+  append: LiveContextAppend,
+  dialect: LiveWireDialect = "frameless",
+): object {
+  if (dialect === "public") {
+    return {
+      type: "session.commentary.append",
+      delegation_id: null,
+      content: append.text,
+    };
+  }
   return {
     type: "session.context.append",
     ...(append.channel === undefined ? {} : { channel: append.channel }),

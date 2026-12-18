@@ -38,6 +38,7 @@ import {
   type AsyncNotifyReport,
 } from "@omp-ui/core/async-notify";
 import { toolResultReplies } from "@omp-ui/core/out-replies";
+import { formatBtwInjectText, splitBtwInject } from "@omp-ui/core/side-questions";
 import { isAgentPauseFrame, isNonTerminalAgentEnd } from "@omp-ui/core/run-end";
 import { parseBashMinimized, type BashMinimized } from "@omp-ui/core/bash-minimized";
 import { parseBashTruncation, type BashTruncation } from "@omp-ui/core/bash-truncation";
@@ -419,6 +420,16 @@ export interface IrcItem {
   from: string;
   text: string;
 }
+/** Steering prompt handed off from `/btw` to main (`customType: "btw-inject"`, #1828). */
+export interface BtwInjectItem {
+  kind: "btwInject";
+  id: string;
+  /** Dedup key across live message_start + message_end. */
+  fingerprint: string;
+  text: string;
+  images?: { data: string; mimeType: string }[];
+  timestamp?: number;
+}
 export interface MarkerItem {
   kind: "marker";
   id: string;
@@ -554,6 +565,7 @@ export type RenderItem =
   | AdvisoryItem
   | NoticeItem
   | IrcItem
+  | BtwInjectItem
   | MarkerItem
   | PlanItem
   | CommandItem
@@ -749,6 +761,9 @@ export function itemSearchText(item: RenderItem): string {
       break;
     case "irc":
       fields.push(item.from, item.text);
+      break;
+    case "btwInject":
+      fields.push("btw → main", item.text);
       break;
     case "marker":
       fields.push(item.label);
@@ -1784,6 +1799,34 @@ function appendAsyncNotify(items: RenderItem[], message: Record<string, unknown>
   ];
 }
 
+const BTW_INJECT_CUSTOM_TYPE = "btw-inject";
+
+function isBtwInjectMessage(message: Record<string, unknown>): boolean {
+  return str(message.role) === "custom" && str(message.customType) === BTW_INJECT_CUSTOM_TYPE;
+}
+
+function appendBtwInject(items: RenderItem[], message: Record<string, unknown>): RenderItem[] {
+  const rawText = textFromContent(message.content);
+  const split = splitBtwInject(rawText);
+  const text = (split !== undefined ? formatBtwInjectText(split.inject) : rawText).trim();
+  const images = imagesFromContent(message.content);
+  if (text === "" && images.length === 0) return items;
+  const timestamp = numField(message, "timestamp");
+  const fingerprint = `${timestamp ?? ""}|${text}|${images.length}`;
+  if (items.some((i) => i.kind === "btwInject" && i.fingerprint === fingerprint)) return items;
+  return [
+    ...items,
+    {
+      kind: "btwInject",
+      id: `btw-inject-${++counter}`,
+      fingerprint,
+      text,
+      ...(images.length > 0 ? { images } : {}),
+      ...(timestamp !== undefined ? { timestamp } : {}),
+    },
+  ];
+}
+
 /** True while the open run holds nothing since its "agent started" marker but
  *  ambient chrome and the empty assistant message omp may emit before a custom one. */
 function runHasNoContent(items: RenderItem[]): boolean {
@@ -1989,6 +2032,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       if (isAgentAdviceMessage(message)) return appendAgentAdvice(items, message);
       if (isCouncilLaunchMessage(message)) return appendCouncilLaunch(items, message);
       if (isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
+      if (isBtwInjectMessage(message)) return appendBtwInject(items, message);
       if (isHiddenAttachmentCustomMessage(message)) return items;
       const role = str(message.role);
       if (role === "user") {
@@ -2097,6 +2141,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       // Before the assistant reconciliation: a notice's rendered <system-notice>
       // text must never flow into a streaming assistant item.
       if (message && isAsyncNotifyMessage(message)) return appendAsyncNotify(items, message);
+      if (message && isBtwInjectMessage(message)) return appendBtwInject(items, message);
       // `providerPayload` also lives on the message and is megabytes wide —
       // only these accounting fields are ever lifted out of it.
       const meta = message && str(message.role) === "assistant" ? assistantMeta(message) : {};
@@ -2512,6 +2557,11 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
     }
     if (isAsyncNotifyMessage(raw)) {
       const next = appendAsyncNotify(items, raw);
+      if (next !== items) items.push(next.at(-1)!);
+      continue;
+    }
+    if (isBtwInjectMessage(raw)) {
+      const next = appendBtwInject(items, raw);
       if (next !== items) items.push(next.at(-1)!);
       continue;
     }

@@ -12,6 +12,8 @@ import {
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
+  LIVE_PROVIDER_SETTING_KEY,
+  LIVE_SLEEP_PREVENTION_SETTING_KEY,
   LIVE_VOICE_SETTING_KEY,
   SPEECH_CLOUD_SETTING_KEY,
   SPEECH_SPEED_SETTING_KEY,
@@ -175,10 +177,12 @@ function NotificationsVoiceTab({ ctx }: { ctx: DomainViewContext }) {
       {ctx.load.status === "loaded" && ctx.load.snapshot.error === null && (
         <div data-setting-id={`omp:${LIVE_VOICE_SETTING_KEY}`}>
           <LiveVoiceSection
+            providerEntry={byKey.get(LIVE_PROVIDER_SETTING_KEY)}
             entry={byKey.get(LIVE_VOICE_SETTING_KEY)}
             speechCloudEntry={byKey.get(SPEECH_CLOUD_SETTING_KEY)}
             speechSpeedEntry={byKey.get(SPEECH_SPEED_SETTING_KEY)}
             localSpeedEntry={byKey.get(TTS_LOCAL_SPEED_SETTING_KEY)}
+            sleepPreventionEntry={byKey.get(LIVE_SLEEP_PREVENTION_SETTING_KEY)}
             inputDeviceEntry={byKey.get(LIVE_INPUT_DEVICE_KEY)}
             outputDeviceEntry={byKey.get(LIVE_OUTPUT_DEVICE_KEY)}
             echoCancellationEntry={byKey.get(LIVE_ECHO_CANCELLATION_KEY)}
@@ -226,7 +230,7 @@ export function AppearanceDomain({ ctx }: { ctx: DomainViewContext }) {
         <OmpStatusBanner load={ctx.load} writeError={ctx.writeError} retry={ctx.retry} />
         {ctx.load.status === "loaded" && ctx.load.snapshot.error === null && (
           <OmpSettingGroupBlocks
-            titles={["Terminal (Vim)"]}
+            titles={["Input", "Terminal (Vim)"]}
             byKey={byKey}
             pendingKey={ctx.pendingKey}
             commit={ctx.commit}
