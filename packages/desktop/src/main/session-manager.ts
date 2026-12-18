@@ -1373,6 +1373,11 @@ export class SessionManager {
     return this.live.has(tabId);
   }
 
+  /** Epoch ms the tab's current live process started; null when dormant. */
+  liveStartedAt(tabId: string): number | null {
+    return this.live.get(tabId)?.startedAtMs ?? null;
+  }
+
   artifactRuntimeKey(tabId: string): string | null {
     const entry = this.live.get(tabId);
     return entry?.kind === "rpc-ui" ? entry.runtimeKey : null;

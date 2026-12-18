@@ -89,3 +89,24 @@ uncovered detached `HEAD`s, and the base/default branch are never reclaimed.
   settles; the main log notes why once per backoff window.
 - An in-app PR viewer (diff, comments, merge) remains out of scope; the
   branch diff pane already shows the diff.
+
+## Addendum: merged-during-live first sighting and turn-end settle (2026-12-18)
+
+PR links now carry `mergedAtMs` (the forge's `mergedAt`, epoch ms) for merged
+PRs; persisted records preserve valid values and drop malformed ones without
+dropping the link. A first merged sighting arms settlement only when
+`mergedAtMs > liveStartedAt`, the current live process's start time — a
+session resumed after its merge, or a fresh session checked out after its
+merge, started after `mergedAtMs` and stays unsettled. A legacy merged link
+without `mergedAtMs` does not arm on first sighting; a later poll that
+backfills it evaluates the guard then.
+
+The terminal turn-end refresh now runs `settlePending()` after its debounced,
+per-repository link-only refresh (`allowReclaim: false`), without resetting the
+periodic poll cadence and without directly calling `reclaimMergedWorktree`
+(reclaim still runs through `settlePending`'s already-settled dormant path).
+Pending intent is keyed by the live process start captured when it was armed,
+so a resume that replaces the process drops the pending intent instead of
+settling the successor. A `false` settle return is re-armed only while the
+same live process remains; semantic refusals and thrown errors stay
+single-shot.

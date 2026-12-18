@@ -954,6 +954,7 @@ export class MainBackend {
       updateSession: (tabId, patch) => this.registry.updateSession(tabId, patch),
       autoSettleDefault: () => this.registry.getSetting("autoSettleMergedPullRequests"),
       isLive: (tabId) => this.sessions.isLive(tabId),
+      liveStartedAt: (tabId) => this.sessions.liveStartedAt(tabId),
       isTurnRunning: (tabId) => this.sessions.isTurnRunning(tabId),
       // The Settle reap (#980/#924): rpc-ui hibernates, PTY terminates, snooze clears.
       settle: (tabId) => this.sessions.settleSession(tabId),

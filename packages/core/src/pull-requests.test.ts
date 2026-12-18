@@ -30,7 +30,7 @@ describe("listBranchPullRequests (issue #985)", () => {
         data: {
           repository: {
             b0: { nodes: [node(), node({ number: 9, headRepository: { nameWithOwner: "someone/app" } })] },
-            b1: { nodes: [node({ number: 3, state: "MERGED", commits: { nodes: [] } })] },
+            b1: { nodes: [node({ number: 3, state: "MERGED", mergedAt: "2026-12-18T06:47:01Z", commits: { nodes: [] } })] },
             b2: { nodes: [] },
           },
         },
@@ -43,7 +43,13 @@ describe("listBranchPullRequests (issue #985)", () => {
       { number: 7, url: "https://github.com/acme/app/pull/7", state: "open", checks: "failing" },
     ]);
     expect(answer.byBranch.get("done")).toEqual([
-      { number: 3, url: "https://github.com/acme/app/pull/7", state: "merged", checks: null },
+      {
+        number: 3,
+        url: "https://github.com/acme/app/pull/7",
+        state: "merged",
+        checks: null,
+        mergedAtMs: Date.parse("2026-12-18T06:47:01Z"),
+      },
     ]);
     expect(answer.byBranch.has("none")).toBe(false);
   });
@@ -72,6 +78,7 @@ describe("listBranchPullRequests (issue #985)", () => {
       };
     };
     const answer = await listBranchPullRequests("/repo", ["feat"], { runGh: gh, runGit });
+    expect(capturedQuery).toContain("mergedAt");
     expect(capturedQuery).toContain("headRefOid");
     expect(answer.ok).toBe(true);
     if (!answer.ok) return;
@@ -95,18 +102,31 @@ describe("listBranchPullRequests (issue #985)", () => {
 });
 
 describe("parsePullRequestLinks", () => {
-  it("drops malformed entries, preserves valid headRefOid, and drops malformed headRefOid without dropping the link", () => {
+  it("drops malformed entries, preserves valid headRefOid and mergedAtMs, and drops malformed values without dropping the link", () => {
     const validSha = "0123456789ABCDEF0123456789abcdef01234567";
     expect(
       parsePullRequestLinks([
-        { number: 1, url: "https://x/1", state: "merged", checks: null, headRefOid: validSha },
+        { number: 1, url: "https://x/1", state: "merged", checks: null, headRefOid: validSha, mergedAtMs: 1_700_000_000_000 },
         { number: "2", url: "https://x/2", state: "open", checks: null },
         { number: 3, url: "https://x/3", state: "weird", checks: null },
         { number: 4, url: "https://x/4", state: "draft", headRefOid: "short" },
+        { number: 5, url: "https://x/5", state: "merged", checks: null, mergedAtMs: "not-a-number" },
+        { number: 6, url: "https://x/6", state: "merged", checks: null, mergedAtMs: NaN },
+        { number: 7, url: "https://x/7", state: "merged", checks: null, mergedAtMs: 0 },
       ]),
     ).toEqual([
-      { number: 1, url: "https://x/1", state: "merged", checks: null, headRefOid: validSha.toLowerCase() },
+      {
+        number: 1,
+        url: "https://x/1",
+        state: "merged",
+        checks: null,
+        headRefOid: validSha.toLowerCase(),
+        mergedAtMs: 1_700_000_000_000,
+      },
       { number: 4, url: "https://x/4", state: "draft", checks: null },
+      { number: 5, url: "https://x/5", state: "merged", checks: null },
+      { number: 6, url: "https://x/6", state: "merged", checks: null },
+      { number: 7, url: "https://x/7", state: "merged", checks: null, mergedAtMs: 0 },
     ]);
     expect(parsePullRequestLinks("nope")).toEqual([]);
   });
