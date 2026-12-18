@@ -21,6 +21,7 @@ import {
   DEFAULT_SIDEBAR_VIEW,
   EMPTY_SIDEBAR_FILTERS,
   LOCAL_MACHINE_ID,
+  NO_PROJECT_SEED,
   type SidebarView,
 } from "./sidebar-view";
 
@@ -1249,6 +1250,23 @@ describe("Sidebar view controls: filters, sort, and group-by (#1807)", () => {
     ).toEqual(["s-local", "s-remote", "s-eph"]);
     expect(allIds(buildSidebarLists(state, view({ filters: { project: [CHATS_PROJECT_SEED] } })))).toEqual([
       "s-chat",
+    ]);
+
+    // A non-chat session without a project face lands in NO_PROJECT_SEED ("No project"), never Chats.
+    const withProjectless = backendState({
+      ...state,
+      ephemeralSessions: [session("s-projectless", { chat: false, ephemeralWorkspace: null })],
+    });
+    expect(
+      allIds(buildSidebarLists(withProjectless, view({ filters: { project: [CHATS_PROJECT_SEED] } }))),
+    ).toEqual(["s-chat"]);
+    expect(
+      allIds(buildSidebarLists(withProjectless, view({ filters: { project: [NO_PROJECT_SEED] } }))),
+    ).toEqual(["s-projectless"]);
+    const groupedProjectless = buildSidebarLists(withProjectless, view({ groupBy: "project" }));
+    expect(groupedProjectless.active.map((g) => [g.key, g.label])).toContainEqual([
+      NO_PROJECT_SEED,
+      "No project",
     ]);
     expect(allIds(buildSidebarLists(state, view({ filters: { machine: [LOCAL_MACHINE_ID] } })))).toEqual([
       "s-local",

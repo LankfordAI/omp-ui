@@ -852,18 +852,14 @@ export function Sidebar() {
 
   // Activity-sort hover/focus freeze (#1807, ADR-0110): keep row order stable
   // under the pointer/keyboard focus (and while compact sheet or menus stay open),
-  // flushing pending activity reorders on leave.
+  // flushing pending activity reorders on leave. Stores the sort/groupBy pair
+  // alongside the captured ranks so switching sort/groupBy ignores stale ranks
+  // without mutating refs during render (StrictMode-safe).
   const pointerInsideRef = useRef(false);
   const focusInsideRef = useRef(false);
-  const frozenOrderRef = useRef<Map<string, number> | null>(null);
+  const frozenOrderRef = useRef<{ layout: string; order: Map<string, number> } | null>(null);
   const [frozenEpoch, setFrozenEpoch] = useState(0);
-  const prevSortGroupRef = useRef<{ sort: typeof sort; groupBy: typeof groupBy }>({ sort, groupBy });
-  const viewLayoutChanged =
-    prevSortGroupRef.current.sort !== sort || prevSortGroupRef.current.groupBy !== groupBy;
-  if (viewLayoutChanged) {
-    prevSortGroupRef.current = { sort, groupBy };
-    frozenOrderRef.current = null;
-  }
+  const sortGroupToken = `${sort}:${groupBy}`;
 
   // Issue #888/#895/#1323: the per-row Migrate/Ask/Snooze/Pin/Settle menu.
   const openSessionMenu: OpenSessionMenu = (
@@ -994,7 +990,8 @@ export function Sidebar() {
     return parts.join(";");
   });
   // Narrow string selector over rpc derived states ONLY when the State facet is
-  // active (zero extra store churn when unused).
+  // active (zero extra store churn when unused). Decoded directly into the map
+  // passed to buildSidebarLists so signature and filter always read one pass.
   const stateFacetKey = useStore((st) => {
     if (!stateFacetActive || st.state === null) return "";
     const parts: string[] = [];
@@ -1002,7 +999,7 @@ export function Sidebar() {
       if (s.live !== "live") return;
       const rpc = st.rpc[s.tabId];
       if (rpc === undefined) return;
-      parts.push(`${s.tabId}:${deriveSidebarSessionState(s, rpc)}`);
+      parts.push(`${s.tabId}\u0001${deriveSidebarSessionState(s, rpc)}`);
     };
     for (const g of st.state.projects) for (const s of g.sessions) push(s);
     for (const s of st.state.chats) push(s);
@@ -1012,8 +1009,18 @@ export function Sidebar() {
       for (const g of inst.projects) for (const s of g.sessions) push(s);
       for (const s of inst.ephemeralSessions ?? []) push(s);
     }
-    return parts.join(",");
+    return parts.join("\u0000");
   });
+  const derivedStateByTabId = useMemo<Map<string, SidebarSessionState> | undefined>(() => {
+    if (!stateFacetActive || stateFacetKey === "") return undefined;
+    const map = new Map<string, SidebarSessionState>();
+    for (const entry of stateFacetKey.split("\u0000")) {
+      const sep = entry.indexOf("\u0001");
+      if (sep <= 0) continue;
+      map.set(entry.slice(0, sep), entry.slice(sep + 1) as SidebarSessionState);
+    }
+    return map;
+  }, [stateFacetActive, stateFacetKey]);
 
   // Content signature of backend inputs read by buildAttentionEntries and
   // buildSidebarLists (plan #cut-lag, #1807): excludes view state so toggling
@@ -1049,7 +1056,11 @@ export function Sidebar() {
     [attention],
   );
   const viewSig = useMemo(() => sidebarViewSignature(view), [view]);
-  const activeFrozenOrder = sort === "activity" ? frozenOrderRef.current : null;
+  const frozenSnapshot = frozenOrderRef.current;
+  const activeFrozenOrder =
+    sort === "activity" && frozenSnapshot !== null && frozenSnapshot.layout === sortGroupToken
+      ? frozenSnapshot.order
+      : null;
   const frozenKey = activeFrozenOrder !== null ? `f:${frozenEpoch}` : `u:${frozenEpoch}`;
   const listsSig =
     baseSig === ""
@@ -1059,24 +1070,6 @@ export function Sidebar() {
   const listsRef = useRef<SidebarLists | null>(null);
   if (listsSigRef.current !== listsSig) {
     listsSigRef.current = listsSig;
-    let derivedStateByTabId: Map<string, SidebarSessionState> | undefined;
-    if (stateFacetActive && state !== null) {
-      const rpcMap = useStore.getState().rpc;
-      derivedStateByTabId = new Map();
-      const collect = (s: SessionSummary): void => {
-        if (s.live !== "live") return;
-        const rpc = rpcMap[s.tabId];
-        if (rpc !== undefined) derivedStateByTabId!.set(s.tabId, deriveSidebarSessionState(s, rpc));
-      };
-      for (const g of state.projects) for (const s of g.sessions) collect(s);
-      for (const s of state.chats) collect(s);
-      for (const s of state.ephemeralSessions ?? []) collect(s);
-      for (const inst of state.remoteInstances) {
-        if (inst.status === "self") continue;
-        for (const g of inst.projects) for (const s of g.sessions) collect(s);
-        for (const s of inst.ephemeralSessions ?? []) collect(s);
-      }
-    }
     listsRef.current =
       state === null
         ? null
@@ -1090,7 +1083,8 @@ export function Sidebar() {
   const lists = listsRef.current;
 
   const captureFrozenOrder = useCallback((): void => {
-    if (sort !== "activity" || frozenOrderRef.current !== null) return;
+    if (sort !== "activity") return;
+    if (frozenOrderRef.current !== null && frozenOrderRef.current.layout === sortGroupToken) return;
     const current = listsRef.current;
     if (current === null) return;
     const order = new Map<string, number>();
@@ -1105,9 +1099,9 @@ export function Sidebar() {
     add(current.snoozed);
     addGroups(current.working);
     addGroups(current.settled);
-    frozenOrderRef.current = order;
+    frozenOrderRef.current = { layout: sortGroupToken, order };
     setFrozenEpoch((n) => n + 1);
-  }, [sort]);
+  }, [sort, sortGroupToken]);
 
   const releaseFrozenOrderIfIdle = useCallback((): void => {
     if (frozenOrderRef.current === null) return;
@@ -1310,7 +1304,7 @@ export function Sidebar() {
         })
         .join(",");
     return [
-      `${sort}:${groupBy}`,
+      sortGroupToken,
       attention.map((a) => sidebarRowKey(a.entry)).join(","),
       keys(lists.pinned),
       groupKeys("active", lists.active),
@@ -1318,8 +1312,8 @@ export function Sidebar() {
       workingShown ? groupKeys("working", lists.working) : "",
       settledShown ? groupKeys("settled", lists.settled) : "",
     ].join("|");
-  }, [attention, lists, snoozedShown, workingShown, settledShown, sort, groupBy, filtering, collapsedGroups]);
-  useSidebarRowFlip(bodyRef, flipLayoutKey, viewLayoutChanged);
+  }, [attention, lists, snoozedShown, workingShown, settledShown, sortGroupToken, groupBy, filtering, collapsedGroups]);
+  useSidebarRowFlip(bodyRef, flipLayoutKey, sortGroupToken);
   if (!sheet && !sidebarPresence.mounted) return null;
 
   const resolved = docked

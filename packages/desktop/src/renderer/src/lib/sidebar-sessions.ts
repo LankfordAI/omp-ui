@@ -7,6 +7,7 @@ import { NO_DISPATCH, resolveDispatchLinks, type SessionDispatch } from "./dispa
 import {
   CHATS_PROJECT_SEED,
   LOCAL_MACHINE_ID,
+  NO_PROJECT_SEED,
   type SidebarFlagFilter,
   type SidebarGroupBy,
   type SidebarKindFilter,
@@ -198,7 +199,12 @@ function matchesView(entry: SidebarEntry, view: SidebarView, ctx: FilterContext)
   }
   if (f.kind.length > 0 && !f.kind.includes(sidebarKindOf(s))) return false;
   if (f.project.length > 0) {
-    const seed = entry.project === null ? CHATS_PROJECT_SEED : entry.project.seed;
+    const seed =
+      entry.project !== null
+        ? entry.project.seed
+        : s.chat === true
+          ? CHATS_PROJECT_SEED
+          : NO_PROJECT_SEED;
     if (!f.project.includes(seed)) return false;
   }
   if (f.machine.length > 0) {
@@ -294,12 +300,23 @@ function groupEntries(
   if (groupBy === "project") {
     const map = new Map<string, SidebarGroup>();
     for (const entry of entries) {
-      const key = entry.project === null ? CHATS_PROJECT_SEED : entry.project.seed;
+      const isChat = entry.session.chat === true;
+      const key =
+        entry.project !== null
+          ? entry.project.seed
+          : isChat
+            ? CHATS_PROJECT_SEED
+            : NO_PROJECT_SEED;
       let grp = map.get(key);
       if (grp === undefined) {
         grp = {
           key,
-          label: entry.project === null ? "Chats" : entry.project.name,
+          label:
+            entry.project !== null
+              ? entry.project.name
+              : isChat
+                ? "Chats"
+                : "No project",
           project: entry.project,
           entries: [],
         };
@@ -308,8 +325,11 @@ function groupEntries(
       grp.entries.push(entry);
     }
     return [...map.values()].sort((a, b) => {
-      if (a.key === CHATS_PROJECT_SEED) return 1;
-      if (b.key === CHATS_PROJECT_SEED) return -1;
+      const rank = (k: string): number =>
+        k === CHATS_PROJECT_SEED ? 2 : k === NO_PROJECT_SEED ? 1 : 0;
+      const ra = rank(a.key);
+      const rb = rank(b.key);
+      if (ra !== rb) return ra - rb;
       return (a.label ?? "").localeCompare(b.label ?? "", undefined, { sensitivity: "base" });
     });
   }

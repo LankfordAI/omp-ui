@@ -11,6 +11,7 @@ import {
   CHATS_PROJECT_SEED,
   EMPTY_SIDEBAR_FILTERS,
   LOCAL_MACHINE_ID,
+  NO_PROJECT_SEED,
   hasActiveFacets,
   hasNonDefaultSidebarView,
   toggleFacetValue,
@@ -145,6 +146,7 @@ interface MachineOption {
 function collectProjectOptions(state: BackendState | null, selectedSeeds: readonly string[]): ProjectOption[] {
   const bySeed = new Map<string, ProjectOption>();
   let hasChats = false;
+  let hasProjectless = false;
   if (state !== null) {
     for (const group of state.projects) {
       const face = projectFaceFor(state, null, group.project);
@@ -155,6 +157,8 @@ function collectProjectOptions(state: BackendState | null, selectedSeeds: readon
       if (s.ephemeralWorkspace) {
         const face = ephemeralProjectFace(state, null, s.ephemeralWorkspace);
         if (!bySeed.has(face.seed)) bySeed.set(face.seed, { seed: face.seed, label: face.name, project: face });
+      } else if (s.chat !== true) {
+        hasProjectless = true;
       }
     }
     for (const inst of state.remoteInstances) {
@@ -167,6 +171,8 @@ function collectProjectOptions(state: BackendState | null, selectedSeeds: readon
         if (s.ephemeralWorkspace) {
           const face = ephemeralProjectFace(state, inst.id, s.ephemeralWorkspace);
           if (!bySeed.has(face.seed)) bySeed.set(face.seed, { seed: face.seed, label: face.name, project: face });
+        } else if (s.chat !== true) {
+          hasProjectless = true;
         }
       }
     }
@@ -174,11 +180,14 @@ function collectProjectOptions(state: BackendState | null, selectedSeeds: readon
   const options = [...bySeed.values()].sort((a, b) =>
     a.label.localeCompare(b.label, undefined, { sensitivity: "base" }),
   );
+  if (hasProjectless || selectedSeeds.includes(NO_PROJECT_SEED)) {
+    options.push({ seed: NO_PROJECT_SEED, label: "No project", project: null });
+  }
   if (hasChats || selectedSeeds.includes(CHATS_PROJECT_SEED)) {
     options.push({ seed: CHATS_PROJECT_SEED, label: "Chats", project: null });
   }
   for (const seed of selectedSeeds) {
-    if (seed === CHATS_PROJECT_SEED || bySeed.has(seed)) continue;
+    if (seed === CHATS_PROJECT_SEED || seed === NO_PROJECT_SEED || bySeed.has(seed)) continue;
     const fallback = seed.startsWith("repo:") ? seed.slice(5) : seed;
     options.push({ seed, label: fallback, project: null });
   }

@@ -77,15 +77,15 @@ function Harness({
   items,
   tops,
   scrollTop = 0,
-  suppressFlip = false,
+  suppressToken = false,
 }: {
   items: string[];
   tops: Record<string, number>;
   scrollTop?: number;
-  suppressFlip?: boolean;
+  suppressToken?: string | boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSidebarRowFlip(ref, items.join(","), suppressFlip);
+  useSidebarRowFlip(ref, items.join(","), suppressToken);
   return (
     <div
       ref={(el) => {
@@ -119,14 +119,14 @@ function renderHarness(
   items: string[],
   tops: Record<string, number>,
   scrollTop = 0,
-  suppressFlip = false,
+  suppressToken: string | boolean = false,
 ): void {
   if (!host) {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
   }
-  act(() => root!.render(<Harness items={items} tops={tops} scrollTop={scrollTop} suppressFlip={suppressFlip} />));
+  act(() => root!.render(<Harness items={items} tops={tops} scrollTop={scrollTop} suppressToken={suppressToken} />));
 }
 
 beforeEach(() => {
@@ -190,13 +190,13 @@ describe("useSidebarRowFlip (#1427)", () => {
     expect(calls.size).toBe(0);
   });
 
-  it("skips WAAPI animations when suppressFlip is true, while updating measured positions", () => {
-    renderHarness(["a", "b"], { a: 10, b: 60 });
-    renderHarness(["b", "a"], { b: 10, a: 60 }, 0, true);
+  it("skips WAAPI animations when suppressToken is true or changes, while updating measured positions", () => {
+    renderHarness(["a", "b"], { a: 10, b: 60 }, 0, "open:none");
+    renderHarness(["b", "a"], { b: 10, a: 60 }, 0, "activity:none");
     expect(calls.size).toBe(0);
 
-    // Subsequent single-row move still animates from the newly captured positions.
-    renderHarness(["a", "b"], { a: 10, b: 60 }, 0, false);
+    // Subsequent single-row move under the same token still animates from the newly captured positions.
+    renderHarness(["a", "b"], { a: 10, b: 60 }, 0, "activity:none");
     expect(calls.get("a")).toHaveLength(1);
     expect(calls.get("b")).toHaveLength(1);
   });

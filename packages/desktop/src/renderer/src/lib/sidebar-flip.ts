@@ -32,17 +32,27 @@ function clampDelta(value: number): number {
 export function useSidebarRowFlip(
   containerRef: RefObject<HTMLElement | null>,
   layoutKey: string,
-  suppressFlip = false,
+  /** When this token changes between commits (e.g. sort/groupBy changed), FLIP
+   *  refreshes measured rects without animating. Compared inside useLayoutEffect
+   *  so it stays StrictMode-safe with zero render-phase ref mutations. */
+  suppressToken?: string | boolean,
 ): void {
   const prevRef = useRef<Map<string, CapturedRow> | null>(null);
+  const prevSuppressTokenRef = useRef<string | boolean | undefined>(suppressToken);
   const activeAnimsRef = useRef<WeakMap<HTMLElement, Animation>>(new WeakMap());
 
   useLayoutEffect(() => {
     const container = containerRef.current;
     if (container === null) {
       prevRef.current = null;
+      prevSuppressTokenRef.current = suppressToken;
       return;
     }
+
+    const tokenChanged =
+      typeof suppressToken === "string" && suppressToken !== prevSuppressTokenRef.current;
+    prevSuppressTokenRef.current = suppressToken;
+    const suppressFlip = suppressToken === true || tokenChanged;
 
     const animate = canAnimateTransitions();
     const rows = container.querySelectorAll<HTMLElement>("[data-sidebar-row-key]");
@@ -139,5 +149,5 @@ export function useSidebarRowFlip(
       anim.addEventListener("finish", clear, { once: true });
       anim.addEventListener("cancel", clear, { once: true });
     }
-  }, [containerRef, layoutKey, suppressFlip]);
+  }, [containerRef, layoutKey, suppressToken]);
 }

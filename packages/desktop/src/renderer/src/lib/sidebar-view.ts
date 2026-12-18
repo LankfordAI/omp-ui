@@ -19,6 +19,8 @@ export type SidebarOpenedFilter = "any" | "today" | "7d" | "30d";
 
 /** Project sentinel used by the Project facet and Group-by Project for Chats. */
 export const CHATS_PROJECT_SEED = "__chats__";
+/** Fallback project sentinel for non-chat sessions that have no project face. */
+export const NO_PROJECT_SEED = "__no_project__";
 /** Machine id used by the Machine facet and Group-by Machine for this computer. */
 export const LOCAL_MACHINE_ID = "local";
 
