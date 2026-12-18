@@ -788,6 +788,8 @@ export interface PullRequestLink {
   checks: PullRequestChecks;
   /** Head commit SHA reported by the forge (40–64 hex chars, lowercase). Omitted when absent. */
   headRefOid?: string;
+  /** Epoch ms the forge merged this PR; omitted when not merged or unknown. */
+  mergedAtMs?: number;
 }
 
 /** One session an automatic merge settle stopped (issue #985): what Undo restores. */

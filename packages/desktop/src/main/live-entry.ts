@@ -20,6 +20,8 @@ export interface LiveEntryBase {
   readonly exited: Promise<void>;
   /** Resolver for `exited`, called from the exit handler. */
   readonly markExited: () => void;
+  /** Epoch ms this live process incarnation started. */
+  readonly startedAtMs: number;
 }
 
 export interface PtyLiveEntry extends LiveEntryBase {
@@ -94,7 +96,7 @@ function createLiveEntryBase(record: OwnedSessionRecord): LiveEntryBase {
   const exited = new Promise<void>((resolve) => {
     markExited = () => resolve();
   });
-  return { record, exited, markExited };
+  return { record, startedAtMs: Date.now(), exited, markExited };
 }
 
 export function createPtyLiveEntry(

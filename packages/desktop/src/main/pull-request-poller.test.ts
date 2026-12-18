@@ -10,11 +10,17 @@ import { ownedSessionRecord } from "./test/fixtures";
 
 const open: PullRequestLink = { number: 7, url: "https://github.com/o/r/pull/7", state: "open", checks: "passing" };
 const merged: PullRequestLink = { ...open, state: "merged" };
+const mergedAt = (ms: number, patch: Partial<PullRequestLink> = {}): PullRequestLink => ({
+  ...merged,
+  ...patch,
+  mergedAtMs: ms,
+});
 
 function harness(opts: {
   records: OwnedSessionRecord[];
   live?: boolean;
   isLive?: (tabId: string) => boolean;
+  liveStartedAt?: (tabId: string) => number | null;
   turn?: boolean;
   autoDefault?: boolean;
   currentBranch?: string;
@@ -44,6 +50,7 @@ function harness(opts: {
     updateSession: (tabId, patch) => Object.assign(records.find((r) => r.tabId === tabId)!, patch),
     autoSettleDefault: () => opts.autoDefault ?? true,
     isLive: opts.isLive ?? (() => opts.live ?? true),
+    liveStartedAt: opts.liveStartedAt ?? (() => null),
     isTurnRunning: () => turn,
     settle,
     reclaimMergedWorktree,
@@ -108,6 +115,68 @@ describe("PullRequestPoller (issue #985)", () => {
     await h.poller.poll();
     expect(rec.pullRequests).toEqual([merged]);
     expect(h.settle).not.toHaveBeenCalled();
+  });
+
+  it("settles a live session whose first merged sighting postdates live start", async () => {
+    const rec = worktreeRecord();
+    const h = harness({ records: [rec], liveStartedAt: () => 1_000_000 });
+    h.answer({ feature: [mergedAt(1_001_000)] });
+    await h.poller.poll();
+    expect(rec.pullRequests).toEqual([mergedAt(1_001_000)]);
+    expect(h.settle).toHaveBeenCalledWith("t1");
+    expect(h.announced).toEqual([
+      [{ tabId: "t1", title: "Feature", wasLive: true, snoozed: false, snoozedUntilMs: null }],
+    ]);
+  });
+
+  it("does not settle a resumed-after-merge session when mergedAt predates live start", async () => {
+    const rec = worktreeRecord({ pullRequests: [mergedAt(1_000)] });
+    const h = harness({ records: [rec], liveStartedAt: () => 2_000 });
+    h.answer({ feature: [mergedAt(1_000)] });
+    await h.poller.poll();
+    expect(rec.pullRequests).toEqual([mergedAt(1_000)]);
+    expect(h.settle).not.toHaveBeenCalled();
+  });
+
+  it("does not arm a first sighting when mergedAt is absent (legacy link)", async () => {
+    const rec = worktreeRecord();
+    const h = harness({ records: [rec], liveStartedAt: () => 1_000 });
+    h.answer({ feature: [merged] });
+    await h.poller.poll();
+    expect(rec.pullRequests).toEqual([merged]);
+    expect(h.settle).not.toHaveBeenCalled();
+  });
+
+  it("drops pending settle when a resume replaces the live process", async () => {
+    const rec = worktreeRecord();
+    let liveStart = 1_000;
+    const h = harness({ records: [rec], liveStartedAt: () => liveStart, turn: true });
+    h.answer({ feature: [mergedAt(2_000)] });
+    await h.poller.poll();
+    expect(rec.pullRequests).toEqual([mergedAt(2_000)]);
+    expect(h.settle).not.toHaveBeenCalled();
+
+    liveStart = 3_000;
+    h.setTurn(false);
+    await h.poller.poll();
+    expect(h.settle).not.toHaveBeenCalled();
+    expect(h.announced).toEqual([]);
+  });
+
+  it("retries a settle that returned false for the same live process", async () => {
+    const rec = worktreeRecord();
+    const h = harness({ records: [rec], liveStartedAt: () => 1_000 });
+    h.answer({ feature: [mergedAt(2_000)] });
+    h.settle.mockResolvedValueOnce(false);
+    await h.poller.poll();
+    expect(h.settle).toHaveBeenCalledTimes(1);
+    expect(h.announced).toEqual([]);
+
+    await h.poller.poll();
+    expect(h.settle).toHaveBeenCalledTimes(2);
+    expect(h.announced).toEqual([
+      [{ tabId: "t1", title: "Feature", wasLive: true, snoozed: false, snoozedUntilMs: null }],
+    ]);
   });
 
   it("waits out a running turn, then settles on a later poll", async () => {
@@ -352,7 +421,7 @@ describe("PullRequestPoller (issue #985)", () => {
     expect(h.lookup).toHaveBeenCalledWith("/repo", ["feature", "other"]);
   });
 
-  it("onTurnEnded refreshes open -> merged and broadcasts after debounce without settling, reclaiming, or shifting poll cadence", async () => {
+  it("onTurnEnded refreshes open -> merged, settles at debounce, and leaves the scheduled poll cadence intact", async () => {
     vi.useFakeTimers();
     const rec = worktreeRecord();
     const h = harness({ records: [rec] });
@@ -374,26 +443,26 @@ describe("PullRequestPoller (issue #985)", () => {
       expect(h.lookup).toHaveBeenCalledTimes(1);
       expect(rec.pullRequests).toEqual([open]);
 
-      // Debounce elapses: links update and broadcast, but settle/reclaim do not run.
+      // Debounce elapses: links update and broadcast, settle runs, and reclaim does not run.
       await vi.advanceTimersByTimeAsync(1);
       expect(h.lookup).toHaveBeenCalledTimes(2);
       expect(rec.pullRequests).toEqual([merged]);
       expect(h.broadcast).toHaveBeenCalledTimes(1);
-      expect(h.settle).not.toHaveBeenCalled();
-      expect(h.reclaimMergedWorktree).not.toHaveBeenCalled();
-      expect(h.announced).toEqual([]);
-
-      // Next scheduled poll still lands on the original PR_POLL_FOCUSED_MS mark and settles once with Undo.
-      const remainingToScheduledPoll = PR_POLL_FOCUSED_MS - (5_000 + PR_REFRESH_DEBOUNCE_MS);
-      await vi.advanceTimersByTimeAsync(remainingToScheduledPoll - 1);
-      expect(h.settle).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(h.lookup).toHaveBeenCalledTimes(3);
       expect(h.settle).toHaveBeenCalledTimes(1);
       expect(h.settle).toHaveBeenCalledWith("t1");
+      expect(h.reclaimMergedWorktree).not.toHaveBeenCalled();
       expect(h.announced).toEqual([
         [{ tabId: "t1", title: "Feature", wasLive: true, snoozed: false, snoozedUntilMs: null }],
       ]);
+
+      // Next scheduled poll still lands on the original PR_POLL_FOCUSED_MS mark and does not settle again.
+      const remainingToScheduledPoll = PR_POLL_FOCUSED_MS - (5_000 + PR_REFRESH_DEBOUNCE_MS);
+      await vi.advanceTimersByTimeAsync(remainingToScheduledPoll - 1);
+      expect(h.settle).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(h.lookup).toHaveBeenCalledTimes(3);
+      expect(h.settle).toHaveBeenCalledTimes(1);
+      expect(h.announced).toHaveLength(1);
     } finally {
       await h.poller.dispose();
       vi.useRealTimers();
@@ -469,11 +538,14 @@ describe("PullRequestPoller (issue #985)", () => {
       expect(h.lookup).toHaveBeenCalledTimes(2);
       expect(a.pullRequests).toEqual([open]);
 
-      // Fires once cooldown expires (not dropped).
+      // Fires once cooldown expires (not dropped), settles feat-a, and leaves feat-b open.
       await vi.advanceTimersByTimeAsync(PR_REFRESH_COOLDOWN_MS - 2_000 - PR_REFRESH_DEBOUNCE_MS);
       expect(h.lookup).toHaveBeenCalledTimes(3);
       expect(a.pullRequests).toEqual([merged]);
-      expect(h.settle).not.toHaveBeenCalled();
+      expect(b.pullRequests).toEqual([open]);
+      expect(h.settle).toHaveBeenCalledTimes(1);
+      expect(h.settle).toHaveBeenCalledWith("t1");
+      expect(h.settle).not.toHaveBeenCalledWith("t2");
     } finally {
       await h.poller.dispose();
       vi.useRealTimers();
@@ -526,11 +598,13 @@ describe("PullRequestPoller (issue #985)", () => {
       expect(rec.pullRequests).toEqual([open]);
       expect(h.settle).not.toHaveBeenCalled();
 
-      // Trailing refresh returns `merged`: persists and broadcasts without settling yet.
+      // Trailing refresh returns `merged`: persists, broadcasts, and settles t1.
       trailingDeferred.resolve({ ok: true, byBranch: new Map([["feature", [merged]]]) });
       await vi.advanceTimersByTimeAsync(0);
       expect(rec.pullRequests).toEqual([merged]);
-      expect(h.settle).not.toHaveBeenCalled();
+      expect(h.broadcast).toHaveBeenCalledTimes(2);
+      expect(h.settle).toHaveBeenCalledTimes(1);
+      expect(h.settle).toHaveBeenCalledWith("t1");
     } finally {
       await h.poller.dispose();
       vi.useRealTimers();
@@ -554,22 +628,27 @@ describe("PullRequestPoller (issue #985)", () => {
       h.poller.start();
       await vi.advanceTimersByTimeAsync(0);
 
-      // Both branches merge; t1 ends its turn.
+      // Both branches merge; t1 ends its turn. The debounced refresh persists
+      // both merged links and settles both through settlePending.
       h.answer({ "feat-1": [merged], "feat-2": [merged] });
       h.poller.onTurnEnded("t1");
       await vi.advanceTimersByTimeAsync(PR_REFRESH_DEBOUNCE_MS);
       expect(liveRec.pullRequests).toEqual([merged]);
       expect(dormantRec.pullRequests).toEqual([merged]);
-      expect(h.settle).not.toHaveBeenCalled();
-      expect(h.reclaimMergedWorktree).not.toHaveBeenCalled();
-
-      // Next regular poll settles both via settlePending without reclaiming t2 ahead of settle.
-      await h.poller.poll();
-      expect(h.reclaimMergedWorktree).not.toHaveBeenCalled();
+      expect(h.settle).toHaveBeenCalledTimes(2);
       expect(h.settle).toHaveBeenCalledWith("t1");
       expect(h.settle).toHaveBeenCalledWith("t2");
       expect(h.announced).toHaveLength(1);
       expect(h.announced[0]?.map((s) => s.tabId)).toEqual(["t1", "t2"]);
+      expect(h.reclaimMergedWorktree).not.toHaveBeenCalled();
+
+      // Next periodic poll: the harness settle does not stamp settledAtMs, so
+      // dormant t2 is still unsettled and the reclaim arm picks up only t2.
+      await h.poller.poll();
+      expect(h.reclaimMergedWorktree).toHaveBeenCalledTimes(1);
+      expect(h.reclaimMergedWorktree).toHaveBeenCalledWith("t2");
+      expect(h.settle).toHaveBeenCalledTimes(2);
+      expect(h.announced).toHaveLength(1);
     } finally {
       await h.poller.dispose();
       vi.useRealTimers();
@@ -683,6 +762,7 @@ describe("PullRequestPoller (issue #985)", () => {
       expect(disposed).toBe(true);
       expect(rec2.pullRequests).toEqual([open]);
       expect(h2.broadcast).not.toHaveBeenCalled();
+      expect(h2.settle).not.toHaveBeenCalled();
     } finally {
       await h2.poller.dispose();
       vi.useRealTimers();

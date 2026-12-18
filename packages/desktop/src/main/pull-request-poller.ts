@@ -31,6 +31,8 @@ export interface PullRequestPollerDeps {
   /** The app-wide default; a record's autoSettleOnMerge overrides it. */
   autoSettleDefault: () => boolean;
   isLive: (tabId: string) => boolean;
+  /** Epoch ms the tab's current live process started; null when dormant. */
+  liveStartedAt?: (tabId: string) => number | null;
   isTurnRunning: (tabId: string) => boolean;
   /** The Settle reap (`SessionManager.settleSession`): true = settled. */
   settle: (tabId: string) => Promise<boolean>;
@@ -59,7 +61,8 @@ function sameLinks(a: readonly PullRequestLink[], b: readonly PullRequestLink[])
       link.url === other.url &&
       link.state === other.state &&
       link.checks === other.checks &&
-      link.headRefOid === other.headRefOid
+      link.headRefOid === other.headRefOid &&
+      link.mergedAtMs === other.mergedAtMs
     );
   });
 }
@@ -88,8 +91,9 @@ async function mapWithConcurrency<T, R>(
  * Links pull requests to worktree sessions and settles a session once its
  * PRs merge (issue #985). One `gh` call per repository per poll answers every
  * worktree branch in it; a repository whose lookup fails backs off. The
- * settle fires on the transition only — a session whose links were already
- * all merged when it was resumed is never settled again — and waits out a
+ * settle fires on the open-to-merged transition or a first merged sighting
+ * whose forge `mergedAtMs` postdates the live process start (never on a
+ * resumed-after-merge or branch-after-merge session), and waits out a
  * running turn instead of reaping it.
  */
 export class PullRequestPoller {
@@ -100,8 +104,8 @@ export class PullRequestPoller {
   private lastPollAt = 0;
   /** projectCwd → epoch ms before which a failed repository is skipped. */
   private readonly failedUntil = new Map<string, number>();
-  /** Sessions whose PRs merged, waiting for their turn to end before settling. */
-  private readonly pendingSettle = new Set<string>();
+  /** tabId -> live process start when armed; null when dormant or unavailable. */
+  private readonly pendingSettle = new Map<string, number | null>();
   /** Per-repository execution tail: prevents concurrent lookups for one repo and stops slow siblings from blocking fast repos. */
   private readonly repoChain = new Map<string, Promise<void>>();
   /** Repos that already have a trailing link-only refresh queued in repoChain (capped at one). */
@@ -132,7 +136,7 @@ export class PullRequestPoller {
     else this.arm();
   }
 
-  /** A live session finished a terminal run: refresh its repo's PR links without settling or shifting poll timers. */
+  /** A live session finished a terminal run: refresh its repo's PR links, then settle pending merges without shifting poll timers. */
   onTurnEnded(tabId: string): void {
     if (!this.started || this.disposed) return;
     const record = this.deps.sessions().find((s) => s.tabId === tabId);
@@ -186,6 +190,8 @@ export class PullRequestPoller {
         if (this.disposed) return;
         this.lastRefreshAtByRepo.set(cwd, this.now());
         await this.pollRepo(cwd, { allowReclaim: false });
+        if (this.disposed) return;
+        await this.settlePending();
       });
     }, delayMs);
     timer.unref?.();
@@ -313,20 +319,27 @@ export class PullRequestPoller {
       // its last links rather than reading as "no PR": an empty answer
       // never erases history the forge once reported.
       if (next.length === 0) continue;
-      // Only the observed transition settles: links that were already
-      // known and not all merged, now all merged. A first sighting of an
-      // already-merged PR (an upgrade, a branch checked out after its
-      // merge) and a session resumed after its merge are left alone.
+      // A merge settles on the observed open-to-merged transition, or on a
+      // first merged sighting whose forge merge time postdates the current
+      // live process start. A session whose PR merged before this live
+      // process started (resumed after merge, fresh branch checkout) is left
+      // alone, as is a legacy link without a merge time.
+      const live = this.deps.isLive(s.tabId);
+      const liveStartedAt = live ? (this.deps.liveStartedAt?.(s.tabId) ?? null) : null;
+      const mergedDuringLive =
+        liveStartedAt !== null &&
+        next.some((link) => link.mergedAtMs !== undefined && link.mergedAtMs > liveStartedAt);
       if (
         allPullRequestsMerged(next) &&
         ((s.pullRequests.length > 0 && !allPullRequestsMerged(s.pullRequests)) ||
+          mergedDuringLive ||
           (allPullRequestsMerged(s.pullRequests) &&
-            !this.deps.isLive(s.tabId) &&
+            !live &&
             s.settledAtMs !== null &&
             !s.snoozed &&
             s.worktree !== null))
       ) {
-        this.pendingSettle.add(s.tabId);
+        this.pendingSettle.set(s.tabId, liveStartedAt);
       }
       // Fresh links persist BEFORE any reclaim decision, so a newly opened
       // PR on a merged branch lands in the registry and blocks reclaim,
@@ -375,16 +388,18 @@ export class PullRequestPoller {
 
   private async settlePending(): Promise<void> {
     const settled: AutoSettledSession[] = [];
-    for (const tabId of [...this.pendingSettle]) {
+    for (const tabId of [...this.pendingSettle.keys()]) {
+      const armedStart = this.pendingSettle.get(tabId) ?? null;
       const record = this.deps.sessions().find((s) => s.tabId === tabId);
-      // Gone, reopened (a new open PR), or opted out: nothing to settle.
-      if (record === undefined || !allPullRequestsMerged(record.pullRequests) || !(record.autoSettleOnMerge ?? this.deps.autoSettleDefault())) {
+      if (
+        record === undefined ||
+        !allPullRequestsMerged(record.pullRequests) ||
+        !(record.autoSettleOnMerge ?? this.deps.autoSettleDefault())
+      ) {
         this.pendingSettle.delete(tabId);
         continue;
       }
       const live = this.deps.isLive(tabId);
-      // Already settled and unsnoozed: nothing left to settle, but quietly
-      // reclaim its clean merged worktree if one still lingers on disk (#1408).
       if (!live && record.settledAtMs !== null && !record.snoozed) {
         this.pendingSettle.delete(tabId);
         if (record.worktree !== null && this.deps.reclaimMergedWorktree !== undefined) {
@@ -395,6 +410,14 @@ export class PullRequestPoller {
           }
         }
         continue;
+      }
+      if (live) {
+        const currentStart = this.deps.liveStartedAt?.(tabId) ?? null;
+        if (currentStart !== null && armedStart !== currentStart) {
+          // A resume replaced the process after the merge: never settle the successor.
+          this.pendingSettle.delete(tabId);
+          continue;
+        }
       }
       // Never reap a turn: the agent may have merged the PR itself and still be reporting.
       if (live && this.deps.isTurnRunning(tabId)) continue;
@@ -407,7 +430,15 @@ export class PullRequestPoller {
         snoozedUntilMs: record.snoozed ? record.snoozedUntilMs : null,
       };
       try {
-        if (await this.deps.settle(tabId)) settled.push(entry);
+        if (await this.deps.settle(tabId)) {
+          settled.push(entry);
+        } else if (
+          this.deps.isLive(tabId) &&
+          (this.deps.liveStartedAt?.(tabId) ?? null) === armedStart
+        ) {
+          // The kill was ignored / the process is still the same one: retry next poll.
+          this.pendingSettle.set(tabId, armedStart);
+        }
       } catch (err) {
         console.warn(`[pull-requests] ${tabId}: merge settle failed:`, err);
       }
