@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeControlFrame } from "./control-frames";
+import { normalizeControlFrame, observedFrameSessionId } from "./control-frames";
 
 describe("normalizeControlFrame", () => {
   it("discriminates each control kind with its payload fields left unknown", () => {
@@ -66,6 +66,111 @@ describe("normalizeControlFrame", () => {
     expect(normalizeControlFrame({ type: "host_uri_cancel", id: "h4", targetId: "h1" })).toMatchObject({
       kind: "host_uri_cancel",
       id: "h4",
+    });
+  });
+
+  describe("observedFrameSessionId", () => {
+    it("reads sessionId from lifecycle frames and falls back to sessionFile", () => {
+      expect(
+        observedFrameSessionId({ type: "session_info_update", sessionId: "  new-id  " }),
+      ).toBe("new-id");
+      expect(
+        observedFrameSessionId({
+          type: "config_update",
+          sessionFile: "/tmp/sessions/lin/2026-12-13T17-21-50-960Z_from-file.jsonl",
+        }),
+      ).toBe("from-file");
+      expect(
+        observedFrameSessionId({
+          type: "session_switch",
+          sessionId: "   ",
+          sessionFile: "C:\\sessions\\lin\\2026-12-13T17-21-50-960Z_win-file.jsonl.gz",
+        }),
+      ).toBe("win-file");
+      expect(observedFrameSessionId({ type: "session_info_update" })).toBeNull();
+      expect(observedFrameSessionId({ type: "session_info_update", sessionId: 42 })).toBeNull();
+    });
+
+    it("reads sessionId or sessionFile from successful session command responses", () => {
+      for (const command of [
+        "get_state",
+        "branch",
+        "fork",
+        "new_session",
+        "switch_session",
+      ]) {
+        expect(
+          observedFrameSessionId({
+            type: "response",
+            command,
+            success: true,
+            data: { sessionId: `  ${command}-id  ` },
+          }),
+        ).toBe(`${command}-id`);
+      }
+      expect(
+        observedFrameSessionId({
+          type: "response",
+          command: "branch",
+          data: { sessionFile: "/tmp/lin/2026-12-13T17-21-50-960Z_fallback.jsonl" },
+        }),
+      ).toBe("fallback");
+      expect(
+        observedFrameSessionId({
+          type: "response",
+          command: "get_state",
+          success: true,
+          data: {
+            sessionFile: "C:\\tmp\\lin\\2026-12-13T17-21-50-960Z_win-fallback.jsonl.gz",
+          },
+        }),
+      ).toBe("win-fallback");
+    });
+
+    it("ignores failed, cancelled, non-object, and unrelated responses", () => {
+      expect(
+        observedFrameSessionId({
+          type: "response",
+          command: "get_state",
+          success: false,
+          data: { sessionId: "failed-id" },
+        }),
+      ).toBeNull();
+      expect(
+        observedFrameSessionId({
+          type: "response",
+          command: "branch",
+          success: true,
+          data: { cancelled: true, text: "cancelled" },
+        }),
+      ).toBeNull();
+      expect(
+        observedFrameSessionId({
+          type: "response",
+          command: "branch",
+          success: true,
+          data: "not-an-object",
+        }),
+      ).toBeNull();
+      expect(
+        observedFrameSessionId({ type: "response", command: "branch", success: true }),
+      ).toBeNull();
+      expect(
+        observedFrameSessionId({
+          type: "response",
+          command: "set_model",
+          success: true,
+          data: { sessionId: "other-command" },
+        }),
+      ).toBeNull();
+      expect(observedFrameSessionId({ type: "agent_end", sessionId: "agent-id" })).toBeNull();
+      expect(
+        observedFrameSessionId({
+          type: "session_info_update",
+          sessionId: "",
+          sessionFile: "/tmp/lin/foo.jsonl",
+        }),
+      ).toBeNull();
     });
   });
 

@@ -124,3 +124,52 @@ export function observedFrameThinkingLevel(frame: WireRecord): string | null {
   }
   return null;
 }
+function sessionIdFromFrameFields(sessionId: unknown, sessionFile: unknown): string | null {
+  if (typeof sessionId === "string") {
+    const trimmed = sessionId.trim();
+    if (trimmed !== "") return trimmed;
+  }
+  if (typeof sessionFile === "string") return sessionIdFromSessionFile(sessionFile);
+  return null;
+}
+
+function sessionIdFromSessionFile(filePath: string): string | null {
+  if (filePath === "") return null;
+  const slash = Math.max(filePath.lastIndexOf("/"), filePath.lastIndexOf("\\"));
+  let name = slash >= 0 ? filePath.slice(slash + 1) : filePath;
+  if (name.endsWith(".gz")) name = name.slice(0, -3);
+  if (name.endsWith(".jsonl")) name = name.slice(0, -6);
+  const underscore = name.lastIndexOf("_");
+  if (underscore === -1) return null;
+  const id = name.slice(underscore + 1);
+  return id === "" ? null : id;
+}
+
+/**
+ * Extracts the observed session identity from an RPC frame when present:
+ * session lifecycle events carry `sessionId`, and successful session-switching
+ * responses carry it on `frame.data` (falling back to `sessionFile`).
+ */
+export function observedFrameSessionId(frame: WireRecord): string | null {
+  if (
+    frame.type === "session_info_update" ||
+    frame.type === "config_update" ||
+    frame.type === "session_switch"
+  ) {
+    return sessionIdFromFrameFields(frame.sessionId, frame.sessionFile);
+  }
+  if (
+    frame.type === "response" &&
+    frame.success !== false &&
+    isObject(frame.data) &&
+    typeof frame.command === "string" &&
+    (frame.command === "get_state" ||
+      frame.command === "branch" ||
+      frame.command === "fork" ||
+      frame.command === "new_session" ||
+      frame.command === "switch_session")
+  ) {
+    return sessionIdFromFrameFields(frame.data.sessionId, frame.data.sessionFile);
+  }
+  return null;
+}

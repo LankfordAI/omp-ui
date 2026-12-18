@@ -2937,7 +2937,7 @@ describe("Registry write path, ephemeral batching, and cached reads (#1286)", ()
     expect(reloaded.findSession("t-eph")?.cachedTitle).toBe("Updated");
   });
 
-  it("flush() lands pending ephemeral writes immediately and cancels the timer", () => {
+  it("flush() lands pending cached-field writes immediately and cancels the timer", () => {
     vi.useFakeTimers();
     const file = tmpFile();
     const reg = Registry.load(file);
@@ -2945,16 +2945,146 @@ describe("Registry write path, ephemeral batching, and cached reads (#1286)", ()
     reg.addSession(sessionRecord({ tabId: "t-flush" }));
     const writeSpy = vi.spyOn(atomicWrite, "writeTextAtomic");
 
-    reg.updateSessionEphemeral("t-flush", { sessionId: "s-123", cachedTitle: "Flushed" });
+    reg.updateSessionEphemeral("t-flush", {
+      cachedModified: "2026-10-01T00:00:01.000Z",
+      cachedTitle: "Flushed",
+    });
     expect(writeSpy).not.toHaveBeenCalled();
 
     reg.flush();
     expect(writeSpy).toHaveBeenCalledTimes(1);
-    expect(Registry.load(file).findSession("t-flush")?.sessionId).toBe("s-123");
+    const reloaded = Registry.load(file).findSession("t-flush");
+    expect(reloaded?.cachedModified).toBe("2026-10-01T00:00:01.000Z");
+    expect(reloaded?.cachedTitle).toBe("Flushed");
+    expect(reloaded?.sessionId).toBeNull();
 
     // Advancing past the original deadline triggers no redundant write.
     vi.advanceTimersByTime(5_000);
     expect(writeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists a sessionId change synchronously and clears a pending cached-field timer", () => {
+    vi.useFakeTimers();
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    reg.addProject("/abs/proj");
+    reg.addSession(sessionRecord({ tabId: "t-identity" }));
+    const writeSpy = vi.spyOn(atomicWrite, "writeTextAtomic");
+
+    reg.updateSessionEphemeral("t-identity", { cachedTitle: "Pending" });
+    expect(writeSpy).not.toHaveBeenCalled();
+
+    reg.updateSessionEphemeral("t-identity", { sessionId: "s-new" });
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    const reloaded = Registry.load(file).findSession("t-identity");
+    expect(reloaded?.sessionId).toBe("s-new");
+    expect(reloaded?.cachedTitle).toBe("Pending");
+
+    vi.advanceTimersByTime(5_000);
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed session identity write, keeps in-memory state, and retries on the timer", () => {
+    vi.useFakeTimers();
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    reg.addProject("/abs/proj");
+    reg.addSession(sessionRecord({ tabId: "t-id-fail", sessionId: "s-old" }));
+    const sink = vi.fn();
+    reg.setPersistenceErrorSink(sink);
+    const writeSpy = vi.spyOn(atomicWrite, "writeTextAtomic");
+    writeSpy.mockImplementationOnce(() => {
+      throw new Error("ENOSPC");
+    });
+
+    reg.updateSessionEphemeral("t-id-fail", { sessionId: "s-new" });
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(sink.mock.calls[0]?.[0]).toBe("session identity persist failed");
+    expect(sink.mock.calls[0]?.[1]).toBeInstanceOf(Error);
+    expect(reg.findSession("t-id-fail")?.sessionId).toBe("s-new");
+    expect(Registry.load(file).findSession("t-id-fail")?.sessionId).toBe("s-old");
+
+    vi.advanceTimersByTime(1_999);
+    expect(writeSpy).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(writeSpy).toHaveBeenCalledTimes(2);
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(Registry.load(file).findSession("t-id-fail")?.sessionId).toBe("s-new");
+  });
+
+  it("reports a failed deferred flush to the persistence sink and keeps dirty state", () => {
+    vi.useFakeTimers();
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    reg.addProject("/abs/proj");
+    reg.addSession(sessionRecord({ tabId: "t-def-fail" }));
+    const sink = vi.fn();
+    reg.setPersistenceErrorSink(sink);
+    const writeSpy = vi.spyOn(atomicWrite, "writeTextAtomic");
+    writeSpy.mockImplementationOnce(() => {
+      throw new Error("EIO");
+    });
+
+    reg.updateSessionEphemeral("t-def-fail", { cachedTitle: "Deferred" });
+    vi.advanceTimersByTime(2_000);
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(sink.mock.calls[0]?.[0]).toBe("deferred ephemeral flush failed");
+    expect(sink.mock.calls[0]?.[1]).toBeInstanceOf(Error);
+    expect(Registry.load(file).findSession("t-def-fail")?.cachedTitle).toBeNull();
+
+    reg.flush();
+    expect(Registry.load(file).findSession("t-def-fail")?.cachedTitle).toBe("Deferred");
+  });
+
+  it("reports an explicit flush failure before rethrowing and keeps dirty state", () => {
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    reg.addProject("/abs/proj");
+    reg.addSession(sessionRecord({ tabId: "t-flush-fail" }));
+    const sink = vi.fn();
+    reg.setPersistenceErrorSink(sink);
+    const writeSpy = vi.spyOn(atomicWrite, "writeTextAtomic");
+    writeSpy.mockImplementationOnce(() => {
+      throw new Error("ENOSPC");
+    });
+
+    reg.updateSessionEphemeral("t-flush-fail", { cachedTitle: "Pending" });
+    expect(() => reg.flush()).toThrow(/ENOSPC/);
+    expect(sink).toHaveBeenCalledWith("registry flush failed", expect.any(Error));
+
+    reg.flush();
+    expect(Registry.load(file).findSession("t-flush-fail")?.cachedTitle).toBe("Pending");
+  });
+
+  it("contains a throwing persistence sink on identity and timer paths", () => {
+    vi.useFakeTimers();
+    const file = tmpFile();
+    const reg = Registry.load(file);
+    reg.addProject("/abs/proj");
+    reg.addSession(sessionRecord({ tabId: "t-sink-throw" }));
+    const sink = vi.fn(() => {
+      throw new Error("sink boom");
+    });
+    reg.setPersistenceErrorSink(sink);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const writeSpy = vi.spyOn(atomicWrite, "writeTextAtomic");
+    writeSpy.mockImplementationOnce(() => {
+      throw new Error("ENOSPC");
+    });
+
+    expect(() => reg.updateSessionEphemeral("t-sink-throw", { sessionId: "s-first" })).not.toThrow();
+    expect(sink).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    writeSpy.mockImplementationOnce(() => {
+      throw new Error("EIO");
+    });
+    expect(() => vi.advanceTimersByTime(2_000)).not.toThrow();
+    expect(sink).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+
+    reg.flush();
+    expect(Registry.load(file).findSession("t-sink-throw")?.sessionId).toBe("s-first");
   });
 
   it("sync mutators still write before returning and clear any pending ephemeral timer", () => {

@@ -26,6 +26,7 @@ export type BreadcrumbKind =
   | "remote-token-regenerate"
   | "webhooks-enable"
   | "mcp-enable"
+  | "registry-persist"
   | "renderer-gone"
   | "renderer-reload"
   | "renderer-crash-loop"

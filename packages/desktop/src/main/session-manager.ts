@@ -123,6 +123,7 @@ import {
   type VaultProjectIdentity,
   normalizeControlFrame,
   observedFrameModel,
+  observedFrameSessionId,
   parseCapabilitySnapshot,
   type CapabilitySnapshot,
   planMessage,
@@ -789,21 +790,7 @@ export class SessionManager {
       getSessionsRoot: () => deps.getSessionsRoot(),
       broadcast: () => deps.broadcast(),
       onLineageVanished: (tabId) => deps.onLineageVanished?.(tabId),
-      onSessionObserved: (tabId, sessionId) => {
-        const entry = this.live.get(tabId);
-        if (entry?.kind !== "rpc-ui") return;
-        const previousSessionId = entry.record.sessionId;
-        if (previousSessionId && previousSessionId !== sessionId) {
-          this.#observedLeafByTab.delete(tabId);
-          this.deps.agents?.()?.endSessionParticipation(previousSessionId, "session-switch");
-        }
-        try {
-          deps.artifacts?.observeSource({lineageDir: path.resolve(deps.getSessionsRoot(), entry.record.lineageDir), runtimeKey: entry.runtimeKey, sessionId});
-        } catch (error) {
-          deps.send(CH.onRpcFrame, tabId, {type: "omp_ui_error", message: `Artifact provenance could not adopt the observed source: ${String(error)}`});
-        }
-        deps.planReviews?.()?.noteSessionId(tabId, sessionId);
-      },
+      onSessionObserved: this.noteSessionIdentityObserved.bind(this),
     });
     this.viewTracker = new ViewTracker();
     this.hibernation = new HibernationTracker({
@@ -1272,6 +1259,38 @@ export class SessionManager {
       send: deps.send,
       cli: deps.collabCli,
     });
+  }
+
+  private noteSessionIdentityObserved(tabId: string, sessionId: string): void {
+    const entry = this.live.get(tabId);
+    if (!entry) return;
+    const previousSessionId = entry.record.sessionId;
+    entry.record.sessionId = sessionId;
+    if (entry.kind !== "rpc-ui") return;
+    if (previousSessionId && previousSessionId !== sessionId) {
+      this.#observedLeafByTab.delete(tabId);
+      this.deps.agents?.()?.endSessionParticipation(previousSessionId, "session-switch");
+    }
+    try {
+      this.deps.artifacts?.observeSource({
+        lineageDir: path.resolve(this.deps.getSessionsRoot(), entry.record.lineageDir),
+        runtimeKey: entry.runtimeKey,
+        sessionId,
+      });
+    } catch (error) {
+      this.deps.send(CH.onRpcFrame, tabId, {
+        type: "omp_ui_error",
+        message: `Artifact provenance could not adopt the observed source: ${String(error)}`,
+      });
+    }
+    this.deps.planReviews?.()?.noteSessionId(tabId, sessionId);
+  }
+
+  private adoptObservedSessionId(tabId: string, sessionId: string): void {
+    const record = this.deps.registry.findSession(tabId);
+    if (!record || record.sessionId === sessionId) return;
+    this.deps.registry.updateSessionEphemeral(tabId, { sessionId });
+    this.noteSessionIdentityObserved(tabId, sessionId);
   }
 
   private tempBaseDir(): string {
@@ -1905,7 +1924,9 @@ export class SessionManager {
     try {
       if (req.origin === "resume") {
         if (this.live.has(req.resumeTabId)) return { tabId: req.resumeTabId };
-        const existing = this.deps.registry.sessions.find((s) => s.tabId === req.resumeTabId);
+        // findSession returns a mutable clone; the live entry owns this record
+        // and updates its sessionId when the lineage leaf is observed.
+        const existing = this.deps.registry.findSession(req.resumeTabId);
         if (!existing) throw new Error(`unknown session tab ${req.resumeTabId}`);
         if (
           existing.ephemeralWorkspace != null &&
@@ -2935,6 +2956,10 @@ export class SessionManager {
         const prCard = planReviewWakeDeliveredCard(frame);
         const prWakeId = prCard?.wakeId ?? fleetWakeAcknowledgedId(control);
         if (prWakeId !== null) this.deps.planReviews?.()?.onWakeDelivered(record.tabId, prWakeId);
+        if (this.live.get(record.tabId) === entry) {
+          const observedSessionId = observedFrameSessionId(frame);
+          if (observedSessionId !== null) this.adoptObservedSessionId(record.tabId, observedSessionId);
+        }
         // Track verified branch leaf ID and end/settle participation ONLY when Persistent Agents is enabled.
         if (this.deps.registry.getSetting("persistentAgentsEnabled") === true) {
           // Real omp-ui:tree bridge navigation publishes setStatus("omp-ui:tree", json) with leafId & navigation result.

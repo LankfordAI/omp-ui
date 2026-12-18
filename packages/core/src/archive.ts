@@ -2,10 +2,183 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import { isLineageDirName } from "./paths";
+import { parseSessionPrefix, readSessionHead } from "./session-file";
 
 export type SessionLocation =
   | { where: "active" | "archived"; filePath: string }
   | { where: "missing" };
+
+function sessionIdFromFileName(name: string): string | null {
+  if (name === "") return null;
+  const slash = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\"));
+  let base = slash >= 0 ? name.slice(slash + 1) : name;
+  if (base === "") return null;
+  if (base.endsWith(".gz")) base = base.slice(0, -3);
+  if (base.endsWith(".jsonl")) base = base.slice(0, -6);
+  const underscore = base.lastIndexOf("_");
+  if (underscore === -1) return null;
+  const id = base.slice(underscore + 1);
+  return id === "" ? null : id;
+}
+
+function parentSessionId(parentSession: string | undefined): string | null {
+  if (!parentSession) return null;
+  return sessionIdFromFileName(parentSession);
+}
+
+/** The session filename's timestamp prefix (before the first underscore), or its basename. */
+export function sessionFileStamp(filePath: string): string {
+  const name = path.basename(filePath);
+  const underscore = name.indexOf("_");
+  return underscore === -1 ? name : name.slice(0, underscore);
+}
+
+async function listActiveSessionEntries(dir: string): Promise<fs.Dirent[]> {
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.filter(
+    (entry) =>
+      entry.isFile() && entry.name.endsWith(".jsonl") && !entry.name.includes(".jsonl."),
+  );
+}
+
+interface ActiveGraphNode {
+  filePath: string;
+  fileName: string;
+  parentId: string | null;
+  children: Set<string>;
+  mtimeMs: number;
+  stamp: string;
+}
+
+async function buildActiveGraph(
+  dir: string,
+  entries?: readonly fs.Dirent[],
+): Promise<Map<string, ActiveGraphNode>> {
+  const matching = entries ?? (await listActiveSessionEntries(dir));
+  const nodes = new Map<string, ActiveGraphNode>();
+  const prepared = await Promise.all(
+    matching.map(async (entry) => {
+      const id = sessionIdFromFileName(entry.name);
+      if (id === null) return null;
+      const filePath = path.join(dir, entry.name);
+      try {
+        const [prefix, stat] = await Promise.all([
+          readSessionHead(filePath),
+          fs.promises.stat(filePath),
+        ]);
+        if (!stat.isFile()) return null;
+        const head = parseSessionPrefix(prefix);
+        return {
+          id,
+          filePath,
+          fileName: entry.name,
+          parentId: parentSessionId(head.parentSession),
+          mtimeMs: stat.mtimeMs,
+          stamp: sessionFileStamp(filePath),
+        };
+      } catch {
+        // Unreadable or vanished between readdir and read — skip.
+        return null;
+      }
+    }),
+  );
+  for (const node of prepared) {
+    if (node === null) continue;
+    nodes.set(node.id, {
+      filePath: node.filePath,
+      fileName: node.fileName,
+      parentId: node.parentId,
+      children: new Set(),
+      mtimeMs: node.mtimeMs,
+      stamp: node.stamp,
+    });
+  }
+  for (const [id, node] of nodes) {
+    if (node.parentId !== null && node.parentId !== id) {
+      const parent = nodes.get(node.parentId);
+      if (parent) parent.children.add(id);
+    }
+  }
+  return nodes;
+}
+
+function chooseNewestLeaf(
+  nodes: Map<string, ActiveGraphNode>,
+  startIds: readonly string[],
+): string | null {
+  const visited = new Set<string>();
+  const stack = [...startIds];
+  let best: ActiveGraphNode | null = null;
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const node = nodes.get(id);
+    if (!node) continue;
+    if (node.children.size === 0) {
+      if (
+        best === null ||
+        node.stamp > best.stamp ||
+        (node.stamp === best.stamp &&
+          (node.mtimeMs > best.mtimeMs ||
+            (node.mtimeMs === best.mtimeMs && node.fileName > best.fileName)))
+      ) {
+        best = node;
+      }
+      continue;
+    }
+    for (const child of node.children) stack.push(child);
+  }
+  return best?.filePath ?? null;
+}
+
+/** Follows the parentSession chain within one active lineage dir to its leaf. */
+export async function findLineageLeaf(filePath: string): Promise<string | null> {
+  if (!fs.existsSync(filePath)) return null;
+  const dir = path.dirname(filePath);
+  const entries = await listActiveSessionEntries(dir);
+  if (entries.length <= 1) return filePath;
+  const nodes = await buildActiveGraph(dir, entries);
+  const startId = sessionIdFromFileName(path.basename(filePath));
+  if (startId === null || !nodes.has(startId)) return filePath;
+  return chooseNewestLeaf(nodes, [startId]) ?? filePath;
+}
+
+/**
+ * Finds the active lineage leaf descended from `sessionId`, or the exact file
+ * when it still exists. Parentless descendants (parent archived) are reached
+ * through their header parentSession id.
+ */
+export async function findActiveLineageLeafForId(
+  activeDir: string,
+  sessionId: string,
+): Promise<string | null> {
+  const entries = await listActiveSessionEntries(activeDir);
+  if (entries.length === 0) return null;
+  const exact = entries.find((entry) => sessionIdFromFileName(entry.name) === sessionId);
+  if (exact) {
+    const exactPath = path.join(activeDir, exact.name);
+    const nodes = await buildActiveGraph(activeDir, entries);
+    const startId = sessionIdFromFileName(exact.name);
+    if (startId !== null) {
+      const leaf = chooseNewestLeaf(nodes, [startId]);
+      if (leaf) return leaf;
+    }
+    return exactPath;
+  }
+  const nodes = await buildActiveGraph(activeDir, entries);
+  const startIds: string[] = [];
+  for (const [id, node] of nodes) {
+    if (node.parentId === sessionId) startIds.push(id);
+  }
+  if (startIds.length === 0) return null;
+  return chooseNewestLeaf(nodes, startIds);
+}
 
 /** `<timestamp>_<sessionId><suffix>` match, files only. */
 async function findBySessionId(
@@ -53,9 +226,10 @@ export async function findNewestSessionFile(
 
 /**
  * Re-resolves a session's file on every call (omp gc relocates and gzips cold
- * sessions — cached absolute paths dangle; ADR-0003). Order: exact active →
- * exact archived → newest active (stale/absent id adopts that file's header
- * id) → newest archived → missing.
+ * sessions — cached absolute paths dangle; ADR-0003). Order: active lineage
+ * leaf for the id (parentSession chain, not mtime) → exact archived → newest
+ * active (stale/absent id adopts that file's header id) → newest archived →
+ * missing.
  */
 export async function resolveSessionLocation(
   sessionsRoot: string,
@@ -66,8 +240,8 @@ export async function resolveSessionLocation(
   const activeDir = path.join(sessionsRoot, lineageDir);
   const archivedDir = path.join(archiveRoot, lineageDir);
   if (sessionId) {
-    const active = await findBySessionId(activeDir, sessionId, ".jsonl");
-    if (active) return { where: "active", filePath: active };
+    const activeLeaf = await findActiveLineageLeafForId(activeDir, sessionId);
+    if (activeLeaf) return { where: "active", filePath: activeLeaf };
     const archived = await findBySessionId(archivedDir, sessionId, ".jsonl.gz");
     if (archived) return { where: "archived", filePath: archived };
   }

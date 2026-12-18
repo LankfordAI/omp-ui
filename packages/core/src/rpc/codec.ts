@@ -21,6 +21,7 @@ export { isObject };
 export {
   normalizeControlFrame,
   observedFrameModel,
+  observedFrameSessionId,
   observedFrameThinkingLevel,
   type RpcControlFrame,
   type WireRecord,

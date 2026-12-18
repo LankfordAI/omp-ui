@@ -305,6 +305,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
   sent: { channel: string; args: unknown[] }[];
   crumbs: BreadcrumbEntry[];
   sessionsRoot: string;
+  registryFile: string;
   tempBaseDir: string;
   restart(spawnGate?: SpawnGate): SessionManager;
 } {
@@ -452,9 +453,85 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     sent,
     crumbs,
     sessionsRoot,
+    registryFile,
     tempBaseDir,
     restart: (spawnGate?: SpawnGate): SessionManager =>
       track(spawnGate === undefined ? new SessionManager(deps) : new SessionManager({ ...deps, spawnGate })),
+  };
+}
+
+function writeLineageSessionFile(
+  filePath: string,
+  id: string,
+  parentSession: string | null,
+  title: string,
+  mtimeMs: number,
+): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const header: Record<string, unknown> = { type: "session", id, cwd: PROJECT };
+  if (parentSession !== null) header.parentSession = parentSession;
+  fs.writeFileSync(
+    filePath,
+    `${JSON.stringify({ type: "title", title })}\n${JSON.stringify(header)}\n`,
+  );
+  const time = new Date(mtimeMs);
+  fs.utimesSync(filePath, time, time);
+}
+
+function diskSession(registryFile: string, tabId: string): Core.OwnedSessionRecord | undefined {
+  const parsed = JSON.parse(fs.readFileSync(registryFile, "utf8")) as {
+    sessions?: Core.OwnedSessionRecord[];
+  };
+  return parsed.sessions?.find((session) => session.tabId === tabId);
+}
+
+function liveSessionRecord(
+  manager: SessionManager,
+  tabId: string,
+): Core.OwnedSessionRecord | undefined {
+  // SessionManager exposes its live entry map privately; tests inspect the mutable record directly.
+  const view = manager as unknown as {
+    live: Map<string, { record: Core.OwnedSessionRecord }>;
+  };
+  return view.live.get(tabId)?.record;
+}
+
+function identityHooks(): {
+  artifacts: SessionManagerDependencies["artifacts"];
+  planReviews: SessionManagerDependencies["planReviews"];
+  observeSource: Mock;
+  noteSessionId: Mock;
+} {
+  const observeSource = vi.fn();
+  const noteSessionId = vi.fn();
+  const planReviewManager = {
+    hostToolRoleForRecord: vi.fn().mockReturnValue("none"),
+    stagedInitialCommands: vi.fn().mockReturnValue([]),
+    preventsModeTransition: vi.fn().mockReturnValue(false),
+    preventsSettleHibernation: vi.fn().mockReturnValue(false),
+    suppressesTurnEnded: vi.fn().mockReturnValue(false),
+    onTurnStarted: vi.fn(),
+    onTurnEnded: vi.fn(),
+    onExit: vi.fn(),
+    onWakeDelivered: vi.fn(),
+    onHumanBuilderPrompt: vi.fn(),
+    disposeForDeletedTab: vi.fn(),
+    closeLinkForTab: vi.fn(),
+    noteSessionId,
+  } as never;
+  return {
+    observeSource,
+    noteSessionId,
+    artifacts: {
+      observeSource,
+      hasPreparedRefreshFor: vi.fn().mockReturnValue(false),
+      sourceExited: vi.fn(),
+      dropDraftsForLineage: vi.fn(),
+      admitPrompt: vi.fn(),
+      prepareRoutineRefresh: vi.fn(),
+    } as unknown as SessionManagerDependencies["artifacts"],
+    planReviews:
+      vi.fn().mockReturnValue(planReviewManager) as unknown as SessionManagerDependencies["planReviews"],
   };
 }
 
@@ -3409,6 +3486,121 @@ describe("lineage watcher broadcast throttle (issue #187)", () => {
       vi.useRealTimers();
     }
   }, 20_000);
+
+  it("adopts a descendant from an ancestor event and keeps the held leaf on replay", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { manager, registry, broadcast, sessionsRoot, registryFile } = setup({
+        mode: "rpc-ui",
+      });
+      const watcherEvents: Parameters<typeof Core.watchLineageDir>[1][] = [];
+      watchLineageDirMock.mockImplementation((_dir, onEvent) => {
+        watcherEvents.push(onEvent);
+        return vi.fn();
+      });
+      const lineage = path.join(sessionsRoot, LINEAGE);
+      const fileA = path.join(lineage, "2026-12-13T17-21-50-960Z_aaaa.jsonl");
+      const fileB = path.join(lineage, "2026-12-13T17-22-00-000Z_bbbb.jsonl");
+      writeLineageSessionFile(fileA, "aaaa", null, "Ancestor", 1_000);
+      writeLineageSessionFile(fileB, "bbbb", fileA, "Leaf", 2_000);
+      registry.updateSession(TAB, { sessionId: "aaaa" });
+      await manager.hydrateAll();
+      broadcast.mockClear();
+
+      watcherEvents[0]!({ kind: "session-file", filePath: fileA });
+      await flushUntil(() => registry.sessions[0]!.sessionId === "bbbb");
+      expect(registry.findSession(TAB)?.sessionId).toBe("bbbb");
+      expect(diskSession(registryFile, TAB)?.sessionId).toBe("bbbb");
+      expect(diskSession(registryFile, TAB)?.cachedTitle).toBe("Leaf");
+
+      writeLineageSessionFile(fileB, "bbbb", fileA, "Leaf Refreshed", 5_000);
+      watcherEvents[0]!({ kind: "session-file", filePath: fileA });
+      await flushUntil(
+        () => registry.sessions[0]!.cachedTitle === "Leaf Refreshed",
+      );
+      expect(registry.sessions[0]!.sessionId).toBe("bbbb");
+      expect(diskSession(registryFile, TAB)?.sessionId).toBe("bbbb");
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 20_000);
+});
+
+describe("lineage leaf identity adoption (#1806)", () => {
+  it("adopts session_info_update frames immediately", async () => {
+    const hooks = identityHooks();
+    const { manager, registry, sessionsRoot, registryFile } = setup({
+      mode: "rpc-ui",
+      artifacts: hooks.artifacts,
+      planReviews: hooks.planReviews,
+    });
+    await resume(manager);
+    const rpc = rpcInstances.at(-1)!;
+    expect(liveSessionRecord(manager, TAB)?.sessionId).toBeNull();
+
+    rpc.frame({ type: "session_info_update", sessionId: "bbbb" });
+
+    expect(registry.findSession(TAB)?.sessionId).toBe("bbbb");
+    expect(liveSessionRecord(manager, TAB)?.sessionId).toBe("bbbb");
+    expect(diskSession(registryFile, TAB)?.sessionId).toBe("bbbb");
+    expect(hooks.observeSource).toHaveBeenCalledTimes(1);
+    expect(hooks.observeSource).toHaveBeenCalledWith({
+      lineageDir: path.resolve(sessionsRoot, LINEAGE),
+      runtimeKey: expect.any(String),
+      sessionId: "bbbb",
+    });
+    expect(hooks.noteSessionId).toHaveBeenCalledTimes(1);
+    expect(hooks.noteSessionId).toHaveBeenCalledWith(TAB, "bbbb");
+  });
+
+  it("adopts successful get_state responses immediately", async () => {
+    const hooks = identityHooks();
+    const { manager, registry, sessionsRoot, registryFile } = setup({
+      mode: "rpc-ui",
+      artifacts: hooks.artifacts,
+      planReviews: hooks.planReviews,
+    });
+    await resume(manager);
+    const rpc = rpcInstances.at(-1)!;
+
+    rpc.frame({
+      type: "response",
+      id: "get-state-1",
+      command: "get_state",
+      success: true,
+      data: { sessionId: "cccc" },
+    });
+
+    expect(registry.findSession(TAB)?.sessionId).toBe("cccc");
+    expect(liveSessionRecord(manager, TAB)?.sessionId).toBe("cccc");
+    expect(diskSession(registryFile, TAB)?.sessionId).toBe("cccc");
+    expect(hooks.observeSource).toHaveBeenCalledTimes(1);
+    expect(hooks.observeSource).toHaveBeenCalledWith({
+      lineageDir: path.resolve(sessionsRoot, LINEAGE),
+      runtimeKey: expect.any(String),
+      sessionId: "cccc",
+    });
+    expect(hooks.noteSessionId).toHaveBeenCalledTimes(1);
+    expect(hooks.noteSessionId).toHaveBeenCalledWith(TAB, "cccc");
+  });
+
+  it("resumes the lineage leaf when the registry id is stale", async () => {
+    const { manager, registry, registryFile, sessionsRoot } = setup({ mode: "rpc-ui" });
+    const lineage = path.join(sessionsRoot, LINEAGE);
+    const fileA = path.join(lineage, "2026-12-13T17-21-50-960Z_aaaa.jsonl");
+    const fileB = path.join(lineage, "2026-12-13T17-22-00-000Z_bbbb.jsonl");
+    writeLineageSessionFile(fileA, "aaaa", null, "Ancestor", 2_000);
+    writeLineageSessionFile(fileB, "bbbb", fileA, "Leaf", 1_000);
+    registry.updateSession(TAB, { sessionId: "aaaa" });
+
+    await resume(manager);
+
+    const opts = RpcClientMock.mock.calls.at(-1)![0];
+    expect(opts.resumeSessionId).toBe("bbbb");
+    expect(registry.findSession(TAB)?.sessionId).toBe("bbbb");
+    expect(registry.findSession(TAB)?.cachedTitle).toBe("Leaf");
+    expect(diskSession(registryFile, TAB)?.sessionId).toBe("bbbb");
+  });
 });
 
 describe("turn latch published state (issue #434)", () => {

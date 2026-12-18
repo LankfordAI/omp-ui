@@ -1373,6 +1373,12 @@ function writeRegistry(file: string, data: RegistryData): void {
 /** Fixed-deadline batching window for ephemeral recency-field writes (#1286). */
 const EPHEMERAL_FLUSH_MS = 2_000;
 
+/** Receives persistence failures from deferred timers and identity writes. */
+export type RegistryPersistenceErrorSink = (
+  message: string,
+  error: unknown,
+) => void;
+
 /** Keys allowed on the deferred ephemeral write path — all self-heal on next build (#1286). */
 export type EphemeralSessionPatch = Partial<
   Pick<OwnedSessionRecord, "cachedModified" | "cachedTitle" | "sessionId">
@@ -1558,10 +1564,28 @@ export class Registry {
   #cachedSessions: readonly OwnedSessionRecord[] | null = null;
   #dirty = false;
   #flushTimer: ReturnType<typeof setTimeout> | null = null;
+  #persistenceErrorSink: RegistryPersistenceErrorSink | null = null;
 
   private constructor(file: string, data: RegistryData) {
     this.#file = file;
     this.#data = data;
+  }
+
+  setPersistenceErrorSink(sink: RegistryPersistenceErrorSink | null): void {
+    this.#persistenceErrorSink = sink;
+  }
+
+  #reportPersistenceError(message: string, error: unknown): void {
+    const sink = this.#persistenceErrorSink;
+    if (sink !== null) {
+      try {
+        sink(message, error);
+        return;
+      } catch {
+        // A sink failure must never escape a timer or persistence path.
+      }
+    }
+    console.warn("[registry] " + message + ":", error);
   }
 
   static load(file: string, options?: { defaultThemeSharingOn?: boolean }): Registry {
@@ -1648,7 +1672,7 @@ export class Registry {
         this.#dirty = false;
       } catch (err) {
         // Keep #dirty set so the next arm or explicit flush() retries; never throw from void timer.
-        console.warn("[registry] deferred ephemeral flush failed:", err);
+        this.#reportPersistenceError("deferred ephemeral flush failed", err);
       }
     }, EPHEMERAL_FLUSH_MS);
     this.#flushTimer.unref?.();
@@ -1661,8 +1685,13 @@ export class Registry {
       this.#flushTimer = null;
     }
     if (!this.#dirty) return;
-    writeRegistry(this.#file, this.#data);
-    this.#dirty = false;
+    try {
+      writeRegistry(this.#file, this.#data);
+      this.#dirty = false;
+    } catch (err) {
+      this.#reportPersistenceError("registry flush failed", err);
+      throw err;
+    }
   }
 
   /**
@@ -2161,9 +2190,11 @@ export class Registry {
   }
 
   /**
-   * Deferred persistence path restricted to the three self-healing recency
-   * fields (`cachedModified`, `cachedTitle`, `sessionId`) (#1286). Applies
-   * immediately in memory and arms a fixed-deadline flush timer (max 2 s).
+   * Deferred persistence path restricted to the three recency fields
+   * (`cachedModified`, `cachedTitle`, `sessionId`) (#1286). Cached display
+   * fields remain deferred on a fixed-deadline flush timer (max 2 s).
+   * `sessionId` is not self-healing when an older file still exists, so an
+   * identity change writes synchronously (#1806).
    */
   updateSessionEphemeral(
     tabId: string,
@@ -2185,8 +2216,22 @@ export class Registry {
     Object.assign(record, patch);
     this.#data = draft;
     this.#cachedSessions = null;
-    this.#dirty = true;
-    this.#armFlushTimer();
+    const identityChanged =
+      patch.sessionId !== undefined && !Object.is(existing.sessionId, patch.sessionId);
+    if (identityChanged) {
+      try {
+        writeRegistry(this.#file, this.#data);
+        this.#dirty = false;
+        this.#clearPendingFlush();
+      } catch (err) {
+        this.#reportPersistenceError("session identity persist failed", err);
+        this.#dirty = true;
+        this.#armFlushTimer();
+      }
+    } else {
+      this.#dirty = true;
+      this.#armFlushTimer();
+    }
     return structuredClone(record);
   }
 

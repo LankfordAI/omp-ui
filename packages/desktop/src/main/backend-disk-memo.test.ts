@@ -229,6 +229,59 @@ describe("MainBackend disk memo and cached history titles (#1286)", () => {
     expect(hydrateSessionFileMock.mock.calls[2]?.[0]).toBe(fileA);
   });
 
+  it("persists the adopted lineage leaf identity and keys the memo on it", async () => {
+    const fileB = path.join(
+      sessionsRoot,
+      "lin-leaf",
+      "2026-12-13T17-22-00-000Z_s-b.jsonl",
+    );
+    writeTranscript(fileB, 0.1, 100);
+    seedRegistry(registryFile, {
+      projects: [PROJECT],
+      sessions: [
+        ownedSessionRecord({
+          tabId: "tab-leaf",
+          sessionId: "s-a",
+          lineageDir: "lin-leaf",
+          projectCwd: PROJECT.path,
+          cachedTitle: "Alpha",
+          cachedModified: "2026-12-13T17-21-50.960Z",
+        }),
+      ],
+    });
+    resolveSessionLocationMock.mockResolvedValue({ where: "active", filePath: fileB });
+    hydrateSessionFileMock.mockResolvedValue({
+      id: "s-b",
+      title: "Beta",
+      status: "idle",
+      mtime: new Date("2026-12-13T17:22:00.000Z"),
+    });
+
+    backend = new MainBackend(win as never, registryFile, {
+      historyEnv: { PI_CODING_AGENT_DIR: agentDir },
+    });
+    backend.registerIpc();
+
+    const state = (await invoke(CH.getState)) as BackendState;
+    expect(state.projects[0]!.sessions[0]!.title).toBe("Beta");
+    expect(backendRegistry(backend).findSession("tab-leaf")?.sessionId).toBe("s-b");
+    const persisted = JSON.parse(fs.readFileSync(registryFile, "utf8")) as {
+      sessions: Array<{ tabId: string; sessionId: string | null }>;
+    };
+    const persistedSession = persisted.sessions.find((session) => session.tabId === "tab-leaf");
+    expect(persistedSession?.sessionId).toBe("s-b");
+
+    // MainBackend exposes the per-record disk memo privately; tests inspect the stored key directly.
+    const memoView = backend as unknown as { diskMemo: Map<string, { key: string }> };
+    const memo = memoView.diskMemo.get("tab-leaf");
+    expect(memo?.key).toContain("|s-b|");
+    expect(memo?.key).not.toContain("|s-a|");
+
+    await invoke(CH.getState);
+    expect(resolveSessionLocationMock).toHaveBeenCalledTimes(1);
+    expect(hydrateSessionFileMock).toHaveBeenCalledTimes(1);
+  });
+
   it("invalidates a memoized record when its lineage watcher emits vanished", async () => {
     const lineageDir = path.join(sessionsRoot, "lin-v");
     const fileV = path.join(lineageDir, "2026-10-01_s-v.jsonl");

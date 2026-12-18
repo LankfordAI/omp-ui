@@ -187,7 +187,7 @@ export {
 } from "./spawn-request";
 export * from "./backend-arg-codecs";
 export * from "./backend-channels";
-export { Registry, planHandoffDescendants, booleanMapEquals, swarmWorkerTabIds, planReviewPlannerTabId, type EphemeralSessionPatch, type RegistrySettings } from "./registry";
+export { Registry, planHandoffDescendants, booleanMapEquals, swarmWorkerTabIds, planReviewPlannerTabId, type EphemeralSessionPatch, type RegistryPersistenceErrorSink, type RegistrySettings } from "./registry";
 export { spawnOmp, spawnOmpLogin, spawnOmpTui, spawnShell, isOmpLoginProgram, ompLoginArgs, ompTuiArgs, type PtyHandle } from "./pty";
 export { batched } from "./pty-batch";
 export * from "./session-command";
@@ -809,8 +809,11 @@ export {
 } from "./documents";
 export {
   deleteSessionFiles,
+  findActiveLineageLeafForId,
+  findLineageLeaf,
   findNewestSessionFile,
   resolveSessionLocation,
+  sessionFileStamp,
   unarchiveSession,
   type SessionLocation,
 } from "./archive";
@@ -828,6 +831,7 @@ export {
   isObject,
   normalizeControlFrame,
   observedFrameModel,
+  observedFrameSessionId,
   observedFrameThinkingLevel,
   serializeRpcCommand,
   type RpcControlFrame,
