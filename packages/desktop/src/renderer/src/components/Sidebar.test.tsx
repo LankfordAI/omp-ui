@@ -2967,6 +2967,55 @@ describe("Sidebar view controls (#1807)", () => {
     expect(sheetDialog?.getAttribute("aria-modal")).toBe("true");
   });
 
+  it("renders the view trigger inside the search bar with bg-hover active styling in desktop and compact modes", () => {
+    renderSidebar();
+    const searchBar = document.body.querySelector<HTMLElement>("[data-sidebar-search]");
+    const searchInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]');
+    const trigger = viewTrigger();
+    expect(searchBar).not.toBeNull();
+    expect(searchInput).not.toBeNull();
+    expect(searchBar?.contains(searchInput!)).toBe(true);
+    expect(searchBar?.contains(trigger)).toBe(true);
+
+    // Opening popover applies bg-hover + text-ink (not bg-raised).
+    act(() => trigger.click());
+    expect(dialog()).not.toBeNull();
+    expect(trigger.className).toContain("bg-hover");
+    expect(trigger.className).toContain("text-ink");
+    expect(trigger.className).not.toContain("bg-raised");
+
+    // Selecting a non-default filter keeps bg-hover and renders the view dot inside the trigger after closing.
+    clickButtonByText(dialog()!, "Worktree");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(dialog()).toBeNull();
+    expect(trigger.className).toContain("bg-hover");
+    expect(trigger.querySelector("[data-sidebar-view-dot]")).not.toBeNull();
+
+    // Compact shell mode keeps the trigger inside the search bar at size-7 and opens the bottom Sheet.
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((q: string) => ({
+        matches: q === COMPACT_SHELL_QUERY,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+    useStore.setState({ compactSurface: "sessions" });
+    renderSidebar();
+    const compactSearchBar = document.body.querySelector<HTMLElement>("[data-sidebar-search]");
+    const compactTrigger = viewTrigger();
+    expect(compactSearchBar?.contains(compactTrigger)).toBe(true);
+    expect(compactTrigger.className).toContain("size-7");
+    act(() => compactTrigger.click());
+    const sheetDialog = dialog();
+    expect(sheetDialog).not.toBeNull();
+    expect(sheetDialog?.getAttribute("aria-modal")).toBe("true");
+  });
+
   it("applies facets with removable chips and Clear all, auto-expanding collapsed sections and groups without losing stored collapse state", () => {
     const base = state.projects[0]!.sessions[0]!;
     const worktree = { path: "/wt/a", branch: "feat/a", base: "main", createdAt: "2026-08-03T00:00:00.000Z" };
