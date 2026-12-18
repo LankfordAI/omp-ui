@@ -166,6 +166,14 @@ describe("provider-oauth IPC", () => {
     ]);
     expect(rows).toEqual([
       {
+        id: "stencil",
+        providerId: "stencil",
+        label: "Stencil (omp pass)",
+        hint: "omp pass — models appear as stencil/…",
+        credentials: [],
+        accountsUnsupported: false,
+      },
+      {
         id: "google-ai-ultra",
         providerId: "google-ai-ultra",
         label: "Google AI Ultra",
