@@ -501,6 +501,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     updateSession: (tabId, patch) => input.registry.updateSession(tabId, patch),
     autoSettleDefault: () => input.registry.getSetting("autoSettleMergedPullRequests"),
     isLive: (tabId) => manager.isLive(tabId),
+    liveStartedAt: (tabId) => manager.liveStartedAt(tabId),
     isTurnRunning: (tabId) => manager.isTurnRunning(tabId),
     settle: (tabId) => manager.settleSession(tabId),
     reclaimMergedWorktree: (tabId) => manager.reclaimMergedWorktree(tabId),

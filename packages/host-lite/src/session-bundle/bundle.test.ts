@@ -1069,7 +1069,7 @@ describe("session bundle", () => {
     }
   });
 
-  it("refreshes linked PR state on terminal turn end without settling until refreshPullRequests runs, and reads drifted worktree HEAD branch", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
+  it("refreshes linked PR state on terminal turn end, settles at debounce, and reads drifted worktree HEAD branch", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-pr-turn-end-"));
     try {
       const { deps, registry } = fakeDeps(bundle, base);
@@ -1181,23 +1181,24 @@ describe("session bundle", () => {
       prState = "merged";
       rpcSend("tab-pr", { type: "prompt", id: "prompt-1", message: "merge the PR" });
 
-      // Wait for the debounced turn-end link-only refresh to persist `merged` and broadcast.
+      // Wait for the debounced turn-end refresh to persist `merged`, settle, and broadcast Undo.
       await waitFor(() => {
         const rec = registry.sessions.find((s) => s.tabId === "tab-pr") as
           | { pullRequests?: Array<{ state: string }> }
           | undefined;
-        return rec?.pullRequests?.[0]?.state === "merged";
+        return rec?.pullRequests?.[0]?.state === "merged" &&
+          events.some((e) => e.channel === bundle.CH.onSessionsAutoSettled);
       });
       expect(queriedBranches.some((b) => b.includes("feat-drifted"))).toBe(true);
-      expect(events.some((e) => e.channel === bundle.CH.onSessionsAutoSettled)).toBe(false);
+      expect(events.filter((e) => e.channel === bundle.CH.onSessionsAutoSettled)).toHaveLength(1);
       const afterTurnEnd = registry.sessions.find((s) => s.tabId === "tab-pr") as {
         settledAtMs?: number | null;
       };
-      expect(afterTurnEnd.settledAtMs).toBeNull();
+      expect(afterTurnEnd.settledAtMs).not.toBeNull();
 
-      // Explicit refreshPullRequests runs the full poll and settles the queued session.
+      // Explicit refreshPullRequests runs the full poll without settling a second time.
       await call("refreshPullRequests", "tab-pr");
-      expect(events.some((e) => e.channel === bundle.CH.onSessionsAutoSettled)).toBe(true);
+      expect(events.filter((e) => e.channel === bundle.CH.onSessionsAutoSettled)).toHaveLength(1);
 
       await lite.dispose();
     } finally {
