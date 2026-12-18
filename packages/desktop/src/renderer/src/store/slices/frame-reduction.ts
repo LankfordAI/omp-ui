@@ -1290,15 +1290,21 @@ export function createFrameReductionSlice(
           const delta = strField(frame, "delta");
           if (recordId !== undefined && delta !== undefined) {
             const currentCards = tab.asideCards;
+            let targetIdx = -1;
+            if (currentCards !== undefined && currentCards.length > 0) {
+              targetIdx = currentCards.findIndex(
+                (c) => c.recordId === recordId && c.status === "running",
+              );
+              if (targetIdx === -1) {
+                targetIdx = currentCards.findIndex(
+                  (c) => c.recordId === null && c.status === "running",
+                );
+              }
+            }
             const nextCards =
-              currentCards !== undefined &&
-              currentCards.some(
-                (c) => (c.recordId === recordId || c.recordId === null) && c.status === "running",
-              )
-                ? currentCards.map((c) =>
-                    (c.recordId === recordId || c.recordId === null) && c.status === "running"
-                      ? { ...c, recordId, answer: c.answer + delta }
-                      : c,
+              targetIdx !== -1 && currentCards !== undefined
+                ? currentCards.map((c, idx) =>
+                    idx === targetIdx ? { ...c, recordId, answer: c.answer + delta } : c,
                   )
                 : currentCards;
             m.patchRpc(tabId, {

@@ -421,7 +421,7 @@ export function createSideQuestionsSlice(
           : c,
       ),
     });
-    void cancelSideQuestion(tabId);
+    await cancelSideQuestion(tabId).catch(() => {});
     for (const card of pending) {
       const ok = await get().sendPrompt(tabId, card.question, "prompt");
       const current = get().rpc[tabId]?.asideCards ?? [];
