@@ -1387,8 +1387,9 @@ export function Sidebar() {
       <div className="shrink-0 border-b border-line px-3 py-2.5">
         <div className="flex flex-nowrap items-center gap-1.5">
           <div
+            data-sidebar-search
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-transparent bg-raised px-2",
+              "flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-transparent bg-raised pl-2 pr-1",
               "transition-colors duration-150 focus-within:border-ink-mid",
               compact ? "h-9" : "h-7",
             )}
@@ -1411,37 +1412,41 @@ export function Sidebar() {
                   {lists === null ? 0 : lists.counts.total}
                 </span>
                 {query.length > 0 && (
-                  <IconButton label="Clear filter" onClick={() => setQuery("")} className="size-5">
+                  <IconButton
+                    label="Clear filter"
+                    onClick={() => setQuery("")}
+                    className={compact ? "size-7" : "size-5"}
+                  >
                     <IconClose className="size-3.5" />
                   </IconButton>
                 )}
               </>
             )}
+            <button
+              ref={viewTriggerRef}
+              type="button"
+              aria-label="View — filter, sort, and group sessions"
+              aria-pressed={viewMenuOpen}
+              aria-haspopup="dialog"
+              {...tipProps("View — filter, sort, and group sessions")}
+              onClick={() => setViewMenuOpen((open) => !open)}
+              className={cn(
+                "relative grid shrink-0 place-items-center rounded text-ink-dim",
+                "transition-[background-color,color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.94] motion-reduce:active:scale-100",
+                (viewMenuOpen || nonDefaultView) && "bg-hover text-ink",
+                compact ? "size-7" : "size-5",
+              )}
+            >
+              <IconTune />
+              {nonDefaultView && (
+                <span
+                  data-sidebar-view-dot
+                  aria-hidden
+                  className="pointer-events-none absolute right-0.5 top-0.5 size-1.5 rounded-full bg-iris"
+                />
+              )}
+            </button>
           </div>
-          <button
-            ref={viewTriggerRef}
-            type="button"
-            aria-label="View — filter, sort, and group sessions"
-            aria-pressed={viewMenuOpen}
-            aria-haspopup="dialog"
-            {...tipProps("View — filter, sort, and group sessions")}
-            onClick={() => setViewMenuOpen((open) => !open)}
-            className={cn(
-              "relative grid shrink-0 place-items-center rounded-md text-ink-dim",
-              "transition-[background-color,color,transform] duration-150 hover:bg-hover hover:text-ink active:scale-[0.94] motion-reduce:active:scale-100",
-              (viewMenuOpen || nonDefaultView) && "bg-raised text-ink",
-              headerButton,
-            )}
-          >
-            <IconTune />
-            {nonDefaultView && (
-              <span
-                data-sidebar-view-dot
-                aria-hidden
-                className="pointer-events-none absolute right-1 top-1 size-1.5 rounded-full bg-iris"
-              />
-            )}
-          </button>
           <IconButton
             label="New session — pick a project"
             keys={newSessionKeys}
