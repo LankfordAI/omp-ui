@@ -2,7 +2,12 @@
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SIDEBAR_ENTER_DURATION_MS, SIDEBAR_FLIP_DURATION_MS, useSidebarRowFlip } from "./sidebar-flip";
+import {
+  SIDEBAR_ENTER_DURATION_MS,
+  SIDEBAR_FLIP_BULK_THRESHOLD,
+  SIDEBAR_FLIP_DURATION_MS,
+  useSidebarRowFlip,
+} from "./sidebar-flip";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -72,13 +77,15 @@ function Harness({
   items,
   tops,
   scrollTop = 0,
+  suppressToken = false,
 }: {
   items: string[];
   tops: Record<string, number>;
   scrollTop?: number;
+  suppressToken?: string | boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useSidebarRowFlip(ref, items.join(","));
+  useSidebarRowFlip(ref, items.join(","), suppressToken);
   return (
     <div
       ref={(el) => {
@@ -108,13 +115,18 @@ function Harness({
   );
 }
 
-function renderHarness(items: string[], tops: Record<string, number>, scrollTop = 0): void {
+function renderHarness(
+  items: string[],
+  tops: Record<string, number>,
+  scrollTop = 0,
+  suppressToken: string | boolean = false,
+): void {
   if (!host) {
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
   }
-  act(() => root!.render(<Harness items={items} tops={tops} scrollTop={scrollTop} />));
+  act(() => root!.render(<Harness items={items} tops={tops} scrollTop={scrollTop} suppressToken={suppressToken} />));
 }
 
 beforeEach(() => {
@@ -175,6 +187,29 @@ describe("useSidebarRowFlip (#1427)", () => {
     reducedMotion = true;
     renderHarness(["a", "b"], { a: 10, b: 60 });
     renderHarness(["b", "a"], { b: 10, a: 60 });
+    expect(calls.size).toBe(0);
+  });
+
+  it("skips WAAPI animations when suppressToken is true or changes, while updating measured positions", () => {
+    renderHarness(["a", "b"], { a: 10, b: 60 }, 0, "open:none");
+    renderHarness(["b", "a"], { b: 10, a: 60 }, 0, "activity:none");
+    expect(calls.size).toBe(0);
+
+    // Subsequent single-row move under the same token still animates from the newly captured positions.
+    renderHarness(["a", "b"], { a: 10, b: 60 }, 0, "activity:none");
+    expect(calls.get("a")).toHaveLength(1);
+    expect(calls.get("b")).toHaveLength(1);
+  });
+
+  it("skips WAAPI animations when moved rows exceed SIDEBAR_FLIP_BULK_THRESHOLD (#1807)", () => {
+    const count = SIDEBAR_FLIP_BULK_THRESHOLD + 2;
+    const initial = Array.from({ length: count }, (_, i) => `r${i}`);
+    const initialTops = Object.fromEntries(initial.map((id, i) => [id, i * 40]));
+    const reversed = [...initial].reverse();
+    const reversedTops = Object.fromEntries(reversed.map((id, i) => [id, i * 40]));
+
+    renderHarness(initial, initialTops);
+    renderHarness(reversed, reversedTops);
     expect(calls.size).toBe(0);
   });
 });

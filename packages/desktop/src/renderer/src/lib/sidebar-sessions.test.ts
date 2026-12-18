@@ -8,9 +8,36 @@ import type {
 import { describe, expect, it } from "vitest";
 import { backendState, remoteInstance } from "../test/fixtures";
 import { projectIdentitySeed } from "./repository-members";
-import { buildAttentionEntries, buildSidebarLists, sidebarListsSignature, type SidebarEntry } from "./sidebar-sessions";
+import {
+  buildAttentionEntries,
+  buildSidebarLists,
+  sidebarListsSignature,
+  sidebarRowKey,
+  type SidebarEntry,
+  type SidebarGroup,
+} from "./sidebar-sessions";
+import {
+  CHATS_PROJECT_SEED,
+  DEFAULT_SIDEBAR_VIEW,
+  EMPTY_SIDEBAR_FILTERS,
+  LOCAL_MACHINE_ID,
+  NO_PROJECT_SEED,
+  type SidebarView,
+} from "./sidebar-view";
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
+
+function view(patch: Partial<Omit<SidebarView, "filters">> & { filters?: Partial<SidebarView["filters"]> } = {}): SidebarView {
+  return {
+    ...DEFAULT_SIDEBAR_VIEW,
+    ...patch,
+    filters: { ...EMPTY_SIDEBAR_FILTERS, ...patch.filters },
+  };
+}
+
+function flatEntries(groups: readonly SidebarGroup[]): SidebarEntry[] {
+  return groups.flatMap((g) => g.entries);
+}
 
 function session(tabId: string, patch: Partial<SessionSummary> = {}): SessionSummary {
   return {
@@ -88,8 +115,13 @@ function group(
   };
 }
 
-function ids(entries: SidebarEntry[]): string[] {
-  return entries.map((entry) => entry.session.tabId);
+function ids(entries: readonly SidebarEntry[] | readonly SidebarGroup[]): string[] {
+  if (entries.length === 0) return [];
+  const first = entries[0]!;
+  if ("entries" in first) {
+    return (entries as readonly SidebarGroup[]).flatMap((g) => g.entries.map((e) => e.session.tabId));
+  }
+  return (entries as readonly SidebarEntry[]).map((entry) => entry.session.tabId);
 }
 
 describe("buildSidebarLists", () => {
@@ -105,10 +137,11 @@ describe("buildSidebarLists", () => {
       ],
     });
 
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
 
     expect(ids(lists.active)).toEqual(["live"]);
     expect(ids(lists.settled)).toEqual(["dormant", "archived", "missing"]);
+    expect(lists.counts).toEqual({ active: 1, working: 0, settled: 3, total: 4 });
   });
 
   it("orders project sessions, chats, and remote sessions together by open order", () => {
@@ -140,7 +173,7 @@ describe("buildSidebarLists", () => {
       ],
     });
 
-    const { active } = buildSidebarLists(state, "");
+    const { active } = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
 
     expect(ids(active)).toEqual([
       "chat",
@@ -163,10 +196,10 @@ describe("buildSidebarLists", () => {
       ],
     });
 
-    const { active } = buildSidebarLists(state, "");
+    const { active } = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
 
     expect(
-      active.map(({ session: s, instanceId, nickname, project, reachable }) => ({
+      flatEntries(active).map(({ session: s, instanceId, nickname, project, reachable }) => ({
         id: s.tabId,
         instanceId,
         nickname,
@@ -197,7 +230,7 @@ describe("buildSidebarLists", () => {
       ],
     });
 
-    const { active } = buildSidebarLists(state, "");
+    const active = flatEntries(buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW).active);
     const face = (id: string) => active.find((e) => e.session.tabId === id)?.project;
 
     // One repository, one hue and one icon across machines: the remote
@@ -231,7 +264,7 @@ describe("buildSidebarLists", () => {
       ],
     });
 
-    const pick = (query: string): string[] => ids(buildSidebarLists(state, query).active);
+    const pick = (query: string): string[] => ids(buildSidebarLists(state, view({ query })).active);
 
     expect(pick("  AUTH ")).toEqual(["by-title"]);
     expect(pick("parser")).toEqual(["by-plan"]);
@@ -254,8 +287,8 @@ describe("buildSidebarLists", () => {
       ],
     });
 
-    const lists = buildSidebarLists(state, "");
-    const all = [...lists.active, ...lists.settled];
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
+    const all = [...flatEntries(lists.active), ...flatEntries(lists.settled)];
 
     expect(ids(all)).not.toContain("mine");
     expect(Object.fromEntries(all.map((e) => [e.session.tabId, e.reachable]))).toEqual({
@@ -280,11 +313,11 @@ describe("buildSidebarLists", () => {
     const state = backendState({ projects: [group("/a", "alpha", [implementation, plan])] });
 
     // The query hides the plan row, but resolution ran over the full set.
-    const lists = buildSidebarLists(state, "ship");
+    const lists = buildSidebarLists(state, view({ query: "ship" }));
 
     expect(ids(lists.active)).toEqual(["impl"]);
-    expect(lists.active[0]!.handoff.source).toBe(plan);
-    expect(buildSidebarLists(state, "").settled[0]!.handoff.hasDescendants).toBe(true);
+    expect(flatEntries(lists.active)[0]!.handoff.source).toBe(plan);
+    expect(flatEntries(buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW).settled)[0]!.handoff.hasDescendants).toBe(true);
   });
 });
 
@@ -293,7 +326,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("idle"), session("busy", { turnRunning: true })])],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.active)).toEqual(["idle"]);
     expect(ids(lists.working)).toEqual(["busy"]);
   });
@@ -303,7 +336,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("pty", { mode: "pty" })])],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.active)).toEqual(["pty"]);
     expect(lists.working).toEqual([]);
   });
@@ -312,7 +345,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("busy", { turnRunning: true, snoozed: true })])],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.snoozed)).toEqual(["busy"]);
     expect(lists.working).toEqual([]);
     expect(lists.active).toEqual([]);
@@ -322,7 +355,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("dormant", { live: "dormant", snoozed: true })])],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.snoozed)).toEqual(["dormant"]);
     expect(lists.settled).toEqual([]);
   });
@@ -337,7 +370,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.snoozed)).toEqual(["idle", "busy", "dormant"]);
     expect(lists.active).toEqual([]);
     expect(lists.working).toEqual([]);
@@ -355,7 +388,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.working)).toEqual(["w-new", "w-old"]);
     expect(ids(lists.snoozed)).toEqual(["s-new", "s-old"]);
   });
@@ -364,7 +397,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("parked", { snoozed: true, title: "Parked plan" })])],
     });
-    const lists = buildSidebarLists(state, "parked");
+    const lists = buildSidebarLists(state, view({ query: "parked" }));
     expect(ids(lists.snoozed)).toEqual(["parked"]);
     expect(lists.active).toEqual([]);
   });
@@ -378,7 +411,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.active)).toEqual(["asking"]);
     expect(ids(lists.working)).toEqual(["busy"]);
   });
@@ -394,7 +427,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("plan", { turnRunning: true, pendingPlan })])],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.active)).toEqual(["plan"]);
     expect(lists.working).toEqual([]);
   });
@@ -407,7 +440,7 @@ describe("Working and Snoozed sections (issue #935)", () => {
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.snoozed)).toEqual(["parked"]);
     expect(lists.active).toEqual([]);
     expect(lists.working).toEqual([]);
@@ -419,7 +452,7 @@ describe("background work in flight (issue #1026)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("bg", { turnRunning: false })])],
     });
-    const lists = buildSidebarLists(state, "", new Set(["bg"]));
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW, { backgroundWorkTabIds: new Set(["bg"]) });
     expect(ids(lists.working)).toEqual(["bg"]);
     expect(lists.active).toEqual([]);
   });
@@ -428,7 +461,7 @@ describe("background work in flight (issue #1026)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("bg-asking", { turnRunning: false, awaitingHumanAnswer: true })])],
     });
-    const lists = buildSidebarLists(state, "", new Set(["bg-asking"]));
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW, { backgroundWorkTabIds: new Set(["bg-asking"]) });
     expect(ids(lists.active)).toEqual(["bg-asking"]);
     expect(lists.working).toEqual([]);
   });
@@ -444,7 +477,7 @@ describe("background work in flight (issue #1026)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("bg-plan", { turnRunning: false, pendingPlan })])],
     });
-    const lists = buildSidebarLists(state, "", new Set(["bg-plan"]));
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW, { backgroundWorkTabIds: new Set(["bg-plan"]) });
     expect(ids(lists.active)).toEqual(["bg-plan"]);
     expect(lists.working).toEqual([]);
   });
@@ -458,7 +491,9 @@ describe("background work in flight (issue #1026)", () => {
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "", new Set(["bg-pin", "bg-snoozed"]));
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW, {
+      backgroundWorkTabIds: new Set(["bg-pin", "bg-snoozed"]),
+    });
     expect(ids(lists.pinned)).toEqual(["bg-pin"]);
     expect(ids(lists.snoozed)).toEqual(["bg-snoozed"]);
     expect(lists.working).toEqual([]);
@@ -468,7 +503,7 @@ describe("background work in flight (issue #1026)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [session("idle", { turnRunning: false })])],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.active)).toEqual(["idle"]);
     expect(lists.working).toEqual([]);
   });
@@ -486,7 +521,7 @@ describe("Pinned group (issue #981)", () => {
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.pinned)).toEqual(["busy-pin", "late-pin"]);
     expect(ids(lists.active)).toEqual(["idle"]);
     expect(lists.working).toEqual([]);
@@ -502,7 +537,7 @@ describe("Pinned group (issue #981)", () => {
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(lists.pinned).toEqual([]);
     expect(ids(lists.settled)).toEqual(["gone"]);
     expect(ids(lists.snoozed)).toEqual(["parked"]);
@@ -514,7 +549,7 @@ describe("Pinned group (issue #981)", () => {
     const state = backendState({
       projects: [group("/a", "alpha", [legacy as SessionSummary])],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(lists.pinned).toEqual([]);
     expect(ids(lists.working)).toEqual(["old-host"]);
   });
@@ -533,7 +568,7 @@ describe("settledAtMs persistence across restarts and reboots (issue #1137)", ()
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.pinned)).toEqual(["restarted-pinned"]);
     expect(ids(lists.active)).toEqual(["restarted-active"]);
     expect(ids(lists.settled)).toEqual(["deliberately-settled", "archived-unsettled", "missing-unsettled"]);
@@ -545,7 +580,7 @@ describe("settledAtMs persistence across restarts and reboots (issue #1137)", ()
     const state = backendState({
       projects: [group("/a", "alpha", [legacyDormant as SessionSummary])],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(lists.active).toEqual([]);
     expect(ids(lists.settled)).toEqual(["legacy-dormant"]);
   });
@@ -582,7 +617,7 @@ describe("Routine runs (ADR-0100, issue #1261)", () => {
       ],
       chats: [session("run-chat", { routine, chat: true })],
     });
-    expect(all(buildSidebarLists(state, ""))).toEqual(["coding"]);
+    expect(all(buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW))).toEqual(["coding"]);
   });
 
   it("excludes a joined instance's routine runs from every sidebar section (#1304)", () => {
@@ -602,7 +637,7 @@ describe("Routine runs (ADR-0100, issue #1261)", () => {
         }),
       ],
     });
-    expect(all(buildSidebarLists(state, ""))).toEqual(["remote-coding"]);
+    expect(all(buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW))).toEqual(["remote-coding"]);
   });
 
   it("surfaces a joined remote routine run awaiting approval in the attention stack and omits unreachable or non-waiting ones (#1304)", () => {
@@ -767,7 +802,7 @@ describe("Snooze reminders in Attention stack (issue #1323)", () => {
     ]);
 
     const suppress = new Set(entries.map((a) => a.entry.session.tabId));
-    const lists = buildSidebarLists(state, "", undefined, suppress);
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW, { suppressTabIds: suppress });
     expect(ids(lists.active)).toEqual([]);
     expect(ids(lists.snoozed)).toEqual(["local-snoozed"]);
     expect(ids(lists.settled)).toEqual(["local-settled"]);
@@ -808,7 +843,7 @@ describe("Swarm workers (ADR-0103, issue #1492)", () => {
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.active)).toEqual(["tab-coord"]);
     expect(ids(lists.working)).toEqual([]);
     expect(ids(lists.pinned)).toEqual([]);
@@ -881,7 +916,7 @@ describe("Swarm attention and working placement (ADR-0103, swarm-working slice)"
         ]),
       ],
     });
-    const lists = buildSidebarLists(state, "");
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
     expect(ids(lists.working)).toEqual(["coord-tab"]);
     expect(ids(lists.active)).toEqual([]);
   });
@@ -958,7 +993,7 @@ describe("Swarm attention and working placement (ADR-0103, swarm-working slice)"
       swarms: [swarmSummary({ status: "closed", closeReason: "completed" })],
       projects: [group("/repo", "omp-ui", [session("coord-tab", { swarm: coordSwarm })])],
     });
-    const sig = (s: typeof state) => sidebarListsSignature(s, "", EMPTY_SET, EMPTY_SET);
+    const sig = (s: typeof state) => sidebarListsSignature(s, EMPTY_SET);
     expect(sig(state)).not.toEqual(sig(flipped));
 
     const remoteA = backendState({
@@ -1006,8 +1041,8 @@ describe("Linked plan-to-build review sidebar nesting and attention (issue #1690
         },
       ],
     });
-    const lists = buildSidebarLists(state, "");
-    expect(lists.working.map((e) => e.session.tabId)).toEqual(["builder-tab"]);
+    const lists = buildSidebarLists(state, DEFAULT_SIDEBAR_VIEW);
+    expect(ids(lists.working)).toEqual(["builder-tab"]);
     expect(lists.active).toEqual([]);
     expect(lists.settled).toEqual([]);
 
@@ -1016,8 +1051,8 @@ describe("Linked plan-to-build review sidebar nesting and attention (issue #1690
       projects: [group("/repo", "omp-ui", [planner, { ...builder, live: "live" }])],
       planReviews: state.planReviews,
     });
-    const liveLists = buildSidebarLists(liveState, "");
-    expect(liveLists.working.map((e) => e.session.tabId)).toEqual(["builder-tab"]);
+    const liveLists = buildSidebarLists(liveState, DEFAULT_SIDEBAR_VIEW);
+    expect(ids(liveLists.working)).toEqual(["builder-tab"]);
     expect(liveLists.active).toEqual([]);
     expect(liveLists.settled).toEqual([]);
 
@@ -1042,5 +1077,361 @@ describe("Linked plan-to-build review sidebar nesting and attention (issue #1690
     expect(attWait.map((a) => [a.entry.session.tabId, a.state])).toEqual([
       ["planner-tab", "awaiting-answer"],
     ]);
+  });
+});
+
+describe("Sidebar view controls: filters, sort, and group-by (#1807)", () => {
+  const pr = (
+    state: "open" | "draft" | "merged" | "closed",
+    checks: "passing" | "failing" | "pending" | null = "passing",
+  ) => ({
+    number: 42,
+    url: "https://github.com/acme/repo/pull/42",
+    state,
+    checks,
+    ...(state === "merged" ? { mergedAtMs: 1_000 } : {}),
+  });
+
+  const allIds = (lists: ReturnType<typeof buildSidebarLists>): string[] => [
+    ...ids(lists.pinned),
+    ...ids(lists.active),
+    ...ids(lists.working),
+    ...ids(lists.snoozed),
+    ...ids(lists.settled),
+  ];
+
+  it("evaluates State facet across host levels, backgroundWork, swarm, planReview, stalled/error, and archived/missing", () => {
+    const pendingPlan = {
+      title: "Plan",
+      planFilePath: "local://plan.md",
+      planAbsPath: null,
+      frameId: "f1",
+      proposedAt: "2026-12-18T10:00:00.000Z",
+    };
+    const state = backendState({
+      projects: [
+        group("/a", "alpha", [
+          session("s-ready", { live: "live" }),
+          session("s-turn", { live: "live", turnRunning: true }),
+          session("s-bg", { live: "live" }),
+          session("s-swarm", { live: "live", swarmWorking: true }),
+          session("s-planrev", { live: "live", planReviewWorking: true }),
+          session("s-ask", { live: "live", awaitingHumanAnswer: true }),
+          session("s-plan", { live: "live", pendingPlan }),
+          session("s-stalled", { live: "live", streamStalled: true }),
+          session("s-error", { live: "live" }),
+          session("s-dormant", { live: "dormant", settledAtMs: 1_000 }),
+          session("s-archived", { live: "archived" }),
+          session("s-missing", { live: "missing" }),
+        ]),
+      ],
+    });
+    const opts = {
+      backgroundWorkTabIds: new Set(["s-bg"]),
+      derivedStateByTabId: new Map([
+        ["s-stalled", "stalled" as const],
+        ["s-error", "error" as const],
+      ]),
+    };
+
+    expect(allIds(buildSidebarLists(state, view({ filters: { state: ["needs-you"] } }), opts))).toEqual([
+      "s-ask",
+      "s-plan",
+      "s-stalled",
+      "s-error",
+    ]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { state: ["working"] } }), opts))).toEqual([
+      "s-turn",
+      "s-bg",
+      "s-swarm",
+      "s-planrev",
+    ]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { state: ["ready"] } }), opts))).toEqual(["s-ready"]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { state: ["dormant"] } }), opts))).toEqual([
+      "s-dormant",
+      "s-archived",
+      "s-missing",
+    ]);
+    // OR within State facet.
+    expect(allIds(buildSidebarLists(state, view({ filters: { state: ["ready", "dormant"] } }), opts))).toEqual([
+      "s-ready",
+      "s-dormant",
+      "s-archived",
+      "s-missing",
+    ]);
+  });
+
+  it("evaluates Kind 3-way partition, Flags AND intersection, and Linked PR OR against pullRequests[0]", () => {
+    const worktree = { path: "/wt", branch: "feat/a", base: "main", createdAt: "2026-12-18T00:00:00.000Z" };
+    const state = backendState({
+      projects: [
+        group("/a", "alpha", [
+          session("wt-fail", { worktree, pullRequests: [pr("open", "failing"), pr("merged", "passing")] }),
+          session("wt-pass", { worktree, pullRequests: [pr("open", "passing")] }),
+          session("wt-pin-priv", { worktree, pinnedAtMs: 100, private: true, forkSourceTabId: "orig" }),
+          session("term", { mode: "pty" }),
+          session("draft-fail", { pullRequests: [pr("draft", "failing")] }),
+          session("merged-pr", { pullRequests: [pr("merged", "failing")] }),
+        ]),
+      ],
+      chats: [session("chat-1", { chat: true })],
+    });
+
+    // Kind 3-way partition: native excludes chat and pty.
+    expect(allIds(buildSidebarLists(state, view({ filters: { kind: ["native"] } })))).toEqual([
+      "wt-pin-priv",
+      "wt-fail",
+      "wt-pass",
+      "draft-fail",
+      "merged-pr",
+    ]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { kind: ["terminal"] } })))).toEqual(["term"]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { kind: ["chat"] } })))).toEqual(["chat-1"]);
+
+    // Flags combine with AND; facets combine with AND (worktree + PR: CI failing).
+    expect(
+      allIds(buildSidebarLists(state, view({ filters: { flags: ["worktree"], pr: ["failing"] } }))),
+    ).toEqual(["wt-fail"]);
+    expect(
+      allIds(buildSidebarLists(state, view({ filters: { flags: ["worktree", "pinned", "private", "fork"] } }))),
+    ).toEqual(["wt-pin-priv"]);
+
+    // Merged PR with failing checks does NOT match CI failing (mirrors pullRequestFace).
+    expect(allIds(buildSidebarLists(state, view({ filters: { pr: ["failing"] } })))).toEqual([
+      "wt-fail",
+      "draft-fail",
+    ]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { pr: ["merged", "draft"] } })))).toEqual([
+      "draft-fail",
+      "merged-pr",
+    ]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { pr: ["any"] } })))).toEqual([
+      "wt-fail",
+      "wt-pass",
+      "draft-fail",
+      "merged-pr",
+    ]);
+  });
+
+  it("merges local, remote, and ephemeral checkouts of the same repository under one Project seed and isolates Chats", () => {
+    const state = backendState({
+      projects: [
+        group("/local/omp", "omp-ui", [session("s-local")], { repositoryKey: "lankford/omp-ui" }),
+        group("/local/other", "other", [session("s-other", { projectCwd: "/local/other" })]),
+      ],
+      chats: [session("s-chat", { chat: true })],
+      remoteInstances: [
+        remoteInstance({
+          id: "inst-1",
+          nickname: "linux-box",
+          projects: [
+            group("/remote/omp", "omp-ui", [session("s-remote")], { repositoryKey: "lankford/omp-ui" }),
+          ],
+          ephemeralSessions: [
+            session("s-eph", {
+              ephemeralWorkspace: {
+                workspacePath: "/fleet-ws/ws-00000000-0000-0000-0000-000000000001",
+                projectName: "omp-ui",
+                originRepositoryKey: "lankford/omp-ui",
+                originProjectCwd: "/local/omp",
+                originInstanceId: "local-1",
+                originBaseSha: "a".repeat(40),
+                ephemeralBaseSha: "b".repeat(40),
+                branch: "main",
+              },
+            }),
+          ],
+        }),
+      ],
+    });
+
+    expect(
+      allIds(buildSidebarLists(state, view({ filters: { project: ["repo:lankford/omp-ui"] } }))),
+    ).toEqual(["s-local", "s-remote", "s-eph"]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { project: [CHATS_PROJECT_SEED] } })))).toEqual([
+      "s-chat",
+    ]);
+
+    // A non-chat session without a project face lands in NO_PROJECT_SEED ("No project"), never Chats.
+    const withProjectless = backendState({
+      ...state,
+      ephemeralSessions: [session("s-projectless", { chat: false, ephemeralWorkspace: null })],
+    });
+    expect(
+      allIds(buildSidebarLists(withProjectless, view({ filters: { project: [CHATS_PROJECT_SEED] } }))),
+    ).toEqual(["s-chat"]);
+    expect(
+      allIds(buildSidebarLists(withProjectless, view({ filters: { project: [NO_PROJECT_SEED] } }))),
+    ).toEqual(["s-projectless"]);
+    const groupedProjectless = buildSidebarLists(withProjectless, view({ groupBy: "project" }));
+    expect(groupedProjectless.active.map((g) => [g.key, g.label])).toContainEqual([
+      NO_PROJECT_SEED,
+      "No project",
+    ]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { machine: [LOCAL_MACHINE_ID] } })))).toEqual([
+      "s-local",
+      "s-other",
+      "s-chat",
+    ]);
+    expect(allIds(buildSidebarLists(state, view({ filters: { machine: ["inst-1"] } })))).toEqual([
+      "s-remote",
+      "s-eph",
+    ]);
+  });
+
+  it("supports open, activity (with fallback & frozenActivityOrder), and title sorts while keeping Pinned in pin order", () => {
+    const state = backendState({
+      projects: [
+        group("/a", "alpha", [
+          session("a-old-hot", {
+            title: "Zebra",
+            launchedAt: "2026-12-10T10:00:00.000Z",
+            cachedModified: "2026-12-18T15:00:00.000Z",
+          }),
+          session("b-mid-badmod", {
+            title: "alpha 2",
+            launchedAt: "2026-12-15T10:00:00.000Z",
+            cachedModified: "not-a-date",
+          }),
+          session("c-new-cold", {
+            title: "alpha 10",
+            launchedAt: "2026-12-17T10:00:00.000Z",
+            cachedModified: null,
+          }),
+          session("pin-late", { title: "AAA", pinnedAtMs: 2_000, launchedAt: "2026-12-18T00:00:00.000Z" }),
+          session("pin-early", { title: "ZZZ", pinnedAtMs: 1_000, launchedAt: "2026-12-01T00:00:00.000Z" }),
+        ]),
+      ],
+    });
+
+    // Activity sort: cachedModified ?? launchedAt desc; Pinned stays pin order.
+    const byActivity = buildSidebarLists(state, view({ sort: "activity" }));
+    expect(ids(byActivity.pinned)).toEqual(["pin-early", "pin-late"]);
+    expect(ids(byActivity.active)).toEqual(["a-old-hot", "c-new-cold", "b-mid-badmod"]);
+
+    // Title sort: natural numeric base order; Pinned stays pin order.
+    const byTitle = buildSidebarLists(state, view({ sort: "title" }));
+    expect(ids(byTitle.pinned)).toEqual(["pin-early", "pin-late"]);
+    expect(ids(byTitle.active)).toEqual(["b-mid-badmod", "c-new-cold", "a-old-hot"]);
+
+    // Frozen activity order preserves captured ranks for existing rows and
+    // places newly spawned rows ahead of frozen ones.
+    const initialEntries = flatEntries(byActivity.active);
+    const frozen = new Map(initialEntries.map((e, i) => [sidebarRowKey(e), i]));
+    const updatedState = backendState({
+      projects: [
+        group("/a", "alpha", [
+          session("a-old-hot", {
+            title: "Zebra",
+            launchedAt: "2026-12-10T10:00:00.000Z",
+            cachedModified: "2026-12-18T15:00:00.000Z",
+          }),
+          session("b-mid-badmod", {
+            title: "alpha 2",
+            launchedAt: "2026-12-15T10:00:00.000Z",
+            cachedModified: "2026-12-18T20:00:00.000Z", // fresher now, but frozen
+          }),
+          session("c-new-cold", {
+            title: "alpha 10",
+            launchedAt: "2026-12-17T10:00:00.000Z",
+            cachedModified: null,
+          }),
+          session("d-spawned", {
+            title: "Fresh",
+            launchedAt: "2026-12-18T19:00:00.000Z",
+          }),
+        ]),
+      ],
+    });
+    const whileFrozen = buildSidebarLists(updatedState, view({ sort: "activity" }), {
+      frozenActivityOrder: frozen,
+    });
+    expect(ids(whileFrozen.active)).toEqual(["d-spawned", "a-old-hot", "c-new-cold", "b-mid-badmod"]);
+    const afterRelease = buildSidebarLists(updatedState, view({ sort: "activity" }));
+    expect(ids(afterRelease.active)).toEqual(["b-mid-badmod", "d-spawned", "a-old-hot", "c-new-cold"]);
+  });
+
+  it("groups active, working, and settled by project, machine, date, and kind while keeping pinned and snoozed flat", () => {
+    // Fixed local noon on 2026-12-18.
+    const now = new Date(2026, 11, 18, 12, 0, 0);
+    const isoAt = (dayOffset: number, hour = 10) =>
+      new Date(2026, 11, 18 + dayOffset, hour, 0, 0).toISOString();
+
+    const state = backendState({
+      projects: [
+        group("/b", "beta", [
+          session("s-today", { launchedAt: isoAt(0) }),
+          session("s-pin", { pinnedAtMs: 1, launchedAt: isoAt(0) }),
+          session("s-snooze", { snoozed: true, launchedAt: isoAt(-1) }),
+        ]),
+        group("/a", "alpha", [
+          session("s-yest", { launchedAt: isoAt(-1), mode: "pty" }),
+          session("s-work", { turnRunning: true, launchedAt: isoAt(0) }),
+        ]),
+      ],
+      chats: [session("s-week-chat", { chat: true, launchedAt: isoAt(-4) })],
+      remoteInstances: [
+        remoteInstance({
+          id: "inst-off",
+          nickname: "aaa-offline",
+          status: "unreachable",
+          projects: [group("/r1", "zeta", [session("s-older-off", { launchedAt: isoAt(-20) })])],
+        }),
+        remoteInstance({
+          id: "inst-on",
+          nickname: "zzz-online",
+          status: "joined",
+          projects: [group("/r2", "gamma", [session("s-bad-date", { launchedAt: "invalid" })])],
+        }),
+      ],
+    });
+
+    const byProject = buildSidebarLists(state, view({ groupBy: "project" }), { nowMs: now.getTime() });
+    expect(byProject.active.map((g) => g.label)).toEqual(["alpha", "beta", "gamma", "zeta", "Chats"]);
+    expect(ids(byProject.pinned)).toEqual(["s-pin"]);
+    expect(ids(byProject.snoozed)).toEqual(["s-snooze"]);
+    expect(byProject.working.map((g) => g.label)).toEqual(["alpha"]);
+
+    const byMachine = buildSidebarLists(state, view({ groupBy: "machine" }), { nowMs: now.getTime() });
+    // This computer first, reachable remote next, unreachable remote last even if alphabetically earlier.
+    expect(byMachine.active.map((g) => [g.label, g.reachable])).toEqual([
+      ["This computer", true],
+      ["zzz-online", true],
+      ["aaa-offline", false],
+    ]);
+
+    const byDate = buildSidebarLists(state, view({ groupBy: "date" }), { nowMs: now.getTime() });
+    expect(byDate.active.map((g) => [g.key, g.label, ids(g.entries)])).toEqual([
+      ["today", "Today", ["s-today"]],
+      ["yesterday", "Yesterday", ["s-yest"]],
+      ["week", "This week", ["s-week-chat"]],
+      ["older", "Older", ["s-older-off", "s-bad-date"]],
+    ]);
+
+    const byKind = buildSidebarLists(state, view({ groupBy: "kind" }), { nowMs: now.getTime() });
+    expect(byKind.active.map((g) => [g.key, g.label])).toEqual([
+      ["native", "Native"],
+      ["terminal", "Terminal"],
+      ["chat", "Chats"],
+    ]);
+
+    // Opened date filter uses local calendar days (today, 7d, 30d) and drops unparseable timestamps.
+    expect(
+      allIds(buildSidebarLists(state, view({ filters: { opened: "today" } }), { nowMs: now.getTime() })),
+    ).toEqual(["s-pin", "s-today", "s-work"]);
+    expect(
+      allIds(buildSidebarLists(state, view({ filters: { opened: "7d" } }), { nowMs: now.getTime() })),
+    ).toEqual(["s-pin", "s-today", "s-yest", "s-week-chat", "s-work", "s-snooze"]);
+    expect(
+      allIds(buildSidebarLists(state, view({ filters: { opened: "30d" } }), { nowMs: now.getTime() })),
+    ).toEqual(["s-pin", "s-today", "s-yest", "s-week-chat", "s-older-off", "s-work", "s-snooze"]);
+  });
+
+  it("keeps sidebarListsSignature independent of view state so Attention stack avoids churn", () => {
+    const state = backendState({
+      projects: [group("/a", "alpha", [session("s1")])],
+    });
+    expect(sidebarListsSignature(state, EMPTY_SET)).toBe(sidebarListsSignature(state, EMPTY_SET));
+    expect(sidebarListsSignature(state, new Set(["s1"]))).not.toBe(sidebarListsSignature(state, EMPTY_SET));
   });
 });

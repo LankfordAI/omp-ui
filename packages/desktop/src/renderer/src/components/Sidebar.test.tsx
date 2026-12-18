@@ -8,6 +8,7 @@ import { backendState, remoteInstance, rpcTabState } from "../test/fixtures";
 import { setSettledOpen } from "../lib/sidebar-settled";
 import { setSidebarSectionOpen } from "../lib/sidebar-section-open";
 import { DEFAULT_ROW_LAYOUT, resetSidebarRowLayout, setSidebarRowLayout } from "../lib/sidebar-row-layout";
+import { resetSidebarCollapsedGroups, resetSidebarViewPrefs } from "../lib/sidebar-view";
 import { SIDEBAR_DEFAULT_WIDTH } from "../lib/panel-layout";
 import { BOOK_POSTURE_QUERY, COMPACT_SHELL_QUERY, DOCKED_SIDEBAR_QUERY } from "../lib/responsive";
 import type { LiveSnapshot } from "@omp-ui/core/live-voice";
@@ -273,6 +274,8 @@ afterEach(() => {
     setSettledOpen(false);
     setSidebarSectionOpen("omp-ui.sidebarWorkingOpen", true);
     setSidebarSectionOpen("omp-ui.sidebarSnoozedOpen", false);
+    resetSidebarViewPrefs();
+    resetSidebarCollapsedGroups();
   });
   window.localStorage.clear();
   Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
@@ -2887,5 +2890,264 @@ describe("Sidebar swarm card visual cues (issue #1543)", () => {
     });
     renderSidebar();
     expect(document.body.querySelector('[role="group"][aria-label^="Swarm members for"]')).toBeNull();
+  });
+});
+
+describe("Sidebar view controls (#1807)", () => {
+  const viewTrigger = (): HTMLButtonElement =>
+    button("View — filter, sort, and group sessions");
+
+  const dialog = (): HTMLElement | null =>
+    document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Sidebar view"]');
+
+  const clickButtonByText = (rootEl: ParentNode, text: string): void => {
+    const found = [...rootEl.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === text,
+    );
+    if (found === undefined) throw new Error(`button with text "${text}" not found`);
+    act(() => found.click());
+  };
+
+  const renderedRowKeys = (): string[] =>
+    [...document.body.querySelectorAll<HTMLElement>("[data-sidebar-row-key]")].map(
+      (el) => el.getAttribute("data-sidebar-row-key")!,
+    );
+
+  const rowBtn = (titlePrefix: string): HTMLButtonElement => {
+    const found = [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find((b) =>
+      b.title.startsWith(titlePrefix),
+    );
+    if (found === undefined) throw new Error(`row button not found: ${titlePrefix}`);
+    return found;
+  };
+
+  it("renders zero extra chips, meta bar, view dot, or group headers in the default view", () => {
+    renderSidebar();
+    expect(viewTrigger()).not.toBeNull();
+    expect(document.body.querySelector("[data-sidebar-view-dot]")).toBeNull();
+    expect(document.body.querySelector("[data-sidebar-filter-chips]")).toBeNull();
+    expect(document.body.querySelector("[data-sidebar-view-meta]")).toBeNull();
+    expect(document.body.querySelector("[data-sidebar-group]")).toBeNull();
+  });
+
+  it("opens the desktop View popover and dismisses via Escape and outside pointerdown", () => {
+    renderSidebar();
+    act(() => viewTrigger().click());
+    expect(dialog()).not.toBeNull();
+
+    // Escape dismisses.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(dialog()).toBeNull();
+
+    // Outside pointerdown dismisses.
+    act(() => viewTrigger().click());
+    expect(dialog()).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    });
+    expect(dialog()).toBeNull();
+  });
+
+  it("opens a bottom Sheet in compact shell", () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn((q: string) => ({
+        matches: q === COMPACT_SHELL_QUERY,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+    useStore.setState({ compactSurface: "sessions" });
+    renderSidebar();
+    act(() => viewTrigger().click());
+    const sheetDialog = dialog();
+    expect(sheetDialog).not.toBeNull();
+    expect(sheetDialog?.getAttribute("aria-modal")).toBe("true");
+  });
+
+  it("applies facets with removable chips and Clear all, auto-expanding collapsed sections and groups without losing stored collapse state", () => {
+    const base = state.projects[0]!.sessions[0]!;
+    const worktree = { path: "/wt/a", branch: "feat/a", base: "main", createdAt: "2026-08-03T00:00:00.000Z" };
+    useStore.setState({
+      state: backendState({
+        projects: [
+          {
+            ...state.projects[0]!,
+            sessions: [
+              { ...base, tabId: "t-wt", title: "Worktree failing", worktree, pullRequests: [{ number: 7, url: "https://example.com/7", state: "open", checks: "failing" }] },
+              { ...base, tabId: "t-plain", title: "Plain session", live: "dormant", settledAtMs: 1_000 },
+            ],
+          },
+        ],
+      }),
+    });
+    renderSidebar();
+    // Group by Project, then collapse Project One.
+    act(() => viewTrigger().click());
+    clickButtonByText(dialog()!, "Project");
+    act(() => viewTrigger().click()); // close popover
+    expect(document.body.querySelector("[data-sidebar-view-meta]")?.textContent).toContain("Group: Project");
+    const groupToggle = document.body.querySelector<HTMLButtonElement>("[data-sidebar-group] > button")!;
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("true");
+    act(() => groupToggle.click());
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(renderedRowKeys()).toEqual([]);
+
+    // Apply Worktree + CI failing facets -> auto-expands collapsed group & shows chips.
+    act(() => viewTrigger().click());
+    clickButtonByText(dialog()!, "Worktree");
+    clickButtonByText(dialog()!, "CI failing");
+    act(() => viewTrigger().click());
+
+    const chipStrip = document.body.querySelector<HTMLElement>("[data-sidebar-filter-chips]")!;
+    expect(chipStrip).not.toBeNull();
+    expect(chipStrip.textContent).toContain("Flag: Worktree");
+    expect(chipStrip.textContent).toContain("PR: CI failing");
+    expect(renderedRowKeys()).toEqual(["local:t-wt"]);
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(groupToggle.disabled).toBe(true);
+
+    // Removing one chip via x updates strip; Clear all removes remaining facets and restores collapsed group.
+    act(() => button("Remove Flag: Worktree filter").click());
+    expect(chipStrip.textContent).not.toContain("Flag: Worktree");
+    expect(chipStrip.textContent).toContain("PR: CI failing");
+
+    clickButtonByText(chipStrip, "Clear all");
+    expect(document.body.querySelector("[data-sidebar-filter-chips]")).toBeNull();
+    // Stored collapse choice survived the filter.
+    expect(groupToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(renderedRowKeys()).toEqual([]);
+  });
+
+  it("keeps Attention stack visible and avoids false 'Nothing matches' when State: needs-you matches live in Needs attention", () => {
+    const base = state.projects[0]!.sessions[0]!;
+    useStore.setState({
+      state: backendState({
+        projects: [
+          {
+            ...state.projects[0]!,
+            sessions: [
+              { ...base, tabId: "tab-1", title: "Asking session", awaitingHumanAnswer: true },
+              { ...base, tabId: "tab-2", title: "Idle session", awaitingHumanAnswer: false },
+            ],
+          },
+        ],
+      }),
+      rpc: { "tab-1": rpcTabState({ status: "ready" }) },
+    });
+    act(() => useStore.getState().markUnread("tab-1", "Need input"));
+    renderSidebar();
+
+    act(() => viewTrigger().click());
+    clickButtonByText(dialog()!, "Needs you");
+    act(() => viewTrigger().click());
+
+    expect(document.body.textContent).toContain("Asking session");
+    expect(document.body.textContent).toContain("All matching sessions are in Needs attention above");
+    expect(document.body.textContent).not.toContain("Nothing matches");
+  });
+
+  it("freezes Activity sort order while mouse pointer or keyboard focus is inside the sidebar and flushes on leave", () => {
+    const base = state.projects[0]!.sessions[0]!;
+    const makeState = (modA: string, modB: string) =>
+      backendState({
+        projects: [
+          {
+            ...state.projects[0]!,
+            sessions: [
+              { ...base, tabId: "tab-a", title: "Session A", launchedAt: "2026-08-03T00:00:00.000Z", cachedModified: modA },
+              { ...base, tabId: "tab-b", title: "Session B", launchedAt: "2026-08-03T01:00:00.000Z", cachedModified: modB },
+            ],
+          },
+        ],
+      });
+    useStore.setState({
+      state: makeState("2026-08-03T10:00:00.000Z", "2026-08-03T09:00:00.000Z"),
+    });
+    renderSidebar();
+
+    // Switch to Last activity sort.
+    act(() => viewTrigger().click());
+    clickButtonByText(dialog()!, "Last activity");
+    act(() => viewTrigger().click());
+    expect(renderedRowKeys()).toEqual(["local:tab-a", "local:tab-b"]);
+
+    const aside = document.body.querySelector<HTMLElement>("aside")!;
+    const mousePointer = (type: string): Event => {
+      const e = new MouseEvent(type, { bubbles: true });
+      Object.defineProperty(e, "pointerType", { value: "mouse" });
+      return e;
+    };
+
+    // Pointer enters sidebar -> order freezes even when tab-b gets fresher activity.
+    act(() => aside.dispatchEvent(mousePointer("pointerover")));
+    act(() => {
+      useStore.setState({
+        state: makeState("2026-08-03T10:00:00.000Z", "2026-08-03T12:00:00.000Z"),
+      });
+    });
+    expect(renderedRowKeys()).toEqual(["local:tab-a", "local:tab-b"]);
+
+    // Pointer leaves sidebar -> pending order applies immediately.
+    act(() => aside.dispatchEvent(mousePointer("pointerout")));
+    expect(renderedRowKeys()).toEqual(["local:tab-b", "local:tab-a"]);
+
+    // Keyboard focus inside sidebar also freezes until focus leaves.
+    const filterInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter sessions"]')!;
+    act(() => filterInput.focus());
+    act(() => {
+      useStore.setState({
+        state: makeState("2026-08-03T14:00:00.000Z", "2026-08-03T12:00:00.000Z"),
+      });
+    });
+    expect(renderedRowKeys()).toEqual(["local:tab-b", "local:tab-a"]);
+
+    act(() => filterInput.blur());
+    expect(renderedRowKeys()).toEqual(["local:tab-a", "local:tab-b"]);
+  });
+
+  it("scopes Shift+click multi-selection to one group when grouped, while still spanning Pinned + active when ungrouped", () => {
+    const base = state.projects[0]!.sessions[0]!;
+    useStore.setState({
+      state: backendState({
+        projects: [
+          {
+            ...state.projects[0]!,
+            project: { ...state.projects[0]!.project, path: "/p1", name: "Alpha", repositoryKey: "acme/alpha" },
+            sessions: [
+              { ...base, tabId: "a-pin", title: "Alpha Pin", projectCwd: "/p1", pinnedAtMs: 1_000, launchedAt: "2026-08-03T01:00:00.000Z" },
+              { ...base, tabId: "a-1", title: "Alpha One", projectCwd: "/p1", launchedAt: "2026-08-03T02:00:00.000Z" },
+              { ...base, tabId: "a-2", title: "Alpha Two", projectCwd: "/p1", launchedAt: "2026-08-03T03:00:00.000Z" },
+            ],
+          },
+          {
+            ...state.projects[0]!,
+            project: { ...state.projects[0]!.project, path: "/p2", name: "Beta", repositoryKey: "acme/beta" },
+            sessions: [
+              { ...base, tabId: "b-1", title: "Beta One", projectCwd: "/p2", launchedAt: "2026-08-03T04:00:00.000Z" },
+            ],
+          },
+        ],
+      }),
+    });
+    renderSidebar();
+
+    // Ungrouped: Mod+click on Pinned row then Shift+click on active row spans both.
+    act(() => rowBtn("Alpha Pin").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })));
+    act(() => rowBtn("Alpha One").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })));
+    expect(document.body.querySelector('[role="toolbar"][aria-label="4 selected sessions"]')).not.toBeNull();
+    act(() => button("Clear selection").click());
+
+    // Grouped by Project: Shift+click from Alpha Two to Beta One does NOT select Alpha One in between.
+    act(() => viewTrigger().click());
+    clickButtonByText(dialog()!, "Project");
+    act(() => viewTrigger().click());
+
+    act(() => rowBtn("Alpha Two").dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true })));
+    act(() => rowBtn("Beta One").dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })));
+    // Only the two clicked rows are selected (no cross-group range fill into Alpha One).
+    expect(document.body.querySelector('[role="toolbar"][aria-label="2 selected sessions"]')).not.toBeNull();
   });
 });
