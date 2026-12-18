@@ -433,10 +433,12 @@ export class PullRequestPoller {
         if (await this.deps.settle(tabId)) {
           settled.push(entry);
         } else if (
+          !this.pendingSettle.has(tabId) &&
           this.deps.isLive(tabId) &&
           (this.deps.liveStartedAt?.(tabId) ?? null) === armedStart
         ) {
-          // The kill was ignored / the process is still the same one: retry next poll.
+          // The kill was ignored / the process is still the same one: retry next poll,
+          // unless a concurrent poll already re-armed a newer intent for this tab.
           this.pendingSettle.set(tabId, armedStart);
         }
       } catch (err) {
