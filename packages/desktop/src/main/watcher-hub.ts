@@ -1,7 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  findActiveLineageLeafForId,
+  findLineageLeaf,
   hydrateSessionFile,
+  sessionFileStamp,
   watchLineageDir,
   type OwnedSessionRecord,
   type Registry,
@@ -14,6 +17,26 @@ import {
  * re-rendered the whole shell at turn rate on top of the transcript stream.
  */
 const WATCHER_BROADCAST_MS = 3_000;
+
+/** True when another active session file in the dir sorts at or after this one. */
+async function hasNewerSessionFile(filePath: string): Promise<boolean> {
+  const dir = path.dirname(filePath);
+  const currentStamp = sessionFileStamp(filePath);
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith(".jsonl") || entry.name.includes(".jsonl."))
+      continue;
+    const candidatePath = path.join(dir, entry.name);
+    if (candidatePath === filePath) continue;
+    if (sessionFileStamp(candidatePath) >= currentStamp) return true;
+  }
+  return false;
+}
 
 export interface WatcherHubDeps {
   registry: Registry;
@@ -99,12 +122,43 @@ export class WatcherHub {
     const record = this.deps.registry.findSession(tabId);
     if (!record) return;
     try {
-      const h = await hydrateSessionFile(filePath);
+      const observed = await hydrateSessionFile(filePath);
+      let header = observed;
+      let leafPath = filePath;
+      const matchesCurrentId = record.sessionId !== null && observed.id === record.sessionId;
+      // Turn-rate rewrites of the current leaf skip the graph scan; an ancestor
+      // file still scans because a newer file exists in its lineage dir.
+      let scanGraph = !matchesCurrentId;
+      if (matchesCurrentId && (await hasNewerSessionFile(filePath))) scanGraph = true;
+      if (scanGraph) {
+        const resolvedLeaf = await findLineageLeaf(filePath);
+        if (resolvedLeaf === null) return;
+        leafPath = resolvedLeaf;
+        if (leafPath !== filePath) header = await hydrateSessionFile(leafPath);
+        if (record.sessionId !== null && header.id !== record.sessionId) {
+          const currentLeaf = await findActiveLineageLeafForId(
+            path.dirname(filePath),
+            record.sessionId,
+          );
+          if (currentLeaf !== null && currentLeaf !== leafPath) {
+            const candidateStamp = sessionFileStamp(leafPath);
+            const currentStamp = sessionFileStamp(currentLeaf);
+            if (candidateStamp < currentStamp) return;
+            if (candidateStamp === currentStamp) {
+              const [candidateStat, currentStat] = await Promise.all([
+                fs.promises.stat(leafPath),
+                fs.promises.stat(currentLeaf),
+              ]);
+              if (candidateStat.mtimeMs <= currentStat.mtimeMs) return;
+            }
+          }
+        }
+      }
       const patch: Partial<Pick<OwnedSessionRecord, "sessionId" | "cachedTitle" | "cachedModified">> = {};
-      if (h.id && h.id !== record.sessionId) patch.sessionId = h.id;
-      const title = h.title?.trim() ? h.title : null;
+      if (header.id && header.id !== record.sessionId) patch.sessionId = header.id;
+      const title = header.title?.trim() ? header.title : null;
       if (title !== record.cachedTitle) patch.cachedTitle = title;
-      const modified = h.mtime.toISOString();
+      const modified = header.mtime.toISOString();
       if (modified !== record.cachedModified) patch.cachedModified = modified;
       if (Object.keys(patch).length > 0) {
         this.deps.registry.updateSessionEphemeral(tabId, patch);

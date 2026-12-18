@@ -649,6 +649,11 @@ export class MainBackend {
     this.historyEnv = opts.historyEnv ?? process.env;
     this.appVersion = opts.appVersion ?? app.getVersion();
     this.registry = opts.registry ?? Registry.load(registryFile, { defaultThemeSharingOn: true });
+    this.registry.setPersistenceErrorSink((message, error) => {
+      const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      appendMainLog(this.logDir, "main.log", `[registry] ${message}: ${detail}`);
+      this.breadcrumbs.record("registry-persist", { detail: `${message}: ${detail}` });
+    });
     if (this.registry.getSetting("instanceId") === "") this.registry.setSetting("instanceId", randomUUID());
     this.usageTelemetry = new UsageTelemetry({
       enabled: app.isPackaged,
