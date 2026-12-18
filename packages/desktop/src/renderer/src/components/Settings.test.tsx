@@ -22,6 +22,7 @@ import type {
   CouncilRosterView,
   ModelCatalogSnapshot,
   JudgeModelSnapshot,
+  TtsModelSnapshot,
   MemoryOverview,
   OmpSettingValue,
   OmpSettingsSnapshot,
@@ -308,6 +309,11 @@ const backendMock = {
     async (_role: AudioDeviceRole, _id: string | null) => {},
   ),
   readJudgeModels: vi.fn(async (): Promise<JudgeModelSnapshot> => ({
+    models: [],
+    discovered: true,
+    error: null,
+  })),
+  readTtsModels: vi.fn(async (): Promise<TtsModelSnapshot> => ({
     models: [],
     discovered: true,
     error: null,
@@ -4797,6 +4803,101 @@ describe("Settings omp page judge role row (issue #669)", () => {
   });
 });
 
+describe("Settings omp speech (TTS) model role row (issue #1816)", () => {
+  const ttsCatalog: TtsModelSnapshot = {
+    models: [
+      { selector: "xiaomi/mimo-v2.5-tts", name: "MiMo v2.5 TTS" },
+      { selector: "local/phonon-v1", name: "Phonon Local" },
+    ],
+    discovered: true,
+    error: null,
+  };
+
+  function seedSpeech(roles: Record<string, unknown>, catalog = ttsCatalog): void {
+    backendMock.readOmpSettings.mockResolvedValue({
+      ...emptyOmpSettings,
+      entries: [
+        {
+          key: "modelRoles",
+          type: "record",
+          description: "Model role assignments",
+          value: roles,
+          globalValue: roles,
+          options: null,
+          layer: "global",
+        },
+      ],
+    });
+    backendMock.readTtsModels.mockResolvedValue(catalog);
+    useStore.setState({
+      settingsPage: "omp",
+      settingsTarget: {
+        scope: "global",
+        domain: "models",
+        subTab: "roles",
+        projectCwd: null,
+        instanceId: null,
+      },
+      state: backendState(),
+      tabs: [],
+      activeTabId: null,
+      appUpdate: appUpdateState({}),
+      ompUpdate: idleOmpUpdate,
+    });
+  }
+
+  const speechField = (): HTMLInputElement =>
+    document.querySelector<HTMLInputElement>('input[aria-label="Model role speech"]')!;
+
+  const speechOptions = (): HTMLButtonElement[] => [
+    ...document.querySelectorAll<HTMLButtonElement>(
+      '[role="group"][aria-label="Model role speech"] button',
+    ),
+  ];
+
+  async function openSpeechBrowse(): Promise<void> {
+    const browse = speechField().parentElement!.querySelector<HTMLButtonElement>("button")!;
+    await act(async () => {
+      click(browse);
+    });
+  }
+
+  it("renders speech row without probing, then lists tts catalog on Browse and commits merged record", async () => {
+    seedSpeech({ default: "anthropic/claude-opus", judge: "openrouter/typesafe/jev-1.13" });
+    await renderSettings();
+    expect(speechField()).not.toBeNull();
+    expect(backendMock.readTtsModels).not.toHaveBeenCalled();
+
+    await openSpeechBrowse();
+    expect(backendMock.readTtsModels).toHaveBeenCalledTimes(1);
+    expect(speechOptions().map((b) => b.textContent)).toEqual([
+      "Unset — omp's built-in speech chain",
+      "MiMo v2.5 TTS · xiaomi/mimo-v2.5-tts",
+      "Phonon Local · local/phonon-v1",
+    ]);
+
+    await act(async () => {
+      click(speechOptions()[1]!);
+    });
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("modelRoles", {
+      default: "anthropic/claude-opus",
+      judge: "openrouter/typesafe/jev-1.13",
+      speech: "xiaomi/mimo-v2.5-tts",
+    });
+  });
+
+  it("shows an out-of-catalog speech selector pressed and labelled verbatim", async () => {
+    seedSpeech({ speech: "openai/gpt-4o-mini-tts:hd" });
+    await renderSettings();
+    await openSpeechBrowse();
+    const outside = speechOptions().find((b) =>
+      b.textContent!.includes("not in omp's catalog"),
+    )!;
+    expect(outside.textContent).toBe("openai/gpt-4o-mini-tts:hd · not in omp's catalog");
+    expect(outside.getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
 
 describe("Settings omp Tool approval section (issue #681)", () => {
   const approvalEntry = (globalValue?: string): OmpSettingsSnapshot["entries"][number] => ({
@@ -6212,7 +6313,7 @@ describe("Settings omp 19.7.0 rows (#1765)", () => {
       ),
     ).not.toBeNull();
     expect(document.body.textContent).toContain("prompt cache break");
-    expect(document.body.textContent).toContain("/refresh");
+    expect(document.body.textContent).toContain("/reload");
     const toggle = document.body.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="context.applyToolChangesImmediately"]',
     );

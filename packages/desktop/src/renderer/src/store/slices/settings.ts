@@ -90,6 +90,10 @@ const compactionInflight = new Map<string, Promise<void>>();
  * not land over the cleared cache (the notch would show a stale threshold).
  */
 let compactionGeneration = 0;
+const steeringTargetInflight = new Map<string, Promise<void>>();
+let steeringTargetGeneration = 0;
+const liveProviderInflight = new Map<string, Promise<void>>();
+let liveProviderGeneration = 0;
 let compactionMethodsInflight: Promise<void> | null = null;
 export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> = (set, get) => {
   /**
@@ -140,6 +144,8 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
     mcpEndpoint: DEFAULT_MCP_ENDPOINT,
     providerOAuth: DEFAULT_PROVIDER_OAUTH,
     compactionSettings: {},
+    steeringTargetSettings: {},
+    liveProviderSettings: {},
     compactionMethods: { status: "unloaded" },
 
     openSettings(page, subTab, focusKey) {
@@ -1131,6 +1137,12 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       return backend.readJudgeModels();
     },
 
+    readTtsModels() {
+      // Uncached on purpose, exactly like readJudgeModels: the catalog belongs
+      // to the installed omp version and the provider keys (issue #1816).
+      return backend.readTtsModels();
+    },
+
     readChatModels(instanceId = null) {
       // Uncached on purpose, exactly like readJudgeModels: the catalog belongs
       // to the target host's installed omp version and provider keys (#797, #1306).
@@ -1172,6 +1184,83 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       }
     },
 
+    async ensureSteeringTargetSetting(projectCwd) {
+      if (projectCwd in get().steeringTargetSettings) return;
+      const existing = steeringTargetInflight.get(projectCwd);
+      if (existing) return existing;
+      const generation = steeringTargetGeneration;
+      const fetch = (async () => {
+        try {
+          const snapshot = await backend.readOmpSettings(projectCwd || null);
+          const raw =
+            snapshot.error === null
+              ? snapshot.entries.find((e) => e.key === "steeringTarget")?.value
+              : undefined;
+          const target: "steer" | "aside" = raw === "aside" ? "aside" : "steer";
+          set((s) =>
+            generation !== steeringTargetGeneration || projectCwd in s.steeringTargetSettings
+              ? s
+              : {
+                  steeringTargetSettings: {
+                    ...s.steeringTargetSettings,
+                    [projectCwd]: target,
+                  },
+                },
+          );
+        } catch {
+          // Leave absent on IPC failure so a later mount retries.
+        }
+      })();
+      steeringTargetInflight.set(projectCwd, fetch);
+      try {
+        await fetch;
+      } finally {
+        steeringTargetInflight.delete(projectCwd);
+      }
+    },
+
+    async ensureLiveProviderSetting(projectCwd) {
+      if (projectCwd in get().liveProviderSettings) return;
+      const existing = liveProviderInflight.get(projectCwd);
+      if (existing) return existing;
+      const generation = liveProviderGeneration;
+      const fetch = (async () => {
+        try {
+          const snapshot = await backend.readOmpSettings(projectCwd || null);
+          const providerRaw =
+            snapshot.error === null
+              ? snapshot.entries.find((e) => e.key === "live.provider")?.value
+              : undefined;
+          const endpointRaw =
+            snapshot.error === null
+              ? snapshot.entries.find((e) => e.key === "live.endpoint")?.value
+              : undefined;
+          const entry = {
+            provider: typeof providerRaw === "string" && providerRaw !== "" ? providerRaw : null,
+            endpoint: typeof endpointRaw === "string" && endpointRaw !== "" ? endpointRaw : null,
+          };
+          set((s) =>
+            generation !== liveProviderGeneration || projectCwd in s.liveProviderSettings
+              ? s
+              : {
+                  liveProviderSettings: {
+                    ...s.liveProviderSettings,
+                    [projectCwd]: entry,
+                  },
+                },
+          );
+        } catch {
+          // Leave absent on IPC failure.
+        }
+      })();
+      liveProviderInflight.set(projectCwd, fetch);
+      try {
+        await fetch;
+      } finally {
+        liveProviderInflight.delete(projectCwd);
+      }
+    },
+
     writeOmpSetting(key, value) {
       return backend.writeOmpSetting(key, value).then(() => {
         // Writes target omp's GLOBAL layer, so every project's effective values
@@ -1179,6 +1268,14 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         if (key.startsWith("compaction.")) {
           compactionGeneration += 1;
           set({ compactionSettings: {} });
+        }
+        if (key === "steeringTarget") {
+          steeringTargetGeneration += 1;
+          set({ steeringTargetSettings: {} });
+        }
+        if (key === "live.provider" || key === "live.endpoint") {
+          liveProviderGeneration += 1;
+          set({ liveProviderSettings: {} });
         }
       });
     },

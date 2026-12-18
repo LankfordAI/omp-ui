@@ -89,12 +89,66 @@ export const DOCUMENT_MIME = "application/pdf";
  */
 export const VIDEO_MIMES = ["video/mp4", "video/webm", "video/quicktime"] as const;
 
+/** Canonical audio mimes accepted as Document Attachments (omp 19.8.0, issue #1820). */
+export const AUDIO_MIMES = [
+  "audio/mpeg",
+  "audio/wav",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/opus",
+  "audio/flac",
+  "audio/aac",
+  "audio/aiff",
+  "audio/x-ms-wma",
+] as const;
+
+/** Browser/OS audio MIME aliases normalized to canonical AUDIO_MIMES. */
+const AUDIO_MIME_ALIASES: Readonly<Record<string, string>> = {
+  "audio/mp3": "audio/mpeg",
+  "audio/x-wav": "audio/wav",
+  "audio/wave": "audio/wav",
+  "audio/x-m4a": "audio/mp4",
+  "audio/m4a": "audio/mp4",
+  "audio/x-flac": "audio/flac",
+  "audio/x-aiff": "audio/aiff",
+};
+
+/** Single source of truth for `<input type="file" accept>` across Composer, PlanReview, and TerminalTab. */
+export const DOCUMENT_ACCEPT =
+  "image/*,application/pdf,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/opus,audio/flac,audio/aac,audio/aiff,audio/x-ms-wma,.mp4,.webm,.mov,.mp3,.wav,.m4a,.ogg,.opus,.flac,.aac,.aiff,.aif,.wma";
+
 /** Extension fallback for empty-type files, keyed without a leading dot. */
 const EXTENSION_MIMES: Readonly<Record<string, string>> = {
   pdf: DOCUMENT_MIME,
   mp4: "video/mp4",
   webm: "video/webm",
   mov: "video/quicktime",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  m4a: "audio/mp4",
+  ogg: "audio/ogg",
+  opus: "audio/opus",
+  flac: "audio/flac",
+  aac: "audio/aac",
+  aiff: "audio/aiff",
+  aif: "audio/aiff",
+  wma: "audio/x-ms-wma",
+};
+
+const MIME_TO_EXTENSION: Readonly<Record<string, string>> = {
+  [DOCUMENT_MIME]: "pdf",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/mp4": "m4a",
+  "audio/ogg": "ogg",
+  "audio/opus": "opus",
+  "audio/flac": "flac",
+  "audio/aac": "aac",
+  "audio/aiff": "aiff",
+  "audio/x-ms-wma": "wma",
 };
 
 /** The document mime a materialized path's extension implies. */
@@ -119,20 +173,30 @@ export interface ClipboardDocuments {
 
 /** Scratch extension for an accepted document mime (mirrors core's mapping). */
 export function fileExtension(mimeType: string): string {
-  if (mimeType === "video/mp4") return "mp4";
-  if (mimeType === "video/webm") return "webm";
-  if (mimeType === "video/quicktime") return "mov";
-  return "pdf";
+  const lower = mimeType.toLowerCase();
+  const canonical = AUDIO_MIME_ALIASES[lower] ?? lower;
+  return MIME_TO_EXTENSION[canonical] ?? "pdf";
 }
 
 /**
- * The accepted document mime for a file, or null: an exact mime match, or —
- * for the empty type some Chromium paths report on file-manager items — the
- * extension. Unknown types stay null so they fall through to other handlers.
+ * The accepted document mime for a file, or null: an exact mime match (with
+ * browser audio aliases normalized), or — for the empty type some Chromium
+ * paths report on file-manager items — the extension. Unknown types stay null
+ * so they fall through to other handlers.
  */
 export function documentMime(type: string, name: string): string | null {
-  if (type === DOCUMENT_MIME || (VIDEO_MIMES as readonly string[]).includes(type)) return type;
-  if (type !== "") return null;
+  if (type !== "") {
+    const lower = type.toLowerCase();
+    const canonical = AUDIO_MIME_ALIASES[lower] ?? lower;
+    if (
+      canonical === DOCUMENT_MIME ||
+      (VIDEO_MIMES as readonly string[]).includes(canonical) ||
+      (AUDIO_MIMES as readonly string[]).includes(canonical)
+    ) {
+      return canonical;
+    }
+    return null;
+  }
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
   return EXTENSION_MIMES[ext] ?? null;
 }

@@ -153,4 +153,26 @@ describe("ModelRolesSection browse picker (issue #797)", () => {
       smol: "anthropic/claude-haiku",
     });
   });
+
+  it("renders the speech role row and preserves sibling roles on commit (#1816)", async () => {
+    const readTtsModels = vi.fn(async () => ({
+      models: [{ selector: "xiaomi/mimo-v2.5-tts", name: "MiMo v2.5 TTS" }],
+      discovered: true,
+      error: null,
+    }));
+    useStore.setState({ readTtsModels });
+    const commit = vi.fn();
+    mount(rolesEntry(), commit);
+
+    await act(async () => browseButton("speech").click());
+    expect(readTtsModels).toHaveBeenCalledTimes(1);
+    act(() => buttonByText("MiMo v2.5 TTS · xiaomi/mimo-v2.5-tts").click());
+
+    expect(commit).toHaveBeenCalledWith(OMP_MODEL_ROLES_KEY, {
+      tiny: "anthropic/claude-opus-5-5",
+      commit: "litellm/quick",
+      smol: "anthropic/claude-haiku",
+      speech: "xiaomi/mimo-v2.5-tts",
+    });
+  });
 });

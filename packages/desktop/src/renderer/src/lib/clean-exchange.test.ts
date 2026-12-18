@@ -1171,4 +1171,25 @@ describe("buildCleanExchanges council wave pinning", () => {
     expect(ex.work?.toolCount).toBe(1);
     expect(ex.finalReply?.item.id).toBe("a1");
   });
+
+  it("pins btwInject rows so they are never folded into ExchangeWorkDisclosure (#1828)", () => {
+    const items: RenderItem[] = [
+      user("u1", "Build feature", 1_000),
+      tool("t1", "read", { path: "a.ts" }, { timestamp: 1_500 }),
+      { kind: "btwInject", id: "bi-1", fingerprint: "1|focus", text: "Focus on tests", timestamp: 1_800 },
+      assistant("a1", "Done.", { timestamp: 2_000 }),
+    ];
+    const exchanges = buildCleanExchanges({
+      items,
+      runs: simpleRuns(items),
+      nestedItems: new Map(),
+      exchangeChanges: summarizeExchanges(items),
+      exchangeAnchors: anchorsFor(items),
+      turnActive: false,
+      replyWrites: true,
+      narrationEnabled: false,
+      toolCardFollows: new Set<string>(),
+    });
+    expect(exchanges[0]!.pinnedRows.map((r) => r.item.id)).toEqual(["bi-1"]);
+  });
 });

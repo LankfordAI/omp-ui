@@ -38,6 +38,7 @@ import type {
   McpServersResult,
   InstanceIdentity,
   JudgeModelSnapshot,
+  TtsModelSnapshot,
   KnowledgeHome,
   ModelCatalogSnapshot,
   McpSetEnabledRequest,
@@ -1234,6 +1235,16 @@ export const BACKEND_CHANNELS = {
   readJudgeModels: {
     channel: "judge:readModels",
     ...request<[], JudgeModelSnapshot>([]),
+  },
+  /**
+   * The installed omp's tts-kind model catalog (`omp models --kind tts
+   * --json`) for the speech role row (issue #1816). Never a curated omp-ui
+   * list (ADR-0027 lineage); never rejects for a failed probe — `discovered`
+   * and `error` say so.
+   */
+  readTtsModels: {
+    channel: "tts:readModels",
+    ...request<[], TtsModelSnapshot>([]),
   },
   /**
    * The owning instance's chat-model catalog (`omp models --kind chat

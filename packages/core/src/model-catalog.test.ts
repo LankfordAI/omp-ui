@@ -110,6 +110,27 @@ describe("parseChatModelCatalog", () => {
     expect(models).toEqual([{ provider: "p", id: "m", name: "M" }]);
   });
 
+  it("propagates non-fixed pricingStatus and omits fixed/invalid values (#1825)", () => {
+    const models = parseChatModelCatalog({
+      models: [
+        { provider: "stencil", kind: "chat", id: "a", name: "A", pricingStatus: "included", cost: { input: 3, output: 15 } },
+        { provider: "p", kind: "chat", id: "b", name: "B", pricingStatus: "free" },
+        { provider: "p", kind: "chat", id: "c", name: "C", pricingStatus: "variable" },
+        { provider: "p", kind: "chat", id: "d", name: "D", pricingStatus: "unknown" },
+        { provider: "p", kind: "chat", id: "e", name: "E", pricingStatus: "fixed" },
+        { provider: "p", kind: "chat", id: "f", name: "F", pricingStatus: "nope" },
+      ],
+    });
+    expect(models).toEqual([
+      { provider: "stencil", id: "a", name: "A", cost: { input: 3, output: 15 }, pricingStatus: "included" },
+      { provider: "p", id: "b", name: "B", pricingStatus: "free" },
+      { provider: "p", id: "c", name: "C", pricingStatus: "variable" },
+      { provider: "p", id: "d", name: "D", pricingStatus: "unknown" },
+      { provider: "p", id: "e", name: "E" },
+      { provider: "p", id: "f", name: "F" },
+    ]);
+  });
+
   it("rejects unparseable shapes", () => {
     expect(parseChatModelCatalog(null)).toBeNull();
     expect(parseChatModelCatalog({})).toBeNull();

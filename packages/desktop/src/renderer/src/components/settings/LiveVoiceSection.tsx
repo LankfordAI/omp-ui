@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
-import { LIVE_VOICE_SETTING_GROUP } from "@omp-ui/core/omp-settings-keys";
+import {
+  LIVE_PROVIDER_SETTING_KEY,
+  LIVE_VOICE_SETTING_GROUP,
+} from "@omp-ui/core/omp-settings-keys";
 import { SPEECH_SPEED_BAND } from "../../lib/live-voice";
 import { Label } from "../ui";
+import { ROW_HINTS } from "./OmpPage";
 import { CommitField, Row, SettingControl, layerBadge } from "./rows";
 import arborSample from "../../assets/live-voice/arbor.mp3?url";
 import breezeSample from "../../assets/live-voice/breeze.mp3?url";
@@ -47,6 +51,7 @@ const previewAudio = new Audio();
  * here (the #778 shape).
  */
 export function LiveVoiceSection({
+  providerEntry,
   entry,
   speechCloudEntry,
   speechSpeedEntry,
@@ -60,6 +65,8 @@ export function LiveVoiceSection({
   pendingKey,
   commit,
 }: {
+  /** The live.provider snapshot entry (omp 19.8.2, issue #1827). */
+  providerEntry?: OmpSettingEntry;
   /** The live.voice snapshot entry; undefined when omp predates the key. */
   entry: OmpSettingEntry | undefined;
   /** The speech.cloud snapshot entry; undefined when omp predates the key. */
@@ -97,6 +104,7 @@ export function LiveVoiceSection({
   }, []);
 
   if (
+    providerEntry === undefined &&
     entry === undefined &&
     speechCloudEntry === undefined &&
     speechSpeedEntry === undefined &&
@@ -135,6 +143,16 @@ export function LiveVoiceSection({
     <section className="px-4 pt-3">
       <Label>{LIVE_VOICE_SETTING_GROUP.title}</Label>
       <div className="mt-1 divide-y divide-line-soft">
+        {providerEntry !== undefined && (
+          <Row
+            settingId={`omp:${LIVE_PROVIDER_SETTING_KEY}`}
+            title={providerEntry.key}
+            hint={ROW_HINTS[providerEntry.key] ?? providerEntry.description}
+            badge={layerBadge(providerEntry.layer)}
+          >
+            <SettingControl entry={providerEntry} pendingKey={pendingKey} commit={commit} />
+          </Row>
+        )}
         {entry !== undefined && (
           <Row
             title={entry.key}
@@ -147,7 +165,7 @@ export function LiveVoiceSection({
         {speechCloudEntry !== undefined && (
           <Row
             title={speechCloudEntry.key}
-            hint={speechCloudEntry.description}
+            hint={ROW_HINTS[speechCloudEntry.key] ?? speechCloudEntry.description}
             badge={layerBadge(speechCloudEntry.layer)}
           >
             <SettingControl entry={speechCloudEntry} pendingKey={pendingKey} commit={commit} />

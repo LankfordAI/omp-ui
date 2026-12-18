@@ -409,9 +409,37 @@ describe("mimeForDocumentPath", () => {
     expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.mp4")).toBe("video/mp4");
     expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.WEBM")).toBe("video/webm");
     expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.mov")).toBe("video/quicktime");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.mp3")).toBe("audio/mpeg");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.wav")).toBe("audio/wav");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.m4a")).toBe("audio/mp4");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.ogg")).toBe("audio/ogg");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.opus")).toBe("audio/opus");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.flac")).toBe("audio/flac");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.aac")).toBe("audio/aac");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.aiff")).toBe("audio/aiff");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.aif")).toBe("audio/aiff");
+    expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.wma")).toBe("audio/x-ms-wma");
     expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid.pdf")).toBe("application/pdf");
     // An unknown or missing extension keeps the pdf default, as before.
     expect(mimeForDocumentPath("/tmp/omp-ui-attach/uuid")).toBe("application/pdf");
+  });
+
+  it("normalizes browser audio MIME aliases and reads audio files by extension (#1820)", async () => {
+    const audioBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46]);
+    const files = transfer([
+      { name: "voice.wav", type: "audio/x-wav", bytes: audioBytes },
+      { name: "note.m4a", type: "audio/x-m4a", bytes: audioBytes },
+      { name: "clip.opus", type: "", bytes: audioBytes },
+      { name: "", type: "audio/mp3", bytes: audioBytes },
+    ]).files;
+    const { documents, rejected } = await readDocumentFiles(files);
+    expect(rejected).toEqual([]);
+    expect(documents.map((d) => ({ name: d.name, mimeType: d.mimeType }))).toEqual([
+      { name: "voice.wav", mimeType: "audio/wav" },
+      { name: "note.m4a", mimeType: "audio/mp4" },
+      { name: "clip.opus", mimeType: "audio/opus" },
+      { name: "document.mp3", mimeType: "audio/mpeg" },
+    ]);
   });
 });
 

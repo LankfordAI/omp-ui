@@ -2809,6 +2809,126 @@ describe("readWebSearchProviders", () => {
     }
   });
 
+  it("reads, writes, and skips omp 19.7.1–19.8.2 keys (#1815, #1821, #1827)", async () => {
+    const humanListing = [
+      "  live.provider = stencil (auto|codex|stencil)",
+      "  steeringTarget = aside (steer|aside)",
+    ].join("\n");
+    const snapshot = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner(
+        {
+          global: {
+            "providers.antigravity-cli.conversationSweep": entry(false),
+            "providers.stencilDeltaTunnel": entry(false),
+            "live.provider": entry("stencil", "enum"),
+            steeringTarget: entry("aside", "enum"),
+            "tools.textToolCalls": entry(false),
+            "edit.recoverInlineEdits": entry(false),
+            "mcp.namespaceThreshold": entry(20, "number"),
+          },
+          pristine: {
+            "providers.antigravity-cli.conversationSweep": entry(true),
+            "providers.stencilDeltaTunnel": entry(true),
+            "live.provider": entry("auto", "enum"),
+            steeringTarget: entry("steer", "enum"),
+            "tools.textToolCalls": entry(true),
+            "edit.recoverInlineEdits": entry(true),
+            "mcp.namespaceThreshold": entry(12, "number"),
+          },
+          human: humanListing,
+        },
+        null,
+      ),
+    );
+    expect(snapshot.error).toBeNull();
+    expect(
+      snapshot.entries.find((e) => e.key === "providers.antigravity-cli.conversationSweep"),
+    ).toMatchObject({ type: "boolean", value: false, layer: "global" });
+    expect(snapshot.entries.find((e) => e.key === "providers.stencilDeltaTunnel")).toMatchObject({
+      type: "boolean",
+      value: false,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "live.provider")).toMatchObject({
+      type: "enum",
+      value: "stencil",
+      options: ["auto", "codex", "stencil"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "steeringTarget")).toMatchObject({
+      type: "enum",
+      value: "aside",
+      options: ["steer", "aside"],
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "tools.textToolCalls")).toMatchObject({
+      type: "boolean",
+      value: false,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "edit.recoverInlineEdits")).toMatchObject({
+      type: "boolean",
+      value: false,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "mcp.namespaceThreshold")).toMatchObject({
+      type: "number",
+      value: 20,
+      layer: "global",
+    });
+
+    const writes: (readonly string[])[] = [];
+    const writeRunner: OmpConfigRunner = async (args) => {
+      writes.push(args);
+      return "";
+    };
+    await writeOmpSetting(
+      { ompPath: OMP, key: "providers.antigravity-cli.conversationSweep", value: false },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: "providers.stencilDeltaTunnel", value: false },
+      writeRunner,
+    );
+    await writeOmpSetting({ ompPath: OMP, key: "live.provider", value: "stencil" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "steeringTarget", value: "aside" }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "tools.textToolCalls", value: false }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: "edit.recoverInlineEdits", value: false },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: "mcp.namespaceThreshold", value: 20 },
+      writeRunner,
+    );
+    expect(writes).toEqual([
+      ["config", "set", "providers.antigravity-cli.conversationSweep", "false", "--json"],
+      ["config", "set", "providers.stencilDeltaTunnel", "false", "--json"],
+      ["config", "set", "live.provider", "stencil", "--json"],
+      ["config", "set", "steeringTarget", "aside", "--json"],
+      ["config", "set", "tools.textToolCalls", "false", "--json"],
+      ["config", "set", "edit.recoverInlineEdits", "false", "--json"],
+      ["config", "set", "mcp.namespaceThreshold", "20", "--json"],
+    ]);
+
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      fakeRunner({ global: {}, pristine: {} }, null),
+    );
+    for (const key of [
+      "providers.antigravity-cli.conversationSweep",
+      "providers.stencilDeltaTunnel",
+      "live.provider",
+      "steeringTarget",
+      "tools.textToolCalls",
+      "edit.recoverInlineEdits",
+      "mcp.namespaceThreshold",
+    ]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
@@ -2951,6 +3071,31 @@ describe("readWebSearchProviders", () => {
       expect(
         snapshot.entries.find((e) => e.key === "context.applyToolChangesImmediately"),
       ).toMatchObject({ type: "boolean" });
+    }
+    if (version !== null && compareVersions(version, "19.8.2") >= 0) {
+      expect(
+        snapshot.entries.find((e) => e.key === "providers.antigravity-cli.conversationSweep"),
+      ).toMatchObject({ type: "boolean" });
+      expect(snapshot.entries.find((e) => e.key === "providers.stencilDeltaTunnel")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "live.provider")).toMatchObject({
+        type: "enum",
+        options: expect.arrayContaining(["auto", "codex", "stencil"]),
+      });
+      expect(snapshot.entries.find((e) => e.key === "steeringTarget")).toMatchObject({
+        type: "enum",
+        options: expect.arrayContaining(["steer", "aside"]),
+      });
+      expect(snapshot.entries.find((e) => e.key === "tools.textToolCalls")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "edit.recoverInlineEdits")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "mcp.namespaceThreshold")).toMatchObject({
+        type: "number",
+      });
     }
   }, 30_000);
 });

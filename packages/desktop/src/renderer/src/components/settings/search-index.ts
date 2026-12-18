@@ -20,6 +20,7 @@ import {
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
+  LIVE_PROVIDER_SETTING_KEY,
   LIVE_VOICE_SETTING_KEY,
   MEMORY_SETTING_GROUP,
   OMP_MAX_CONCURRENCY_KEY,
@@ -109,6 +110,7 @@ export function domainForOmpGroupTitle(title: string): {
       return { domain: "sessions", subTab: "context" };
     case "Display":
       return { domain: "appearance", subTab: "display" };
+    case "Input":
     case "Terminal (Vim)":
       return { domain: "appearance", subTab: "keyboard" };
     case "Providers":
@@ -217,6 +219,12 @@ const CUSTOM_OMP_KEY_ROUTE: Record<
     subTab: "providers",
     title: "Paused providers (auth.unpausedProviders)",
     keywords: ["providers", "paused", "unpaused", "auth"],
+  },
+  [LIVE_PROVIDER_SETTING_KEY]: {
+    domain: "appearance",
+    subTab: "notifications",
+    title: "Live voice provider (live.provider)",
+    keywords: ["live", "voice", "provider", "codex", "stencil", "cloud", "auto", "realtime"],
   },
   [LIVE_VOICE_SETTING_KEY]: {
     domain: "appearance",

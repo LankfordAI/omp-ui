@@ -14,6 +14,8 @@ import type { Theme } from "../lib/themes";
 import { backendState, remoteInstance, rpcTabState, tabInfo } from "../test/fixtures";
 
 const clipboardImageMock = vi.hoisted(() => ({
+  DOCUMENT_ACCEPT:
+    "image/*,application/pdf,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/opus,audio/flac,audio/aac,audio/aiff,audio/x-ms-wma,.mp4,.webm,.mov,.mp3,.wav,.m4a,.ogg,.opus,.flac,.aac,.aiff,.aif,.wma",
   hasClipboardImage: vi.fn(() => false),
   hasClipboardDocument: vi.fn(() => false),
   readClipboardImages: vi.fn(),
@@ -1360,7 +1362,7 @@ describe("PlanReview refine attachment picker (issue #65)", () => {
     const click = vi.spyOn(input, "click");
 
     expect(button).not.toBeNull();
-    expect(input.accept).toBe("image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov");
+    expect(input.accept).toBe(clipboardImageMock.DOCUMENT_ACCEPT);
     expect(input.multiple).toBe(true);
     act(() => button.click());
     expect(click).toHaveBeenCalledOnce();

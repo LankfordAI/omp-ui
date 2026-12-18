@@ -44,7 +44,14 @@ interface ComposerEditorProps {
   /** Inline hint painted after the ghost (issue #1030): ` Tab N more`. */
   ghostHint?: string | null;
   recall?: boolean;
-  onEdit(text: string, from: number, to: number, noteEdit?: boolean, pasted?: boolean): void;
+  onEdit(
+    text: string,
+    from: number,
+    to: number,
+    noteEdit?: boolean,
+    pasted?: boolean,
+    leadingChanged?: boolean,
+  ): void;
   onSelection?(from: number, to: number): void;
   onFocusChange?(focused: boolean): void;
   onKeyDown(event: KeyboardEvent<HTMLElement>): void;
@@ -304,7 +311,24 @@ export function ComposerEditor(props: ComposerEditorProps) {
             const { from, to } = update.state.selection.main;
             const parsed = update.state.field(parsedField);
             const edit = update.transactions.find(tr => tr.docChanged && !tr.annotation(externalText));
-            if (edit) callbacks.onEdit(parsed.text, from, to, edit.annotation(noteEdited), edit.isUserEvent("input.paste"));
+            if (edit) {
+              // Compute whether this transaction modified index 0 through the
+              // first non-whitespace character in the new doc (#1818).
+              const firstNonWs = parsed.text.search(/\S/);
+              const leadingTouchEnd = firstNonWs === -1 ? parsed.text.length : firstNonWs + 1;
+              let leadingChanged = false;
+              edit.changes.iterChangedRanges((_fromA, _toA, fromB, toB) => {
+                if (fromB < leadingTouchEnd && (toB > 0 || fromB === 0)) leadingChanged = true;
+              });
+              callbacks.onEdit(
+                parsed.text,
+                from,
+                to,
+                edit.annotation(noteEdited),
+                edit.isUserEvent("input.paste"),
+                leadingChanged,
+              );
+            }
             else if (!update.state.selection.eq(update.startState.selection)) callbacks.onSelection?.(from, to);
             if (parsed.code !== update.startState.field(parsedField).code) callbacks.onCodeChange?.(parsed.code);
             const focused = update.state.field(focusedField);

@@ -1,6 +1,13 @@
 import * as os from "node:os";
 import { execOmpConfigRunner, type OmpConfigRunner } from "./omp-settings";
-import type { CatalogModelOption, ModelCatalogSnapshot } from "./types";
+import type { CatalogModelOption, ModelCatalogSnapshot, ModelPricingStatus } from "./types";
+
+const NON_FIXED_PRICING_STATUSES: Record<string, true> = {
+  free: true,
+  included: true,
+  variable: true,
+  unknown: true,
+};
 
 /**
  * Parse of `omp models --kind chat --json` → picker-ready chat models, in
@@ -47,6 +54,12 @@ export function parseChatModelCatalog(json: unknown): CatalogModelOption[] | nul
         if (typeof c[field] === "number") picked[field] = c[field] as number;
       }
       if (Object.keys(picked).length > 0) option.cost = picked;
+    }
+    if (
+      typeof row["pricingStatus"] === "string" &&
+      Object.hasOwn(NON_FIXED_PRICING_STATUSES, row["pricingStatus"])
+    ) {
+      option.pricingStatus = row["pricingStatus"] as Exclude<ModelPricingStatus, "fixed">;
     }
     if (Array.isArray(row["thinking"]) && row["thinking"].every((item) => typeof item === "string")) {
       option.thinking = { efforts: row["thinking"] as string[] };

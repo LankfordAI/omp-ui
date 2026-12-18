@@ -32,6 +32,7 @@ import type { ModelInfo } from "../lib/rpc-types";
 import { checkoutOccupant, effectiveWorkspacePolicy, findInstance, findOwner, findRecord, useStore } from "../store";
 import type { PlanRevisionNotes } from "../store/types";
 import { findPlanReviewForPlanner } from "../lib/sidebar-sessions";
+import { DOCUMENT_ACCEPT } from "../lib/clipboard-image";
 import { useImageDraft } from "../lib/use-image-draft";
 import { usePlanDispatchStaging } from "../lib/use-plan-dispatch-staging";
 import { useSessionCouncilMembers } from "../lib/use-session-council";
@@ -1776,7 +1777,7 @@ export function PlanReview({
           <input
             ref={filePicker}
             type="file"
-            accept="image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+            accept={DOCUMENT_ACCEPT}
             multiple
             tabIndex={-1}
             aria-hidden

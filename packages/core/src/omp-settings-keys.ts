@@ -204,6 +204,10 @@ export const SPEND_CAP_SETTING_GROUP: OmpSettingGroup = {
  * playback (issue #813), and the speed rows, so the generic loop would show
  * duplicate rows.
  */
+/** omp 19.8.2 (issue #1827): enum auto|codex|stencil choosing the /live
+ *  voice backend (auto uses Codex login else Stencil Cloud; live.endpoint
+ *  overrides it). Options ride in from `omp config list` via parseEnumOptions. */
+export const LIVE_PROVIDER_SETTING_KEY = "live.provider";
 export const LIVE_VOICE_SETTING_KEY = "live.voice";
 /** omp 19.4.1 (issue #1511): vocalize through the cloud speech models in
  *  modelRoles.speech instead of local Phonon. Boolean row in the same
@@ -228,6 +232,7 @@ export const LIVE_AUTO_GAIN_KEY = "live.autoGain";
 export const LIVE_VOICE_SETTING_GROUP: OmpSettingGroup = {
   title: "Live voice",
   keys: [
+    LIVE_PROVIDER_SETTING_KEY,
     LIVE_VOICE_SETTING_KEY,
     SPEECH_CLOUD_SETTING_KEY,
     SPEECH_SPEED_SETTING_KEY,
@@ -723,6 +728,14 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // auth-broker caveat. An older binary publishes no key, so the per-key
       // skip rule hides the row.
       "usage.refreshInterval",
+      // omp 19.7.1 (issue #1815): boolean, default true. Daily sweep removes
+      // idle Antigravity CLI conversations after 14 days; off keeps them
+      // indefinitely.
+      "providers.antigravity-cli.conversationSweep",
+      // omp 19.8.0 (issue #1821): boolean, default true. Sends only changed
+      // session content over WebSocket after the first Stencil request to
+      // reduce upload size, falling back to HTTP when disabled or declined.
+      "providers.stencilDeltaTunnel",
     ],
   },
   {
@@ -774,6 +787,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // hints carry that scoping. Older binaries: per-key skip rule.
       "input.confirmClear",
       "input.confirmInterrupt",
+      // omp 19.8.2 (issue #1827, #1828): enum steer|aside (default steer)
+      // routing mid-run messages either directly to main or to a /btw side
+      // turn that hands off an <inject> refocus when done.
+      "steeringTarget",
     ],
   },
   {
@@ -822,6 +839,14 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     keys: [
       "edit.mode",
       EDIT_MAGIC_MODEL_KEY,
+      // omp 19.8.2 (issue #1827): boolean, default true. Recovers inline edits
+      // emitted in text by models using text tool calls; disabled automatically
+      // when tools.textToolCalls is off.
+      "edit.recoverInlineEdits",
+      // omp 19.8.2 (issue #1827): boolean, default true. Off reports every
+      // text-based tool call as failed without running it and disables inline
+      // edit recovery.
+      "tools.textToolCalls",
       "todo.midRunNudges",
       "todo.backend",
       "grep.contextBefore",
@@ -891,7 +916,7 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     // restart on the next request. A boolean row and a number row; an older
     // binary publishes neither, so the per-key skip rule hides both.
     title: "MCP daemon",
-    keys: ["mcp.shared", "mcp.idleStopMinutes"],
+    keys: ["mcp.shared", "mcp.idleStopMinutes", "mcp.namespaceThreshold"],
   },
   {
     // Python for the eval tool (#671). An omp that publishes neither key
@@ -1110,3 +1135,10 @@ export const OMP_MODEL_ROLE_IDS = [
  *  JudgeRoleRow renders it; commitRole's merged-record spread keeps every
  *  sibling role in one write. */
 export const OMP_JUDGE_ROLE_ID = "judge";
+
+/** omp's model-kind role for cloud speech/TTS (omp 19.8.0, issue #1816).
+ *  NOT in OMP_MODEL_ROLE_IDS: the generic chat row would offer the
+ *  model[:level] thinking suffix, which TTS selectors never take.
+ *  SpeechRoleRow renders it; commitRole's merged-record spread keeps every
+ *  sibling role in one write. */
+export const OMP_SPEECH_ROLE_ID = "speech";

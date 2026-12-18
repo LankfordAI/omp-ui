@@ -52,6 +52,7 @@ import type {
   BranchListOptions,
   ImageAttachment,
   JudgeModelSnapshot,
+  TtsModelSnapshot,
   ModelCatalogSnapshot,
   KnowledgeHome,
   ProjectIcon,
@@ -306,6 +307,20 @@ export interface WordPredictionFeedback {
   accepted: boolean;
 }
 
+/** Inline transcript aside card for `steeringTarget: "aside"` (#1828). */
+export interface BtwAsideCardState {
+  id: string;
+  recordId: string | null;
+  turnIndex: number;
+  question: string;
+  answer: string;
+  injectText: string | null;
+  status: "running" | "complete" | "error" | "cancelled";
+  delivery: "pending" | "sending" | "sent" | "failed";
+  handBack?: "agent" | "editor";
+  error?: string;
+}
+
 /** Per-tab rpc-ui state (the phase-2 doc's state machine, concretized). */
 export interface RpcTabState {
   status: "starting" | "ready" | "running" | "error";
@@ -450,6 +465,8 @@ export interface RpcTabState {
    * malformed publish leaves the last good snapshot standing.
    */
   sideQuestions: BtwSnapshot | null;
+  /** Ephemeral inline `/btw` aside cards created by `steeringTarget: "aside"` (#1828). */
+  asideCards?: BtwAsideCardState[];
   /**
    * The session's `side: true` file commands as the side-commands bridge
    * published them (issue #955). Null until the bridge first publishes.
@@ -893,6 +910,10 @@ export interface SettingsSlice {
    * `null` = the read failed (no notch); absent key = not read yet (no notch).
    */
   compactionSettings: Record<string, CompactionThresholdSettings | null>;
+  /** Effective `steeringTarget` (`"steer"` | `"aside"`) cached per projectCwd (#1828). */
+  steeringTargetSettings: Record<string, "steer" | "aside">;
+  /** Effective `live.provider` / `live.endpoint` cached per projectCwd (#1829). */
+  liveProviderSettings: Record<string, { provider: string | null; endpoint: string | null }>;
   openSettings(page?: SettingsOpenInput, subTab?: string, focusKey?: string): void;
   setSettingsTarget(target: SettingsTarget): void;
   setSettingsScope(scope: SettingsScope): void;
@@ -1054,6 +1075,8 @@ export interface SettingsSlice {
   clearMcpCalls(): Promise<void>;
   readOmpSettings(projectCwd: string | null): Promise<OmpSettingsSnapshot>;
   ensureCompactionSettings(projectCwd: string): Promise<void>;
+  ensureSteeringTargetSetting(projectCwd: string): Promise<void>;
+  ensureLiveProviderSetting(projectCwd: string): Promise<void>;
   writeOmpSetting(key: string, value: OmpSettingValue): Promise<void>;
   /** The installed omp's own web-search provider ids (ADR-0027); never a curated list. */
   readWebSearchProviders(): Promise<WebSearchProviderSnapshot>;
@@ -1064,6 +1087,8 @@ export interface SettingsSlice {
   readProviderKeys(projectCwd: string | null): Promise<ProviderKeysSnapshot>;
   /** The installed omp's judge-kind catalog for the judge role row (issue #669). */
   readJudgeModels(): Promise<JudgeModelSnapshot>;
+  /** The installed omp's tts-kind catalog for the speech role row (issue #1816). */
+  readTtsModels(): Promise<TtsModelSnapshot>;
   /** The installed omp's chat-kind catalog for the model-role browse picker (#797, #1306). */
   readChatModels(instanceId?: string | null): Promise<ModelCatalogSnapshot>;
   setProviderKey(
@@ -2367,7 +2392,15 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    */
   submitSideQuestionDraft(tabId: string, question: string): Promise<boolean>;
   /** Asks one side question, or a follow-up on `topicId`, through the bridge. False when refused or unsent. */
-  askSideQuestion(tabId: string, question: string, topicId?: string, title?: string): Promise<boolean>;
+  askSideQuestion(
+    tabId: string,
+    question: string,
+    topicId?: string,
+    title?: string,
+    opts?: { aside?: boolean },
+  ): Promise<boolean>;
+  /** Hands back any in-flight aside card on terminal `agent_end` (#1828). */
+  settleAsideCardsOnRunEnd(tabId: string): Promise<void>;
   /** btw record id → typed side command; rpc strips omp's title (issue #955). */
   sideQuestionTitles: Readonly<Record<string, string>>;
   /** Renders a `side: true` file command through the bridge and asks the result as a side question (issue #955). */

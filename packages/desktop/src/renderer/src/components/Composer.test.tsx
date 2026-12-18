@@ -23,6 +23,8 @@ import { MAX_ARTIFACT_REFERENCES } from "@omp-ui/core/artifact-references";
 import { stashDraft, takeStashedDraft } from "../lib/draft-stash";
 
 const clipboardImageMock = vi.hoisted(() => ({
+  DOCUMENT_ACCEPT:
+    "image/*,application/pdf,video/mp4,video/webm,video/quicktime,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/opus,audio/flac,audio/aac,audio/aiff,audio/x-ms-wma,.mp4,.webm,.mov,.mp3,.wav,.m4a,.ogg,.opus,.flac,.aac,.aiff,.aif,.wma",
   hasClipboardImage: vi.fn(() => false),
   hasClipboardDocument: vi.fn(() => false),
   readClipboardImages: vi.fn(),
@@ -1021,7 +1023,7 @@ describe("Composer attachment picker", () => {
     const button = document.body.querySelector<HTMLButtonElement>('button[data-tip="Attach files"]')!;
     const click = vi.spyOn(input, "click");
 
-    expect(input.accept).toBe("image/*,application/pdf,video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov");
+    expect(input.accept).toBe(clipboardImageMock.DOCUMENT_ACCEPT);
     expect(input.multiple).toBe(true);
     expect(input.classList.contains("sr-only")).toBe(true);
     expect(button.classList.contains("min-h-11")).toBe(true);
@@ -2528,6 +2530,144 @@ describe("Composer shell dispatch (issue #678)", () => {
     await act(async () => {});
     expect(runShellCommand).not.toHaveBeenCalled();
     expect(sendPrompt).toHaveBeenCalledWith(TAB, "look at this !", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+  });
+
+  function pasteIntoEditor(text: string): HTMLElement {
+    const input = composerInput();
+    const view = EditorView.findFromDOM(input)!;
+    act(() => {
+      const { from, to } = view.state.selection.main;
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length },
+        userEvent: "input.paste",
+      });
+    });
+    return input;
+  }
+
+  it("sends pasted leading-! markdown as a prompt, never as bash (#1818)", async () => {
+    seed("ready"); renderComposer();
+    const input = pasteIntoEditor("![diagram](https://example.com/a.png)");
+    press(input, "Enter");
+    await act(async () => {});
+    expect(runShellCommand).not.toHaveBeenCalled();
+    expect(sendPrompt).toHaveBeenCalledWith(
+      TAB,
+      "![diagram](https://example.com/a.png)",
+      "prompt",
+      [],
+      [],
+      { annotations: [], references: [], artifactReferences: [], refreshes: [] },
+    );
+  });
+
+  it("keeps pasted leading-! as prompt after appending text at the end (#1818)", async () => {
+    seed("ready"); renderComposer();
+    const input = pasteIntoEditor("![a](b)");
+    const view = EditorView.findFromDOM(input)!;
+    act(() => {
+      const end = view.state.doc.length;
+      view.dispatch({
+        changes: { from: end, to: end, insert: " explain this" },
+        selection: { anchor: end + " explain this".length },
+        userEvent: "input.type",
+      });
+    });
+    press(input, "Enter");
+    await act(async () => {});
+    expect(runShellCommand).not.toHaveBeenCalled();
+    expect(sendPrompt).toHaveBeenCalledWith(
+      TAB,
+      "![a](b) explain this",
+      "prompt",
+      [],
+      [],
+      { annotations: [], references: [], artifactReferences: [], refreshes: [] },
+    );
+  });
+
+  it("runs bash when typing ! then pasting the command after it (#1818)", async () => {
+    seed("ready"); renderComposer();
+    const input = typeDraft("!");
+    const view = EditorView.findFromDOM(input)!;
+    act(() => {
+      const end = view.state.doc.length;
+      view.dispatch({
+        changes: { from: end, to: end, insert: "echo hi" },
+        selection: { anchor: end + "echo hi".length },
+        userEvent: "input.paste",
+      });
+    });
+    press(input, "Enter");
+    await act(async () => {});
+    expect(runShellCommand).toHaveBeenCalledWith(TAB, "echo hi", { excludeFromContext: false });
+    expect(sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("runs bash after deleting a pasted leading ! and typing ! manually (#1818)", async () => {
+    seed("ready"); renderComposer();
+    const input = pasteIntoEditor("!echo hi");
+    const view = EditorView.findFromDOM(input)!;
+    act(() => {
+      view.dispatch({ changes: { from: 0, to: 1, insert: "" }, userEvent: "delete.backward" });
+    });
+    act(() => {
+      view.dispatch({ changes: { from: 0, to: 0, insert: "!" }, userEvent: "input.type" });
+    });
+    press(input, "Enter");
+    await act(async () => {});
+    expect(runShellCommand).toHaveBeenCalledWith(TAB, "echo hi", { excludeFromContext: false });
+    expect(sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("runs bash when recalling a previous !ls via ArrowUp (#1818)", async () => {
+    seed("ready"); renderComposer();
+    const input = typeDraft("!ls");
+    press(input, "Enter");
+    await act(async () => {});
+    runShellCommand.mockClear();
+    press(input, "ArrowUp");
+    press(input, "Enter");
+    await act(async () => {});
+    expect(runShellCommand).toHaveBeenCalledWith(TAB, "ls", { excludeFromContext: false });
+    expect(sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it("shows Model has no audio chip for audio attachments only when active model lacks audio input (#1820)", async () => {
+    seed("ready");
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          model: { id: "claude-sonnet", name: "Claude Sonnet", provider: "anthropic", input: ["text", "image"] },
+        },
+      },
+    }));
+    renderComposer();
+    act(() =>
+      useStore.getState().queueComposerDocument(
+        TAB,
+        { type: "document", name: "clip.wav", mimeType: "audio/wav", data: "UklGRg==" },
+        "",
+      ),
+    );
+    expect(document.body.textContent).toContain("clip.wav");
+    expect(document.body.textContent).toContain("Model has no audio");
+
+    act(() =>
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            model: { id: "gpt-4o-audio", name: "GPT-4o Audio", provider: "openai", input: ["text", "audio"] },
+          },
+        },
+      })),
+    );
+    expect(document.body.textContent).not.toContain("Model has no audio");
   });
 });
 

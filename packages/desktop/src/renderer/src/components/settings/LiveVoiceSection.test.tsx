@@ -10,6 +10,7 @@ import {
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
+  LIVE_PROVIDER_SETTING_KEY,
   LIVE_VOICE_SETTING_KEY,
   SPEECH_CLOUD_SETTING_KEY,
   SPEECH_SPEED_SETTING_KEY,
@@ -120,6 +121,7 @@ function cloudEntry(value: boolean): OmpSettingEntry {
 
 function mountWith(
   props: {
+    providerEntry?: OmpSettingEntry;
     entry?: OmpSettingEntry;
     speechCloudEntry?: OmpSettingEntry;
     inputDeviceEntry?: OmpSettingEntry;
@@ -136,6 +138,7 @@ function mountWith(
   act(() =>
     root!.render(
       <LiveVoiceSection
+        providerEntry={props.providerEntry}
         entry={props.entry}
         speechCloudEntry={props.speechCloudEntry}
         inputDeviceEntry={props.inputDeviceEntry}
@@ -256,6 +259,40 @@ describe("LiveVoiceSection omp 19.7.0 rows (#1765)", () => {
     expect(
       document.body.querySelector(`select[aria-label="${LIVE_VOICE_SETTING_KEY}"]`),
     ).not.toBeNull();
+  });
+
+  it("renders live.provider row before live.voice and commits enum choice (#1827)", async () => {
+    const commit = vi.fn();
+    const providerEntry: OmpSettingEntry = {
+      key: LIVE_PROVIDER_SETTING_KEY,
+      type: "enum",
+      description: "Live voice backend",
+      value: "auto",
+      globalValue: "auto",
+      options: ["auto", "codex", "stencil"],
+      layer: "default",
+    };
+    mountWith({ providerEntry, entry: voiceEntry() }, commit);
+    const providerSelect = document.body.querySelector<HTMLSelectElement>(
+      `select[aria-label="${LIVE_PROVIDER_SETTING_KEY}"]`,
+    );
+    const voiceSelect = document.body.querySelector<HTMLSelectElement>(
+      `select[aria-label="${LIVE_VOICE_SETTING_KEY}"]`,
+    );
+    expect(providerSelect).not.toBeNull();
+    expect(voiceSelect).not.toBeNull();
+    expect(
+      Boolean(
+        providerSelect!.compareDocumentPosition(voiceSelect!) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
+
+    await act(async () => {
+      providerSelect!.value = "stencil";
+      providerSelect!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(commit).toHaveBeenCalledWith(LIVE_PROVIDER_SETTING_KEY, "stencil");
   });
 });
 

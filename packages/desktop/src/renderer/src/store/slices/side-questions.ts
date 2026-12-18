@@ -47,6 +47,7 @@ export type SideQuestionsSlice = Pick<
   | "injectSideQuestion"
   | "runSideCommand"
   | "refreshSideCommands"
+  | "settleAsideCardsOnRunEnd"
 >;
 
 /** Whole native commands ride quiet dispatch: allowed while booting, no command row. */
@@ -134,6 +135,7 @@ export function createSideQuestionsSlice(
     question: string,
     topicId?: string,
     title?: string,
+    opts?: { aside?: boolean },
   ): Promise<boolean> => {
     const text = question.trim();
     if (text === "") return false;
@@ -162,6 +164,26 @@ export function createSideQuestionsSlice(
     // enables steering-prompt drafting and emits the parsed prompt in the
     // completed `btw_record` frame's `inject` field. Older binaries do not
     // accept the option and stay on the client-side `splitBtwInject` path.
+    const isAside = opts?.aside === true;
+    const asideCardId = isAside ? `aside-${randomId()}` : null;
+    if (isAside && asideCardId !== null) {
+      const existing = get().rpc[tabId]?.asideCards ?? [];
+      m.patchRpc(tabId, {
+        asideCards: [
+          ...existing,
+          {
+            id: asideCardId,
+            recordId: topicId ?? null,
+            turnIndex: 0,
+            question: text,
+            answer: "",
+            injectText: null,
+            status: "running",
+            delivery: "pending",
+          },
+        ],
+      });
+    }
     const nativeInject = supportsNativeBtwInject(ompVersion);
     const resp = await m.runCommand(
       tabId,
@@ -169,11 +191,15 @@ export function createSideQuestionsSlice(
         type: "btw",
         question: text,
         ...(topicId !== undefined ? { recordId: topicId } : {}),
-        ...(nativeInject ? { inject: true } : {}),
+        ...(nativeInject || isAside ? { inject: true } : {}),
       },
       QUIET,
     );
     if (resp === null) {
+      if (asideCardId !== null) {
+        const cards = get().rpc[tabId]?.asideCards ?? [];
+        m.patchRpc(tabId, { asideCards: cards.filter((c) => c.id !== asideCardId) });
+      }
       refuseSideQuestion(tabId, "The side question could not be sent to the session.", get, m);
       return false;
     }
@@ -188,11 +214,22 @@ export function createSideQuestionsSlice(
       if (title !== undefined && topicId === undefined) {
         set({ sideQuestionTitles: rememberSideQuestionTitle(parsed.id, title) });
       }
+      const turnIndex = parsed.followUps?.length ?? 0;
+      const cards = get().rpc[tabId]?.asideCards;
+      const patchedCards =
+        asideCardId !== null && cards !== undefined
+          ? cards.map((card) =>
+              card.id === asideCardId
+                ? { ...card, recordId: parsed.id, turnIndex }
+                : card,
+            )
+          : undefined;
       m.patchRpc(tabId, {
         sideQuestions: applyBtwRecord(
           get().rpc[tabId]?.sideQuestions ?? null,
           parsed,
         ),
+        ...(patchedCards !== undefined ? { asideCards: patchedCards } : {}),
       });
     }
     // The ack arrived: omp owns the run (frames carry its truth from here).
@@ -363,6 +400,39 @@ export function createSideQuestionsSlice(
     return false;
   };
 
+  /**
+   * When the main run reaches a terminal `agent_end` while an aside card is
+   * still running (not yet injected), cancel the side turn and hand the
+   * user's original message verbatim to main (matching upstream `#handBack`, #1828).
+   */
+  const settleAsideCardsOnRunEnd = async (tabId: string): Promise<void> => {
+    const cards = get().rpc[tabId]?.asideCards;
+    if (cards === undefined || cards.length === 0) return;
+    const pending = cards.filter(
+      (c) => c.status === "running" && c.delivery === "pending" && c.handBack === undefined,
+    );
+    if (pending.length === 0) return;
+    // Mark handing-back immediately so a second agent_end cannot double-send.
+    const pendingIds = new Set(pending.map((c) => c.id));
+    m.patchRpc(tabId, {
+      asideCards: cards.map((c) =>
+        pendingIds.has(c.id)
+          ? { ...c, status: "cancelled", delivery: "sending", handBack: "agent" }
+          : c,
+      ),
+    });
+    void cancelSideQuestion(tabId);
+    for (const card of pending) {
+      const ok = await get().sendPrompt(tabId, card.question, "prompt");
+      const current = get().rpc[tabId]?.asideCards ?? [];
+      m.patchRpc(tabId, {
+        asideCards: current.map((c) =>
+          c.id === card.id ? { ...c, delivery: ok ? "sent" : "failed" } : c,
+        ),
+      });
+    }
+  };
+
   return {
     sideQuestionTitles: loadSideQuestionTitles(),
     sideQuestionInjects: {},
@@ -374,5 +444,6 @@ export function createSideQuestionsSlice(
     injectSideQuestion,
     runSideCommand,
     refreshSideCommands,
+    settleAsideCardsOnRunEnd,
   };
 }

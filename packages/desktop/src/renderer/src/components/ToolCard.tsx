@@ -909,6 +909,7 @@ export function ToolCard({
   tabId,
   nestedBody,
   defaultOpen,
+  forceOpen = false,
 }: {
   item: ToolItem;
   tabId?: string;
@@ -918,6 +919,8 @@ export function ToolCard({
   nestedBody?: ReactNode;
   /** Explicit initial open state (e.g. Clean-mode turn drilldown); omitted keeps the default heuristic. */
   defaultOpen?: boolean;
+  /** Keep the card expanded while a nested child awaits approval (#1817). */
+  forceOpen?: boolean;
 }) {
   const streamStallMs = useStore(
     tabId === undefined ? readNoStall : (s) => s.rpc[tabId]?.streamStallMs,
@@ -952,9 +955,10 @@ export function ToolCard({
   const longOutput = resultLines > LONG_OUTPUT_LINES;
   // A finished, quiet card earns its silence; anything unresolved or reviewable
   // stays open so the user never has to hunt for what needs attention.
-  const [open, setOpen] = useState(
+  const [openState, setOpen] = useState(
     defaultOpen ?? (item.status !== "done" || hasDiff || (item.notes?.length ?? 0) > 0 || !longOutput),
   );
+  const open = openState || forceOpen;
 
   // Upstream's brief-label rule (issue #1274) via the shared headline helper.
   const streamingAskHtml =

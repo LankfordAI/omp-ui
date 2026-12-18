@@ -16,7 +16,7 @@ import {
   SESSION_SPEND_STATUS_KEY,
   parseSessionSpendSnapshot,
 } from "@omp-ui/core/session-spend";
-import { agentFinalMessageAppends, liveContextAppendEvent } from "@omp-ui/core/live-voice";
+import { agentFinalMessageAppends } from "@omp-ui/core/live-voice";
 import {
   COMPOSER_PREDICTIONS_STATUS_KEY,
   parseComposerPredictionsSnapshot,
@@ -32,7 +32,12 @@ import {
 import { goalStateFromFrame } from "@omp-ui/core/goal";
 import { VIBE_STATUS_KEY, parseVibeSnapshot } from "@omp-ui/core/vibe";
 import { PRECISE_STATUS_KEY, parsePreciseSnapshot } from "@omp-ui/core/precise";
-import { applyBtwDelta, applyBtwRecord, parseBtwRecord } from "@omp-ui/core/side-questions";
+import {
+  applyBtwDelta,
+  applyBtwRecord,
+  parseBtwRecord,
+  resolveBtwTurnInject,
+} from "@omp-ui/core/side-questions";
 import { SIDE_COMMANDS_STATUS_KEY, parseSideCommandsSnapshot } from "@omp-ui/core/side-commands";
 import { COUNCIL_AGENT } from "@omp-ui/core/council";
 import { FLEET_WAKE_STATUS_KEY } from "@omp-ui/core/fleet-wake";
@@ -613,7 +618,7 @@ export function createFrameReductionSlice(
         const peer = rt.livePeer;
         if (peer !== undefined) {
           for (const append of agentFinalMessageAppends(text)) {
-            peer.send(liveContextAppendEvent(append));
+            peer.sendContextAppend(append);
           }
         } else {
           m.patchRuntime(tabId, {
@@ -623,6 +628,9 @@ export function createFrameReductionSlice(
         }
         return;
       }
+      case "settle-aside-cards":
+        void get().settleAsideCardsOnRunEnd(tabId);
+        return;
       default: {
         const exhaustive: never = effect;
         void exhaustive;
@@ -969,7 +977,11 @@ export function createFrameReductionSlice(
             get().acceptExperimentProposal(tabId, proposal, frame);
             return;
           }
-          const approval = parseApprovalPrompt(strField(frame, "title"), field(frame, "options"));
+          const approval = parseApprovalPrompt(strField(frame, "title"), field(frame, "options"), {
+            approval: field(frame, "approval"),
+            toolCallId: strField(frame, "toolCallId"),
+            parentToolCallId: strField(frame, "parentToolCallId"),
+          });
           if (approval) {
             // The tool runner is blocked on this select; the approval card
             // answers it (issue #681). Never the generic queue.
@@ -1201,10 +1213,74 @@ export function createFrameReductionSlice(
             JSON.stringify(field(frame, "record") ?? null),
           );
           const inject = strField(frame, "inject");
-          if (record !== null)
+          if (record !== null) {
+            const nextSide = applyBtwRecord(tab.sideQuestions, record, inject);
+            const topic = nextSide.topics.find((t) => t.id === record.id);
+            const latestTurnIndex = topic ? topic.turns.length - 1 : 0;
+            const latestTurn = topic?.turns[latestTurnIndex];
+            const currentCards = tab.asideCards;
+            let nextCards = currentCards;
+            let autoInject: { cardId: string; turnKey: string; text: string } | null = null;
+            if (currentCards !== undefined && currentCards.length > 0 && latestTurn !== undefined) {
+              const targetIdx = currentCards.findIndex(
+                (c) =>
+                  (c.recordId === record.id && c.turnIndex === latestTurnIndex) ||
+                  (c.recordId === null && c.status === "running"),
+              );
+              if (targetIdx !== -1) {
+                const card = currentCards[targetIdx]!;
+                const nextStatus =
+                  latestTurn.status === "interrupted" ? "cancelled" : latestTurn.status;
+                const resolvedInject = resolveBtwTurnInject(latestTurn) ?? null;
+                let nextDelivery = card.delivery;
+                if (
+                  nextStatus === "complete" &&
+                  resolvedInject !== null &&
+                  card.delivery === "pending" &&
+                  card.handBack === undefined
+                ) {
+                  nextDelivery = "sending";
+                  autoInject = {
+                    cardId: card.id,
+                    turnKey: `${record.id}:${latestTurnIndex}`,
+                    text: resolvedInject,
+                  };
+                }
+                nextCards = currentCards.map((c, idx) =>
+                  idx === targetIdx
+                    ? {
+                        ...c,
+                        recordId: record.id,
+                        turnIndex: latestTurnIndex,
+                        answer: latestTurn.answer,
+                        status: c.handBack !== undefined ? c.status : nextStatus,
+                        injectText: resolvedInject ?? c.injectText,
+                        delivery: nextDelivery,
+                        ...(latestTurn.error !== undefined ? { error: latestTurn.error } : {}),
+                      }
+                    : c,
+                );
+              }
+            }
             m.patchRpc(tabId, {
-              sideQuestions: applyBtwRecord(tab.sideQuestions, record, inject),
+              sideQuestions: nextSide,
+              ...(nextCards !== currentCards ? { asideCards: nextCards } : {}),
             });
+            if (autoInject !== null) {
+              const { cardId, turnKey, text } = autoInject;
+              void get()
+                .injectSideQuestion(tabId, turnKey, text)
+                .then((ok) => {
+                  const latest = get().rpc[tabId]?.asideCards;
+                  if (latest === undefined) return;
+                  m.patchRpc(tabId, {
+                    asideCards: latest.map((c) =>
+                      c.id === cardId ? { ...c, delivery: ok ? "sent" : "failed" } : c,
+                    ),
+                  });
+                });
+            }
+          }
           return;
         }
         case "btw_delta": {
@@ -1212,8 +1288,24 @@ export function createFrameReductionSlice(
           // unknown id (pane opened mid-run) drops — the mount refresh heals.
           const recordId = strField(frame, "recordId");
           const delta = strField(frame, "delta");
-          if (recordId !== undefined && delta !== undefined)
-            m.patchRpc(tabId, { sideQuestions: applyBtwDelta(tab.sideQuestions, recordId, delta) });
+          if (recordId !== undefined && delta !== undefined) {
+            const currentCards = tab.asideCards;
+            const nextCards =
+              currentCards !== undefined &&
+              currentCards.some(
+                (c) => (c.recordId === recordId || c.recordId === null) && c.status === "running",
+              )
+                ? currentCards.map((c) =>
+                    (c.recordId === recordId || c.recordId === null) && c.status === "running"
+                      ? { ...c, recordId, answer: c.answer + delta }
+                      : c,
+                  )
+                : currentCards;
+            m.patchRpc(tabId, {
+              sideQuestions: applyBtwDelta(tab.sideQuestions, recordId, delta),
+              ...(nextCards !== currentCards ? { asideCards: nextCards } : {}),
+            });
+          }
           return;
         }
         case "live_phase": {

@@ -606,7 +606,24 @@ describe("CustomizationsView", () => {
     expect(dialog!.textContent).toContain("echo checking react");
   });
 
-  it("Plugin reload sends refresh when builtin refresh is advertised", async () => {
+  const BUILTIN_RELOAD: SlashCommandInfo = {
+    name: "reload",
+    description: "Reload runtime extensions and context",
+    source: "builtin",
+    aliases: ["refresh"],
+  };
+  const BUILTIN_RELOAD_PLUGINS: SlashCommandInfo = {
+    name: "reload-plugins",
+    description: "Reload plugins",
+    source: "builtin",
+  };
+  const BUILTIN_MCP: SlashCommandInfo = {
+    name: "mcp",
+    description: "MCP commands",
+    source: "builtin",
+  };
+
+  it("omp 19.7.1+ plugin reload sends /reload keep and never /reload-plugins (#1814)", async () => {
     const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
     seedReload({
       reloadPending: {
@@ -616,7 +633,60 @@ describe("CustomizationsView", () => {
       },
       records: [sessionRecord(TAB)],
       tabs: [tabInfo({ tabId: TAB, projectCwd: PROJECT_PATH })],
-      rpc: { [TAB]: rpcTabState({ commands: [BUILTIN_REFRESH] }) },
+      rpc: { [TAB]: rpcTabState({ commands: [BUILTIN_RELOAD] }) },
+    });
+    useStore.setState({ runSlashCommand });
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    await act(async () => {
+      reloadButton().click();
+    });
+    await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(1));
+    expect(runSlashCommand.mock.calls).toEqual([[TAB, "/reload keep"]]);
+    expect(useStore.getState().customizationsReloadPending).toBeNull();
+  });
+
+  it("omp 19.7.1+ MCP reload sends /mcp reload then /reload (#1814)", async () => {
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
+    seedReload({
+      reloadPending: {
+        kind: "mcp",
+        needsRestart: false,
+        summary: "Installed MCP server context7",
+      },
+      records: [sessionRecord(TAB)],
+      tabs: [tabInfo({ tabId: TAB, projectCwd: PROJECT_PATH })],
+      rpc: { [TAB]: rpcTabState({ commands: [BUILTIN_MCP, BUILTIN_RELOAD] }) },
+    });
+    useStore.setState({ runSlashCommand });
+    await act(async () => {
+      root.render(<CustomizationsView />);
+    });
+
+    await act(async () => {
+      reloadButton().click();
+    });
+    await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(2));
+    expect(runSlashCommand.mock.calls).toEqual([
+      [TAB, "/mcp reload"],
+      [TAB, "/reload"],
+    ]);
+    expect(useStore.getState().customizationsReloadPending).toBeNull();
+  });
+
+  it("Legacy 19.7.0 plugin reload sends /reload-plugins then /refresh when both are builtin", async () => {
+    const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
+    seedReload({
+      reloadPending: {
+        kind: "plugin",
+        needsRestart: false,
+        summary: "Installed plugin code-review",
+      },
+      records: [sessionRecord(TAB)],
+      tabs: [tabInfo({ tabId: TAB, projectCwd: PROJECT_PATH })],
+      rpc: { [TAB]: rpcTabState({ commands: [BUILTIN_RELOAD_PLUGINS, BUILTIN_REFRESH] }) },
     });
     useStore.setState({ runSlashCommand });
     await act(async () => {
@@ -634,7 +704,7 @@ describe("CustomizationsView", () => {
     expect(useStore.getState().customizationsReloadPending).toBeNull();
   });
 
-  it("MCP reload sends refresh when builtin refresh is advertised", async () => {
+  it("Legacy 19.7.0 MCP reload sends /mcp reload then /refresh", async () => {
     const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
     seedReload({
       reloadPending: {
@@ -644,7 +714,7 @@ describe("CustomizationsView", () => {
       },
       records: [sessionRecord(TAB)],
       tabs: [tabInfo({ tabId: TAB, projectCwd: PROJECT_PATH })],
-      rpc: { [TAB]: rpcTabState({ commands: [BUILTIN_REFRESH] }) },
+      rpc: { [TAB]: rpcTabState({ commands: [BUILTIN_MCP, BUILTIN_REFRESH] }) },
     });
     useStore.setState({ runSlashCommand });
     await act(async () => {
@@ -665,11 +735,15 @@ describe("CustomizationsView", () => {
   it.each([
     { label: "no commands", commands: [] as SlashCommandInfo[] },
     {
+      label: "extension reload",
+      commands: [{ name: "reload", description: "", source: "extension" }] as SlashCommandInfo[],
+    },
+    {
       label: "extension refresh",
       commands: [{ name: "refresh", description: "", source: "extension" }] as SlashCommandInfo[],
     },
   ])(
-    "No refresh when the tab does not advertise a builtin refresh ($label)",
+    "Skips plugin reload when tab advertises neither builtin reload nor reload-plugins ($label)",
     async ({ commands }) => {
       const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
       seedReload({
@@ -690,12 +764,14 @@ describe("CustomizationsView", () => {
       await act(async () => {
         reloadButton().click();
       });
-      await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(1));
-      expect(runSlashCommand.mock.calls).toEqual([[TAB, "/reload-plugins"]]);
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("without a reload command skipped"),
+      );
+      expect(runSlashCommand).not.toHaveBeenCalled();
     },
   );
 
-  it("Each tab uses its own catalog", async () => {
+  it("Each tab uses its own catalog (mixed 19.7.1+ and 19.7.0 tabs)", async () => {
     const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
     seedReload({
       reloadPending: {
@@ -709,8 +785,8 @@ describe("CustomizationsView", () => {
         tabInfo({ tabId: "tab-b", projectCwd: PROJECT_PATH }),
       ],
       rpc: {
-        "tab-a": rpcTabState({ commands: [BUILTIN_REFRESH] }),
-        "tab-b": rpcTabState({ commands: [] }),
+        "tab-a": rpcTabState({ commands: [BUILTIN_RELOAD] }),
+        "tab-b": rpcTabState({ commands: [BUILTIN_RELOAD_PLUGINS, BUILTIN_REFRESH] }),
       },
     });
     useStore.setState({ runSlashCommand });
@@ -723,13 +799,13 @@ describe("CustomizationsView", () => {
     });
     await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(3));
     expect(runSlashCommand.mock.calls).toEqual([
-      ["tab-a", "/reload-plugins"],
-      ["tab-a", "/refresh"],
+      ["tab-a", "/reload keep"],
       ["tab-b", "/reload-plugins"],
+      ["tab-b", "/refresh"],
     ]);
   });
 
-  it("Busy and terminal tabs stay skipped and get no refresh", async () => {
+  it("Busy and terminal tabs stay skipped and hint /reload keep for plugins", async () => {
     const runSlashCommand = vi.fn<(tabId: string, line: string) => Promise<void>>(async () => {});
     seedReload({
       reloadPending: {
@@ -748,8 +824,8 @@ describe("CustomizationsView", () => {
         tabInfo({ tabId: "tab-pty", projectCwd: PROJECT_PATH, mode: "pty" }),
       ],
       rpc: {
-        "tab-idle": rpcTabState({ commands: [BUILTIN_REFRESH] }),
-        "tab-busy": rpcTabState({ status: "running", commands: [BUILTIN_REFRESH] }),
+        "tab-idle": rpcTabState({ commands: [BUILTIN_RELOAD] }),
+        "tab-busy": rpcTabState({ status: "running", commands: [BUILTIN_RELOAD] }),
       },
     });
     useStore.setState({ runSlashCommand });
@@ -760,14 +836,11 @@ describe("CustomizationsView", () => {
     await act(async () => {
       reloadButton().click();
     });
-    await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(2));
-    expect(runSlashCommand.mock.calls).toEqual([
-      ["tab-idle", "/reload-plugins"],
-      ["tab-idle", "/refresh"],
-    ]);
+    await vi.waitFor(() => expect(runSlashCommand.mock.calls).toHaveLength(1));
+    expect(runSlashCommand.mock.calls).toEqual([["tab-idle", "/reload keep"]]);
     await vi.waitFor(() =>
       expect(container.textContent).toContain(
-        "Reloaded 1 idle session; 1 busy session skipped; 1 terminal session skipped (run /reload-plugins manually).",
+        "Reloaded 1 idle session; 1 busy session skipped; 1 terminal session skipped (run /reload keep manually).",
       ),
     );
   });

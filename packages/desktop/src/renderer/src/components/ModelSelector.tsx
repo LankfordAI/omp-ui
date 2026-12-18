@@ -21,13 +21,32 @@ import { usePaletteNav } from "./palette";
  * significant figures is the most that ever distinguishes two models, and
  * trailing zeros just make the chip wider.
  */
-function priceLabel(cost: ModelInfo["cost"]): string | null {
-  const input = cost?.input;
-  const output = cost?.output;
-  if (typeof input !== "number" || typeof output !== "number") return null;
-  if (input === 0 && output === 0) return "free";
+type PriceDisplay =
+  | { kind: "rates"; text: string; included: boolean }
+  | { kind: "status"; label: "free" | "included" | "varies" | "unknown"; title: string };
+
+function formatRates(input: number, output: number): string {
   const money = (n: number) => `$${Number(n.toFixed(n < 1 ? 2 : n < 10 ? 1 : 0))}`;
   return `${money(input)}/${money(output)}`;
+}
+
+function modelPriceDisplay(model: Pick<ModelInfo, "cost" | "pricingStatus">): PriceDisplay | null {
+  const status = model.pricingStatus;
+  if (status === "free") return { kind: "status", label: "free", title: "Free model" };
+  if (status === "variable") return { kind: "status", label: "varies", title: "Price varies" };
+  if (status === "unknown") return { kind: "status", label: "unknown", title: "Pricing unknown" };
+  const input = model.cost?.input;
+  const output = model.cost?.output;
+  const hasRates = typeof input === "number" && typeof output === "number";
+  if (status === "included") {
+    if (hasRates && (input !== 0 || output !== 0)) {
+      return { kind: "rates", text: formatRates(input, output), included: true };
+    }
+    return { kind: "status", label: "included", title: "Included in your plan" };
+  }
+  if (!hasRates) return null;
+  if (input === 0 && output === 0) return { kind: "status", label: "free", title: "Free model" };
+  return { kind: "rates", text: formatRates(input, output), included: false };
 }
 
 function windowLabel(window: number | undefined): string | null {
@@ -718,7 +737,7 @@ export function ModelPalette(props: ModelPaletteProps) {
               const modelKey = selectorFor(model);
               const isFavorite = favorites.has(modelKey);
               const isCurrent = modelKey === currentSelector;
-              const price = priceLabel(model.cost);
+              const price = modelPriceDisplay(model);
               const window = windowLabel(model.contextWindow);
               return (
                 <div
@@ -762,9 +781,19 @@ export function ModelPalette(props: ModelPaletteProps) {
                           <Chip mono title={`${model.contextWindow ?? ""} token context window`}>{window}</Chip>
                         )}
                       {(props.variant === "main" || props.variant === "routine" || props.variant === "swarm-role" || props.variant === "agent") &&
-                        price !== null && (
-                          <Chip mono title="USD per million tokens (input/output)">{price}</Chip>
-                        )}
+                        price !== null &&
+                        (price.kind === "rates" ? (
+                          price.included ? (
+                            <Chip mono title="List price (USD per million tokens) — included in your plan">
+                              <s className="opacity-65">{price.text}</s>
+                              <span className="ml-1 font-sans">(included)</span>
+                            </Chip>
+                          ) : (
+                            <Chip mono title="USD per million tokens (input/output)">{price.text}</Chip>
+                          )
+                        ) : (
+                          <Chip mono={price.label === "free"} title={price.title}>{price.label}</Chip>
+                        ))}
                     </span>
                   </button>
                   <IconButton

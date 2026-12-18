@@ -4,6 +4,15 @@
 // — the only client path that can make the realtime model speak without the
 // user talking first (issue #967).
 
+import {
+  liveContextAppendEvent,
+  parseLivePeerDataChannelEvent,
+  STENCIL_TURN_GAP_MS,
+  STENCIL_TURN_QUIET_MS,
+  type LiveContextAppend,
+  type LiveWireDialect,
+} from "@omp-ui/core/live-voice";
+
 /** What the store hears from one peer. Every callback is fire-and-forget. */
 export interface LivePeerEvents {
   /** The realtime server's `session.started` arrived on the data channel. */
@@ -15,11 +24,17 @@ export interface LivePeerEvents {
   onUserTurnDone?(): void;
   /** The audio path died: the peer connection, the data channel, or the mic. */
   onFailed(message: string): void;
+  /** Pre-connect wire dialect hint (Stencil Cloud vs Codex/endpoint, #1829). */
+  initialDialect?: LiveWireDialect;
 }
 
 export interface LivePeer {
   /** The complete (ICE-gathered) SDP offer `live_connect` carries. */
   readonly offer: string;
+  /** Current wire dialect (may self-correct to `"public"` on Stencil events). */
+  readonly dialect: LiveWireDialect;
+  /** Updates the wire dialect (e.g. from a `live_connect` response `provider` field). */
+  setDialect(dialect: LiveWireDialect): void;
   /** Applies omp's `sdpAnswer`. */
   accept(answer: string): Promise<void>;
   /**
@@ -37,11 +52,16 @@ export interface LivePeer {
   setSpeakerPaused(paused: boolean): void;
   /** One client event on the data channel; false when the channel is not open. */
   send(event: object): boolean;
+  /** Formats `append` in the active wire dialect and sends it on `oai-events`. */
+  sendContextAppend(append: LiveContextAppend): boolean;
   /** Idempotent: stops the mic, the speaker, the meters, and the connection. */
   close(): void;
 }
 
 export type LivePeerFactory = (events: LivePeerEvents) => Promise<LivePeer>;
+
+/** Grace period after `oai-events` opens before flushing Stencil Cloud appends (#1829). */
+const PUBLIC_OPEN_START_GRACE_MS = 250;
 
 /** The data channel label omp's native peer opens too (pi-natives). */
 const EVENTS_CHANNEL = "oai-events";
@@ -117,6 +137,55 @@ async function openBrowserLivePeer(events: LivePeerEvents): Promise<LivePeer> {
   ctx.createMediaStreamSource(mic).connect(inputMeter);
   let outputMeter: { node: AnalyserNode; buffer: Float32Array<ArrayBuffer> } | null = null;
   let closed = false;
+  let dialect: LiveWireDialect = events.initialDialect ?? "frameless";
+  let startedFired = false;
+  let publicOpenTimer: number | null = null;
+  let quietTurnTimer: number | null = null;
+  let publicUserTurnOpen = false;
+  let publicUserLastEndMs: number | null = null;
+  let publicAssistantSinceUser = false;
+
+  const clearPublicTimers = (): void => {
+    if (publicOpenTimer !== null) {
+      window.clearTimeout(publicOpenTimer);
+      publicOpenTimer = null;
+    }
+    if (quietTurnTimer !== null) {
+      window.clearTimeout(quietTurnTimer);
+      quietTurnTimer = null;
+    }
+  };
+
+  const emitStarted = (): void => {
+    if (closed || startedFired) return;
+    startedFired = true;
+    if (publicOpenTimer !== null) {
+      window.clearTimeout(publicOpenTimer);
+      publicOpenTimer = null;
+    }
+    events.onSessionStarted();
+  };
+
+  const finishPublicUserTurn = (): void => {
+    if (quietTurnTimer !== null) {
+      window.clearTimeout(quietTurnTimer);
+      quietTurnTimer = null;
+    }
+    if (!publicUserTurnOpen) return;
+    publicUserTurnOpen = false;
+    publicAssistantSinceUser = false;
+    events.onUserTurnDone?.();
+  };
+
+  const armPublicOpenFallback = (): void => {
+    if (closed || startedFired || dialect !== "public" || channel.readyState !== "open") return;
+    if (publicOpenTimer !== null) return;
+    publicOpenTimer = window.setTimeout(() => {
+      publicOpenTimer = null;
+      emitStarted();
+    }, PUBLIC_OPEN_START_GRACE_MS);
+  };
+
   const inputBuffer = new Float32Array(inputMeter.fftSize);
   let lastInput = -1;
   let lastOutput = -1;
@@ -137,8 +206,11 @@ async function openBrowserLivePeer(events: LivePeerEvents): Promise<LivePeer> {
   const close = (): void => {
     if (closed) return;
     closed = true;
+    clearPublicTimers();
     window.clearInterval(meterTimer);
+    channel.onopen = null;
     channel.onclose = null;
+    channel.onmessage = null;
     pc.onconnectionstatechange = null;
     track.onended = null;
     for (const t of mic.getTracks()) t.stop();
@@ -167,26 +239,56 @@ async function openBrowserLivePeer(events: LivePeerEvents): Promise<LivePeer> {
     if (pc.connectionState === "failed") fail("connection failed");
   };
   track.onended = () => fail("microphone ended");
+  channel.onopen = () => {
+    armPublicOpenFallback();
+  };
   channel.onclose = () => fail("data channel closed");
   channel.onmessage = (e) => {
     if (typeof e.data !== "string") return;
-    try {
-      const event: unknown = JSON.parse(e.data);
-      if (typeof event !== "object" || event === null || !("type" in event)) return;
-      if (event.type === "session.started") {
-        events.onSessionStarted();
-      } else if (
-        event.type === "turn.done" &&
-        "turn" in event &&
-        typeof event.turn === "object" &&
-        event.turn !== null &&
-        "role" in event.turn &&
-        event.turn.role === "user"
-      ) {
+    const classified = parseLivePeerDataChannelEvent(e.data);
+    if (classified === null) return;
+    switch (classified.kind) {
+      case "session_started":
+        if (classified.dialect !== undefined) dialect = classified.dialect;
+        emitStarted();
+        return;
+      case "user_turn_done":
         events.onUserTurnDone?.();
+        return;
+      case "public_transcript_delta": {
+        dialect = "public";
+        emitStarted();
+        if (classified.role === "assistant") {
+          if (publicUserTurnOpen) publicAssistantSinceUser = true;
+          return;
+        }
+        // User input transcript delta on Stencil Cloud (#1829): detect a new
+        // turn after a >= 800ms gap with assistant activity, or close after
+        // 2000ms of user silence.
+        if (
+          publicUserTurnOpen &&
+          publicAssistantSinceUser &&
+          classified.startMs !== undefined &&
+          publicUserLastEndMs !== null &&
+          classified.startMs - publicUserLastEndMs >= STENCIL_TURN_GAP_MS
+        ) {
+          finishPublicUserTurn();
+        }
+        publicUserTurnOpen = true;
+        publicAssistantSinceUser = false;
+        if (classified.endMs !== undefined) publicUserLastEndMs = classified.endMs;
+        if (quietTurnTimer !== null) window.clearTimeout(quietTurnTimer);
+        quietTurnTimer = window.setTimeout(() => {
+          quietTurnTimer = null;
+          finishPublicUserTurn();
+        }, STENCIL_TURN_QUIET_MS);
+        return;
       }
-    } catch {
-      // Not ours to judge: omp's sideband reports the call's errors.
+      case "public_delegation":
+        dialect = "public";
+        emitStarted();
+        finishPublicUserTurn();
+        return;
     }
   };
   try {
@@ -210,8 +312,20 @@ async function openBrowserLivePeer(events: LivePeerEvents): Promise<LivePeer> {
     close();
     throw new Error("the live peer produced no SDP offer");
   }
+  const send = (event: object): boolean => {
+    if (closed || channel.readyState !== "open") return false;
+    channel.send(JSON.stringify(event));
+    return true;
+  };
   return {
     offer,
+    get dialect() {
+      return dialect;
+    },
+    setDialect: (next) => {
+      dialect = next;
+      armPublicOpenFallback();
+    },
     accept: async (answer) => {
       if (closed) throw new Error("the live peer is closed");
       await pc.setRemoteDescription({ type: "answer", sdp: answer });
@@ -225,11 +339,8 @@ async function openBrowserLivePeer(events: LivePeerEvents): Promise<LivePeer> {
       if (closed) return;
       speakerGate.setMicOpen(paused);
     },
-    send: (event) => {
-      if (closed || channel.readyState !== "open") return false;
-      channel.send(JSON.stringify(event));
-      return true;
-    },
+    send,
+    sendContextAppend: (append) => send(liveContextAppendEvent(append, dialect)),
     close,
   };
 }

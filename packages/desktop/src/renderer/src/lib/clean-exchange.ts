@@ -198,6 +198,8 @@ export interface BuildCleanExchangesInput {
   toolCardFollows: ReadonlySet<string>;
   /** Precomputed council wave index; defaults to EMPTY_COUNCIL_WAVES when omitted. */
   councilWaves?: CouncilWaveIndex;
+  /** Tool item id currently hosting an inline ApprovalCard — always pinned (#1817). */
+  pinnedToolItemId?: string | null;
 }
 
 function isPresentedReplyWrite(item: RenderItem, replyWrites: boolean): boolean {
@@ -208,7 +210,9 @@ function isPinnedTool(
   item: ToolItem,
   replyWrites: boolean,
   councilWaves: CouncilWaveIndex = EMPTY_COUNCIL_WAVES,
+  pinnedToolItemId: string | null = null,
 ): boolean {
+  if (pinnedToolItemId !== null && item.id === pinnedToolItemId) return true;
   if (councilWaves.byHostId.has(item.id)) return true;
   if (item.name === HTML_ARTIFACT_TOOL_NAME) return true;
   if (item.name === OPENUI_TOOL_NAME) return item.status === "running" || item.status === "done";
@@ -222,12 +226,13 @@ export function isPinnedRow(
   row: TranscriptRowEntry,
   replyWrites: boolean,
   councilWaves: CouncilWaveIndex = EMPTY_COUNCIL_WAVES,
+  pinnedToolItemId: string | null = null,
 ): boolean {
   if (row.group !== undefined) return false;
   const { item } = row;
   switch (item.kind) {
     case "tool":
-      return isPinnedTool(item, replyWrites, councilWaves);
+      return isPinnedTool(item, replyWrites, councilWaves, pinnedToolItemId);
     case "notice":
       return (
         item.level === "error" ||
@@ -244,6 +249,7 @@ export function isPinnedRow(
     case "agentAdvice":
     case "asyncNotify":
     case "irc":
+    case "btwInject":
     case "advisory":
       return true;
     case "assistant":
@@ -725,6 +731,7 @@ export function buildCleanExchanges({
   toolCardFollows,
   stepSummaries,
   councilWaves = EMPTY_COUNCIL_WAVES,
+  pinnedToolItemId = null,
 }: BuildCleanExchangesInput): CleanExchange[] {
   if (runs.length === 0) return [];
 
@@ -778,7 +785,10 @@ export function buildCleanExchanges({
       const { item } = row;
       if (item.kind === "tool") {
         if (councilWaves.mergedTrialIds.has(item.id)) continue;
-        if (item.status === "running" || !isPinnedTool(item, replyWrites, councilWaves)) {
+        if (
+          item.status === "running" ||
+          !isPinnedTool(item, replyWrites, councilWaves, pinnedToolItemId)
+        ) {
           sawPostReplyWorkTool = true;
         }
         continue;
@@ -877,7 +887,7 @@ export function buildCleanExchanges({
         continue;
       }
 
-      if (isPinnedRow(row, replyWrites, councilWaves)) {
+      if (isPinnedRow(row, replyWrites, councilWaves, pinnedToolItemId)) {
         if (finalReplyIndex !== -1 && i > finalReplyIndex) {
           postReplyPinnedRows.push(row);
         } else {

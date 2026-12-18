@@ -626,6 +626,7 @@ export {
 } from "./python-check";
 export * from "./stt";
 export * from "./judge-models";
+export * from "./tts-models";
 export * from "./model-catalog";
 export {
   MEMORY_DEFAULT_SEED,
@@ -801,6 +802,7 @@ export {
   documentExtension,
   documentScratchDir,
   DOCUMENT_MIME,
+  isAudioDocumentMime,
   MAX_DOCUMENT_BATCH_BYTES,
   MAX_DOCUMENT_BYTES,
   readScratchDocument,
