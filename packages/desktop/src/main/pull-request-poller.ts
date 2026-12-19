@@ -136,6 +136,9 @@ export class PullRequestPoller {
     } else if (deps.lookup !== undefined) {
       const legacy = deps.lookup;
       this.lookupRepo = async (cwd, request) => {
+        if (request.numbers.length > 0) {
+          throw new Error("PullRequestPoller: legacy `lookup` does not support number-based polling; pass `lookupRepo` instead");
+        }
         const res = await legacy(cwd, request.branches);
         if (!res.ok) return res;
         return { ok: true, byBranch: res.byBranch, byNumber: new Map() };

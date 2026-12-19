@@ -23,11 +23,25 @@ interface PendingPrCreate {
 
 const GH_PR_CREATE_RE = /\bgh\s+pr\s+create\b/;
 const GH_PR_DRAFT_RE = /(?:^|\s)(?:--draft|-d)(?=\s|$)/;
-const PR_URL_RE = /https?:\/\/[^\s"'<>()]+?\/pull\/(\d+)(?=[/?#\s"'<>()]|$)/g;
+const PR_URL_RE = /https?:\/\/[^\s"'<>()]+?\/pull\/(\d+)(?=[/?#.,;:\s"'<>()]|$)/g;
+const MAX_TRACKED_PRS = 10;
 
 /** True when a bash command invokes `gh pr create`. */
 export function isGhPrCreateCommand(command: string): boolean {
   return GH_PR_CREATE_RE.test(command);
+}
+
+/** True when the `gh pr create` segment of `command` passes `--draft` or `-d`. */
+function isDraftPrCreateCommand(command: string): boolean {
+  const match = GH_PR_CREATE_RE.exec(command);
+  if (match === null) return false;
+  // Isolate the `gh pr create ...` invocation up to the next shell command separator.
+  const rest = command.slice(match.index + match[0].length);
+  const segEnd = rest.search(/(?:&&|\|\||[;|\n])/);
+  const segment = segEnd === -1 ? rest : rest.slice(0, segEnd);
+  // Strip quoted strings so `--draft` / `-d` inside `--title` or `--body` does not match.
+  const unquoted = segment.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, " ");
+  return GH_PR_DRAFT_RE.test(unquoted);
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -129,7 +143,7 @@ export class PullRequestCreationTracker implements FrameObserver {
         calls = new Map<string, PendingPrCreate>();
         this.pendingCalls.set(tabId, calls);
       }
-      calls.set(toolCallId, { draft: GH_PR_DRAFT_RE.test(args.command) });
+      calls.set(toolCallId, { draft: isDraftPrCreateCommand(args.command) });
       return;
     }
 
@@ -146,7 +160,9 @@ export class PullRequestCreationTracker implements FrameObserver {
       const text = extractToolResultText(frame.result);
       const candidates = extractPrUrls(text);
       if (candidates.length === 0) return;
-      void this.capture(tabId, candidates, pending.draft);
+      void this.capture(tabId, candidates, pending.draft).catch((err) => {
+        console.warn(`[pull-requests] ${tabId}: failed to capture created PR:`, err);
+      });
     }
   }
 
@@ -187,7 +203,7 @@ export class PullRequestCreationTracker implements FrameObserver {
     }
     if (additions.length === 0) return;
 
-    const next = [...additions.reverse(), ...record.pullRequests];
+    const next = [...additions.reverse(), ...record.pullRequests].slice(0, MAX_TRACKED_PRS);
     this.deps.updateSession(tabId, { pullRequests: next });
     this.deps.broadcast();
     this.deps.onPullRequestCaptured?.(tabId);

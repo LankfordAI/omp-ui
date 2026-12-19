@@ -223,4 +223,36 @@ describe("PullRequestCreationTracker", () => {
     expect(broadcast).not.toHaveBeenCalled();
     expect(onPullRequestCaptured).not.toHaveBeenCalled();
   });
+
+  it("scopes draft detection to the gh pr create segment and handles trailing punctuation on PR URLs", async () => {
+    const rec = ownedSessionRecord({ tabId: "t1", worktree: null });
+    const { tracker } = setup({ records: [rec] });
+
+    // `-d` in an earlier compound command and `--draft` inside quoted `--body` must not mark as draft.
+    tracker.onFrame(
+      "t1",
+      {
+        type: "tool_execution_start",
+        toolCallId: "c1",
+        toolName: "bash",
+        args: { command: 'ls -d && gh pr create --title "fix" --body "not --draft"' },
+      },
+      rpcEntry,
+    );
+    tracker.onFrame(
+      "t1",
+      {
+        type: "tool_execution_end",
+        toolCallId: "c1",
+        isError: false,
+        result: "Created https://github.com/acme/app/pull/301.",
+      },
+      rpcEntry,
+    );
+    await flushAsync();
+
+    expect(rec.pullRequests).toEqual([
+      { number: 301, url: "https://github.com/acme/app/pull/301", state: "open", checks: null },
+    ]);
+  });
 });
