@@ -1561,6 +1561,7 @@ function seedSettledRetentionRollout(file: string, data: RegistryData, nowMs = D
 export class Registry {
   readonly #file: string;
   #data: RegistryData;
+  #cachedProjects: readonly ProjectRecord[] | null = null;
   #cachedSessions: readonly OwnedSessionRecord[] | null = null;
   #dirty = false;
   #flushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1646,6 +1647,7 @@ export class Registry {
     if (!mutate(draft)) return false;
     writeRegistry(this.#file, draft);
     this.#data = draft;
+    this.#cachedProjects = null;
     this.#cachedSessions = null;
     // The sync write persisted the whole registry (including any prior dirty ephemeral fields).
     this.#clearPendingFlush();
@@ -1740,7 +1742,10 @@ export class Registry {
   }
 
   get projects(): readonly ProjectRecord[] {
-    return deepFreeze(structuredClone(this.#data.projects));
+    if (this.#cachedProjects === null) {
+      this.#cachedProjects = deepFreeze(structuredClone(this.#data.projects));
+    }
+    return this.#cachedProjects;
   }
 
   get sessions(): readonly OwnedSessionRecord[] {
@@ -1754,6 +1759,11 @@ export class Registry {
   findSession(tabId: string): OwnedSessionRecord | undefined {
     const found = this.#data.sessions.find((session) => session.tabId === tabId);
     return found === undefined ? undefined : structuredClone(found);
+  }
+
+  /** Returns whether `tabId` belongs to a routine session without cloning. */
+  isRoutineSession(tabId: string): boolean {
+    return this.#data.sessions.some((s) => s.tabId === tabId && s.routine !== null);
   }
 
 

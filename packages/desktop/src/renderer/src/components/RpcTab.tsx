@@ -1,4 +1,5 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { cn } from "../lib/cn";
 import { useCompactShell } from "../lib/responsive";
 import { findMatches, preExchange, type RenderItem } from "../lib/transcript";
@@ -245,7 +246,29 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   useLayoutEffect(() => {
     setTabPainting(tabId, active);
   }, [tabId, active, setTabPainting]);
-  const rpc = useStore((s) => s.rpc[tabId]);
+  const rpc = useStore(
+    useShallow((s) => {
+      const r = s.rpc[tabId];
+      return {
+        exists: r !== undefined,
+        status: r?.status ?? "starting",
+        busy: r?.busy ?? false,
+        failure: r?.failure ?? null,
+        items: r?.items ?? NO_ITEMS,
+        hasPlanReview: r?.planReview != null,
+        planDeferred: r?.planDeferred === true,
+        selectedSubagent: r?.selectedSubagent ?? null,
+        browserOpen: r?.browserPane?.open === true,
+        browserFullscreen: r?.browserPane?.fullscreen === true,
+        deviceOpen: r?.devicePane?.open === true,
+        deviceFullscreen: r?.devicePane?.fullscreen === true,
+        diffOpen: r?.diffPane?.open === true,
+        diffFullscreen: r?.diffPane?.fullscreen === true,
+        editorOpen: r?.editorPane?.open === true,
+        editorFullscreen: r?.editorPane?.fullscreen === true,
+      };
+    }),
+  );
   const bootRpcTab = useStore((s) => s.bootRpcTab);
   const flagBootStall = useStore((s) => s.flagBootStall);
   const refreshState = useStore((s) => s.refreshState);
@@ -261,49 +284,45 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   const [approvalAttached, setApprovalAttached] = useState(false);
 
   useEffect(() => {
-    if (!rpc) void bootRpcTab(tabId);
-  }, [rpc, tabId, bootRpcTab]);
+    if (!rpc.exists) void bootRpcTab(tabId);
+  }, [rpc.exists, tabId, bootRpcTab]);
 
-  const status = rpc?.status ?? "starting";
-  const failure = rpc?.failure && rpc.failure !== dismissedFailure ? rpc.failure : null;
+  const status = rpc.status;
+  const failure = rpc.failure && rpc.failure !== dismissedFailure ? rpc.failure : null;
   const failureText = failure ? `${failure.message}\n\n${failure.recovery}` : "";
   // `busy` is ref-counted off in-flight rpc commands, so the sweep is honest for
   // any blocking round-trip (compact, export, branch), not just boot.
-  const working = status === "starting" || (rpc?.busy ?? false);
+  const working = status === "starting" || rpc.busy;
   // While the review dock is on screen it owns the column's chat-history slot
   // (issue #277). Mirrors PlanReview's own visibility guard (`!review ||
   // deferred` -> null), so every path that closes the dock — defer, answer,
   // refine-submitted, gate clear — restores the transcript for free.
-  const planReviewOpen = rpc?.planReview != null && rpc.planDeferred !== true;
-  const items = rpc?.items ?? NO_ITEMS;
+  const planReviewOpen = rpc.hasPlanReview && !rpc.planDeferred;
+  const items = rpc.items;
   // HTML artifacts show with the run's final reply (issue #1141); find and the
   // transcript both read this one display order.
   const presentation = useMemo(
     () => presentArtifacts(items, status === "running"),
     [items, status],
   );
-  const viewingSubagent = rpc?.selectedSubagent ?? null;
+  const viewingSubagent = rpc.selectedSubagent;
   // The browser pane (issue #519) sits beside the transcript as a split; when
   // fullscreen — or when the width budget cannot seat the split at its
   // minimum — it owns the transcript column instead. The compact shell shows
   // it as a bottom sheet, so neither desktop posture applies there.
-  const pane = rpc?.browserPane;
   const resolved = useDesktopPanelWidths(tabId);
   const paneColumn =
-    pane?.open === true && (pane.fullscreen || !resolved.splitFits) && !compact;
+    rpc.browserOpen && (rpc.browserFullscreen || !resolved.splitFits) && !compact;
   // The device pane (issue #1006) shares the split slot with the browser
   // pane — one is open at a time — and takes the same three placements.
-  const device = rpc?.devicePane;
   const deviceColumn =
-    device?.open === true && (device.fullscreen || !resolved.splitFits) && !compact;
+    rpc.deviceOpen && (rpc.deviceFullscreen || !resolved.splitFits) && !compact;
   // The diff review pane (#1430) shares the same split slot and three postures.
-  const diffPane = rpc?.diffPane;
   const diffColumn =
-    diffPane?.open === true && (diffPane.fullscreen || !resolved.splitFits) && !compact;
+    rpc.diffOpen && (rpc.diffFullscreen || !resolved.splitFits) && !compact;
   // The built-in editor pane (#1437) shares the same split slot and three postures.
-  const editorPane = rpc?.editorPane;
   const editorColumn =
-    editorPane?.open === true && (editorPane.fullscreen || !resolved.splitFits) && !compact;
+    rpc.editorOpen && (rpc.editorFullscreen || !resolved.splitFits) && !compact;
   const swarmId = useStore((s) => {
     const owner = findOwner(s.state, tabId);
     if (owner === undefined || owner.record.swarm?.role !== "coordinator") return null;
@@ -630,7 +649,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                 {/* Keep a deferred gate mounted while its transcript is shown:
                     PlanReview returns null while deferred, but its staged
                     execution destination survives reopening the same gate. */}
-                {active && rpc?.planReview != null && <PlanReview tabId={tabId} fill dictationActive={dictationActive} onPlanFrameChange={setPlanFrame} />}
+                {active && rpc.hasPlanReview && <PlanReview tabId={tabId} fill dictationActive={dictationActive} onPlanFrameChange={setPlanFrame} />}
                 {swarmStage ? (
                   <Suspense fallback={null}>
                     <SwarmStage
@@ -754,10 +773,10 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
               </>
             )}
           </div>
-          {pane?.open === true && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
-          {device?.open === true && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
-          {diffPane?.open === true && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
-          {editorPane?.open === true && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
+          {rpc.browserOpen && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
+          {rpc.deviceOpen && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
+          {rpc.diffOpen && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
+          {rpc.editorOpen && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
           <InspectorRail tabId={tabId} active={active} />
         </div>
         <ConsoleDrawer tabId={tabId} />

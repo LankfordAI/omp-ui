@@ -41,6 +41,10 @@ type HibernateOutcome =
 interface HibernateRecord {
   /** A frame has passed through: the idle clock may arm (booting until then). */
   armed: boolean;
+  /** Epoch ms of the most recent frame or suspend/rearm activity. */
+  lastActivityAt: number;
+  /** Setting value (in minutes) used when the current idle timer was armed. */
+  armedMinutes: number;
   /** Post-verdict quiet window (issue #246); suspended until lapse or agent_end. */
   settleSuspendedUntil: number | null;
   /** In-flight pre-kill get_state probe; the matching response frame settles it. */
@@ -125,10 +129,14 @@ export class HibernationTracker implements FrameObserver {
    */
   suspendForVerdict(tabId: string): void {
     const rec = this.recordFor(tabId);
-    rec.settleSuspendedUntil = Date.now() + SETTLE_WINDOW_MS;
+    const now = Date.now();
+    rec.settleSuspendedUntil = now + SETTLE_WINDOW_MS;
     // A rejected plan leaves the session silent — no frame would re-arm
     // the check, so schedule one at the window's lapse (issue #247). Any
-    // real frame re-arms over it and resets the clock.
+    // real frame re-arms over it and resets the clock; do not bump
+    // lastActivityAt or attemptIdle would defer the post-verdict check by a
+    // full idle window. Clear armedMinutes so any subsequent frame re-arms.
+    rec.armedMinutes = 0;
     this.scheduleHibernateCheck(tabId, SETTLE_WINDOW_MS);
   }
 
@@ -212,9 +220,18 @@ export class HibernationTracker implements FrameObserver {
       }
     }
     // Blocking-dialog bookkeeping now lives in DialogGateTracker (#555).
-    // Any real frame re-arms the clock.
+    // Any real frame refreshes activity; arm/reschedule lazily to avoid
+    // clearTimeout/setTimeout churn on every streaming delta.
     rec.armed = true;
-    this.armHibernateTimer(tabId);
+    rec.lastActivityAt = Date.now();
+    const minutes = this.deps.registry.getSetting("hibernateIdleMinutes");
+    if (minutes <= 0) {
+      if (this.timers.has(tabId)) this.stopTimer(tabId);
+      return;
+    }
+    if (!this.timers.has(tabId) || rec.armedMinutes === 0 || minutes < rec.armedMinutes) {
+      this.armHibernateTimer(tabId);
+    }
   }
 
   onSend(tabId: string, cmd: RpcFrame): void {
@@ -263,6 +280,8 @@ export class HibernationTracker implements FrameObserver {
     const timer = this.timers.get(tabId);
     if (timer !== undefined) clearTimeout(timer);
     this.timers.delete(tabId);
+    const rec = this.records.get(tabId);
+    if (rec !== undefined) rec.armedMinutes = 0;
   }
 
   private stopSnoozeTimer(tabId: string): void {
@@ -286,6 +305,8 @@ export class HibernationTracker implements FrameObserver {
     if (rec === undefined) {
       rec = {
         armed: false,
+        lastActivityAt: 0,
+        armedMinutes: 0,
         settleSuspendedUntil: null,
         probeId: null,
         probeResolve: null,
@@ -376,7 +397,10 @@ export class HibernationTracker implements FrameObserver {
    * session produces none.
    */
   private armHibernateTimer(tabId: string): void {
-    this.scheduleHibernateCheck(tabId, this.deps.registry.getSetting("hibernateIdleMinutes") * 60_000);
+    const minutes = this.deps.registry.getSetting("hibernateIdleMinutes");
+    const rec = this.recordFor(tabId);
+    rec.armedMinutes = minutes > 0 ? minutes : 0;
+    this.scheduleHibernateCheck(tabId, minutes * 60_000);
   }
 
   /**
@@ -503,14 +527,26 @@ export class HibernationTracker implements FrameObserver {
   private async attemptIdle(tabId: string): Promise<void> {
     this.timers.delete(tabId);
     // The setting may have flipped to off since the timer armed.
-    if (this.deps.registry.getSetting("hibernateIdleMinutes") <= 0) return;
+    const minutes = this.deps.registry.getSetting("hibernateIdleMinutes");
+    if (minutes <= 0) return;
     const entry = this.deps.getLive(tabId);
     if (!entry || entry.kind !== "rpc-ui") return;
+    const rec = this.records.get(tabId);
+    const delayMs = minutes * 60_000;
+    if (rec !== undefined && rec.lastActivityAt > 0 && rec.armedMinutes > 0) {
+      const remaining = rec.lastActivityAt + delayMs - Date.now();
+      if (remaining > 0) {
+        rec.armedMinutes = minutes;
+        this.scheduleHibernateCheck(tabId, remaining);
+        return;
+      }
+    }
     // Guard-in-force and not-idle verdicts re-arm (issue #247): guards lapse
     // on their own clocks, and a quiet session has no frames to re-arm. The
     // invalidating verdicts (setting off, entry stale) do not: the current
     // config or the successor's own paths own the next check.
     if ((await this.attemptHibernate(tabId, entry)) === "rearm") {
+      if (rec !== undefined) rec.lastActivityAt = Date.now();
       this.armHibernateTimer(tabId);
     }
   }

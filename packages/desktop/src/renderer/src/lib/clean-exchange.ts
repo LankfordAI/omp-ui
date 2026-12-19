@@ -177,6 +177,8 @@ export interface BuildCleanExchangesInput {
   runs: readonly TranscriptRun[];
   /** Window-resolved nested tool children by top-level host item id. */
   nestedItems: ReadonlyMap<string, readonly NestedToolNode[]>;
+  /** Optional precomputed child -> parent tool id map from `buildToolNesting(items)`. */
+  parentIdByChildId?: ReadonlyMap<string, string>;
   /** Full-list exchange diff rollups from `summarizeExchanges(items)`. */
   exchangeChanges: ReadonlyMap<string, ExchangeChanges>;
   /** Exchange boundary anchor lookup matching `summarizeExchanges`. */
@@ -722,6 +724,7 @@ export function buildCleanExchanges({
   items,
   runs,
   nestedItems,
+  parentIdByChildId,
   exchangeChanges,
   exchangeAnchors,
   trailingReceipt,
@@ -735,7 +738,7 @@ export function buildCleanExchanges({
 }: BuildCleanExchangesInput): CleanExchange[] {
   if (runs.length === 0) return [];
 
-  const fullNesting = buildToolNesting(items);
+  const resolvedParentIdByChildId = parentIdByChildId ?? buildToolNesting(items).parentIdByChildId;
   const fullBucketByItemId = indexFullExchanges(items);
 
   // Split visible runs into exchange segments on every user-run boundary.
@@ -763,7 +766,7 @@ export function buildCleanExchanges({
     const fullBucket = probeId !== undefined ? (fullBucketByItemId.get(probeId) ?? []) : [];
     const metrics = computeFullExchangeMetrics(
       fullBucket,
-      fullNesting.parentIdByChildId,
+      resolvedParentIdByChildId,
       replyWrites,
       narrationEnabled,
       isWorking,
@@ -987,4 +990,179 @@ export function buildCleanExchanges({
       isWorking,
     };
   });
+}
+
+function sameReadonlySet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+  return true;
+}
+
+function sameTranscriptRowEntry(a: TranscriptRowEntry, b: TranscriptRowEntry): boolean {
+  if (a === b) return true;
+  if (
+    a.item !== b.item ||
+    a.count !== b.count ||
+    a.toolCommandAdded !== b.toolCommandAdded ||
+    a.toolCommandRemoved !== b.toolCommandRemoved
+  ) {
+    return false;
+  }
+  if (a.group === b.group) return true;
+  if (a.group === undefined || b.group === undefined || a.group.length !== b.group.length) {
+    return false;
+  }
+  for (let i = 0; i < a.group.length; i += 1) {
+    if (a.group[i] !== b.group[i]) return false;
+  }
+  return true;
+}
+
+function sameReceipt(a: CleanExchangeReceipt, b: CleanExchangeReceipt): boolean {
+  if (a === b) return true;
+  if (
+    a.model !== b.model ||
+    a.provider !== b.provider ||
+    a.upstreamProvider !== b.upstreamProvider ||
+    a.responseId !== b.responseId ||
+    a.durationMs !== b.durationMs ||
+    a.ttftMs !== b.ttftMs ||
+    a.requestId !== b.requestId ||
+    a.longestSilenceMs !== b.longestSilenceMs ||
+    a.timestamp !== b.timestamp
+  ) {
+    return false;
+  }
+  if (a.usage !== b.usage) {
+    if (
+      a.usage === undefined ||
+      b.usage === undefined ||
+      a.usage.input !== b.usage.input ||
+      a.usage.output !== b.usage.output ||
+      a.usage.cacheRead !== b.usage.cacheRead ||
+      a.usage.cacheWrite !== b.usage.cacheWrite ||
+      a.usage.total !== b.usage.total ||
+      a.usage.cost !== b.usage.cost
+    ) {
+      return false;
+    }
+  }
+  if (a.providerRetries !== b.providerRetries) {
+    if (
+      a.providerRetries === undefined ||
+      b.providerRetries === undefined ||
+      a.providerRetries.length !== b.providerRetries.length
+    ) {
+      return false;
+    }
+    for (let i = 0; i < a.providerRetries.length; i += 1) {
+      const ar = a.providerRetries[i]!;
+      const br = b.providerRetries[i]!;
+      if (
+        ar.at !== br.at ||
+        ar.attempt !== br.attempt ||
+        ar.maxAttempts !== br.maxAttempts ||
+        ar.status !== br.status ||
+        ar.reason !== br.reason ||
+        ar.delayMs !== br.delayMs
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function sameWorkEntry(a: CleanWorkEntry, b: CleanWorkEntry): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.key !== b.key) return false;
+  if (a.kind === "meta" && b.kind === "meta") {
+    return sameTranscriptRowEntry(a.row, b.row) && sameReadonlySet(a.containedIds, b.containedIds);
+  }
+  if (a.kind !== "turn" || b.kind !== "turn") return false;
+  if (
+    a.headline !== b.headline ||
+    a.headlineCoversSteps !== b.headlineCoversSteps ||
+    a.assistant !== b.assistant ||
+    a.stepSummary !== b.stepSummary ||
+    a.stepCount !== b.stepCount ||
+    a.errorCount !== b.errorCount ||
+    a.isThinkingOnly !== b.isThinkingOnly ||
+    a.durationMs !== b.durationMs ||
+    a.isActive !== b.isActive ||
+    a.toolRows.length !== b.toolRows.length
+  ) {
+    return false;
+  }
+  if (a.foldedThinking !== b.foldedThinking) {
+    if (
+      a.foldedThinking === undefined ||
+      b.foldedThinking === undefined ||
+      a.foldedThinking.item !== b.foldedThinking.item ||
+      a.foldedThinking.text !== b.foldedThinking.text
+    ) {
+      return false;
+    }
+  }
+  for (let i = 0; i < a.toolRows.length; i += 1) {
+    if (!sameTranscriptRowEntry(a.toolRows[i]!, b.toolRows[i]!)) return false;
+  }
+  return sameReadonlySet(a.containedIds, b.containedIds);
+}
+
+function sameWork(a: CleanExchangeWork, b: CleanExchangeWork): boolean {
+  if (a === b) return true;
+  if (
+    a.key !== b.key ||
+    a.toolCount !== b.toolCount ||
+    a.errorCount !== b.errorCount ||
+    a.hasThinking !== b.hasThinking ||
+    a.startedAtMs !== b.startedAtMs ||
+    a.elapsedMs !== b.elapsedMs ||
+    a.thinkingMs !== b.thinkingMs ||
+    a.liveStatus !== b.liveStatus ||
+    a.interrupted !== b.interrupted ||
+    a.entries.length !== b.entries.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.entries.length; i += 1) {
+    if (!sameWorkEntry(a.entries[i]!, b.entries[i]!)) return false;
+  }
+  return sameReadonlySet(a.containedIds, b.containedIds);
+}
+
+/**
+ * Preserves prior `work` and `receipt` object references on settled exchanges
+ * whose derived outputs did not change, so `React.memo` on historical
+ * `ExchangeWorkDisclosure` and `TranscriptRow` holds across streaming ticks.
+ */
+export function reconcileCleanExchanges(
+  prev: readonly CleanExchange[] | null,
+  next: CleanExchange[],
+): CleanExchange[] {
+  if (prev === null || prev.length === 0 || next.length === 0) return next;
+  const prevByKey = new Map<string, CleanExchange>();
+  for (const ex of prev) prevByKey.set(ex.key, ex);
+
+  for (let i = 0; i < next.length; i += 1) {
+    const nextEx = next[i]!;
+    if (nextEx.isWorking) continue;
+    const prevEx = prevByKey.get(nextEx.key);
+    if (prevEx === undefined || prevEx.isWorking) continue;
+
+    const receipt = sameReceipt(prevEx.receipt, nextEx.receipt) ? prevEx.receipt : nextEx.receipt;
+    const work =
+      prevEx.work !== null && nextEx.work !== null && sameWork(prevEx.work, nextEx.work)
+        ? prevEx.work
+        : nextEx.work;
+
+    if (receipt !== nextEx.receipt || work !== nextEx.work) {
+      next[i] = { ...nextEx, receipt, work };
+    }
+  }
+  return next;
 }

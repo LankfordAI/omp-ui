@@ -444,4 +444,29 @@ describe("bounded session-header attribution", () => {
     expect((await resolveStatsAttributions([active], context)).get(active)).toEqual(UNKNOWN);
     expect(fs.existsSync(active)).toBe(false);
   });
+
+  it("matches unindexed tie-breaking for nested and duplicate-path registered projects", async () => {
+    const context = fixture();
+    const rootPath = path.join(context.base, "workspace");
+    const midPath = path.join(rootPath, "packages");
+    const leafPath = path.join(midPath, "app");
+    const rootFirst = projectRecord(rootPath, "Root First");
+    const rootDuplicate = projectRecord(path.join(rootPath, "."), "Root Duplicate");
+    const midProject = projectRecord(midPath, "Packages");
+    const leafFirst = projectRecord(leafPath, "App First");
+    const leafDuplicate = projectRecord(`${leafPath}${path.sep}`, "App Duplicate");
+    // Deliberately unsorted order with duplicate canonical paths to verify longest-prefix and first-entry tie-breaking.
+    context.projects = [midProject, rootFirst, leafFirst, rootDuplicate, leafDuplicate];
+
+    const rootFile = writeFile(path.join(context.source.sessionsRoot, "nested", "root.jsonl"), header(path.join(rootPath, "docs")));
+    const midFile = writeFile(path.join(context.source.sessionsRoot, "nested", "mid.jsonl"), header(path.join(midPath, "lib")));
+    const leafFile = writeFile(path.join(context.source.sessionsRoot, "nested", "leaf.jsonl"), header(path.join(leafPath, "src")));
+    const exactLeafFile = writeFile(path.join(context.source.sessionsRoot, "nested", "exact.jsonl"), header(leafPath));
+
+    const actual = await resolveStatsAttributions([rootFile, midFile, leafFile, exactLeafFile], context);
+    expect(actual.get(rootFile)?.identity).toEqual(statsProjectIdentity(rootFirst));
+    expect(actual.get(midFile)?.identity).toEqual(statsProjectIdentity(midProject));
+    expect(actual.get(leafFile)?.identity).toEqual(statsProjectIdentity(leafFirst));
+    expect(actual.get(exactLeafFile)?.identity).toEqual(statsProjectIdentity(leafFirst));
+  });
 });

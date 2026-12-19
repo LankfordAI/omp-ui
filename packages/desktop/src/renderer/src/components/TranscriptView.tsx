@@ -1,6 +1,7 @@
 import {
   Fragment,
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -15,7 +16,11 @@ import { copyFallback } from "../lib/clipboard";
 import { markdownForSelection } from "../lib/selection-markdown";
 import { isAndroidShell } from "../lib/android-shell";
 import { formatDuration, formatRelativeTime } from "../lib/duration";
-import { summarizeExchanges } from "../lib/exchange-changes";
+import {
+  reuseEqualExchangeChanges,
+  summarizeExchanges,
+  type ExchangeChanges,
+} from "../lib/exchange-changes";
 import { collectSpawnChanges } from "../lib/subagent-changes";
 import { formatBytes, formatCost, shortModelLabel, tokenCount } from "../lib/format";
 import { splitInterviewDraft } from "../lib/interview-draft";
@@ -41,6 +46,8 @@ import { columnCapFor, useTranscriptWidth } from "../lib/transcript-width";
 import { useTranscriptStyle } from "../lib/transcript-style";
 import {
   buildCleanExchanges,
+  reconcileCleanExchanges,
+  type CleanExchange,
   type CleanExchangeReceipt,
   type CleanWorkMeta,
   type CleanWorkTurn,
@@ -1866,6 +1873,8 @@ interface NestedToolMaps {
   readonly groupBlocked: ReadonlySet<string>;
   /** Nested child id → the top-level row whose card hosts it, for reveal. */
   readonly hostByChildId: ReadonlyMap<string, string>;
+  /** Full-list child id → direct parent id from `buildToolNesting(items)`. */
+  readonly parentIdByChildId: ReadonlyMap<string, string>;
 }
 
 const NO_NESTING: NestedToolMaps = {
@@ -1873,6 +1882,7 @@ const NO_NESTING: NestedToolMaps = {
   nestedOut: new Set(),
   groupBlocked: new Set(),
   hostByChildId: new Map(),
+  parentIdByChildId: EMPTY_TOOL_NESTING.parentIdByChildId,
 };
 
 /** The indented child-card section a parent's card hosts (issue #1274). A
@@ -2276,7 +2286,11 @@ function resolveToolNesting(
     hostByChildId.set(item.id, hostOf(item.id));
     nodeFor(parentItem).children.push(nodeFor(item));
   }
-  if (nestedOut.size === 0) return NO_NESTING;
+  if (nestedOut.size === 0) {
+    return relation.parentIdByChildId.size === 0
+      ? NO_NESTING
+      : { ...NO_NESTING, parentIdByChildId: relation.parentIdByChildId };
+  }
   const nestedItems = new Map<string, readonly NestedNode[]>();
   for (const [id, node] of nodes) {
     if (node.children.length > 0) nestedItems.set(id, node.children);
@@ -2286,6 +2300,7 @@ function resolveToolNesting(
     nestedOut,
     groupBlocked: new Set(nestedItems.keys()),
     hostByChildId,
+    parentIdByChildId: relation.parentIdByChildId,
   };
 }
 
@@ -2922,10 +2937,16 @@ export function TranscriptView({
   const subagentItems = useStore((s) =>
     tabId === undefined ? undefined : s.rpc[tabId]?.subagentItems,
   );
-  const exchangeChanges = useMemo(
-    () => summarizeExchanges(items, collectSpawnChanges(items, (id) => subagentItems?.[id], tabId)),
-    [items, subagentItems],
-  );
+  const prevExchangeChangesRef = useRef<Map<string, ExchangeChanges> | null>(null);
+  const exchangeChanges = useMemo(() => {
+    const next = summarizeExchanges(
+      items,
+      collectSpawnChanges(items, (id) => subagentItems?.[id], tabId),
+    );
+    const reconciled = reuseEqualExchangeChanges(prevExchangeChangesRef.current, next);
+    prevExchangeChangesRef.current = reconciled;
+    return reconciled;
+  }, [items, subagentItems, tabId]);
   const exchangeAnchors = useMemo(() => {
     const byUserId = new Map<string, string>();
     let anchor: string | null = null;
@@ -2991,30 +3012,17 @@ export function TranscriptView({
   const stepSummaries = useStore((s) =>
     tabId === undefined ? null : (s.rpc[tabId]?.stepSummaries ?? null),
   );
-  const cleanExchanges = useMemo(
-    () =>
-      clean
-        ? buildCleanExchanges({
-            items,
-            runs,
-            nestedItems: nesting.nestedItems,
-            exchangeChanges,
-            exchangeAnchors,
-            trailingReceipt,
-            turnActive,
-            replyWrites,
-            narrationEnabled,
-            toolCardFollows,
-            stepSummaries,
-            councilWaves,
-            pinnedToolItemId: approvalTopLevelHostId,
-          })
-        : null,
-    [
-      clean,
+  const prevCleanExchangesRef = useRef<CleanExchange[] | null>(null);
+  const cleanExchanges = useMemo(() => {
+    if (!clean) {
+      prevCleanExchangesRef.current = null;
+      return null;
+    }
+    const next = buildCleanExchanges({
       items,
       runs,
-      nesting.nestedItems,
+      nestedItems: nesting.nestedItems,
+      parentIdByChildId: nesting.parentIdByChildId,
       exchangeChanges,
       exchangeAnchors,
       trailingReceipt,
@@ -3024,9 +3032,28 @@ export function TranscriptView({
       toolCardFollows,
       stepSummaries,
       councilWaves,
-      approvalTopLevelHostId,
-    ],
-  );
+      pinnedToolItemId: approvalTopLevelHostId,
+    });
+    const reconciled = reconcileCleanExchanges(prevCleanExchangesRef.current, next);
+    prevCleanExchangesRef.current = reconciled;
+    return reconciled;
+  }, [
+    clean,
+    items,
+    runs,
+    nesting.nestedItems,
+    nesting.parentIdByChildId,
+    exchangeChanges,
+    exchangeAnchors,
+    trailingReceipt,
+    turnActive,
+    replyWrites,
+    narrationEnabled,
+    toolCardFollows,
+    stepSummaries,
+    councilWaves,
+    approvalTopLevelHostId,
+  ]);
 
   // Length alone misses streaming, which mutates the last item in place.
   const last = items.at(-1);
@@ -3385,139 +3412,168 @@ export function TranscriptView({
     );
   };
 
-  const renderCleanMetaRow = (entry: CleanWorkMeta, index: number) =>
-    renderCleanRow(entry.row, index, { suppressToolReplies: true });
+  const renderCleanRowRef = useRef(renderCleanRow);
+  renderCleanRowRef.current = renderCleanRow;
 
-  const renderCleanWorkTurn = (turn: CleanWorkTurn) => {
-    if (turn.foldedThinking !== undefined) {
-      const { item, text } = turn.foldedThinking;
-      const live = item.streaming && item.text === "";
-      return (
-        <div
-          key={`${item.id}:thinking`}
-          data-thinking-item-id={item.id}
-          className="rounded-md border border-line-soft bg-sunken px-2.5 py-1.5"
-        >
-          <ThinkingPane text={text} live={live} />
-        </div>
-      );
-    }
+  const cleanTurnContextRef = useRef({
+    find,
+    reveal,
+    findClassById,
+    hostByChildId: nesting.hostByChildId,
+  });
+  cleanTurnContextRef.current = {
+    find,
+    reveal,
+    findClassById,
+    hostByChildId: nesting.hostByChildId,
+  };
 
-    if (turn.assistant !== undefined && turn.isThinkingOnly) {
-      const assistant = turn.assistant;
-      const shownThinking = narrationEnabled
-        ? assistant.thinking
-        : [assistant.thinking, assistant.narration].filter(Boolean).join("\n");
-      const live = assistant.streaming && assistant.text === "";
-      const abortReason = !assistant.streaming ? assistant.abortReason : undefined;
-      return (
-        <div
-          key={assistant.id}
-          data-item-id={assistant.id}
-          data-interrupted={assistant.interrupted ? "" : undefined}
-          className={cn("flex flex-col gap-1.5", findClassById?.get(assistant.id))}
-        >
-          {shownThinking !== "" && (
-            <div className="rounded-md border border-line-soft bg-sunken px-2.5 py-1.5">
-              <ThinkingPane text={shownThinking} live={live} />
-            </div>
-          )}
-          {abortReason !== undefined && (
-            <p data-assistant-abort-reason data-selectable className="text-xs text-rose">
-              {abortReason}
-            </p>
-          )}
-          {assistant.usage !== undefined && (
-            <UsageStrip item={assistant} toolCallFollows={false} />
-          )}
-        </div>
-      );
-    }
+  const renderCleanMetaRow = useCallback(
+    (entry: CleanWorkMeta, index: number) =>
+      renderCleanRowRef.current(entry.row, index, { suppressToolReplies: true }),
+    [narrationEnabled, replyWrites, tabId],
+  );
 
-    const assistant = turn.assistant;
-    const shownThinking =
-      assistant !== undefined
-        ? narrationEnabled
-          ? assistant.thinking
-          : [assistant.thinking, assistant.narration].filter(Boolean).join("\n")
-        : "";
-    const shownNarration = assistant !== undefined && narrationEnabled ? assistant.narration : "";
-    const shownText = assistant?.text ?? "";
-    const abortReason = assistant !== undefined && !assistant.streaming ? assistant.abortReason : undefined;
-    const hasAssistantContent =
-      shownThinking !== "" || shownNarration !== "" || shownText !== "" || abortReason !== undefined;
-    const live = assistant !== undefined && assistant.streaming && assistant.text === "";
+  const renderCleanWorkTurn = useCallback(
+    (turn: CleanWorkTurn) => {
+      const {
+        find: curFind,
+        reveal: curReveal,
+        findClassById: curFindClassById,
+        hostByChildId: curHostByChildId,
+      } = cleanTurnContextRef.current;
 
-    const targetMatches = (id: string): boolean => {
-      if (find?.activeId === id || reveal?.id === id) return true;
-      if (find?.activeId !== undefined && nesting.hostByChildId.get(find.activeId) === id) {
-        return true;
-      }
-      if (reveal?.id !== undefined && nesting.hostByChildId.get(reveal.id) === id) {
-        return true;
-      }
-      return false;
-    };
-
-    const isAssistantTarget = assistant !== undefined && targetMatches(assistant.id);
-
-    return (
-      <>
-        {assistant !== undefined && hasAssistantContent && (
+      if (turn.foldedThinking !== undefined) {
+        const { item, text } = turn.foldedThinking;
+        const live = item.streaming && item.text === "";
+        return (
           <div
+            key={`${item.id}:thinking`}
+            data-thinking-item-id={item.id}
+            className="rounded-md border border-line-soft bg-sunken px-2.5 py-1.5"
+          >
+            <ThinkingPane text={text} live={live} />
+          </div>
+        );
+      }
+
+      if (turn.assistant !== undefined && turn.isThinkingOnly) {
+        const assistant = turn.assistant;
+        const shownThinking = narrationEnabled
+          ? assistant.thinking
+          : [assistant.thinking, assistant.narration].filter(Boolean).join("\n");
+        const live = assistant.streaming && assistant.text === "";
+        const abortReason = !assistant.streaming ? assistant.abortReason : undefined;
+        return (
+          <div
+            key={assistant.id}
             data-item-id={assistant.id}
             data-interrupted={assistant.interrupted ? "" : undefined}
-            className={cn("flex flex-col gap-1.5", findClassById?.get(assistant.id))}
+            className={cn("flex flex-col gap-1.5", curFindClassById?.get(assistant.id))}
           >
             {shownThinking !== "" && (
-              <Disclosure
-                autoOpen={live || isAssistantTarget}
-                chevronClassName="text-think-warm"
-                className="rounded-md border border-line-soft bg-sunken px-2 py-1"
-                summary={<Label className={live ? "thinking-sheen" : undefined}>thinking</Label>}
-              >
+              <div className="rounded-md border border-line-soft bg-sunken px-2.5 py-1.5">
                 <ThinkingPane text={shownThinking} live={live} />
-              </Disclosure>
-            )}
-            {shownNarration !== "" && (
-              <Markdown
-                text={shownNarration}
-                className="text-ink"
-                streaming={assistant.streaming && assistant.text === ""}
-              />
-            )}
-            {shownText !== "" && (
-              <Markdown text={shownText} className="text-ink" streaming={assistant.streaming} />
+              </div>
             )}
             {abortReason !== undefined && (
               <p data-assistant-abort-reason data-selectable className="text-xs text-rose">
                 {abortReason}
               </p>
             )}
+            {assistant.usage !== undefined && (
+              <UsageStrip item={assistant} toolCallFollows={false} />
+            )}
           </div>
-        )}
-        {turn.toolRows.map((row, i) => {
-          const isSingleUngrouped = turn.toolRows.length === 1 && row.group === undefined;
-          const isRowTarget = targetMatches(row.item.id);
-          return renderCleanRow(row, i, {
-            suppressToolReplies: true,
-            toolDefaultOpen: isSingleUngrouped || isRowTarget,
-          });
-        })}
-        {assistant?.usage !== undefined && (
-          <div
-            data-item-id={!hasAssistantContent ? assistant.id : undefined}
-            className={!hasAssistantContent ? findClassById?.get(assistant.id) : undefined}
-          >
-            <div className="flex flex-col gap-0.5">
-              {turn.stepSummary !== undefined && <StepCaptionLine caption={turn.stepSummary} />}
-              <UsageStrip item={assistant} toolCallFollows={turn.toolRows.length > 0} />
+        );
+      }
+
+      const assistant = turn.assistant;
+      const shownThinking =
+        assistant !== undefined
+          ? narrationEnabled
+            ? assistant.thinking
+            : [assistant.thinking, assistant.narration].filter(Boolean).join("\n")
+          : "";
+      const shownNarration = assistant !== undefined && narrationEnabled ? assistant.narration : "";
+      const shownText = assistant?.text ?? "";
+      const abortReason = assistant !== undefined && !assistant.streaming ? assistant.abortReason : undefined;
+      const hasAssistantContent =
+        shownThinking !== "" || shownNarration !== "" || shownText !== "" || abortReason !== undefined;
+      const live = assistant !== undefined && assistant.streaming && assistant.text === "";
+
+      const targetMatches = (id: string): boolean => {
+        if (curFind?.activeId === id || curReveal?.id === id) return true;
+        if (curFind?.activeId !== undefined && curHostByChildId.get(curFind.activeId) === id) {
+          return true;
+        }
+        if (curReveal?.id !== undefined && curHostByChildId.get(curReveal.id) === id) {
+          return true;
+        }
+        return false;
+      };
+
+      const isAssistantTarget = assistant !== undefined && targetMatches(assistant.id);
+
+      return (
+        <>
+          {assistant !== undefined && hasAssistantContent && (
+            <div
+              data-item-id={assistant.id}
+              data-interrupted={assistant.interrupted ? "" : undefined}
+              className={cn("flex flex-col gap-1.5", curFindClassById?.get(assistant.id))}
+            >
+              {shownThinking !== "" && (
+                <Disclosure
+                  autoOpen={live || isAssistantTarget}
+                  chevronClassName="text-think-warm"
+                  className="rounded-md border border-line-soft bg-sunken px-2 py-1"
+                  summary={<Label className={live ? "thinking-sheen" : undefined}>thinking</Label>}
+                >
+                  <ThinkingPane text={shownThinking} live={live} />
+                </Disclosure>
+              )}
+              {shownNarration !== "" && (
+                <Markdown
+                  text={shownNarration}
+                  className="text-ink"
+                  streaming={assistant.streaming && assistant.text === ""}
+                />
+              )}
+              {shownText !== "" && (
+                <Markdown text={shownText} className="text-ink" streaming={assistant.streaming} />
+              )}
+              {abortReason !== undefined && (
+                <p data-assistant-abort-reason data-selectable className="text-xs text-rose">
+                  {abortReason}
+                </p>
+              )}
             </div>
-          </div>
-        )}
-      </>
-    );
-  };
+          )}
+          {turn.toolRows.map((row, i) => {
+            const isSingleUngrouped = turn.toolRows.length === 1 && row.group === undefined;
+            const isRowTarget = targetMatches(row.item.id);
+            return renderCleanRowRef.current(row, i, {
+              suppressToolReplies: true,
+              toolDefaultOpen: isSingleUngrouped || isRowTarget,
+            });
+          })}
+          {assistant?.usage !== undefined && (
+            <div
+              data-item-id={!hasAssistantContent ? assistant.id : undefined}
+              className={!hasAssistantContent ? curFindClassById?.get(assistant.id) : undefined}
+            >
+              <div className="flex flex-col gap-0.5">
+                {turn.stepSummary !== undefined && <StepCaptionLine caption={turn.stepSummary} />}
+                <UsageStrip item={assistant} toolCallFollows={turn.toolRows.length > 0} />
+              </div>
+            </div>
+          )}
+        </>
+      );
+    },
+    [narrationEnabled, replyWrites, tabId],
+  );
 
   return (
     <MarkdownCitationContext.Provider value={citationIndex}>

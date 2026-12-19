@@ -469,4 +469,62 @@ describe("ArtifactStore human maintenance", () => {
     expect(store.hasPreparedRefreshFor({ targetTabId: "tab-routine" })).toBe(true);
     expect(store.hasPreparedRefreshFor({ targetTabId: "tab-none" })).toBe(false);
   });
+
+  it("enforces artifact and library quotas identically with inverted payload accounting and scoped checks, including shared deduplicated payloads", () => {
+    const directory = root();
+    const store = open(directory);
+    const sharedHtml = `<p>${"x".repeat(4096)}</p>`;
+    const firstDraft = store.stageDocument({ title: "Shared A", html: sharedHtml, source: source("shared-a"), originContext: { kind: "chat" }, managed: managed() });
+    const first = store.keepDraft({ draftId: firstDraft.draftId, title: "Shared A" });
+    const secondDraft = store.stageDocument({ title: "Shared B", html: sharedHtml, source: source("shared-b"), originContext: { kind: "chat" }, managed: managed() });
+    const second = store.keepDraft({ draftId: secondDraft.draftId, title: "Shared B" });
+
+    // Shared deduplicated payloads are charged logically to each artifact, while global library bytes count each payload once.
+    const firstDesc = store.describe({ artifactId: first.artifactId });
+    const secondDesc = store.describe({ artifactId: second.artifactId });
+    expect(firstDesc.retainedBytes).toBeGreaterThan(4096);
+    expect(secondDesc.retainedBytes).toBe(firstDesc.retainedBytes);
+    expect(firstDesc.libraryBytesUsed).toBeLessThan(firstDesc.retainedBytes + secondDesc.retainedBytes + 16384);
+
+    const db = new DatabaseSync(path.join(directory, "library.sqlite"));
+    try {
+      // Ensure sources_artifact index exists on startup/creation.
+      const indexRow = db.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name='sources_artifact'").get();
+      expect(indexRow?.name).toBe("sources_artifact");
+
+      // Artifact quota: push `first` right up to the artifactBytes limit; mutating `first` fails, while mutating `second` still succeeds.
+      const headroom = ARTIFACT_LIMITS.artifactBytes - firstDesc.retainedBytes;
+      const pressureId = randomUUID();
+      db.prepare("INSERT INTO objects(id,kind,artifact_id,metadata,metadata_bytes) VALUES(?,'quota-reservation',?,'{}',?)").run(pressureId, first.artifactId, headroom);
+      expect(() => store.patchUserState({
+        artifactId: first.artifactId,
+        expectedCodeRevisionId: first.currentCodeRevisionId,
+        expectedDataSnapshotId: first.currentDataSnapshotId,
+        expectedStateRevision: 0,
+        set: { note: "over-artifact-limit" },
+      })).toThrow(/Artifact quota exceeded/);
+
+      const updatedSecond = store.patchUserState({
+        artifactId: second.artifactId,
+        expectedCodeRevisionId: second.currentCodeRevisionId,
+        expectedDataSnapshotId: second.currentDataSnapshotId,
+        expectedStateRevision: 0,
+        set: { note: "still-under-limit" },
+      });
+      expect(updatedSecond.generation).toBe(second.generation + 1);
+
+      // Library quota: push total library bytes to the limit; even a "none"-scoped draft staging must fail closed.
+      db.prepare("DELETE FROM objects WHERE id=?").run(pressureId);
+      const libHeadroom = ARTIFACT_LIMITS.libraryBytes - store.describe({ artifactId: first.artifactId }).libraryBytesUsed;
+      db.prepare("INSERT INTO objects(id,kind,artifact_id,metadata,metadata_bytes) VALUES(?,'quota-reservation',NULL,'{}',?)").run(pressureId, libHeadroom);
+      expect(() => store.stageDocument({
+        title: "Over library quota",
+        html: "<p>overflow</p>",
+        source: source("over-lib"),
+        originContext: { kind: "chat" },
+      })).toThrow(/Artifact library quota exceeded/);
+    } finally {
+      db.close();
+    }
+  });
 });

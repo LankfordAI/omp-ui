@@ -16,7 +16,11 @@ import { hash } from "@omp-ui/core/agents/store";
 import { templateDigest } from "@omp-ui/core/agents/store-studio";
 import { BUNDLED_TEMPLATES } from "@omp-ui/core/agents/template-catalog";
 import { AgentService } from "./service";
-import type { LiveAgentOrigin } from "./session-context";
+import {
+  readCurrentSessionBranch,
+  readCurrentSessionBranchTail,
+  type LiveAgentOrigin,
+} from "./session-context";
 
 const operator = { kind: "operator", id: "operator" } as const;
 const isolated = supportsIsolatedAgentStorage();
@@ -810,6 +814,108 @@ describe("AgentService workspace jobs, connections, and manual session participa
     } finally {
       await service.dispose();
     }
+  });
+});
+
+describe("readCurrentSessionBranchTail", () => {
+  it("matches readCurrentSessionBranch on the tail exchange of a >128 KiB transcript and falls back when currentLeaf precedes the 64 KiB tail", () => {
+    const root = mkDir("omp-tail-root-");
+    const lineage = "lin-tail";
+    const sessionId = "sess-tail-1";
+    const dir = join(root, lineage);
+    mkdirSync(dir, { recursive: true });
+
+    const rows: unknown[] = [{ type: "session", id: sessionId, version: 1 }];
+    let parentId: string | null = null;
+    // Build >140 KiB of history so early entries sit well before the 64 KiB tail window.
+    const filler = "x".repeat(2048);
+    for (let i = 1; i <= 70; i += 1) {
+      const id = `m${i}`;
+      rows.push({
+        id,
+        parentId,
+        type: "message",
+        message: { role: i % 2 === 1 ? "user" : "assistant", content: `turn-${i} ${filler}` },
+      });
+      parentId = id;
+    }
+    const tailUserId = "tail-user";
+    const tailAssistantId = "tail-assistant";
+    rows.push({
+      id: tailUserId,
+      parentId,
+      type: "message",
+      message: { role: "user", content: "Final human question at tail" },
+    });
+    rows.push({
+      id: tailAssistantId,
+      parentId: tailUserId,
+      type: "message",
+      message: { role: "assistant", content: "Final assistant answer at tail" },
+    });
+
+    const content = rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    expect(Buffer.byteLength(content, "utf8")).toBeGreaterThan(128 * 1024);
+    writeFileSync(join(dir, `2026-12-19_${sessionId}.jsonl`), content, "utf8");
+
+    // 1. Tail fast path matches full read on the final exchange.
+    const fullAtTail = readCurrentSessionBranch(root, lineage, sessionId, tailAssistantId);
+    const fastAtTail = readCurrentSessionBranchTail(root, lineage, sessionId, tailAssistantId);
+    expect(fastAtTail.leafId).toBe(fullAtTail.leafId);
+    expect(fastAtTail.entries).toEqual(fullAtTail.entries.slice(-2));
+
+    // 2. Fallback when currentLeaf sits before the 64 KiB tail window (e.g. branch rewind).
+    const fullEarly = readCurrentSessionBranch(root, lineage, sessionId, "m4");
+    const fastEarly = readCurrentSessionBranchTail(root, lineage, sessionId, "m4");
+    expect(fastEarly).toEqual(fullEarly);
+
+    // 3. Repeated message text earlier in the transcript falls back so stableMessageAnchor
+    //    occurrence indices match readCurrentSessionBranch identically.
+    const dupUserId = "dup-user";
+    const dupAssistantId = "dup-assistant";
+    const dupRows = [
+      ...rows,
+      { id: dupUserId, parentId: tailAssistantId, type: "message", message: { role: "user", content: "Final human question at tail" } },
+      { id: dupAssistantId, parentId: dupUserId, type: "message", message: { role: "assistant", content: "Final assistant answer at tail" } },
+    ];
+    writeFileSync(join(dir, `2026-12-19_${sessionId}.jsonl`), dupRows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    const fullDup = readCurrentSessionBranch(root, lineage, sessionId, dupAssistantId);
+    const fastDup = readCurrentSessionBranchTail(root, lineage, sessionId, dupAssistantId);
+    expect(fastDup.entries.slice(-2)).toEqual(fullDup.entries.slice(-2));
+
+    // 4. Multi-block projected messages matching an earlier single- or multi-block message
+    //    also fall back cleanly so stableMessageAnchor occurrence indices match.
+    const multiRows = [
+      ...rows,
+      {
+        id: "multi-prev-user",
+        parentId: tailAssistantId,
+        type: "message",
+        message: { role: "user", content: [{ type: "text", text: "Block one text" }, { type: "text", text: "Block two text" }] },
+      },
+      {
+        id: "multi-prev-asst",
+        parentId: "multi-prev-user",
+        type: "message",
+        message: { role: "assistant", content: "Part A\nPart B" },
+      },
+      {
+        id: "multi-tail-user",
+        parentId: "multi-prev-asst",
+        type: "message",
+        message: { role: "user", content: "Block one text\nBlock two text" },
+      },
+      {
+        id: "multi-tail-asst",
+        parentId: "multi-tail-user",
+        type: "message",
+        message: { role: "assistant", content: [{ type: "text", text: "Part A" }, { type: "text", text: "Part B" }] },
+      },
+    ];
+    writeFileSync(join(dir, `2026-12-19_${sessionId}.jsonl`), multiRows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    const fullMulti = readCurrentSessionBranch(root, lineage, sessionId, "multi-tail-asst");
+    const fastMulti = readCurrentSessionBranchTail(root, lineage, sessionId, "multi-tail-asst");
+    expect(fastMulti.entries.slice(-2)).toEqual(fullMulti.entries.slice(-2));
   });
 });
 

@@ -343,6 +343,15 @@ function unreachableLiveEntry(entry: never): never {
   throw new Error(`unreachable live entry kind: ${String(entry)}`);
 }
 
+function isStreamingTextDeltaFrame(frame: RpcFrame): boolean {
+  if (frame.type !== "message_update") return false;
+  const ame = frame.assistantMessageEvent;
+  return (
+    isObject(ame) &&
+    (ame.type === "text_delta" || ame.type === "thinking_delta")
+  );
+}
+
 /**
  * The structural session-scheduling seam SessionManager answers `omp-ui_session_*`
  * tools through (issues #899, #1629; ADR-0061, ADR-0107); `SessionScheduler` satisfies it.
@@ -1186,7 +1195,7 @@ export class SessionManager {
     });
     this.routineLifecycle =
       deps.routineLifecycle?.({
-        isRoutineTab: (tabId) => deps.registry.sessions.some((s) => s.tabId === tabId && s.routine !== null),
+        isRoutineTab: (tabId) => deps.registry.isRoutineSession(tabId),
         inRun: (tabId) => this.turns.isRunning(tabId) || this.awaitingHumanAnswer(tabId),
         awaitingHumanAnswer: (tabId) => this.awaitingHumanAnswer(tabId),
         isViewed: (tabId) => this.viewTracker.isViewed(tabId),
@@ -2923,6 +2932,11 @@ export class SessionManager {
         this.hostBridge.route(record.tabId, frame, (answer) => entry.rpc?.send(answer));
       },
       onFrame: (frame) => {
+        if (isStreamingTextDeltaFrame(frame)) {
+          if (this.live.get(record.tabId) !== entry) return;
+          this.deliverFrame(record.tabId, frame, entry);
+          return;
+        }
         if (this.live.get(record.tabId) === entry) this.hostBridge.noteFrame(record.tabId, frame);
         const control = normalizeControlFrame(frame);
         if (this.live.get(record.tabId) === entry) {
@@ -4052,6 +4066,12 @@ export class SessionManager {
 
   /** The observer fan-out + client broadcast tail of `onFrame` (§5.3). */
   private deliverFrame(tabId: string, frame: RpcFrame, entry: LiveEntry): void {
+    if (isStreamingTextDeltaFrame(frame)) {
+      this.hibernation.onFrame(tabId, frame);
+      this.stallWatchdog.onFrame(tabId, frame);
+      this.deps.send(CH.onRpcFrame, tabId, frame);
+      return;
+    }
     if (
       isPlanStatusFrame(frame) &&
       (this.live.get(tabId) !== entry || !this.planGates.acceptsPlanFrame(tabId, frame))

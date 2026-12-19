@@ -40,7 +40,11 @@ export function PlanReviewTether({
 }) {
   const state = useStore((s) => s.state);
   const activeTabId = useStore((s) => s.activeTabId);
-  const rpcMap = useStore((s) => s.rpc);
+  const derived = useStore((s) => {
+    const sum = findPlanReviewForBuilder(s.state, builderTabId);
+    const p = sum ? findRecord(s.state, sum.plannerTabId) : undefined;
+    return p ? deriveSidebarSessionState(p, s.rpc[p.tabId]) : "dormant";
+  });
   const openSession = useStore((s) => s.openSession);
   const pausePlanReview = useStore((s) => s.pausePlanReview);
   const triggerPlanReview = useStore((s) => s.triggerPlanReview);
@@ -70,7 +74,6 @@ export function PlanReviewTether({
     builder.turnRunning !== true &&
     builder.awaitingHumanAnswer !== true;
 
-  const derived = planner ? deriveSidebarSessionState(planner, rpcMap[planner.tabId]) : "dormant";
   const dotTone: Tone =
     derived === "awaiting-answer"
       ? "iris"

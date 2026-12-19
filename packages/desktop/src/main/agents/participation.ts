@@ -33,7 +33,7 @@ import type { RpcFrame } from "@omp-ui/core";
 import {
   clearIssuedContextReviews,
   previewSessionContext,
-  readCurrentSessionBranch,
+  readCurrentSessionBranchTail,
   verifySessionContext,
   type LiveAgentOrigin,
   type SessionBranchSnapshot,
@@ -604,7 +604,7 @@ export class AgentParticipation {
     // Never widen history on stale/missing leaf: require a verified branch snapshot strictly from origin.currentLeaf.
     let branch: SessionBranchSnapshot;
     try {
-      branch = readCurrentSessionBranch(origin.root, origin.lineage, sessionId, origin.currentLeaf);
+      branch = readCurrentSessionBranchTail(origin.root, origin.lineage, sessionId, origin.currentLeaf);
     } catch {
       return;
     }

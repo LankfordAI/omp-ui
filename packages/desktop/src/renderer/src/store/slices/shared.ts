@@ -35,6 +35,7 @@ import {
   markerItem,
   noticeItem,
   reduceEvent,
+  reduceEventsBatch,
   type NoticeItem,
   type RenderItem,
 } from "../../lib/transcript";
@@ -67,6 +68,7 @@ export interface Watchers {
 
 export interface TranscriptBatch {
   items: RenderItem[];
+  pendingFrames?: unknown[];
   raf?: number;
   timer?: number;
 }
@@ -1011,11 +1013,37 @@ export function createMachinery(
     );
   };
 
-  /** Committed items plus anything reduced but not yet flushed. */
-  const effectiveItems = (tabId: string): RenderItem[] =>
-    tabRuntimes.get(tabId)?.transcriptBatch?.items ??
-    get().rpc[tabId]?.items ??
-    [];
+  /**
+   * True for streaming delta frames that can be queued raw in `pendingFrames`
+   * and coalesced once at drain/flush time rather than reduced per token.
+   */
+  const isCoalescableDeltaFrame = (frame: unknown): boolean => {
+    if (!isObj(frame) || frame.type !== "message_update") return false;
+    const ame = frame.assistantMessageEvent;
+    if (!isObj(ame)) return false;
+    if (ame.type === "text_delta" || ame.type === "thinking_delta") return true;
+    return (
+      ame.type === "toolcall_delta" &&
+      !isObj(ame.partial) &&
+      typeof ame.contentIndex === "number" &&
+      typeof ame.delta === "string"
+    );
+  };
+
+  const drainBatch = (batch: TranscriptBatch): RenderItem[] => {
+    if (batch.pendingFrames !== undefined && batch.pendingFrames.length > 0) {
+      batch.items = reduceEventsBatch(batch.items, batch.pendingFrames);
+      batch.pendingFrames.length = 0;
+    }
+    return batch.items;
+  };
+
+  /** Committed items plus anything reduced or queued but not yet flushed. */
+  const effectiveItems = (tabId: string): RenderItem[] => {
+    const batch = tabRuntimes.get(tabId)?.transcriptBatch;
+    if (batch !== undefined) return drainBatch(batch);
+    return get().rpc[tabId]?.items ?? [];
+  };
 
   const cancelTranscriptBatch = (tabId: string): void => {
     const batch = tabRuntimes.get(tabId)?.transcriptBatch;
@@ -1033,12 +1061,13 @@ export function createMachinery(
   const flushTranscriptBatch = (tabId: string): void => {
     const batch = tabRuntimes.get(tabId)?.transcriptBatch;
     if (!batch) return;
+    const items = drainBatch(batch);
     cancelTranscriptBatch(tabId);
     const tab = get().rpc[tabId];
-    if (!tab || tab.items === batch.items) return;
+    if (!tab || tab.items === items) return;
     patchRuntime(tabId, { transcriptLastFlushAt: performance.now() });
     patchRpc(tabId, {
-      items: batch.items,
+      items,
       transcriptRevision: tab.transcriptRevision + 1,
     });
   };
@@ -1122,11 +1151,30 @@ export function createMachinery(
     frame: unknown,
     stall: NoticeItem | null,
   ): void => {
-    if (!get().rpc[tabId]) return;
-    const reduced = reduceEvent(effectiveItems(tabId), frame);
+    const tab = get().rpc[tabId];
+    if (!tab) return;
+    const current = runtime(tabId).transcriptBatch;
+    if (stall === null && isCoalescableDeltaFrame(frame)) {
+      if (current) {
+        if (current.pendingFrames === undefined) {
+          current.pendingFrames = [frame];
+        } else {
+          current.pendingFrames.push(frame);
+        }
+        return;
+      }
+      const batch: TranscriptBatch = {
+        items: tab.items,
+        pendingFrames: [frame],
+      };
+      patchRuntime(tabId, { transcriptBatch: batch });
+      armDeltaBatch(tabId, batch);
+      return;
+    }
+    const base = current !== undefined ? drainBatch(current) : tab.items;
+    const reduced = reduceEvent(base, frame);
     const items = stall ? [...reduced, stall] : reduced;
     const streaming = isStreamDeltaFrame(frame);
-    const current = runtime(tabId).transcriptBatch;
     if (current) {
       patchRuntime(tabId, { transcriptBatch: { ...current, items } });
       // Settled state never waits behind a capped batch: a lifecycle frame
@@ -1147,8 +1195,9 @@ export function createMachinery(
     // item keeps its arrival position instead of being overwritten by the flush.
     const batch = tabRuntimes.get(tabId)?.transcriptBatch;
     if (batch) {
+      const drained = drainBatch(batch);
       patchRuntime(tabId, {
-        transcriptBatch: { ...batch, items: [...batch.items, item] },
+        transcriptBatch: { ...batch, items: [...drained, item] },
       });
       return;
     }
@@ -1187,7 +1236,7 @@ export function createMachinery(
     const tab = get().rpc[tabId];
     if (!tab) return;
     const batch = tabRuntimes.get(tabId)?.transcriptBatch;
-    const base = batch?.items ?? tab.items;
+    const base = batch !== undefined ? drainBatch(batch) : tab.items;
     const items = base.map(map);
     if (!items.some((item, i) => item !== base[i])) return;
     if (batch) {
@@ -1196,6 +1245,7 @@ export function createMachinery(
     }
     patchRpc(tabId, { items, transcriptRevision: tab.transcriptRevision + 1 });
   };
+
 
 
   /**
