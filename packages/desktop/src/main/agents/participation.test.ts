@@ -882,6 +882,40 @@ describe("readCurrentSessionBranchTail", () => {
     const fullDup = readCurrentSessionBranch(root, lineage, sessionId, dupAssistantId);
     const fastDup = readCurrentSessionBranchTail(root, lineage, sessionId, dupAssistantId);
     expect(fastDup.entries.slice(-2)).toEqual(fullDup.entries.slice(-2));
+
+    // 4. Multi-block projected messages matching an earlier single- or multi-block message
+    //    also fall back cleanly so stableMessageAnchor occurrence indices match.
+    const multiRows = [
+      ...rows,
+      {
+        id: "multi-prev-user",
+        parentId: tailAssistantId,
+        type: "message",
+        message: { role: "user", content: [{ type: "text", text: "Block one text" }, { type: "text", text: "Block two text" }] },
+      },
+      {
+        id: "multi-prev-asst",
+        parentId: "multi-prev-user",
+        type: "message",
+        message: { role: "assistant", content: "Part A\nPart B" },
+      },
+      {
+        id: "multi-tail-user",
+        parentId: "multi-prev-asst",
+        type: "message",
+        message: { role: "user", content: "Block one text\nBlock two text" },
+      },
+      {
+        id: "multi-tail-asst",
+        parentId: "multi-tail-user",
+        type: "message",
+        message: { role: "assistant", content: [{ type: "text", text: "Part A" }, { type: "text", text: "Part B" }] },
+      },
+    ];
+    writeFileSync(join(dir, `2026-12-19_${sessionId}.jsonl`), multiRows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    const fullMulti = readCurrentSessionBranch(root, lineage, sessionId, "multi-tail-asst");
+    const fastMulti = readCurrentSessionBranchTail(root, lineage, sessionId, "multi-tail-asst");
+    expect(fastMulti.entries.slice(-2)).toEqual(fullMulti.entries.slice(-2));
   });
 });
 

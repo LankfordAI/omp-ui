@@ -398,68 +398,82 @@ export function readCurrentSessionBranchTail(
   }
 
   // Verify neither tail message's text appeared earlier in the file (which could
-  // increment `occ` in `stableMessageAnchor`). Scanning raw bytes with Buffer.indexOf
-  // avoids JSON.parse; if any candidate byte needle matches (or if projected text was
-  // transformed/empty so a raw substring check cannot prove uniqueness), fall back
-  // to the full branch parse so anchor occurrence indices stay 100% identical.
+  // increment `occ` in `stableMessageAnchor`). Every earlier occurrence of
+  // `e.text` must contain its first non-empty line literally inside some raw
+  // JSON `"text"` block (multi-block `extractRawTextFromContent` joins blocks
+  // with `"\n"`, so searching before the first `"\n"` still matches even when
+  // an earlier message was split across multiple content blocks, and stripping
+  // `<system-reminder>` / wire blocks never inserts new text into the first
+  // line). If the first line is too short (< 8 bytes, e.g. empty/trivial or
+  // heavily escaped) or any candidate byte needle matches anywhere before
+  // `parentRow`, fall back to the full branch parse so `stableMessageAnchor`
+  // occurrence indices stay 100% identical.
   if (entries.length === 2 && fileSize > TAIL_READ_BYTES) {
-    const tailAnchorNeedles = entries.map((e) => {
-      // Encode the full JSON string body to UTF-8 first, then slice to <= 128
-      // bytes without ever splitting a UTF-16 surrogate pair (which would turn
-      // into U+FFFD and miss a genuine duplicate) or breaking a UTF-8 sequence.
-      const encoded = JSON.stringify(e.text);
-      const fullBuf = Buffer.from(encoded.slice(1, -1), "utf8");
-      return fullBuf.length <= 128 ? fullBuf : fullBuf.subarray(0, 128);
-    });
-    const prefixFd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const tailAnchorNeedles: Buffer[] = [];
     let duplicateCandidate = false;
-    try {
-      const prefixStat = fstatSync(prefixFd);
-      if (!prefixStat.isFile() || prefixStat.nlink !== 1 || prefixStat.size !== fileSize) {
+    for (const e of entries) {
+      const nl = e.text.indexOf("\n");
+      const firstLine = (nl === -1 ? e.text : e.text.slice(0, nl)).trim();
+      // Require an unambiguous first line without surrogate/control escapes that
+      // might be encoded differently (e.g. \uXXXX vs literal UTF-8) in earlier JSON.
+      const encoded = JSON.stringify(firstLine);
+      const fullBuf = Buffer.from(encoded.slice(1, -1), "utf8");
+      if (fullBuf.length < 8) {
         duplicateCandidate = true;
-      } else {
-        // Scan tail rows before parentRow in case a duplicate sits inside the 64 KiB tail.
-        const parentMarker = Buffer.from(JSON.stringify(parentRow.id), "utf8");
-        const tailBufAll = Buffer.from(tailText, "utf8");
-        const parentPosInTail = tailBufAll.indexOf(parentMarker);
-        const priorInTail = parentPosInTail > 0 ? tailBufAll.subarray(0, parentPosInTail) : null;
-        for (const needle of tailAnchorNeedles) {
-          if (needle.length === 0 || (priorInTail !== null && priorInTail.indexOf(needle) !== -1)) {
-            duplicateCandidate = true;
-            break;
-          }
-        }
-        if (!duplicateCandidate) {
-          // Include the boundary into tailText (firstNewline + 1) so a match straddling
-          // the 64 KiB split cannot slip past both prefix and priorInTail scans.
-          const scanEnd = fileSize - TAIL_READ_BYTES + Buffer.byteLength(tailText.slice(0, firstNewline + 1), "utf8");
-          const overlap = Math.max(0, ...tailAnchorNeedles.map((n) => n.length)) + 16;
-          const chunkSize = 64 * 1024;
-          const buf = Buffer.allocUnsafe(chunkSize);
-          let offset = 0;
-          while (offset < scanEnd && !duplicateCandidate) {
-            const toRead = Math.min(chunkSize, scanEnd - offset);
-            let got = 0;
-            while (got < toRead) {
-              const n = readSync(prefixFd, buf, got, toRead - got, offset + got);
-              if (n <= 0) break;
-              got += n;
-            }
-            if (got === 0) break;
-            const slice = buf.subarray(0, got);
-            for (const needle of tailAnchorNeedles) {
-              if (slice.indexOf(needle) !== -1) {
-                duplicateCandidate = true;
-                break;
-              }
-            }
-            if (offset + got >= scanEnd) break;
-            offset += Math.max(1, got - overlap);
-          }
-        }
+        break;
       }
-    } finally {
-      closeSync(prefixFd);
+      tailAnchorNeedles.push(fullBuf.length <= 128 ? fullBuf : fullBuf.subarray(0, 128));
+    }
+    if (!duplicateCandidate) {
+      const prefixFd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const prefixStat = fstatSync(prefixFd);
+        if (!prefixStat.isFile() || prefixStat.nlink !== 1 || prefixStat.size !== fileSize) {
+          duplicateCandidate = true;
+        } else {
+          // Scan tail rows before parentRow in case a duplicate sits inside the 64 KiB tail.
+          const parentMarker = Buffer.from(JSON.stringify(parentRow.id), "utf8");
+          const tailBufAll = Buffer.from(tailText, "utf8");
+          const parentPosInTail = tailBufAll.indexOf(parentMarker);
+          const priorInTail = parentPosInTail > 0 ? tailBufAll.subarray(0, parentPosInTail) : null;
+          for (const needle of tailAnchorNeedles) {
+            if (priorInTail !== null && priorInTail.indexOf(needle) !== -1) {
+              duplicateCandidate = true;
+              break;
+            }
+          }
+          if (!duplicateCandidate) {
+            // Include the boundary into tailText (firstNewline + 1) so a match straddling
+            // the 64 KiB split cannot slip past both prefix and priorInTail scans.
+            const scanEnd = fileSize - TAIL_READ_BYTES + Buffer.byteLength(tailText.slice(0, firstNewline + 1), "utf8");
+            const overlap = Math.max(0, ...tailAnchorNeedles.map((n) => n.length)) + 16;
+            const chunkSize = 64 * 1024;
+            const buf = Buffer.allocUnsafe(chunkSize);
+            let offset = 0;
+            while (offset < scanEnd && !duplicateCandidate) {
+              const toRead = Math.min(chunkSize, scanEnd - offset);
+              let got = 0;
+              while (got < toRead) {
+                const n = readSync(prefixFd, buf, got, toRead - got, offset + got);
+                if (n <= 0) break;
+                got += n;
+              }
+              if (got === 0) break;
+              const slice = buf.subarray(0, got);
+              for (const needle of tailAnchorNeedles) {
+                if (slice.indexOf(needle) !== -1) {
+                  duplicateCandidate = true;
+                  break;
+                }
+              }
+              if (offset + got >= scanEnd) break;
+              offset += Math.max(1, got - overlap);
+            }
+          }
+        }
+      } finally {
+        closeSync(prefixFd);
+      }
     }
     if (duplicateCandidate) {
       return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
