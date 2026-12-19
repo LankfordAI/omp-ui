@@ -17,7 +17,7 @@
     "dev": "electron-vite dev --watch",
     "predev:headless": "npm run predev",
     "dev:headless": "node scripts/dev-headless.mjs",
-    "build": "npm run themes:generate && npm run openui:generate && electron-vite build && npm run build:web",
+    "build": "node scripts/build-all.mjs",
     "build:web": "vite build --config vite.web.config.ts",
     "package": "npm run package:linux",
     "package:linux": "npm run build && electron-builder --linux",

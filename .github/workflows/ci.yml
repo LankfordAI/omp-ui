@@ -42,8 +42,8 @@ jobs:
     with:
       runner: '["ubuntu-latest"]'
       hosted: true
-      shards: '["1","2","3","4"]'
-      unit_shards: '["1","2"]'
+      shards: '["1","2","3","4","5","6","7","8"]'
+      unit_shards: '["1","2","3"]'
 
   check-fork:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -51,8 +51,8 @@ jobs:
     with:
       runner: '["ubuntu-latest"]'
       hosted: true
-      shards: '["1","2","3","4"]'
-      unit_shards: '["1","2"]'
+      shards: '["1","2","3","4","5","6","7","8"]'
+      unit_shards: '["1","2","3"]'
 
   android-check:
     runs-on: ubuntu-latest

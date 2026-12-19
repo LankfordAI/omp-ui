@@ -216,6 +216,13 @@ if (process.argv[2] === "config") {
   process.stdout.write("{}\\n");
   process.exit(0);
 }
+if (process.argv[2] === "--version") {
+  // Answer instead of hanging on stdin: spawn reads the version up front for
+  // the MCP preferences overlay (#1688), and unparseable output preserves the
+  // same null-version behaviour without waiting for the 10 s exec timeout.
+  process.stdout.write("fake-omp\\n");
+  process.exit(0);
+}
 const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
 emit({ type: "ready" });
 const rl = readline.createInterface({ input: process.stdin });
@@ -429,6 +436,10 @@ rl.on("line", (line) => {
 import * as readline from "node:readline";
 if (process.argv[2] === "config") {
   process.stdout.write("{}\\n");
+  process.exit(0);
+}
+if (process.argv[2] === "--version") {
+  process.stdout.write("fake-omp\\n");
   process.exit(0);
 }
 const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");

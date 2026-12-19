@@ -14,5 +14,5 @@ export default defineConfig({
   base: "./",
   publicDir: resolve(__dirname, "build"),
   plugins: [react(), tailwindcss()],
-  build: { outDir: resolve(__dirname, "out/web"), emptyOutDir: true },
+  build: { outDir: resolve(__dirname, "out/web"), emptyOutDir: true, reportCompressedSize: false },
 });
