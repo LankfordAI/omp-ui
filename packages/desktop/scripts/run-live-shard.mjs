@@ -12,11 +12,18 @@
 // Usage: node scripts/run-live-shard.mjs <index>/<total>
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
+import { createRequire } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const mainDir = path.join(desktopDir, "src", "main");
+const requireFromDesktop = createRequire(path.join(desktopDir, "package.json"));
+const vitestPkgPath = requireFromDesktop.resolve("vitest/package.json");
+const vitestPkg = JSON.parse(fs.readFileSync(vitestPkgPath, "utf8"));
+const vitestBin = path.resolve(
+  path.dirname(vitestPkgPath),
+  typeof vitestPkg.bin === "string" ? vitestPkg.bin : vitestPkg.bin.vitest,
+);
 
 // Approximate CI durations (seconds) for the heaviest live proofs so LPT
 // places them into distinct shards. Every file under src/main/**/*-live.test.ts
@@ -48,17 +55,20 @@ const WEIGHT_SECONDS = {
 };
 const DEFAULT_WEIGHT = 3;
 
-function discoverLiveTests(dir) {
-  const out = [];
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      out.push(...discoverLiveTests(full));
-    } else if (entry.isFile() && entry.name.endsWith("-live.test.ts")) {
-      out.push(path.relative(desktopDir, full).split(path.sep).join("/"));
-    }
-  }
-  return out.sort();
+function discoverLiveTests() {
+  // Ask vitest itself using vitest.live.config.ts so file selection stays
+  // 100% identical to `npm run test:live`.
+  const stdout = execFileSync(
+    process.execPath,
+    [vitestBin, "list", "--filesOnly", "--config", "vitest.live.config.ts"],
+    { cwd: desktopDir, encoding: "utf8" },
+  );
+  return stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && line.endsWith(".ts"))
+    .map((line) => (path.isAbsolute(line) ? path.relative(desktopDir, line) : line).split(path.sep).join("/"))
+    .sort();
 }
 
 export function partitionLiveTests(files, total) {
@@ -91,7 +101,7 @@ if (isMain) {
     console.error(`Invalid shard ${arg}: expected 1 <= index <= total`);
     process.exit(2);
   }
-  const all = discoverLiveTests(mainDir);
+  const all = discoverLiveTests();
   const shardFiles = partitionLiveTests(all, total)[index - 1];
   if (shardFiles.length === 0) {
     console.log(`Live shard ${index}/${total}: 0 files assigned`);
@@ -101,7 +111,6 @@ if (isMain) {
   console.log(`Live shard ${index}/${total}: ${shardFiles.length} files (est ~${est}s):`);
   for (const f of shardFiles) console.log(`  - ${f}`);
 
-  const vitestBin = path.resolve(desktopDir, "../../node_modules/vitest/vitest.mjs");
   execFileSync(process.execPath, [vitestBin, "run", "--config", "vitest.live.config.ts", ...shardFiles], {
     cwd: desktopDir,
     stdio: "inherit",

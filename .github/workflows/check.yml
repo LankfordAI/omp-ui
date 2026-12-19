@@ -48,7 +48,7 @@ jobs:
       - name: Restore node_modules cache (no-electron)
         id: nm-cache
         if: ${{ inputs.hosted }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             node_modules
@@ -57,6 +57,15 @@ jobs:
       - name: Install dependencies
         if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
         run: npm ci
+      - name: Save node_modules cache (no-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
       - name: Run static checks (lint, typecheck, copy, lockfile, scripts, themes, openui, drift)
         shell: bash
         run: |
@@ -96,7 +105,7 @@ jobs:
       - name: Restore node_modules cache (no-electron)
         id: nm-cache
         if: ${{ inputs.hosted }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             node_modules
@@ -105,6 +114,15 @@ jobs:
       - name: Install dependencies
         if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
         run: npm ci
+      - name: Save node_modules cache (no-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
       - run: npm test --workspace @omp-ui/core --workspace @omp-ui/host-lite --workspace @omp-ui/server
 
   desktop-unit:
@@ -123,7 +141,7 @@ jobs:
       - name: Restore node_modules cache (no-electron)
         id: nm-cache
         if: ${{ inputs.hosted }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             node_modules
@@ -132,6 +150,15 @@ jobs:
       - name: Install dependencies
         if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
         run: npm ci
+      - name: Save node_modules cache (no-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
       - name: Run desktop unit tests shard ${{ matrix.shard }}/${{ strategy.job-total }}
         run: npm run test:unit --workspace @omp-ui/desktop -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
@@ -159,7 +186,7 @@ jobs:
       - name: Restore node_modules cache (no-electron)
         id: nm-cache
         if: ${{ inputs.hosted }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             node_modules
@@ -168,10 +195,19 @@ jobs:
       - name: Install dependencies
         if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
         run: npm ci
+      - name: Save node_modules cache (no-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
       - name: Restore OMP 19.8.2 binary cache
         id: omp-cache
         if: ${{ inputs.hosted }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/omp-19.8.2
           key: omp-bin-v1-${{ runner.os }}-${{ runner.arch }}-19.8.2-785fbbe94638
@@ -185,7 +221,8 @@ jobs:
           dir="$RUNNER_TEMP/omp-${version}"
           omp="$dir/omp"
           mkdir -p "$dir"
-          if [ ! -x "$omp" ]; then
+          if [ ! -x "$omp" ] || ! printf '%s  %s\n' "$sha256" "$omp" | sha256sum --check --status; then
+            rm -f "$omp"
             curl --fail --silent --show-error --location --retry 3 --output "$omp" \
               "https://github.com/can1357/oh-my-pi/releases/download/v${version}/omp-linux-x64"
             chmod 0755 "$omp"
@@ -193,6 +230,13 @@ jobs:
           printf '%s  %s\n' "$sha256" "$omp" | sha256sum --check
           "$omp" --version
           printf 'path=%s\n' "$omp" >> "$GITHUB_OUTPUT"
+      - name: Save OMP 19.8.2 binary cache
+        if: ${{ inputs.hosted && steps.omp-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/omp-19.8.2
+          key: omp-bin-v1-${{ runner.os }}-${{ runner.arch }}-19.8.2-785fbbe94638
       - name: Run live proofs shard ${{ matrix.shard }}/${{ strategy.job-total }} against OMP 19.8.2
         run: node packages/desktop/scripts/run-live-shard.mjs ${{ matrix.shard }}/${{ strategy.job-total }}
         env:
