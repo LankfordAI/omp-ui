@@ -105,19 +105,7 @@ jobs:
       - name: Install dependencies
         if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
         run: npm ci
-      - name: Run core, host-lite, and server tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm test --workspace @omp-ui/core & p_core=$!
-          (
-            npm test --workspace @omp-ui/host-lite
-            npm test --workspace @omp-ui/server
-          ) & p_rest=$!
-          rc=0
-          wait "$p_core" || rc=$?
-          wait "$p_rest" || rc=$?
-          exit "$rc"
+      - run: npm test --workspace @omp-ui/core --workspace @omp-ui/host-lite --workspace @omp-ui/server
 
   desktop-unit:
     runs-on: ${{ fromJSON(inputs.runner) }}
