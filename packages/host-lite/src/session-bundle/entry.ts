@@ -452,6 +452,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     vaultsEnabled: false,
     onSnoozeCleared: () => snoozeClock.sync(),
     onTurnEnded: (tabId) => pullRequestsRef?.onTurnEnded(tabId),
+    onPullRequestCreated: (tabId) => pullRequestsRef?.onTurnEnded(tabId),
     browserPane: {
       ...input.browserPane,
       clearPartition: async () => {},

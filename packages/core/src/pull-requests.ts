@@ -16,6 +16,8 @@ import type { PullRequestChecks, PullRequestLink, PullRequestState } from "./typ
 
 /** Branches per GraphQL call; one alias each. */
 export const PR_BRANCHES_PER_QUERY = 40;
+/** Total aliases (branch + number) per GraphQL call. */
+export const PR_ALIASES_PER_QUERY = PR_BRANCHES_PER_QUERY;
 /** Newest PRs kept per branch. */
 const PRS_PER_BRANCH = 10;
 const GH_TIMEOUT_MS = 20_000;
@@ -31,6 +33,14 @@ export type PullRequestLookupFailure = "unauthenticated" | "not-github" | "missi
 
 export type PullRequestLookup =
   | { ok: true; byBranch: Map<string, PullRequestLink[]> }
+  | { ok: false; reason: PullRequestLookupFailure; detail: string };
+
+export type RepositoryPullRequestLookup =
+  | {
+      ok: true;
+      byBranch: Map<string, PullRequestLink[]>;
+      byNumber: Map<number, PullRequestLink>;
+    }
   | { ok: false; reason: PullRequestLookupFailure; detail: string };
 
 export interface GhResult {
@@ -123,15 +133,24 @@ export function parsePullRequestLinks(raw: unknown): PullRequestLink[] {
   return links;
 }
 
-function query(count: number): string {
-  const vars = Array.from({ length: count }, (_, i) => `,$h${i}:String!`).join("");
-  const fields = Array.from(
-    { length: count },
-    (_, i) =>
+const PR_NODE_FIELDS =
+  "number url state isDraft mergedAt headRefOid commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
+
+function repositoryQuery(branchCount: number, numberCount: number): string {
+  const vars: string[] = [];
+  const fields: string[] = [];
+  for (let i = 0; i < branchCount; i++) {
+    vars.push(`,$h${i}:String!`);
+    fields.push(
       `b${i}:pullRequests(headRefName:$h${i},first:${PRS_PER_BRANCH},orderBy:{field:CREATED_AT,direction:DESC})` +
-      "{nodes{number url state isDraft mergedAt headRefOid headRepository{nameWithOwner} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}",
-  ).join(" ");
-  return `query($owner:String!,$name:String!${vars}){repository(owner:$owner,name:$name){${fields}}}`;
+        `{nodes{${PR_NODE_FIELDS} headRepository{nameWithOwner}}}`,
+    );
+  }
+  for (let j = 0; j < numberCount; j++) {
+    vars.push(`,$n${j}:Int!`);
+    fields.push(`n${j}:pullRequest(number:$n${j}){${PR_NODE_FIELDS}}`);
+  }
+  return `query($owner:String!,$name:String!${vars.join("")}){repository(owner:$owner,name:$name){${fields.join(" ")}}}`;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -209,6 +228,85 @@ function classify(result: GhResult): { reason: PullRequestLookupFailure; detail:
   return { reason: "failed", detail };
 }
 
+function extractRepository(stdout: string): { ok: true; repository: Record<string, unknown> } | { ok: false; detail: string } {
+  try {
+    const parsed: unknown = JSON.parse(stdout);
+    const data = isObject(parsed) && isObject(parsed.data) ? parsed.data : null;
+    if (data === null || !isObject(data.repository)) return { ok: false, detail: "no repository in the answer" };
+    return { ok: true, repository: data.repository };
+  } catch (err) {
+    return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+type AliasItem = { kind: "branch"; branch: string } | { kind: "number"; number: number };
+
+/**
+ * Batches branch-based (`pullRequests(headRefName:)`) and number-based
+ * (`pullRequest(number:)`) lookups for one repository into the fewest
+ * `gh api graphql` calls (at most `PR_ALIASES_PER_QUERY` aliases per call).
+ */
+export async function listRepositoryPullRequests(
+  cwd: string,
+  request: { branches?: readonly string[]; numbers?: readonly number[] },
+  deps: { runGh?: GhRunner; runGit?: GitRunner } = {},
+): Promise<RepositoryPullRequestLookup> {
+  const gh = deps.runGh ?? runGh;
+  const runGit = deps.runGit ?? git;
+  const byBranch = new Map<string, PullRequestLink[]>();
+  const byNumber = new Map<number, PullRequestLink>();
+
+  const items: AliasItem[] = [];
+  for (const branch of new Set(request.branches ?? [])) {
+    items.push({ kind: "branch", branch });
+  }
+  for (const number of new Set(request.numbers ?? [])) {
+    if (Number.isInteger(number) && number > 0) {
+      items.push({ kind: "number", number });
+    }
+  }
+
+  for (let start = 0; start < items.length; start += PR_ALIASES_PER_QUERY) {
+    const chunk = items.slice(start, start + PR_ALIASES_PER_QUERY);
+    const chunkBranches: string[] = [];
+    const chunkNumbers: number[] = [];
+    for (const item of chunk) {
+      if (item.kind === "branch") chunkBranches.push(item.branch);
+      else chunkNumbers.push(item.number);
+    }
+
+    const args = ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}"];
+    chunkBranches.forEach((branch, i) => args.push("-f", `h${i}=${branch}`));
+    chunkNumbers.forEach((number, j) => args.push("-F", `n${j}=${number}`));
+    args.push("-f", `query=${repositoryQuery(chunkBranches.length, chunkNumbers.length)}`);
+
+    const result = await gh(cwd, args);
+    const extracted = extractRepository(result.stdout);
+    if (!extracted.ok) {
+      if (result.code !== 0) return { ok: false, ...classify(result) };
+      return { ok: false, reason: "failed", detail: extracted.detail };
+    }
+    const { repository } = extracted;
+
+    if (chunkBranches.length > 0) {
+      const heads = await Promise.all(chunkBranches.map((branch) => branchPushRepository(cwd, branch, runGit)));
+      chunkBranches.forEach((branch, i) => {
+        const alias = repository[`b${i}`];
+        const links = parsePullRequestNodes(isObject(alias) ? alias.nodes : null, heads[i] ?? null);
+        if (links.length > 0) byBranch.set(branch, links);
+      });
+    }
+
+    chunkNumbers.forEach((number, j) => {
+      const alias = repository[`n${j}`];
+      const [link] = parsePullRequestNodes(alias === null || alias === undefined ? [] : [alias], null);
+      if (link !== undefined) byNumber.set(number, link);
+    });
+  }
+
+  return { ok: true, byBranch, byNumber };
+}
+
 /**
  * Every PR whose head is one of `branches` in the repository checked out at
  * `cwd`, newest first per branch. A branch absent from the answer has none.
@@ -218,32 +316,7 @@ export async function listBranchPullRequests(
   branches: readonly string[],
   deps: { runGh?: GhRunner; runGit?: GitRunner } = {},
 ): Promise<PullRequestLookup> {
-  const gh = deps.runGh ?? runGh;
-  const runGit = deps.runGit ?? git;
-  const byBranch = new Map<string, PullRequestLink[]>();
-  const unique = [...new Set(branches)];
-  for (let start = 0; start < unique.length; start += PR_BRANCHES_PER_QUERY) {
-    const chunk = unique.slice(start, start + PR_BRANCHES_PER_QUERY);
-    const args = ["api", "graphql", "-F", "owner={owner}", "-F", "name={repo}"];
-    chunk.forEach((branch, i) => args.push("-f", `h${i}=${branch}`));
-    args.push("-f", `query=${query(chunk.length)}`);
-    const result = await gh(cwd, args);
-    if (result.code !== 0) return { ok: false, ...classify(result) };
-    let repository: Record<string, unknown>;
-    try {
-      const parsed: unknown = JSON.parse(result.stdout);
-      const data = isObject(parsed) && isObject(parsed.data) ? parsed.data : null;
-      if (data === null || !isObject(data.repository)) throw new Error("no repository in the answer");
-      repository = data.repository;
-    } catch (err) {
-      return { ok: false, reason: "failed", detail: err instanceof Error ? err.message : String(err) };
-    }
-    const heads = await Promise.all(chunk.map((branch) => branchPushRepository(cwd, branch, runGit)));
-    chunk.forEach((branch, i) => {
-      const alias = repository[`b${i}`];
-      const links = parsePullRequestNodes(isObject(alias) ? alias.nodes : null, heads[i] ?? null);
-      if (links.length > 0) byBranch.set(branch, links);
-    });
-  }
-  return { ok: true, byBranch };
+  const result = await listRepositoryPullRequests(cwd, { branches }, deps);
+  if (!result.ok) return result;
+  return { ok: true, byBranch: result.byBranch };
 }

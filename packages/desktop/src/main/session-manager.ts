@@ -292,6 +292,7 @@ import { SessionSecretStore } from "./session-secret-store";
 import { PlanPreflightController } from "./plan-preflight";
 import { readConfinedPlanFile } from "./plan-file";
 import { ForeignOmpTracker } from "./foreign-omp-tracker";
+import { PullRequestCreationTracker } from "./pull-request-creation-tracker";
 import { GoalStatusTracker } from "./goal-status-tracker";
 import { VibeStatusTracker } from "./vibe-status-tracker";
 import { AutoresearchStatusTracker } from "./autoresearch-status-tracker";
@@ -624,6 +625,8 @@ export interface SessionManagerDependencies {
   onLineageVanished?: (tabId: string) => void;
   /** Notifies the owning host when a live session finishes a terminal run (agent_end). */
   onTurnEnded?: (tabId: string) => void;
+  /** Notifies the owning host when a live session creates a pull request via `gh pr create`. */
+  onPullRequestCreated?: (tabId: string) => void;
 }
 
 /** `tool`: a session-local tool enable/disable holding the tab while it waits. */
@@ -704,6 +707,7 @@ export class SessionManager {
   private readonly hibernation: HibernationTracker;
   private readonly stallWatchdog: StallWatchdog;
   private readonly foreignOmp: ForeignOmpTracker;
+  private readonly pullRequestCreation: PullRequestCreationTracker;
   private readonly toolControl: CapabilityControlTracker;
   private readonly goals: GoalStatusTracker;
   private readonly autoresearch: AutoresearchStatusTracker;
@@ -1170,6 +1174,12 @@ export class SessionManager {
       onStallAbort: (tabId) => deps.swarm?.()?.onStallAbort(tabId),
     });
     this.foreignOmp = new ForeignOmpTracker({ send: deps.send });
+    this.pullRequestCreation = new PullRequestCreationTracker({
+      sessions: () => deps.registry.sessions,
+      updateSession: (tabId, patch) => deps.registry.updateSession(tabId, patch),
+      broadcast: () => void deps.broadcast(),
+      onPullRequestCaptured: (tabId) => deps.onPullRequestCreated?.(tabId),
+    });
     this.toolControl = new CapabilityControlTracker({
       registry: deps.registry,
       getLive: (tabId) => this.live.get(tabId),
@@ -1248,6 +1258,7 @@ export class SessionManager {
       this.planPreflight,
       this.stallWatchdog,
       this.foreignOmp,
+      this.pullRequestCreation,
       this.toolControl,
       this.goals,
       this.vibes,

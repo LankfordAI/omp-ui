@@ -1,10 +1,11 @@
 import {
   allPullRequestsMerged,
-  listBranchPullRequests,
+  listRepositoryPullRequests,
   type AutoSettledSession,
   type OwnedSessionRecord,
   type PullRequestLink,
   type PullRequestLookup,
+  type RepositoryPullRequestLookup,
 } from "@omp-ui/core";
 
 /** Poll cadence while an omp-ui window has focus. */
@@ -50,7 +51,15 @@ export interface PullRequestPollerDeps {
   announceSettled: (sessions: AutoSettledSession[]) => void;
   isFocused: () => boolean;
   lookup?: (cwd: string, branches: readonly string[]) => Promise<PullRequestLookup>;
+  lookupRepo?: (
+    cwd: string,
+    request: { branches: readonly string[]; numbers: readonly number[] },
+  ) => Promise<RepositoryPullRequestLookup>;
   now?: () => number;
+}
+
+function isPollable(s: OwnedSessionRecord): boolean {
+  return !s.chat && (s.worktree !== null || s.pullRequests.length > 0);
 }
 
 function sameLinks(a: readonly PullRequestLink[], b: readonly PullRequestLink[]): boolean {
@@ -115,11 +124,25 @@ export class PullRequestPoller {
   /** projectCwd → epoch ms when the last turn-end refresh began (periodic polls never stamp this). */
   private readonly lastRefreshAtByRepo = new Map<string, number>();
   private readonly now: () => number;
-  private readonly lookup: (cwd: string, branches: readonly string[]) => Promise<PullRequestLookup>;
+  private readonly lookupRepo: (
+    cwd: string,
+    request: { branches: readonly string[]; numbers: readonly number[] },
+  ) => Promise<RepositoryPullRequestLookup>;
 
   constructor(private readonly deps: PullRequestPollerDeps) {
     this.now = deps.now ?? Date.now;
-    this.lookup = deps.lookup ?? ((cwd, branches) => listBranchPullRequests(cwd, branches));
+    if (deps.lookupRepo !== undefined) {
+      this.lookupRepo = deps.lookupRepo;
+    } else if (deps.lookup !== undefined) {
+      const legacy = deps.lookup;
+      this.lookupRepo = async (cwd, request) => {
+        const res = await legacy(cwd, request.branches);
+        if (!res.ok) return res;
+        return { ok: true, byBranch: res.byBranch, byNumber: new Map() };
+      };
+    } else {
+      this.lookupRepo = (cwd, request) => listRepositoryPullRequests(cwd, request);
+    }
   }
 
   /** Starts polling: one poll now, then on the focus-dependent cadence. */
@@ -140,7 +163,7 @@ export class PullRequestPoller {
   onTurnEnded(tabId: string): void {
     if (!this.started || this.disposed) return;
     const record = this.deps.sessions().find((s) => s.tabId === tabId);
-    if (record === undefined || record.worktree === null || record.chat) return;
+    if (record === undefined || !isPollable(record)) return;
     this.scheduleRepoRefresh(record.projectCwd);
   }
 
@@ -212,7 +235,7 @@ export class PullRequestPoller {
     this.lastPollAt = this.now();
     const repos = new Set<string>();
     for (const s of this.deps.sessions()) {
-      if (s.worktree !== null && !s.chat) repos.add(s.projectCwd);
+      if (isPollable(s)) repos.add(s.projectCwd);
     }
     await Promise.all(
       [...repos].map((cwd) =>
@@ -226,7 +249,7 @@ export class PullRequestPoller {
   private async pollRepo(cwd: string, opts: { allowReclaim: boolean }): Promise<void> {
     if (this.disposed || (this.failedUntil.get(cwd) ?? 0) > this.now()) return;
     const allSessions = this.deps.sessions();
-    const repoSessions = allSessions.filter((s) => {
+    const worktreeSessions = allSessions.filter((s) => {
       if (s.projectCwd !== cwd || s.worktree === null || s.chat) return false;
       // A linked plan-review planner sharing its builder's worktree does not poll or auto-settle
       // independently — the builder owns PR polling and atomically settles both when PRs merge.
@@ -238,32 +261,43 @@ export class PullRequestPoller {
       }
       return true;
     });
-    if (repoSessions.length === 0) return;
+    const checkoutSessions = allSessions.filter(
+      (s) => s.projectCwd === cwd && s.worktree === null && !s.chat && s.pullRequests.length > 0,
+    );
+    if (worktreeSessions.length === 0 && checkoutSessions.length === 0) return;
     // The effective branch a PR poll must key on: the worktree's actual HEAD
     // when it can be read, else the recorded mint. One sub-second git call per
     // worktree-holding session; no cache, because branch drift is exactly what
     // must be observed.
     const effectiveBranch = new Map<string, string>();
     const branches = new Set<string>();
-    const resolvedStart = await mapWithConcurrency(
-      repoSessions,
-      CURRENT_BRANCH_CONCURRENCY,
-      async (s) => {
-        let branch = s.worktree!.branch;
-        if (this.deps.currentBranch !== undefined) {
-          branch = (await this.deps.currentBranch(s.worktree!.path).catch(() => null)) ?? s.worktree!.branch;
-        }
-        return { tabId: s.tabId, branch };
-      },
-    );
-    if (this.disposed) return;
-    for (const { tabId, branch } of resolvedStart) {
-      effectiveBranch.set(tabId, branch);
-      branches.add(branch);
+    if (worktreeSessions.length > 0) {
+      const resolvedStart = await mapWithConcurrency(
+        worktreeSessions,
+        CURRENT_BRANCH_CONCURRENCY,
+        async (s) => {
+          let branch = s.worktree!.branch;
+          if (this.deps.currentBranch !== undefined) {
+            branch = (await this.deps.currentBranch(s.worktree!.path).catch(() => null)) ?? s.worktree!.branch;
+          }
+          return { tabId: s.tabId, branch };
+        },
+      );
+      if (this.disposed) return;
+      for (const { tabId, branch } of resolvedStart) {
+        effectiveBranch.set(tabId, branch);
+        branches.add(branch);
+      }
     }
-    let answer: PullRequestLookup;
+    const checkoutTabIds = new Set<string>();
+    const numbers = new Set<number>();
+    for (const s of checkoutSessions) {
+      checkoutTabIds.add(s.tabId);
+      for (const link of s.pullRequests) numbers.add(link.number);
+    }
+    let answer: RepositoryPullRequestLookup;
     try {
-      answer = await this.lookup(cwd, [...branches]);
+      answer = await this.lookupRepo(cwd, { branches: [...branches], numbers: [...numbers] });
     } catch (err) {
       answer = { ok: false, reason: "failed", detail: err instanceof Error ? err.message : String(err) };
     }
@@ -303,17 +337,25 @@ export class PullRequestPoller {
     const persisted = new Set<string>();
     // Re-read: a record may have been deleted or released while gh ran.
     for (const s of this.deps.sessions()) {
-      // branchNow is the mid-poll re-resolution: null = the record's
-      // effective branch left this poll's grouping while gh ran, so this
-      // answer must not touch it. undefined = not a record of this repo
-      // grouping (e.g. its worktree vanished), same verdict.
-      const branch = branchNow.get(s.tabId);
-      if (branch === undefined || branch === null) continue;
-      if (s.projectCwd !== cwd || s.worktree === null || !branches.has(branch)) continue;
-      // Stale results for a branch the record has since drifted away from
-      // must not be applied: answers are keyed by the effective branch the
-      // grouping resolved for this poll.
-      const next = answer.byBranch.get(branch) ?? [];
+      if (s.projectCwd !== cwd || s.chat) continue;
+      let next: PullRequestLink[];
+      if (s.worktree !== null) {
+        // branchNow is the mid-poll re-resolution: null = the record's
+        // effective branch left this poll's grouping while gh ran, so this
+        // answer must not touch it. undefined = not a record of this repo
+        // grouping (e.g. its worktree vanished), same verdict.
+        const branch = branchNow.get(s.tabId);
+        if (branch === undefined || branch === null || !branches.has(branch)) continue;
+        // Stale results for a branch the record has since drifted away from
+        // must not be applied: answers are keyed by the effective branch the
+        // grouping resolved for this poll.
+        next = answer.byBranch.get(branch) ?? [];
+      } else {
+        if (!checkoutTabIds.has(s.tabId) || s.pullRequests.length === 0) continue;
+        // Keep-last rule: if the forge answer omits a linked PR number, keep
+        // the previously stored link and preserve newest-first order.
+        next = s.pullRequests.map((link) => answer.byNumber.get(link.number) ?? link);
+      }
       if (sameLinks(s.pullRequests, next)) continue;
       // A branch whose PR vanished (deleted head, transferred repo) keeps
       // its last links rather than reading as "no PR": an empty answer

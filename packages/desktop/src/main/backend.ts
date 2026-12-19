@@ -841,6 +841,7 @@ export class MainBackend {
         broadcast: () => this.broadcast(),
         onLineageVanished: (tabId) => this.invalidateDiskMemo(tabId),
         onTurnEnded: (tabId) => this.pullRequests?.onTurnEnded(tabId),
+        onPullRequestCreated: (tabId) => this.pullRequests?.onTurnEnded(tabId),
         planReviews: () => this.planReviews,
       agents: () => this.agents,
         // The agent-authoring host tools (omp-ui_agents_*): lazy like `agents`

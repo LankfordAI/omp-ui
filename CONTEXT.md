@@ -116,9 +116,10 @@ window during this run (resuming if it had a process, or clearing
 _Avoid_: archive, history, inactive list
 
 **Linked pull request**:
-A pull request whose head is a **Worktree session**'s branch, as the owning
-host's poll last read it from the forge with the user's `gh` (ADR-0079,
-#985). The record keeps them newest first (`pullRequests`). The sidebar row
+A pull request whose head is a **Worktree session**'s branch, or a pull
+request created by `gh pr create` inside a checkout session (`worktree === null`),
+as the owning host's poll last read it from the forge with the user's `gh`
+(ADR-0079, #985). The record keeps them newest first (`pullRequests`). The sidebar row
 and the Session HUD show the newest as a chip: open, draft, merged, closed,
 or CI failing. When every linked pull request merges, the host **Settle**s
 the session with Undo, unless Settings → General or the session's title menu

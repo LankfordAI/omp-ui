@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { allPullRequestsMerged, listBranchPullRequests, parsePullRequestLinks, type GhRunner } from "./pull-requests";
+import {
+  allPullRequestsMerged,
+  listBranchPullRequests,
+  listRepositoryPullRequests,
+  parsePullRequestLinks,
+  PR_ALIASES_PER_QUERY,
+  type GhRunner,
+} from "./pull-requests";
 import type { GitRunner } from "./branches";
 
 const node = (patch: Record<string, unknown> = {}) => ({
@@ -139,5 +146,105 @@ describe("allPullRequestsMerged", () => {
     expect(allPullRequestsMerged([])).toBe(false);
     expect(allPullRequestsMerged([merged])).toBe(true);
     expect(allPullRequestsMerged([merged, open])).toBe(false);
+  });
+});
+
+describe("listRepositoryPullRequests", () => {
+  it("batches both branches and numbers in a single GraphQL call", async () => {
+    const calls: string[][] = [];
+    const gh: GhRunner = async (_cwd, args) => {
+      calls.push(args);
+      return {
+        code: 0,
+        stderr: "",
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              b0: { nodes: [node({ number: 7, url: "https://github.com/acme/app/pull/7" })] },
+              n0: node({
+                number: 42,
+                url: "https://github.com/acme/app/pull/42",
+                state: "MERGED",
+                mergedAt: "2026-12-19T10:00:00Z",
+                commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+              }),
+            },
+          },
+        }),
+      };
+    };
+    const answer = await listRepositoryPullRequests(
+      "/repo",
+      { branches: ["feat"], numbers: [42] },
+      { runGh: gh, runGit },
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("h0=feat");
+    expect(calls[0]).toContain("n0=42");
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(answer.byBranch.get("feat")).toEqual([
+      { number: 7, url: "https://github.com/acme/app/pull/7", state: "open", checks: "failing" },
+    ]);
+    expect(answer.byNumber.get(42)).toEqual({
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+      state: "merged",
+      checks: "passing",
+      mergedAtMs: Date.parse("2026-12-19T10:00:00Z"),
+    });
+  });
+
+  it("consumes valid aliases when a PR number returns null with a partial GraphQL error", async () => {
+    const gh: GhRunner = async () => ({
+      code: 1,
+      stderr: "gh: Could not resolve to a PullRequest with the number of 999.",
+      stdout: JSON.stringify({
+        data: {
+          repository: {
+            n0: node({ number: 12, url: "https://github.com/acme/app/pull/12", state: "OPEN", isDraft: true }),
+            n1: null,
+          },
+        },
+        errors: [{ type: "NOT_FOUND", path: ["repository", "n1"], message: "Could not resolve to a PullRequest" }],
+      }),
+    });
+    const answer = await listRepositoryPullRequests("/repo", { numbers: [12, 999] }, { runGh: gh, runGit });
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(answer.byNumber.get(12)).toEqual({
+      number: 12,
+      url: "https://github.com/acme/app/pull/12",
+      state: "draft",
+      checks: "failing",
+    });
+    expect(answer.byNumber.has(999)).toBe(false);
+  });
+
+  it("chunks combined branch + number aliases at PR_ALIASES_PER_QUERY", async () => {
+    const calls: string[][] = [];
+    const branches = Array.from({ length: PR_ALIASES_PER_QUERY - 5 }, (_, i) => `b-${i}`);
+    const numbers = Array.from({ length: 10 }, (_, i) => 100 + i);
+    const gh: GhRunner = async (_cwd, args) => {
+      calls.push(args);
+      const repo: Record<string, unknown> = {};
+      for (const arg of args) {
+        if (arg.startsWith("h")) {
+          const [key] = arg.split("=");
+          repo[`b${key!.slice(1)}`] = { nodes: [] };
+        } else if (arg.startsWith("n")) {
+          const [key, val] = arg.split("=");
+          const num = Number(val);
+          repo[`n${key!.slice(1)}`] = node({ number: num, url: `https://github.com/acme/app/pull/${num}` });
+        }
+      }
+      return { code: 0, stderr: "", stdout: JSON.stringify({ data: { repository: repo } }) };
+    };
+    const answer = await listRepositoryPullRequests("/repo", { branches, numbers }, { runGh: gh, runGit });
+    expect(calls).toHaveLength(2);
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    expect(answer.byNumber.size).toBe(10);
+    expect(answer.byNumber.get(109)?.number).toBe(109);
   });
 });

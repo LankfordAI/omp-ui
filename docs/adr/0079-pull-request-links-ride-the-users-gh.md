@@ -110,3 +110,24 @@ so a resume that replaces the process drops the pending intent instead of
 settling the successor. A `false` settle return is re-armed only while the
 same live process remains; semantic refusals and thrown errors stay
 single-shot.
+
+## Addendum: checkout-session PR capture and number-based polling (2026-12-19)
+
+Because Build mode no longer forces worktrees under the `auto` workspace policy
+(#1460), checkout sessions (`worktree === null`) share `projectCwd` and cannot
+be polled by `HEAD` branch. `PullRequestCreationTracker` (a `FrameObserver`
+registered in `SessionManager`) watches rpc-ui `bash` `tool_execution_start` /
+`tool_execution_end` frames for `gh pr create`, validates created PR URLs
+against the project's git remote web origins, seeds `OwnedSessionRecord.pullRequests`
+immediately, broadcasts, and schedules a debounced `PullRequestPoller` refresh.
+
+`listRepositoryPullRequests` (`packages/core/src/pull-requests.ts`) batches
+both `pullRequests(headRefName:)` aliases for worktree sessions and
+`pullRequest(number:)` aliases for checkout sessions with linked PRs into the
+same single `gh api graphql` call per repository (chunked at 40 total aliases).
+Partial GraphQL errors (such as a deleted or transferred PR number returning
+`null` alongside an `errors` array) still consume valid aliases when
+`data.repository` is present. Checkout sessions flow through the same
+`PullRequestPoller` auto-settle path on merge, while `reclaimMergedWorktree`
+remains strictly gated on `worktree !== null`. PTY (terminal) checkout sessions
+have no structured `tool_execution_*` RPC frames and remain out of scope.
