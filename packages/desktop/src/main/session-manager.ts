@@ -993,11 +993,24 @@ export class SessionManager {
       // Propose-create stages into the RAM registry and broadcasts the draft
       // to the renderer; update and list ride the service's fenced paths.
       agents: deps.agentAuthoring === undefined ? undefined : {
-        proposeCreate: (tabId, args) =>
-          deps.agentAuthoring!.proposeCreate(tabId, args),
-        update: (tabId, args) =>
-          deps.agentAuthoring!.update(tabId, args),
-        list: (args) => deps.agentAuthoring!.list(args),
+        proposeCreate: (tabId, args) => {
+          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || deps.registry.findSession(tabId)?.private === true) {
+            return Promise.resolve({ ok: false, error: "Persistent Agents is disabled on this host" });
+          }
+          return deps.agentAuthoring!.proposeCreate(tabId, args);
+        },
+        update: (tabId, args) => {
+          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || deps.registry.findSession(tabId)?.private === true) {
+            return Promise.resolve({ ok: false, error: "Persistent Agents is disabled on this host" });
+          }
+          return deps.agentAuthoring!.update(tabId, args);
+        },
+        list: (tabId, args) => {
+          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || deps.registry.findSession(tabId)?.private === true) {
+            return Promise.reject(new Error("Persistent Agents is disabled on this host"));
+          }
+          return deps.agentAuthoring!.list(tabId, args);
+        },
       },
       swarm: (tabId, sessionId, call, control) => {
         const record = deps.registry.findSession(tabId);

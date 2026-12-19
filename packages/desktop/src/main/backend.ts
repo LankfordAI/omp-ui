@@ -304,6 +304,10 @@ import {
 import type {
   AgentProposalDraft,
   AgentToolCreateArgs,
+  AgentToolListArgs,
+  AgentToolListEntry,
+  AgentToolUpdateArgs,
+  AgentToolUpdateOutcome,
 } from "@omp-ui/core/agents/agent-tool-args";
 import { hasSecretPayload } from "@omp-ui/core/agents/store-studio";
 import type { ThemePreference } from "@omp-ui/core/theme";
@@ -844,8 +848,8 @@ export class MainBackend {
         // draft; update and list ride the service's fenced paths.
         agentAuthoring: {
           proposeCreate: (tabId, args) => this.stageAgentProposal(tabId, args),
-          update: (_tabId, args) => this.agents.updateForAgentTool(args),
-          list: (args) => Promise.resolve(this.agents.listForAgentTool(args)),
+          update: (tabId, args) => this.agentToolUpdate(tabId, args),
+          list: (tabId, args) => this.agentToolList(tabId, args),
         },
         attention: this.notifier,
         breadcrumb: this.breadcrumbs,
@@ -2100,6 +2104,28 @@ export class MainBackend {
     }
   }
   /**
+   * The call-time authoring gate: the tool roster is only recomputed on rpc
+   * launch, so a Persistent Agents flip (or a privacy change) after launch
+   * must still refuse every `omp-ui_agents_*` call here.
+   */
+  private agentsAuthoringGate(tabId: string): boolean {
+    if (this.registry.getSetting("persistentAgentsEnabled") !== true || !this.agents.isReady()) return false;
+    // Privacy is spawn-only today, but the call-time check keeps the boundary
+    // honest if a session ever flips private while live.
+    return this.registry.sessions.find((session) => session.tabId === tabId)?.private !== true;
+  }
+
+  private async agentToolUpdate(tabId: string, args: AgentToolUpdateArgs): Promise<AgentToolUpdateOutcome> {
+    if (!this.agentsAuthoringGate(tabId)) return { ok: false, error: "Persistent Agents is disabled on this host" };
+    return this.agents.updateForAgentTool(args);
+  }
+
+  private async agentToolList(tabId: string, args: AgentToolListArgs): Promise<AgentToolListEntry[]> {
+    if (!this.agentsAuthoringGate(tabId)) throw new Error("Persistent Agents is disabled on this host");
+    return this.agents.listForAgentTool(args);
+  }
+
+  /**
    * The `omp-ui_agents_propose_create` answerer's staging step: re-check the
    * gate and owner at call time (the roster can lag a setting flip), reject
    * secret-shaped text, stage the draft in the SessionManager's RAM registry,
@@ -2109,7 +2135,7 @@ export class MainBackend {
     tabId: string,
     args: AgentToolCreateArgs,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
-    if (this.registry.getSetting("persistentAgentsEnabled") !== true || !this.agents.isReady()) {
+    if (!this.agentsAuthoringGate(tabId)) {
       return { ok: false, error: "Persistent Agents is disabled on this host" };
     }
     const timeZone = args.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";

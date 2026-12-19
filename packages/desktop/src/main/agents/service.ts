@@ -676,7 +676,11 @@ export class AgentService {
         };
       }
     }
-    const after = store.db.prepare("SELECT revision,state FROM agents WHERE id=?").get(args.agentId) as
+    // Same owner predicate as the pre-edit read: a foreign id from another
+    // host must never report another host's row.
+    const after = store.db
+      .prepare("SELECT revision,state FROM agents WHERE id=? AND hostId=?")
+      .get(args.agentId, this.options.hostId) as
       | { revision: number; state: string }
       | undefined;
     return {

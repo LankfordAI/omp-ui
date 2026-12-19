@@ -298,7 +298,7 @@ type SwarmAnswerHooks = Partial<
 > &
   Partial<Pick<SwarmManager, "onFrame" | "onExit" | "hostToolRoleForRecord">>;
 
-function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; planReviews?: SessionManagerDependencies["planReviews"]; agents?: SessionManagerDependencies["agents"]; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"]; platform?: NodeJS.Platform } = {}): {
+function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; planReviews?: SessionManagerDependencies["planReviews"]; agents?: SessionManagerDependencies["agents"]; agentAuthoring?: SessionManagerDependencies["agentAuthoring"]; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"]; platform?: NodeJS.Platform } = {}): {
   manager: SessionManager;
   registry: Core.Registry;
   broadcast: Mock;
@@ -415,6 +415,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
     themes: opts.themes,
     artifacts: opts.artifacts,
     agents: opts.agents,
+    agentAuthoring: opts.agentAuthoring,
     onTurnEnded: opts.onTurnEnded,
     appVersion: opts.appVersion,
     mainLog: opts.mainLog,
@@ -8978,6 +8979,41 @@ describe("device pane lifecycle and agent access", () => {
     const registration = commands.find((command) => command.type === "set_host_tools");
     const tools = Array.isArray(registration?.tools) ? registration.tools : [];
     expect(tools.some((tool: unknown) => Core.isObject(tool) && tool.name === Core.AGENTS_PROPOSE_CREATE_TOOL_NAME)).toBe(false);
+  });
+
+  // The roster is only recomputed on rpc launch: a gate flipped off while a
+  // session is live must still refuse the call at answer time, not just at
+  // registration time.
+  it("re-checks the Persistent Agents gate at call time for update and list", async () => {
+    const authoring = {
+      proposeCreate: vi.fn(async () => ({ ok: true as const })),
+      update: vi.fn(async (_tabId: string, args: { name: string }) => ({ ok: true as const, agentId: "agent-1", name: args.name, revision: 4, state: "paused" as const, forcedPause: true })),
+      list: vi.fn(async () => []),
+    };
+    const { manager, registry } = setup({ mode: "rpc-ui", agentAuthoring: authoring });
+    registry.setSetting("persistentAgentsEnabled", true);
+    await resume(manager);
+    const rpc = rpcInstances[0]!;
+    rpc.inputFrame({ type: "host_tool_call", id: "agents-update-live", toolCallId: "tc-1", toolName: Core.AGENTS_UPDATE_TOOL_NAME, arguments: { name: "Atlas", agentId: "agent-1", expectedRevision: 3 } });
+    await vi.waitFor(() => expect(rpc.send).toHaveBeenCalledWith(expect.objectContaining({ id: "agents-update-live" })));
+    expect(authoring.update).toHaveBeenCalledTimes(1);
+
+    registry.setSetting("persistentAgentsEnabled", false);
+    rpc.inputFrame({ type: "host_tool_call", id: "agents-update-off", toolCallId: "tc-2", toolName: Core.AGENTS_UPDATE_TOOL_NAME, arguments: { name: "Atlas", agentId: "agent-1", expectedRevision: 3 } });
+    await vi.waitFor(() => expect(rpc.send).toHaveBeenCalledWith(expect.objectContaining({ id: "agents-update-off" })));
+    expect(rpc.send).toHaveBeenCalledWith(expect.objectContaining({
+      id: "agents-update-off", isError: true,
+      result: { content: [{ type: "text", text: expect.stringContaining("Persistent Agents is disabled on this host") }] },
+    }));
+    expect(authoring.update).toHaveBeenCalledTimes(1);
+
+    rpc.inputFrame({ type: "host_tool_call", id: "agents-list-off", toolCallId: "tc-3", toolName: Core.AGENTS_LIST_TOOL_NAME, arguments: {} });
+    await vi.waitFor(() => expect(rpc.send).toHaveBeenCalledWith(expect.objectContaining({ id: "agents-list-off" })));
+    expect(rpc.send).toHaveBeenCalledWith(expect.objectContaining({
+      id: "agents-list-off", isError: true,
+      result: { content: [{ type: "text", text: expect.stringContaining("Persistent Agents is disabled on this host") }] },
+    }));
+    expect(authoring.list).not.toHaveBeenCalled();
   });
 
   it("never registers the agent authoring tools on non-coordinator swarm workers", async () => {

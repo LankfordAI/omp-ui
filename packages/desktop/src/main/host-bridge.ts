@@ -323,8 +323,8 @@ export interface HostBridgeDeps {
     proposeCreate(tabId: string, args: AgentToolCreateArgs): Promise<{ ok: true } | { ok: false; error: string }>;
     /** Fenced identity edit on the local owner; returns the receipt fields the tool reports. */
     update(tabId: string, args: AgentToolUpdateArgs): Promise<AgentToolUpdateOutcome>;
-    /** Read-only roster projection for the tool. */
-    list(args: AgentToolListArgs): Promise<AgentToolListEntry[]>;
+    /** Read-only roster projection for the tool; refuses when the session is ineligible. */
+    list(tabId: string, args: AgentToolListArgs): Promise<AgentToolListEntry[]>;
   };
   artifacts?: ArtifactService;
   /** Experimental /swarm host tools (ADR-0103, #1492); absent means swarm tools answer as unavailable. */
@@ -1204,7 +1204,7 @@ export class HostBridge {
           }
         } else {
           const args = parseAgentToolListArgs(call.args);
-          const entries = await agents.list(args);
+          const entries = await agents.list(tabId, args);
           frame = hostToolTextResult(call.id, JSON.stringify(entries));
         }
       } catch (error) {

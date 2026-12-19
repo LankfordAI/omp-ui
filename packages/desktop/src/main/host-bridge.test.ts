@@ -3585,10 +3585,10 @@ describe("HostBridge agent authoring tools (omp-ui_agents_*)", () => {
             ? await overrides.update(tabId, args)
             : { ok: true as const, agentId: args.agentId, name: args.name, revision: 4, state: "paused" as const, forcedPause: true };
         },
-        list: async (args) => {
-          received.list!.push(args);
+        list: async (tabId, args) => {
+          received.list!.push([tabId, args]);
           return overrides.list
-            ? await overrides.list(args)
+            ? await overrides.list(tabId, args)
             : [{ agentId: "agent-1", name: "Atlas", purpose: "p", instructions: "i", avatar: "A", modelId: null, thinkingLevel: null, timeZone: "UTC", revision: 3, state: "active" as const }];
         },
       },
@@ -3668,7 +3668,7 @@ describe("HostBridge agent authoring tools (omp-ui_agents_*)", () => {
     const f = agentFixture();
     f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_list", { agentId: "agent-1" }), f.send);
     await settled();
-    expect(f.received.list).toEqual([{ agentId: "agent-1" }]);
+    expect(f.received.list).toEqual([["t1", { agentId: "agent-1" }]]);
     const parsed = JSON.parse(resultText(f.sent[0]!));
     expect(parsed).toEqual([
       { agentId: "agent-1", name: "Atlas", purpose: "p", instructions: "i", avatar: "A", modelId: null, thinkingLevel: null, timeZone: "UTC", revision: 3, state: "active" },
