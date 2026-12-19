@@ -11,7 +11,34 @@
 // expressible here — an argument carrying one is refused by name, never
 // silently ignored.
 
+import { isOutsideSenderKind, type FleetRequester } from "../fleet";
 import { parseTimeZone } from "../routine";
+
+export interface AgentAuthoringSessionCheck {
+  readonly fleet?: { readonly requestedBy: { readonly kind: FleetRequester["kind"] } } | null;
+  readonly swarm?: { readonly role: string } | null;
+  readonly planReview?: { readonly role: string } | null;
+  readonly private?: boolean;
+}
+
+/**
+ * Single eligibility predicate for the agent-authoring host tools
+ * (`omp-ui_agents_*`), shared between the registration roster in SessionManager
+ * and the call-time re-check in SessionManager/MainBackend so a session that
+ * was never eligible cannot invoke the tools by name.
+ */
+export function isAgentAuthoringSessionEligible(
+  record: AgentAuthoringSessionCheck | null | undefined,
+): boolean {
+  if (!record) return false;
+  return (
+    !isOutsideSenderKind(record.fleet?.requestedBy.kind) &&
+    record.fleet?.requestedBy.kind !== "agent" &&
+    !(record.swarm != null && record.swarm.role !== "coordinator") &&
+    record.planReview?.role !== "planner" &&
+    !record.private
+  );
+}
 
 /** Identity fields both authoring tools may carry (the create form's subset). */
 export const AGENT_NAME_MAX = 80; // code points after trim

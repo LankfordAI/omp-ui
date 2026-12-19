@@ -78,6 +78,7 @@ import {
   fleetHostToolsRegistered,
   type ProjectToolAccess,
   formatProjectList,
+  isAgentAuthoringSessionEligible,
   isOutsideSenderKind,
   readInstalledOmpVersion,
   readInstalledOmpVersionCached,
@@ -994,19 +995,19 @@ export class SessionManager {
       // to the renderer; update and list ride the service's fenced paths.
       agents: deps.agentAuthoring === undefined ? undefined : {
         proposeCreate: (tabId, args) => {
-          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || deps.registry.findSession(tabId)?.private === true) {
+          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || !isAgentAuthoringSessionEligible(deps.registry.findSession(tabId))) {
             return Promise.resolve({ ok: false, error: "Persistent Agents is disabled on this host" });
           }
           return deps.agentAuthoring!.proposeCreate(tabId, args);
         },
         update: (tabId, args) => {
-          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || deps.registry.findSession(tabId)?.private === true) {
+          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || !isAgentAuthoringSessionEligible(deps.registry.findSession(tabId))) {
             return Promise.resolve({ ok: false, error: "Persistent Agents is disabled on this host" });
           }
           return deps.agentAuthoring!.update(tabId, args);
         },
         list: (tabId, args) => {
-          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || deps.registry.findSession(tabId)?.private === true) {
+          if (deps.registry.getSetting("persistentAgentsEnabled") !== true || !isAgentAuthoringSessionEligible(deps.registry.findSession(tabId))) {
             return Promise.reject(new Error("Persistent Agents is disabled on this host"));
           }
           return deps.agentAuthoring!.list(tabId, args);
@@ -3315,11 +3316,7 @@ export class SessionManager {
         // gate, plus private sessions — webhook/MCP/routine senders never mint
         // or edit agents, and a private session never authors one.
         agents: this.deps.registry.getSetting("persistentAgentsEnabled") &&
-          !isOutsideSenderKind(current.fleet?.requestedBy.kind) &&
-          current.fleet?.requestedBy.kind !== "agent" &&
-          !(current.swarm != null && current.swarm.role !== "coordinator") &&
-          current.planReview?.role !== "planner" &&
-          !current.private,
+          isAgentAuthoringSessionEligible(current),
       });
       const hostUriSchemes = setHostUriSchemesCommand("omp-ui-host-uri-1", {
         renderUi: resolved.renderUi,

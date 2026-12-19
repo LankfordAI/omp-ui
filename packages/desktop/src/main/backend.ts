@@ -301,13 +301,14 @@ import {
   type SwarmWorkerToolReplyPayload,
   type SwarmRoleModels,
 } from "@omp-ui/core";
-import type {
-  AgentProposalDraft,
-  AgentToolCreateArgs,
-  AgentToolListArgs,
-  AgentToolListEntry,
-  AgentToolUpdateArgs,
-  AgentToolUpdateOutcome,
+import {
+  isAgentAuthoringSessionEligible,
+  type AgentProposalDraft,
+  type AgentToolCreateArgs,
+  type AgentToolListArgs,
+  type AgentToolListEntry,
+  type AgentToolUpdateArgs,
+  type AgentToolUpdateOutcome,
 } from "@omp-ui/core/agents/agent-tool-args";
 import { hasSecretPayload } from "@omp-ui/core/agents/store-studio";
 import type { ThemePreference } from "@omp-ui/core/theme";
@@ -2110,9 +2111,7 @@ export class MainBackend {
    */
   private agentsAuthoringGate(tabId: string): boolean {
     if (this.registry.getSetting("persistentAgentsEnabled") !== true || !this.agents.isReady()) return false;
-    // Privacy is spawn-only today, but the call-time check keeps the boundary
-    // honest if a session ever flips private while live.
-    return this.registry.sessions.find((session) => session.tabId === tabId)?.private !== true;
+    return isAgentAuthoringSessionEligible(this.registry.findSession(tabId));
   }
 
   private async agentToolUpdate(tabId: string, args: AgentToolUpdateArgs): Promise<AgentToolUpdateOutcome> {

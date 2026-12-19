@@ -121,10 +121,11 @@ describe("AgentCreate with a staged proposal", () => {
   it("sends the proposed instructions as a follow-up edit on the create receipt", async () => {
     const { onCreated } = mount(draft());
     const agentId = crypto.randomUUID();
+    // Real store: create returns agents.revision=1, profile returns agent_profiles.revision=1 (does not bump agents.revision), edit bumps agents.revision to 2.
     submit
       .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 1, itemId: null, reason: null })
-      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 2, itemId: null, reason: null })
-      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 3, itemId: null, reason: null });
+      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 1, itemId: null, reason: null })
+      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 2, itemId: null, reason: null });
     await act(async () => {
       button("Create agent").click();
     });
@@ -149,7 +150,7 @@ describe("AgentCreate with a staged proposal", () => {
     const agentId = crypto.randomUUID();
     submit
       .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 1, itemId: null, reason: null })
-      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 2, itemId: null, reason: null });
+      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 1, itemId: null, reason: null });
     await act(async () => {
       button("Create agent").click();
     });
@@ -162,7 +163,7 @@ describe("AgentCreate with a staged proposal", () => {
     const agentId = crypto.randomUUID();
     submit
       .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 1, itemId: null, reason: null })
-      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 2, itemId: null, reason: null })
+      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 1, itemId: null, reason: null })
       .mockResolvedValueOnce({ status: "blocked", id: agentId, revision: 1, itemId: null, reason: "Invalid settings" })
       .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 2, itemId: null, reason: null });
     await act(async () => {

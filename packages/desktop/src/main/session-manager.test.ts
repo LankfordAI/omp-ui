@@ -9016,6 +9016,29 @@ describe("device pane lifecycle and agent access", () => {
     expect(authoring.list).not.toHaveBeenCalled();
   });
 
+  it("refuses agent authoring calls at call time from ineligible swarm worker sessions", async () => {
+    const authoring = {
+      proposeCreate: vi.fn(async () => ({ ok: true as const })),
+      update: vi.fn(async () => ({ ok: true as const, agentId: "agent-1", name: "Atlas", revision: 4, state: "paused" as const, forcedPause: true })),
+      list: vi.fn(async () => []),
+    };
+    const { manager, registry } = setup({ mode: "rpc-ui", agentAuthoring: authoring });
+    registry.setSetting("persistentAgentsEnabled", true);
+    registry.updateSession(TAB, {
+      swarm: { swarmId: "sw-auth", handle: "worker-1", role: "worker", group: null, coordinatorTabId: "coord-1" },
+    });
+    await resume(manager);
+    const rpc = rpcInstances[0]!;
+    rpc.inputFrame({ type: "host_tool_call", id: "agents-update-worker", toolCallId: "tc-w1", toolName: Core.AGENTS_UPDATE_TOOL_NAME, arguments: { name: "Atlas", agentId: "agent-1", expectedRevision: 3 } });
+    await vi.waitFor(() => expect(rpc.send).toHaveBeenCalledWith(expect.objectContaining({ id: "agents-update-worker" })));
+    expect(rpc.send).toHaveBeenCalledWith(expect.objectContaining({
+      id: "agents-update-worker",
+      isError: true,
+      result: { content: [{ type: "text", text: expect.stringContaining("Persistent Agents is disabled on this host") }] },
+    }));
+    expect(authoring.update).not.toHaveBeenCalled();
+  });
+
   it("never registers the agent authoring tools on non-coordinator swarm workers", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
     registry.setSetting("persistentAgentsEnabled", true);
