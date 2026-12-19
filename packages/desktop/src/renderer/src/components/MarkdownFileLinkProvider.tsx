@@ -17,6 +17,7 @@ import {
 import { MAX_CHECK_PROJECT_FILES } from "@omp-ui/core/project-files-limit";
 import { backendFor } from "../backend";
 import {
+  classifyFileTool,
   collectSessionFiles,
   EMPTY_SESSION_FILE_INDEX,
   type FileLinkTarget,
@@ -56,17 +57,6 @@ function candidateForCanonicalKey(path: string): LinkCandidate | null {
   return { scope: "project", path };
 }
 
-function isFileToolName(name: string): boolean {
-  const n = name.toLowerCase();
-  return (
-    n.includes("edit") ||
-    n.includes("write") ||
-    n.includes("patch") ||
-    n.includes("read") ||
-    n.includes("view") ||
-    n.includes("cat")
-  );
-}
 
 function countSettledItems(items: readonly RenderItem[]): number {
   let count = 0;
@@ -124,7 +114,7 @@ export function MarkdownFileLinkProvider({
       let same = true;
       for (let i = 0; i < items.length; i += 1) {
         const item = items[i]!;
-        if (item.kind !== "tool" || item.status === "error" || !isFileToolName(item.name)) {
+        if (item.kind !== "tool" || item.status === "error" || classifyFileTool(item.name) === null) {
           continue;
         }
         if (idx >= prevTools.tools.length || prevTools.tools[idx] !== item) {
@@ -140,7 +130,7 @@ export function MarkdownFileLinkProvider({
     const nextTools: ToolItem[] = [];
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i]!;
-      if (item.kind === "tool" && item.status !== "error" && isFileToolName(item.name)) {
+      if (item.kind === "tool" && item.status !== "error" && classifyFileTool(item.name) !== null) {
         nextTools.push(item);
       }
     }

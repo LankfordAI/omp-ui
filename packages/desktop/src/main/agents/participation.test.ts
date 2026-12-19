@@ -868,6 +868,20 @@ describe("readCurrentSessionBranchTail", () => {
     const fullEarly = readCurrentSessionBranch(root, lineage, sessionId, "m4");
     const fastEarly = readCurrentSessionBranchTail(root, lineage, sessionId, "m4");
     expect(fastEarly).toEqual(fullEarly);
+
+    // 3. Repeated message text earlier in the transcript falls back so stableMessageAnchor
+    //    occurrence indices match readCurrentSessionBranch identically.
+    const dupUserId = "dup-user";
+    const dupAssistantId = "dup-assistant";
+    const dupRows = [
+      ...rows,
+      { id: dupUserId, parentId: tailAssistantId, type: "message", message: { role: "user", content: "Final human question at tail" } },
+      { id: dupAssistantId, parentId: dupUserId, type: "message", message: { role: "assistant", content: "Final assistant answer at tail" } },
+    ];
+    writeFileSync(join(dir, `2026-12-19_${sessionId}.jsonl`), dupRows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    const fullDup = readCurrentSessionBranch(root, lineage, sessionId, dupAssistantId);
+    const fastDup = readCurrentSessionBranchTail(root, lineage, sessionId, dupAssistantId);
+    expect(fastDup.entries.slice(-2)).toEqual(fullDup.entries.slice(-2));
   });
 });
 

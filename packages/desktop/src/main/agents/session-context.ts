@@ -255,12 +255,15 @@ export function readCurrentSessionBranch(
 }
 
 /**
- * Bounded 64 KiB tail fast path for `SessionParticipation.onFrame`: verifies the
- * same path confinement, fd safety, size bound, and 4 KiB header as
+ * Tail-only fast path for `SessionParticipation.onFrame`: verifies the same
+ * path confinement, fd safety, size bound, and 4 KiB header as
  * `readCurrentSessionBranch`, then reads only the trailing 64 KiB when the file
- * exceeds 64 KiB and `currentLeaf` is known. Falls back to the full parse on any
- * ambiguity, compaction boundary, secret redaction, or missing parent link so
- * security and fail-closed semantics stay identical.
+ * exceeds 64 KiB and `currentLeaf` is known. Consumes only the final
+ * `(user, assistant)` pair (`entries.slice(-2)`) and `leafId` (`exclusions` is
+ * unused by `SessionParticipation.onFrame`). Falls back to the full parse on
+ * any ambiguity, compaction boundary, secret redaction, missing parent link, or
+ * duplicate prior message text so `stableMessageAnchor` occurrence indices and
+ * fail-closed semantics stay identical.
  */
 export function readCurrentSessionBranchTail(
   root: string,
@@ -279,6 +282,7 @@ export function readCurrentSessionBranchTail(
   const fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   let headerText: string;
   let tailText: string;
+  let fileSize: number;
   let shouldFallback = false;
   try {
     const stat = fstatSync(fd);
@@ -286,6 +290,7 @@ export function readCurrentSessionBranchTail(
     if (stat.size > MAX_SESSION_FILE_BYTES) {
       throw new Error("Session exceeds 8 MiB safety bound; use manual paste or a selected visible quote");
     }
+    fileSize = stat.size;
     if (stat.size <= TAIL_READ_BYTES || currentLeaf === null) {
       shouldFallback = true;
       headerText = "";
@@ -390,6 +395,74 @@ export function readCurrentSessionBranchTail(
       text: projected.text,
       anchor,
     });
+  }
+
+  // Verify neither tail message's text appeared earlier in the file (which could
+  // increment `occ` in `stableMessageAnchor`). Scanning raw bytes with Buffer.indexOf
+  // avoids JSON.parse; if any candidate byte needle matches (or if projected text was
+  // transformed/empty so a raw substring check cannot prove uniqueness), fall back
+  // to the full branch parse so anchor occurrence indices stay 100% identical.
+  if (entries.length === 2 && fileSize > TAIL_READ_BYTES) {
+    const tailAnchorNeedles = entries.map((e) => {
+      // Search for a bounded raw JSON substring (first 128 chars) so even a
+      // chunked/block-split prior occurrence triggers the safe fallback.
+      const encoded = JSON.stringify(e.text);
+      const inner = encoded.slice(1, -1);
+      return Buffer.from(inner.slice(0, 128), "utf8");
+    });
+    const prefixFd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    let duplicateCandidate = false;
+    try {
+      const prefixStat = fstatSync(prefixFd);
+      if (!prefixStat.isFile() || prefixStat.nlink !== 1 || prefixStat.size !== fileSize) {
+        duplicateCandidate = true;
+      } else {
+        // Scan tail rows before parentRow in case a duplicate sits inside the 64 KiB tail.
+        const parentMarker = Buffer.from(JSON.stringify(parentRow.id), "utf8");
+        const tailBufAll = Buffer.from(tailText, "utf8");
+        const parentPosInTail = tailBufAll.indexOf(parentMarker);
+        const priorInTail = parentPosInTail > 0 ? tailBufAll.subarray(0, parentPosInTail) : null;
+        for (const needle of tailAnchorNeedles) {
+          if (needle.length === 0 || (priorInTail !== null && priorInTail.indexOf(needle) !== -1)) {
+            duplicateCandidate = true;
+            break;
+          }
+        }
+        if (!duplicateCandidate) {
+          // Include the boundary into tailText (firstNewline + 1) so a match straddling
+          // the 64 KiB split cannot slip past both prefix and priorInTail scans.
+          const scanEnd = fileSize - TAIL_READ_BYTES + Buffer.byteLength(tailText.slice(0, firstNewline + 1), "utf8");
+          const overlap = Math.max(0, ...tailAnchorNeedles.map((n) => n.length)) + 16;
+          const chunkSize = 64 * 1024;
+          const buf = Buffer.allocUnsafe(chunkSize);
+          let offset = 0;
+          while (offset < scanEnd && !duplicateCandidate) {
+            const toRead = Math.min(chunkSize, scanEnd - offset);
+            let got = 0;
+            while (got < toRead) {
+              const n = readSync(prefixFd, buf, got, toRead - got, offset + got);
+              if (n <= 0) break;
+              got += n;
+            }
+            if (got === 0) break;
+            const slice = buf.subarray(0, got);
+            for (const needle of tailAnchorNeedles) {
+              if (slice.indexOf(needle) !== -1) {
+                duplicateCandidate = true;
+                break;
+              }
+            }
+            if (offset + got >= scanEnd) break;
+            offset += Math.max(1, got - overlap);
+          }
+        }
+      }
+    } finally {
+      closeSync(prefixFd);
+    }
+    if (duplicateCandidate) {
+      return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+    }
   }
 
   return { entries, exclusions: [...exclusionsSet], leafId: currentLeaf };

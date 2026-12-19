@@ -96,7 +96,7 @@ export function normalizeSessionFilePath(raw: string, projectCwd?: string): stri
 }
 
 /** True when a tool name reads or mutates files on disk. */
-function classifyFileTool(name: string): "edit" | "read" | null {
+export function classifyFileTool(name: string): "edit" | "read" | null {
   const n = name.toLowerCase();
   if (n.includes("edit") || n.includes("write") || n.includes("patch")) return "edit";
   if (n.includes("read") || n.includes("view") || n.includes("cat")) return "read";
