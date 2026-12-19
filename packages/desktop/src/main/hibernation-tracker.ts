@@ -130,11 +130,13 @@ export class HibernationTracker implements FrameObserver {
   suspendForVerdict(tabId: string): void {
     const rec = this.recordFor(tabId);
     const now = Date.now();
-    rec.lastActivityAt = now;
     rec.settleSuspendedUntil = now + SETTLE_WINDOW_MS;
     // A rejected plan leaves the session silent — no frame would re-arm
     // the check, so schedule one at the window's lapse (issue #247). Any
-    // real frame re-arms over it and resets the clock.
+    // real frame re-arms over it and resets the clock; do not bump
+    // lastActivityAt or attemptIdle would defer the post-verdict check by a
+    // full idle window. Clear armedMinutes so any subsequent frame re-arms.
+    rec.armedMinutes = 0;
     this.scheduleHibernateCheck(tabId, SETTLE_WINDOW_MS);
   }
 
@@ -531,7 +533,7 @@ export class HibernationTracker implements FrameObserver {
     if (!entry || entry.kind !== "rpc-ui") return;
     const rec = this.records.get(tabId);
     const delayMs = minutes * 60_000;
-    if (rec !== undefined && rec.lastActivityAt > 0) {
+    if (rec !== undefined && rec.lastActivityAt > 0 && rec.armedMinutes > 0) {
       const remaining = rec.lastActivityAt + delayMs - Date.now();
       if (remaining > 0) {
         rec.armedMinutes = minutes;

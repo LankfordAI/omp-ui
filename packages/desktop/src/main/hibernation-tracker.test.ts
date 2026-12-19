@@ -499,4 +499,23 @@ describe("HibernationTracker lazy deadline timer", () => {
       vi.useRealTimers();
     }
   });
+
+  it("fires the post-verdict settle check at SETTLE_WINDOW_MS without deferring by a full idle window", async () => {
+    vi.useFakeTimers();
+    try {
+      // Configure a 60m idle window (> 30m SETTLE_WINDOW_MS): if suspendForVerdict
+      // bumped lastActivityAt or attemptIdle applied the idle reschedule, the check
+      // at t=30m would defer another 30m instead of probing at SETTLE_WINDOW_MS.
+      const { tracker, rpcSend } = harness({ hibernateIdleMinutes: 60 });
+      tracker.onFrame(TAB, { type: "turn_end" } as RpcFrame);
+      tracker.suspendForVerdict(TAB);
+      expect(rpcSend).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(WINDOW);
+      expect(rpcSend).toHaveBeenCalledTimes(1);
+      expect(lastProbeId(rpcSend)).toBeTypeOf("string");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

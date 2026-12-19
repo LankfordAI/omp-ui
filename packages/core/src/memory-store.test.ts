@@ -327,6 +327,10 @@ describe("resolveProjectBank", () => {
     const newer = makeBank(baseDir, "alpha-bbb2");
     insertWorking(newer, { id: "w2", content: "new", cwd: cwdAbs, createdAt: "2026-06-01T00:00:00.000Z" });
     expect(resolveProjectBank(base, project)).toEqual({ bank: "alpha-bbb2", dbPath: newer });
+
+    // Writing a newer row into the previously older competing bank invalidates the cache via mtime/size.
+    insertWorking(older, { id: "w3", content: "newest-extra-payload", cwd: cwdAbs, createdAt: "2026-12-01T00:00:00.000Z" });
+    expect(resolveProjectBank(base, project)).toEqual({ bank: "alpha-aaa1", dbPath: older });
   });
 });
 

@@ -2933,6 +2933,7 @@ export class SessionManager {
       },
       onFrame: (frame) => {
         if (isStreamingTextDeltaFrame(frame)) {
+          if (this.live.get(record.tabId) !== entry) return;
           this.deliverFrame(record.tabId, frame, entry);
           return;
         }

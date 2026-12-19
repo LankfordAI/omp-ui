@@ -165,7 +165,25 @@ function escapeRegExp(literal: string): string {
   return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const resolvedBankCache = new Map<string, { dirSignature: string; bank: ResolvedBank }>();
+const resolvedBankCache = new Map<string, { signature: string; bank: ResolvedBank }>();
+
+/**
+ * Cheap content fingerprint across candidate bank DBs (`mtimeMs` + `size` of
+ * `mnemopi.db` and its `-wal` sidecar) so a write into any competing bank
+ * invalidates the cached winner without opening SQLite databases.
+ */
+function bankCandidatesSignature(banksDir: string, bankDirs: readonly string[], scanned: readonly string[]): string {
+  const parts: string[] = [bankDirs.join("\0")];
+  for (const name of scanned) {
+    const dbPath = path.join(banksDir, name, "mnemopi.db");
+    const st = fs.lstatSync(dbPath, { throwIfNoEntry: false });
+    const wal = fs.lstatSync(`${dbPath}-wal`, { throwIfNoEntry: false });
+    parts.push(
+      `${name}:${st?.isFile() ? `${st.mtimeMs}:${st.size}` : "x"}:${wal?.isFile() ? `${wal.mtimeMs}:${wal.size}` : "x"}`,
+    );
+  }
+  return parts.join("\u0001");
+}
 
 /** Read-only cwd probe of one candidate bank; null skips it (missing/corrupt/foreign). */
 function probeBank(dbPath: string, cwdAbs: string): { cwdRows: number; lastWrite: string } | null {
@@ -226,19 +244,18 @@ export function resolveProjectBank(base: MemoryBase, projectCwd: string, selecte
     .filter((entry) => entry.isDirectory() && entry.name !== base.baseBank)
     .map((entry) => entry.name)
     .sort();
-  const dirSignature = bankDirs.join("\0");
+  const matched = bankDirs.filter((name) => candidateRe.test(name));
+  const scanned = (matched.length > 0 ? matched : bankDirs).slice(0, BANK_SCAN_LIMIT);
+  const signature = bankCandidatesSignature(banksDir, bankDirs, scanned);
   const cacheKey = `${banksDir}\0${base.baseBank}\0${cwdAbs}`;
   const cached = resolvedBankCache.get(cacheKey);
   if (
     cached !== undefined &&
-    cached.dirSignature === dirSignature &&
+    cached.signature === signature &&
     fs.lstatSync(cached.bank.dbPath, { throwIfNoEntry: false })?.isFile()
   ) {
     return cached.bank;
   }
-
-  const matched = bankDirs.filter((name) => candidateRe.test(name));
-  const scanned = (matched.length > 0 ? matched : bankDirs).slice(0, BANK_SCAN_LIMIT);
 
   let winner: (ResolvedBank & { lastWrite: string }) | null = null;
   for (const name of scanned) {
@@ -251,7 +268,7 @@ export function resolveProjectBank(base: MemoryBase, projectCwd: string, selecte
   }
   if (winner !== null) {
     const bank: ResolvedBank = { bank: winner.bank, dbPath: winner.dbPath };
-    resolvedBankCache.set(cacheKey, { dirSignature, bank });
+    resolvedBankCache.set(cacheKey, { signature, bank });
     return bank;
   }
   resolvedBankCache.delete(cacheKey);
