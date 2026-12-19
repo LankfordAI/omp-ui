@@ -203,16 +203,29 @@ describe("agent create proposals (omp-ui_agents_propose_create)", () => {
     });
   });
 
-  it("stages nothing when the proposing tab is not active or the gate is off", () => {
+  it("queues background tab proposals until activation and ignores proposals when the gate is off", () => {
     const s = harness();
     s.refreshAgents = vi.fn(async () => {});
+    s.state = { ...s.state!, agentFeatures: { ...s.state!.agentFeatures!, workspaceVersion: 1 } };
     s.activeTabId = "tab-other";
     s.stageAgentProposal("tab-1", draft());
     expect(s.agentsView).toBeNull();
+    expect(s.pendingAgentProposals["tab-1"]).toEqual(draft());
+
+    s.surfacePendingAgentProposal("tab-1");
+    expect(s.pendingAgentProposals["tab-1"]).toBeUndefined();
+    expect(s.agentsView).toMatchObject({
+      page: "create",
+      proposalDraft: draft(),
+      proposalTabId: "tab-1",
+    });
+
+    s.agentsView = null;
     s.state = { ...s.state!, persistentAgentsEnabled: false };
     s.activeTabId = "tab-1";
     s.stageAgentProposal("tab-1", draft());
     expect(s.agentsView).toBeNull();
+    expect(s.pendingAgentProposals).toEqual({});
   });
 
   it("consumeAgentProposal clears the local draft and tells main", () => {

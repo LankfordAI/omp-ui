@@ -1183,7 +1183,7 @@ export class HostBridge {
             frame = hostToolErrorResult(call.id, `agent proposal refused: ${staged.error}`);
           } else {
             frame = hostToolTextResult(call.id, [
-              `Staged a proposal for agent "${args.name}" — it opened the New agent form with your draft filled in.`,
+              `Staged a proposal for agent "${args.name}" — the New agent form opens with your draft filled in as soon as this session is active.`,
               "Nothing exists yet: the user must review and press Create in the Team view. Never claim an agent was created until the user says they did.",
             ].join("\n"));
           }

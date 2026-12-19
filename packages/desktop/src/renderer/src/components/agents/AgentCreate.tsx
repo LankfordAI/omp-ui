@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Accent, AgentPage, AgentStyle, Mark, PromotionEntry } from "@omp-ui/core/agents/types";
 import type { AgentProposalDraft } from "@omp-ui/core/agents/agent-tool-args";
 import { SPECIALIST_PRESETS } from "@omp-ui/core/agents/template-catalog";
+import { isValidTimeZone } from "@omp-ui/core/scheduled-prompt";
 import { useStore } from "../../store";
 import { Button } from "../ui";
 import { agentCommand } from "./actions";
@@ -102,8 +103,11 @@ export function AgentCreate({
   );
   const [thinkingLevel, setThinkingLevel] = useState<string | null>(() => proposalDraft?.thinkingLevel ?? null);
   const [instructions, setInstructions] = useState(() => proposalDraft?.instructions ?? "");
+  const [avatar, setAvatar] = useState(() => proposalDraft?.avatar ?? "");
+  const [timeZone, setTimeZone] = useState(() => proposalDraft?.timeZone ?? localZone);
   const [modelTouched, setModelTouched] = useState(() => proposalDraft?.modelId != null || proposalDraft?.thinkingLevel != null);
   const [makePrimary, setMakePrimary] = useState(false);
+  const [createdAgent, setCreatedAgent] = useState<{ agentId: string; revision: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -125,52 +129,65 @@ export function AgentCreate({
 
   async function create() {
     if (!name.trim() || saving) return;
+    const effectiveZone = timeZone.trim() || localZone;
+    if (!isValidTimeZone(effectiveZone)) {
+      setError("Enter a valid IANA time zone such as America/Chicago or UTC.");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      const fullPurpose = [
-        purpose.trim(),
-        interests.length > 0 ? `Focus areas: ${interests.join(", ")}.` : "",
-        frustration.trim() ? `Avoid: ${frustration.trim()}.` : "",
-      ].filter(Boolean).join(" ");
-      const receipt = await submitAgent(
-        agentCommand(
-          null,
-          {
-            kind: "create",
-            name: name.trim(),
-            avatar: "",
-            purpose: fullPurpose,
-            modelId,
-            thinkingLevel,
-            timeZone: localZone,
-          },
-          0,
-        ),
-        page.hostId,
-      );
-      if (receipt.status === "blocked" || receipt.status === "conflict") {
-        setError(receipt.reason ?? "Could not create agent.");
-        return;
+      let agentId = createdAgent?.agentId ?? null;
+      let revision = createdAgent?.revision ?? 0;
+      if (agentId === null) {
+        const fullPurpose = [
+          purpose.trim(),
+          interests.length > 0 ? `Focus areas: ${interests.join(", ")}.` : "",
+          frustration.trim() ? `Avoid: ${frustration.trim()}.` : "",
+        ].filter(Boolean).join(" ");
+        const receipt = await submitAgent(
+          agentCommand(
+            null,
+            {
+              kind: "create",
+              name: name.trim(),
+              avatar: avatar.trim(),
+              purpose: fullPurpose,
+              modelId,
+              thinkingLevel,
+              timeZone: effectiveZone,
+            },
+            0,
+          ),
+          page.hostId,
+        );
+        if (receipt.status === "blocked" || receipt.status === "conflict") {
+          setError(receipt.reason ?? "Could not create agent.");
+          return;
+        }
+        agentId = receipt.id;
+        revision = receipt.revision;
+        setCreatedAgent({ agentId, revision });
+        await submitAgent(
+          agentCommand(
+            { hostId: page.hostId, agentId },
+            { kind: "profile", patch: { mark, accent, style: desiredOutput, setupStage: "complete" } },
+            0,
+          ),
+          page.hostId,
+        );
       }
-      const ref = { hostId: page.hostId, agentId: receipt.id };
-      await submitAgent(
-        agentCommand(
-          ref,
-          { kind: "profile", patch: { mark, accent, style: desiredOutput, setupStage: "complete" } },
-          0,
-        ),
-        page.hostId,
-      );
+      const ref = { hostId: page.hostId, agentId };
       // A staged proposal's standing instructions ride as a follow-up edit on
       // the fresh receipt (the create intent carries no instructions field);
       // only when the draft carried text and the human kept it.
       if (proposalDraft != null && instructions.trim() !== "") {
         const edit = await submitAgent(
-          agentCommand(ref, { kind: "edit", patch: { instructions: instructions.trim() } }, receipt.revision),
+          agentCommand(ref, { kind: "edit", patch: { instructions: instructions.trim() } }, revision),
           page.hostId,
         );
         if (edit.status === "blocked" || edit.status === "conflict") {
+          if (edit.status === "conflict") setCreatedAgent({ agentId, revision: edit.revision });
           setError(edit.reason ?? "Could not apply the proposed instructions; the agent exists — paste them in Team.");
           return;
         }
@@ -184,7 +201,9 @@ export function AgentCreate({
           localId,
         );
       }
-      onCreated?.(receipt.id);
+      const targetTabId = proposalTabId ?? activeTabId;
+      if (proposalDraft != null && targetTabId !== null) consumeAgentProposal(targetTabId);
+      onCreated?.(agentId);
       openAgents({ page: "team", ref }, page.hostId);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create agent.");
@@ -463,6 +482,30 @@ export function AgentCreate({
                 />
               </label>
 
+              {proposalDraft != null && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="grid gap-1 text-xs text-ink-mid">
+                    Avatar
+                    <input
+                      value={avatar}
+                      onChange={(e) => setAvatar(e.target.value)}
+                      maxLength={16}
+                      placeholder="Optional emoji or initials"
+                      className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
+                    />
+                  </label>
+                  <label className="grid gap-1 text-xs text-ink-mid">
+                    Time zone
+                    <input
+                      value={timeZone}
+                      onChange={(e) => setTimeZone(e.target.value)}
+                      placeholder={localZone}
+                      className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
+                    />
+                  </label>
+                </div>
+              )}
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1 text-xs text-ink-mid">
                   Communication style
@@ -503,8 +546,22 @@ export function AgentCreate({
               {error && <p role="alert" className="text-xs text-rose">{error}</p>}
               <div className="flex flex-wrap gap-2">
                 <Button variant="solid" disabled={saving || !name.trim()} onClick={() => void create()}>
-                  {saving ? "Creating…" : "Create agent"}
+                  {saving ? "Creating…" : createdAgent !== null ? "Retry instructions" : "Create agent"}
                 </Button>
+                {createdAgent !== null && (
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      const ref = { hostId: page.hostId, agentId: createdAgent.agentId };
+                      const targetTabId = proposalTabId ?? activeTabId;
+                      if (proposalDraft != null && targetTabId !== null) consumeAgentProposal(targetTabId);
+                      onCreated?.(createdAgent.agentId);
+                      openAgents({ page: "team", ref }, page.hostId);
+                    }}
+                  >
+                    Open created agent
+                  </Button>
+                )}
                 <Button variant="ghost" onClick={cancel}>Cancel</Button>
               </div>
             </section>

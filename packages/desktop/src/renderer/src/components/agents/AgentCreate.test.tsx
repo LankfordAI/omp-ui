@@ -102,11 +102,13 @@ afterEach(() => {
 });
 
 describe("AgentCreate with a staged proposal", () => {
-  it("prefills name, purpose, model, thinking, and instructions over the defaults", () => {
+  it("prefills name, purpose, model, thinking, avatar, timeZone, and instructions over the defaults", () => {
     mount(draft());
     expect((input("Name") as HTMLInputElement).value).toBe("Watcher");
     expect((input("Purpose") as HTMLTextAreaElement).value).toBe("Watch pull requests for regressions.");
     expect((input("Standing instructions") as HTMLTextAreaElement).value).toBe("Summarize each PR in two lines.");
+    expect((input("Avatar") as HTMLInputElement).value).toBe("👁");
+    expect((input("Time zone") as HTMLInputElement).value).toBe("America/New_York");
     expect(container.textContent).toContain("Proposed by this session's model");
   });
 
@@ -127,7 +129,12 @@ describe("AgentCreate with a staged proposal", () => {
       button("Create agent").click();
     });
     expect(submit).toHaveBeenCalledTimes(3);
-    expect(submit.mock.calls[0]![0].intent).toMatchObject({ kind: "create", name: "Watcher" });
+    expect(submit.mock.calls[0]![0].intent).toMatchObject({
+      kind: "create",
+      name: "Watcher",
+      avatar: "👁",
+      timeZone: "America/New_York",
+    });
     expect(submit.mock.calls[1]![0].intent).toMatchObject({ kind: "profile" });
     expect(submit.mock.calls[2]![0]).toMatchObject({
       target: { hostId: local, agentId },
@@ -150,18 +157,31 @@ describe("AgentCreate with a staged proposal", () => {
     expect(submit.mock.calls.every((call) => (call[0] as { intent: { kind: string } }).intent.kind !== "edit")).toBe(true);
   });
 
-  it("surfaces a failed instructions edit but keeps the created agent", async () => {
-    mount(draft());
+  it("surfaces a failed instructions edit and retries only the edit without duplicating the agent", async () => {
+    const { onCreated } = mount(draft());
     const agentId = crypto.randomUUID();
     submit
       .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 1, itemId: null, reason: null })
       .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 2, itemId: null, reason: null })
-      .mockResolvedValueOnce({ status: "blocked", id: agentId, revision: 1, itemId: null, reason: "Invalid settings" });
+      .mockResolvedValueOnce({ status: "blocked", id: agentId, revision: 1, itemId: null, reason: "Invalid settings" })
+      .mockResolvedValueOnce({ status: "accepted", id: agentId, revision: 2, itemId: null, reason: null });
     await act(async () => {
       button("Create agent").click();
     });
     expect(container.textContent).toContain("Invalid settings");
     expect(container.textContent).not.toContain("Could not create agent");
+
+    await act(async () => {
+      button("Retry instructions").click();
+    });
+    expect(submit).toHaveBeenCalledTimes(4);
+    expect(submit.mock.calls.filter((call) => (call[0] as { intent: { kind: string } }).intent.kind === "create")).toHaveLength(1);
+    expect(submit.mock.calls[3]![0]).toMatchObject({
+      target: { hostId: local, agentId },
+      expectedRevision: 1,
+      intent: { kind: "edit", patch: { instructions: "Summarize each PR in two lines." } },
+    });
+    expect(onCreated).toHaveBeenCalledWith(agentId);
   });
 
   it("cancel drops the staged draft in main", () => {
