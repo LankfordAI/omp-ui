@@ -825,10 +825,7 @@ describe("PullRequestPoller (issue #985)", () => {
       [42, { number: 42, url: "https://github.com/o/r/pull/42", state: "open", checks: "passing" }],
     ]);
     const lookupRepo = vi.fn(
-      async (
-        _cwd: string,
-        _req: { branches: readonly string[]; numbers: readonly number[] },
-      ): Promise<RepositoryPullRequestLookup> => ({ ok: true, byBranch: new Map(), byNumber }),
+      async (): Promise<RepositoryPullRequestLookup> => ({ ok: true, byBranch: new Map(), byNumber }),
     );
     const settle = vi.fn(async () => true);
     const reclaimMergedWorktree = vi.fn(async () => true);
@@ -890,7 +887,7 @@ describe("PullRequestPoller (issue #985)", () => {
     const broadcast = vi.fn();
     const poller = new PullRequestPoller({
       sessions: () => [checkout],
-      updateSession: (tabId, patch) => Object.assign(checkout, patch),
+      updateSession: (_tabId, patch) => Object.assign(checkout, patch),
       autoSettleDefault: () => true,
       isLive: () => true,
       isTurnRunning: () => false,
