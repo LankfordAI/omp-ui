@@ -63,6 +63,7 @@ export default defineConfig({
       // electron-vite's renderer preset defaults minify to false; the web build
       // (vite.web.config.ts) already ships these sources minified.
       minify: "esbuild",
+      reportCompressedSize: false,
       rollupOptions: {
         input: {
           index: resolve("src/renderer/index.html"),

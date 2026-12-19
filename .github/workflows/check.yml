@@ -45,27 +45,85 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm run copy:check
-        # npm ci validates the dependency tree but not workspace metadata —
-        # a version stamped without regenerating the lock (issue #90) passes
-        # it. Regenerating must be a no-op on a synced tree; any diff is drift.
-      - name: Assert lockfile in sync
+      - name: Restore node_modules cache (no-electron)
+        id: nm-cache
+        if: ${{ inputs.hosted }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
+        run: npm ci
+      - name: Save node_modules cache (no-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
+      - name: Run static checks (lint, typecheck, copy, lockfile, scripts, themes, openui, drift)
+        shell: bash
         run: |
-          npm install --package-lock-only
-          git diff --exit-code package-lock.json
-      - run: npm run typecheck
-      - run: node --test scripts/release-artifacts.test.mjs scripts/release-notes.test.mjs scripts/close-landed-issues.test.mjs scripts/check-commit-refs.test.mjs
-      - run: npm run themes:check --workspace @omp-ui/desktop
-      - run: npm run openui:check --workspace @omp-ui/desktop
+          set -euo pipefail
+          npm run lint & p_lint=$!
+          npm run typecheck & p_tsc=$!
+          (
+            npm run copy:check
+            # npm ci validates the dependency tree but not workspace metadata —
+            # a version stamped without regenerating the lock (issue #90) passes
+            # it. Regenerating must be a no-op on a synced tree; any diff is drift.
+            npm install --package-lock-only
+            git diff --exit-code package-lock.json
+            node --test scripts/release-artifacts.test.mjs scripts/release-notes.test.mjs scripts/close-landed-issues.test.mjs scripts/check-commit-refs.test.mjs
+            npm run themes:check --workspace @omp-ui/desktop
+            npm run openui:check --workspace @omp-ui/desktop
+            # The session bundle is a generated artifact the lite member ships; this
+            # rebuilds it from current sources so a drift-breaking edit to the
+            # bundled closure fails CI instead of shipping (bundle-session.mjs header).
+            node packages/host-lite/scripts/bundle-session.mjs
+          ) & p_fast=$!
+          rc=0
+          wait "$p_lint" || rc=$?
+          wait "$p_tsc" || rc=$?
+          wait "$p_fast" || rc=$?
+          exit "$rc"
+
+  packages-unit:
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Restore node_modules cache (no-electron)
+        id: nm-cache
+        if: ${{ inputs.hosted }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
+        run: npm ci
+      - name: Save node_modules cache (no-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
       - run: npm test --workspace @omp-ui/core --workspace @omp-ui/host-lite --workspace @omp-ui/server
-      # The session bundle is a generated artifact the lite member ships; this
-      # rebuilds it from current sources so a drift-breaking edit to the
-      # bundled closure fails CI instead of shipping (bundle-session.mjs header).
-      - name: Build the host-lite session bundle (drift gate)
-        run: node packages/host-lite/scripts/bundle-session.mjs
 
   desktop-unit:
     runs-on: ${{ fromJSON(inputs.runner) }}
@@ -80,8 +138,27 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
+      - name: Restore node_modules cache (no-electron)
+        id: nm-cache
+        if: ${{ inputs.hosted }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
+        run: npm ci
+      - name: Save node_modules cache (no-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
       - name: Run desktop unit tests shard ${{ matrix.shard }}/${{ strategy.job-total }}
         run: npm run test:unit --workspace @omp-ui/desktop -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
@@ -92,7 +169,7 @@ jobs:
   # sync with the release asset. The suite stays serial inside each
   # shard (vitest.live.config.ts) — every test boots a real omp and parallel
   # boots starve one another — so wall time falls by splitting FILES across
-  # shards with vitest --shard, never by raising maxWorkers.
+  # shards with balanced LPT packing (run-live-shard.mjs), never by raising maxWorkers.
   live:
     runs-on: ${{ fromJSON(inputs.runner) }}
     env:
@@ -106,8 +183,34 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
+      - name: Restore node_modules cache (no-electron)
+        id: nm-cache
+        if: ${{ inputs.hosted }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
+        run: npm ci
+      - name: Save node_modules cache (no-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
+      - name: Restore OMP 19.8.2 binary cache
+        id: omp-cache
+        if: ${{ inputs.hosted }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/omp-19.8.2
+          key: omp-bin-v1-${{ runner.os }}-${{ runner.arch }}-19.8.2-785fbbe94638
       - name: Provision OMP 19.8.2 (the supported harness) for live tests
         id: live-omp
         shell: bash
@@ -115,15 +218,27 @@ jobs:
           set -euo pipefail
           version=19.8.2
           sha256=785fbbe9463831d1e5848def84c1f14d5170698347b7f0bb68900c063fcb3c19
-          omp="$(mktemp -d "$RUNNER_TEMP/omp-live.XXXXXX")/omp"
-          curl --fail --silent --show-error --location --retry 3 --output "$omp" \
-            "https://github.com/can1357/oh-my-pi/releases/download/v${version}/omp-linux-x64"
+          dir="$RUNNER_TEMP/omp-${version}"
+          omp="$dir/omp"
+          mkdir -p "$dir"
+          if [ ! -x "$omp" ] || ! printf '%s  %s\n' "$sha256" "$omp" | sha256sum --check --status; then
+            rm -f "$omp"
+            curl --fail --silent --show-error --location --retry 3 --output "$omp" \
+              "https://github.com/can1357/oh-my-pi/releases/download/v${version}/omp-linux-x64"
+            chmod 0755 "$omp"
+          fi
           printf '%s  %s\n' "$sha256" "$omp" | sha256sum --check
-          chmod 0755 "$omp"
           "$omp" --version
           printf 'path=%s\n' "$omp" >> "$GITHUB_OUTPUT"
+      - name: Save OMP 19.8.2 binary cache
+        if: ${{ inputs.hosted && steps.omp-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/omp-19.8.2
+          key: omp-bin-v1-${{ runner.os }}-${{ runner.arch }}-19.8.2-785fbbe94638
       - name: Run live proofs shard ${{ matrix.shard }}/${{ strategy.job-total }} against OMP 19.8.2
-        run: npm run test:live --workspace @omp-ui/desktop -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: node packages/desktop/scripts/run-live-shard.mjs ${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           OMP_UI_OMP_PATH: ${{ steps.live-omp.outputs.path }}
 
@@ -142,8 +257,26 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
+      - name: Restore node_modules cache (with-electron)
+        id: nm-cache
+        if: ${{ inputs.hosted }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-electron-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
+        run: npm ci
+      - name: Save node_modules cache (with-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-electron-${{ hashFiles('package-lock.json') }}
       - run: npm run build
       - run: npm run check:bundle --workspace @omp-ui/desktop
       - run: npm run smoke:pty --workspace @omp-ui/desktop

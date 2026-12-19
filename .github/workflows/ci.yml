@@ -42,8 +42,8 @@ jobs:
     with:
       runner: '["ubuntu-latest"]'
       hosted: true
-      shards: '["1","2","3","4"]'
-      unit_shards: '["1","2"]'
+      shards: '["1","2","3","4","5","6","7","8"]'
+      unit_shards: '["1","2","3","4"]'
 
   check-fork:
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -51,8 +51,8 @@ jobs:
     with:
       runner: '["ubuntu-latest"]'
       hosted: true
-      shards: '["1","2","3","4"]'
-      unit_shards: '["1","2"]'
+      shards: '["1","2","3","4","5","6","7","8"]'
+      unit_shards: '["1","2","3","4"]'
 
   android-check:
     runs-on: ubuntu-latest
@@ -178,6 +178,8 @@ jobs:
             VCS_REF=${{ github.sha }}
           cache-from: type=gha,scope=host-lite-ci
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=host-lite-ci' || '' }}
+          provenance: false
+          sbom: false
       - name: Smoke-test Host Lite container image
         if: steps.changed.outputs.run == 'true'
         run: node packages/host-lite/scripts/smoke-container.mjs omp-ui-lite:ci 0.0.0-ci

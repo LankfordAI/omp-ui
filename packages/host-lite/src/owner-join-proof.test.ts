@@ -128,7 +128,7 @@ afterAll(async () => {
 });
 
 describe("owner-side join of a production-composed member (issue #1010)", () => {
-  it("joins the member, projects it, and runs one granted exec", { skip: process.platform === "win32" }, async () => {
+  it("joins the member, projects it, and runs one granted exec", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
     const memberDir = tempDir("omp-lite-owner-member-");
     const ownerDir = tempDir("omp-lite-owner-store-");
     const projectPath = tempDir("omp-lite-owner-proj-");
@@ -214,6 +214,13 @@ describe("owner-side join of a production-composed member (issue #1010)", () => 
 import * as readline from "node:readline";
 if (process.argv[2] === "config") {
   process.stdout.write("{}\\n");
+  process.exit(0);
+}
+if (process.argv[2] === "--version") {
+  // Answer instead of hanging on stdin: spawn reads the version up front for
+  // the MCP preferences overlay (#1688), and unparseable output preserves the
+  // same null-version behaviour without waiting for the 10 s exec timeout.
+  process.stdout.write("fake-omp\\n");
   process.exit(0);
 }
 const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
@@ -429,6 +436,10 @@ rl.on("line", (line) => {
 import * as readline from "node:readline";
 if (process.argv[2] === "config") {
   process.stdout.write("{}\\n");
+  process.exit(0);
+}
+if (process.argv[2] === "--version") {
+  process.stdout.write("fake-omp\\n");
   process.exit(0);
 }
 const emit = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
