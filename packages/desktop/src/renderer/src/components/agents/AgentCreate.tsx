@@ -26,6 +26,7 @@ export function AgentCreate({
   initialMode = "scratch",
   initialSessionId,
   proposalDraft,
+  proposalTabId,
   onCancel,
   onCreated,
 }: {
@@ -34,6 +35,8 @@ export function AgentCreate({
   initialSessionId?: string;
   /** A staged `omp-ui_agents_propose_create` draft; prefills the form and shows the review banner. */
   proposalDraft?: AgentProposalDraft | null;
+  /** The tab that staged `proposalDraft`, so cancel drops the right main registry entry even after a tab switch. */
+  proposalTabId?: string | null;
   onCancel: () => void;
   onCreated?: (agentId: string) => void;
 }) {
@@ -47,7 +50,8 @@ export function AgentCreate({
   // answer text is already stale, and the RAM registry keeps no residue.
   // The draft was staged for the active tab, which is this session's tab.
   const cancel = () => {
-    if (proposalDraft != null && activeTabId !== null) consumeAgentProposal(activeTabId);
+    const targetTabId = proposalTabId ?? activeTabId;
+    if (proposalDraft != null && targetTabId !== null) consumeAgentProposal(targetTabId);
     onCancel();
   };
   const [mode, setMode] = useState<"scratch" | "learn" | "import" | "promote">(initialMode);

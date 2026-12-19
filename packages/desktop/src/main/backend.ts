@@ -2138,6 +2138,12 @@ export class MainBackend {
     if (!this.agentsAuthoringGate(tabId)) {
       return { ok: false, error: "Persistent Agents is disabled on this host" };
     }
+    if (args.promoteSessionId !== undefined) {
+      const callerSessionId = this.registry.findSession(tabId)?.sessionId ?? null;
+      if (callerSessionId === null || args.promoteSessionId !== callerSessionId) {
+        return { ok: false, error: "promoteSessionId must match the calling session" };
+      }
+    }
     const timeZone = args.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
     const draft: AgentProposalDraft = {
       hostId: this.registry.getSetting("instanceId"),

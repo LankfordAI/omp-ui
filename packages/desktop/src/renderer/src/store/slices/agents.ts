@@ -25,6 +25,8 @@ export interface AgentsViewState {
   returnTo?: AgentsReturnTo | null;
   /** A staged `omp-ui_agents_propose_create` draft prefilling the create form. */
   proposalDraft?: AgentProposalDraft | null;
+  /** The tab that staged `proposalDraft`, so cancel drops the right main registry entry even after a tab switch. */
+  proposalTabId?: string | null;
 }
 export interface AgentsSlice {
   agentsView: AgentsViewState | null;
@@ -169,6 +171,7 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
         promoteSessionId: view?.promoteSessionId ?? null,
         workerId: view?.workerId ?? null,
         proposalDraft: view?.proposalDraft ?? null,
+        proposalTabId: view?.proposalTabId ?? null,
         returnTo: view?.returnTo ?? (s.agentsView === null && s.activeTabId ? { tabId: s.activeTabId } : s.agentsView?.returnTo ?? null),
       };
       if (s.lab) s.closeLab();
@@ -347,12 +350,13 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
         createMode: draft.promoteSessionId ? "promote" : "scratch",
         promoteSessionId: draft.promoteSessionId,
         proposalDraft: draft,
+        proposalTabId: tabId,
       });
     },
     consumeAgentProposal(tabId) {
       const view = get().agentsView;
       if (view?.proposalDraft != null) {
-        get().openAgents({ page: view.page, ref: view.ref, proposalDraft: null });
+        get().openAgents({ page: view.page, ref: view.ref, proposalDraft: null, proposalTabId: null });
       }
       backend.agentsProposalConsumed(tabId);
     },
