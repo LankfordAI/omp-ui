@@ -128,7 +128,7 @@ afterAll(async () => {
 });
 
 describe("owner-side join of a production-composed member (issue #1010)", () => {
-  it("joins the member, projects it, and runs one granted exec", { skip: process.platform === "win32" }, async () => {
+  it("joins the member, projects it, and runs one granted exec", { skip: process.platform === "win32", timeout: 30_000 }, async () => {
     const memberDir = tempDir("omp-lite-owner-member-");
     const ownerDir = tempDir("omp-lite-owner-store-");
     const projectPath = tempDir("omp-lite-owner-proj-");

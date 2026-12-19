@@ -178,6 +178,8 @@ jobs:
             VCS_REF=${{ github.sha }}
           cache-from: type=gha,scope=host-lite-ci
           cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=host-lite-ci' || '' }}
+          provenance: false
+          sbom: false
       - name: Smoke-test Host Lite container image
         if: steps.changed.outputs.run == 'true'
         run: node packages/host-lite/scripts/smoke-container.mjs omp-ui-lite:ci 0.0.0-ci

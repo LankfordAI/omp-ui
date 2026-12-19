@@ -105,7 +105,19 @@ jobs:
       - name: Install dependencies
         if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
         run: npm ci
-      - run: npm test --workspace @omp-ui/core --workspace @omp-ui/host-lite --workspace @omp-ui/server
+      - name: Run core, host-lite, and server tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test --workspace @omp-ui/core & p_core=$!
+          (
+            npm test --workspace @omp-ui/host-lite
+            npm test --workspace @omp-ui/server
+          ) & p_rest=$!
+          rc=0
+          wait "$p_core" || rc=$?
+          wait "$p_rest" || rc=$?
+          exit "$rc"
 
   desktop-unit:
     runs-on: ${{ fromJSON(inputs.runner) }}
@@ -216,7 +228,7 @@ jobs:
       - name: Restore node_modules cache (with-electron)
         id: nm-cache
         if: ${{ inputs.hosted }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             node_modules
@@ -225,6 +237,14 @@ jobs:
       - name: Install dependencies
         if: ${{ !inputs.hosted || steps.nm-cache.outputs.cache-hit != 'true' }}
         run: npm ci
+      - name: Save node_modules cache (with-electron)
+        if: ${{ inputs.hosted && steps.nm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-electron-${{ hashFiles('package-lock.json') }}
       - run: npm run build
       - run: npm run check:bundle --workspace @omp-ui/desktop
       - run: npm run smoke:pty --workspace @omp-ui/desktop
