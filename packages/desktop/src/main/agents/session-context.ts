@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, readdirSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, readdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parseSessionPrefix } from "@omp-ui/core";
 import {
@@ -18,6 +18,7 @@ import type {
 import type { VerifiedSessionContextData } from "@omp-ui/core/agents/store-participation";
 
 const MAX_SESSION_FILE_BYTES = 8 * 1024 * 1024;
+const TAIL_READ_BYTES = 64 * 1024;
 const CONTEXT_BUDGET_BYTES = 16 * 1024;
 const KNOWLEDGE_BUDGET_BYTES = 4 * 1024;
 const REVIEW_TTL_MS = 5 * 60 * 1000;
@@ -251,6 +252,147 @@ export function readCurrentSessionBranch(
   }
 
   return { entries, exclusions: [...exclusionsSet], leafId: leaf };
+}
+
+/**
+ * Bounded 64 KiB tail fast path for `SessionParticipation.onFrame`: verifies the
+ * same path confinement, fd safety, size bound, and 4 KiB header as
+ * `readCurrentSessionBranch`, then reads only the trailing 64 KiB when the file
+ * exceeds 64 KiB and `currentLeaf` is known. Falls back to the full parse on any
+ * ambiguity, compaction boundary, secret redaction, or missing parent link so
+ * security and fail-closed semantics stay identical.
+ */
+export function readCurrentSessionBranchTail(
+  root: string,
+  lineage: string,
+  sessionId: string,
+  currentLeaf: string | null,
+): SessionBranchSnapshot {
+  if (basename(lineage) !== lineage || lineage === "." || lineage === "..") {
+    throw new Error("Invalid session lineage");
+  }
+  const dir = join(realpathSync(root), lineage);
+  if (realpathSync(dir) !== dir) throw new Error("Invalid session lineage");
+  const files = readdirSync(dir).filter((f) => f.endsWith(`_${sessionId}.jsonl`));
+  if (files.length !== 1) throw new Error("Session transcript unavailable");
+  const filePath = join(dir, files[0]!);
+  const fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let headerText: string;
+  let tailText: string;
+  let shouldFallback = false;
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error("Unsafe session transcript file");
+    if (stat.size > MAX_SESSION_FILE_BYTES) {
+      throw new Error("Session exceeds 8 MiB safety bound; use manual paste or a selected visible quote");
+    }
+    if (stat.size <= TAIL_READ_BYTES || currentLeaf === null) {
+      shouldFallback = true;
+      headerText = "";
+      tailText = "";
+    } else {
+      const headerLen = Math.min(4096, stat.size);
+      const headerBuf = Buffer.allocUnsafe(headerLen);
+      let headerRead = 0;
+      while (headerRead < headerLen) {
+        const n = readSync(fd, headerBuf, headerRead, headerLen - headerRead, headerRead);
+        if (n <= 0) break;
+        headerRead += n;
+      }
+      headerText = headerBuf.subarray(0, headerRead).toString("utf8");
+
+      const tailOffset = stat.size - TAIL_READ_BYTES;
+      const tailBuf = Buffer.allocUnsafe(TAIL_READ_BYTES);
+      let tailRead = 0;
+      while (tailRead < TAIL_READ_BYTES) {
+        const n = readSync(fd, tailBuf, tailRead, TAIL_READ_BYTES - tailRead, tailOffset + tailRead);
+        if (n <= 0) break;
+        tailRead += n;
+      }
+      tailText = tailBuf.subarray(0, tailRead).toString("utf8");
+    }
+  } finally {
+    closeSync(fd);
+  }
+
+  if (shouldFallback) {
+    return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+  }
+
+  if (parseSessionPrefix(headerText).id !== sessionId) {
+    throw new Error("Session header mismatch");
+  }
+
+  const firstNewline = tailText.indexOf("\n");
+  if (firstNewline === -1) {
+    return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+  }
+
+  const tailLines = tailText.slice(firstNewline + 1).split("\n").filter((l) => l.trim().length > 0);
+  const byId = new Map<string, RawBranchRow>();
+  for (const line of tailLines) {
+    let row: RawBranchRow;
+    try {
+      row = JSON.parse(line) as RawBranchRow;
+    } catch {
+      return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+    }
+    if (typeof row.id === "string" && row.id.length > 0) {
+      byId.set(row.id, row);
+    }
+  }
+
+  const leafRow = byId.get(currentLeaf!);
+  const parentId = typeof leafRow?.parentId === "string" && leafRow.parentId.length > 0 ? leafRow.parentId : null;
+  const parentRow = parentId ? byId.get(parentId) : undefined;
+  if (!leafRow || !parentRow || leafRow.type !== "message" || parentRow.type !== "message") {
+    return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+  }
+  // Ensure neither row is a compaction boundary and no compaction sits between them
+  // (already guaranteed since parentRow is leafRow's direct parent and both are type === "message").
+  const pair: [RawBranchRow, RawBranchRow] = [parentRow, leafRow];
+  const exclusionsSet = new Set<string>();
+  const occurrences = new Map<string, number>();
+  const entries: ContextPreviewEntry[] = [];
+
+  for (const row of pair) {
+    const msg = row.message as Record<string, unknown> | undefined;
+    if (!msg || msg.role === "toolResult" || msg.role === "system") {
+      return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+    }
+    if (Array.isArray(msg.content)) {
+      for (const b of msg.content) {
+        if (b && typeof b === "object") {
+          const t = (b as Record<string, unknown>).type;
+          if (t === "thinking") exclusionsSet.add("Model thinking and narration");
+          else if (t === "image") exclusionsSet.add("Images and screenshots");
+          else if (t === "toolCall") exclusionsSet.add("Tool calls and outputs");
+        }
+      }
+    }
+    const entryId = typeof row.id === "string" && row.id ? row.id : "";
+    if (!entryId) return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+    const projected = projectSessionMessageProse(entryId, msg);
+    if (!projected) return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+    if (scanSecrets(projected.text) || hasSecretPayload(projected.text)) {
+      return readCurrentSessionBranch(root, lineage, sessionId, currentLeaf);
+    }
+    const keyBase = `${projected.role}\0${projected.text}`;
+    const occ = occurrences.get(keyBase) ?? 0;
+    occurrences.set(keyBase, occ + 1);
+    const anchor = stableMessageAnchor(sessionId, projected.role, projected.text, occ);
+    const stableIdHash = hash(JSON.stringify([sessionId, entryId, projected.role, projected.text]));
+    const stableId = `${stableIdHash.slice(0, 8)}-${stableIdHash.slice(8, 12)}-4${stableIdHash.slice(13, 16)}-8${stableIdHash.slice(17, 20)}-${stableIdHash.slice(20, 32)}`;
+    entries.push({
+      id: stableId,
+      entryId,
+      role: projected.role,
+      text: projected.text,
+      anchor,
+    });
+  }
+
+  return { entries, exclusions: [...exclusionsSet], leafId: currentLeaf };
 }
 
 function loadApprovedKnowledge(

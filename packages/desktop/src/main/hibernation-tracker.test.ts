@@ -436,3 +436,67 @@ describe("HibernationTracker snooze-park (issue #1323)", () => {
     }
   });
 });
+
+describe("HibernationTracker lazy deadline timer", () => {
+  it("does not churn timers across 500 rapid text_delta frames during a turn", () => {
+    vi.useFakeTimers();
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    const clearTimeoutSpy = vi.spyOn(globalThis, "clearTimeout");
+    try {
+      const { tracker } = harness();
+      tracker.onFrame(TAB, { type: "agent_start" } as RpcFrame);
+      expect(vi.getTimerCount()).toBe(1);
+      const armsAfterStart = setTimeoutSpy.mock.calls.length;
+      const clearsAfterStart = clearTimeoutSpy.mock.calls.length;
+
+      for (let i = 0; i < 500; i += 1) {
+        tracker.onFrame(TAB, {
+          type: "message_update",
+          assistantMessageEvent: { type: "text_delta", delta: `tok-${i}` },
+        } as unknown as RpcFrame);
+      }
+      expect(setTimeoutSpy.mock.calls.length).toBe(armsAfterStart);
+      expect(clearTimeoutSpy.mock.calls.length).toBe(clearsAfterStart);
+      expect(vi.getTimerCount()).toBe(1);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      clearTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reschedules for the exact remaining delta when activity lands mid-window rather than probing early", async () => {
+    vi.useFakeTimers();
+    try {
+      const { tracker, rpcSend } = harness();
+      // Initial activity at t=0 arms a 30-minute timer.
+      tracker.onFrame(TAB, { type: "turn_end" } as RpcFrame);
+      expect(vi.getTimerCount()).toBe(1);
+
+      // Mid-window activity at t=10m refreshes lastActivityAt without churning the timer.
+      const TEN_MIN = 10 * 60_000;
+      await vi.advanceTimersByTimeAsync(TEN_MIN);
+      tracker.onFrame(TAB, {
+        type: "message_update",
+        assistantMessageEvent: { type: "text_delta", delta: "hi" },
+      } as unknown as RpcFrame);
+      expect(vi.getTimerCount()).toBe(1);
+
+      // At t=30m (original deadline), 10m of idle window still remains — must NOT probe yet.
+      await vi.advanceTimersByTimeAsync(WINDOW - TEN_MIN);
+      expect(rpcSend).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(1);
+
+      // 1 ms before the true deadline (t=40m - 1ms), still must NOT probe.
+      await vi.advanceTimersByTimeAsync(TEN_MIN - 1);
+      expect(rpcSend).not.toHaveBeenCalled();
+
+      // At t=40m exact, the rescheduled check fires and sends the pre-kill probe.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(rpcSend).toHaveBeenCalledTimes(1);
+      expect(lastProbeId(rpcSend)).toBeTypeOf("string");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

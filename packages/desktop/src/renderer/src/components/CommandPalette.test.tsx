@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionSummary } from "@omp-ui/core/types";
@@ -546,5 +546,69 @@ describe("CommandPalette session ranking (round-10 judge, Clarity 2)", () => {
     renderRanked();
     pressPalette("Enter");
     expect(openSession).toHaveBeenCalledWith("tab-live");
+  });
+});
+
+describe("CommandPalette deferred subscriptions", () => {
+  it("does not re-render on rpc patches while closed, and updates query on re-open with a new seed", () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    useStore.setState({ state: null, tabs: [], activeTabId: null, rpc: {}, projectPickerOpen: false });
+
+    const onRender = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() =>
+      root!.render(
+        <Profiler id="command-palette" onRender={onRender}>
+          <CommandPalette />
+        </Profiler>,
+      ),
+    );
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    const rendersAfterMount = onRender.mock.calls.length;
+
+    // Streaming/rpc updates while closed must not trigger any re-render.
+    act(() => {
+      useStore.setState({
+        rpc: {
+          "tab-1": rpcTabState({ status: "running" }),
+        },
+      });
+    });
+    act(() => {
+      useStore.setState({
+        rpc: {
+          "tab-1": rpcTabState({ status: "ready" }),
+        },
+      });
+    });
+    expect(onRender.mock.calls.length).toBe(rendersAfterMount);
+
+    // Opening with a seed populates the query; re-opening with a new seed while
+    // already open replaces the query cleanly.
+    act(() => openPalette("settings"));
+    expect(paletteInput().value).toBe("settings");
+
+    act(() => openPalette("diagnostic"));
+    expect(paletteInput().value).toBe("diagnostic");
+
+    pressPalette("Escape");
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+    // After closing, rpc patches again cause zero re-renders.
+    const rendersAfterClose = onRender.mock.calls.length;
+    act(() => {
+      useStore.setState({
+        rpc: {
+          "tab-1": rpcTabState({ status: "running" }),
+        },
+      });
+    });
+    expect(onRender.mock.calls.length).toBe(rendersAfterClose);
+    useStore.setState({ rpc: {} });
   });
 });

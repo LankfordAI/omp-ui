@@ -314,6 +314,20 @@ describe("resolveProjectBank", () => {
     const base = resolveMemoryBase(project, env);
     expect(resolveProjectBank(base, project)).toEqual({ bank: "team-alpha-ab12", dbPath });
   });
+
+  it("invalidates its cached bank lookup when a new bank directory is added under banks/", () => {
+    const { env, baseDir, project, cwdAbs } = setup();
+    const older = makeBank(baseDir, "alpha-aaa1");
+    insertWorking(older, { id: "w1", content: "old", cwd: cwdAbs, createdAt: "2026-01-01T00:00:00.000Z" });
+
+    const base = resolveMemoryBase(project, env);
+    expect(resolveProjectBank(base, project)).toEqual({ bank: "alpha-aaa1", dbPath: older });
+
+    // Adding a newer bank directory under banks/ changes the directory signature and invalidates the cache.
+    const newer = makeBank(baseDir, "alpha-bbb2");
+    insertWorking(newer, { id: "w2", content: "new", cwd: cwdAbs, createdAt: "2026-06-01T00:00:00.000Z" });
+    expect(resolveProjectBank(base, project)).toEqual({ bank: "alpha-bbb2", dbPath: newer });
+  });
 });
 
 describe("readMemoryOverview", () => {

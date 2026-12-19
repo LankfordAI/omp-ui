@@ -102,6 +102,7 @@ export class ArtifactStore {
           const owner = this.db.prepare("SELECT value FROM library_meta WHERE key='owner'").get();
           if (!owner || owner.value !== this.ownerInstanceId) throw new ArtifactError("unavailable", "Artifact database belongs to another owner");
           if (this.db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok" || this.db.prepare("PRAGMA foreign_key_check").get()) throw new ArtifactError("unavailable", "Corrupt artifact database");
+          this.db.exec("CREATE INDEX IF NOT EXISTS sources_artifact ON sources(artifact_id)");
         }
         const lease = this.db.prepare("SELECT host,pid,token FROM writer_lease WHERE singleton=1").get();
         if (lease) {
@@ -153,6 +154,7 @@ export class ArtifactStore {
       CREATE TABLE deleted_references(reference_id TEXT PRIMARY KEY,artifact_id TEXT NOT NULL,deleted_at TEXT NOT NULL,metadata_bytes INTEGER NOT NULL) STRICT;
       CREATE INDEX objects_artifact ON objects(artifact_id);
       CREATE INDEX payload_links_hash ON payload_links(payload_hash);
+      CREATE INDEX IF NOT EXISTS sources_artifact ON sources(artifact_id);
       PRAGMA user_version=1;
     `);
     this.db.prepare("INSERT INTO library_meta(key,value) VALUES('owner',?)").run(this.ownerInstanceId);
@@ -204,12 +206,18 @@ export class ArtifactStore {
     const result: unknown = check?.();
     if (result !== null && (typeof result === "object" || typeof result === "function") && "then" in result && typeof result.then === "function") throw new ArtifactError("unavailable", "Artifact authorization must be synchronous");
   }
-  private mutate<T>(work: () => T, authorize?: () => void): T {
+  private mutate<T>(
+    work: () => T,
+    authorize?: () => void,
+    quotaScope: "all" | "none" | readonly string[] | ((result: T) => readonly string[]) = "all",
+  ): T {
     this.open();
     try { this.db.exec("BEGIN IMMEDIATE"); }
     catch (error) { throw new ArtifactError("busy", error instanceof Error ? error.message : String(error)); }
     try {
-      this.fence(); const result = work(); this.gc(); this.checkQuota();
+      this.fence(); const result = work(); this.gc();
+      const resolvedScope = typeof quotaScope === "function" ? quotaScope(result) : quotaScope;
+      this.checkQuota(resolvedScope);
       this.authorizeNow(this.authorize); this.authorizeNow(authorize); this.fence(); this.db.exec("COMMIT"); return result;
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
@@ -303,17 +311,27 @@ export class ArtifactStore {
   private retainedBytes(artifactId: string): number {
     assertArtifactUuid(artifactId);
     return Number(this.db.prepare(`SELECT COALESCE((SELECT SUM(metadata_bytes) FROM objects WHERE artifact_id=?1 OR id=?1),0) +
-      COALESCE((SELECT SUM(p.size+128) FROM payloads p WHERE EXISTS(SELECT 1 FROM payload_links l JOIN objects o ON o.id=l.object_id WHERE l.payload_hash=p.hash AND (o.artifact_id=?1 OR o.id=?1))),0) +
+      COALESCE((SELECT SUM(p.size+128) FROM (SELECT DISTINCT l.payload_hash FROM objects o JOIN payload_links l ON l.object_id=o.id WHERE o.artifact_id=?1 OR o.id=?1) d JOIN payloads p ON p.hash=d.payload_hash),0) +
       (SELECT COUNT(*)*128 FROM payload_links l JOIN objects o ON o.id=l.object_id WHERE o.artifact_id=?1 OR o.id=?1) +
       (SELECT COUNT(*)*128 FROM state_entries s JOIN objects o ON o.id=s.object_id WHERE o.artifact_id=?1 OR o.id=?1) +
       (SELECT COUNT(*)*256 FROM dataset_entries d JOIN objects o ON o.id=d.object_id WHERE o.artifact_id=?1 OR o.id=?1) +
       COALESCE((SELECT SUM(metadata_bytes) FROM sources WHERE artifact_id=?1),0) AS bytes`).get(artifactId)?.bytes);
   }
-  private checkQuota(): void {
+  private checkQuota(scope: "all" | "none" | readonly string[] = "all"): void {
     if (this.libraryBytes() > ARTIFACT_LIMITS.libraryBytes) throw new ArtifactError("over-limit", "Artifact library quota exceeded");
+    if (scope === "none") return;
+    if (Array.isArray(scope)) {
+      const seen = new Set<string>();
+      for (const artifactId of scope) {
+        if (seen.has(artifactId)) continue;
+        seen.add(artifactId);
+        if (this.retainedBytes(artifactId) > ARTIFACT_LIMITS.artifactBytes) throw new ArtifactError("over-limit", "Artifact quota exceeded");
+      }
+      return;
+    }
     const over = this.db.prepare(`SELECT a.id FROM artifacts a WHERE
       COALESCE((SELECT SUM(metadata_bytes) FROM objects WHERE artifact_id=a.id OR id=a.id),0) +
-      COALESCE((SELECT SUM(p.size+128) FROM payloads p WHERE EXISTS(SELECT 1 FROM payload_links l JOIN objects o ON o.id=l.object_id WHERE l.payload_hash=p.hash AND (o.artifact_id=a.id OR o.id=a.id))),0) +
+      COALESCE((SELECT SUM(p.size+128) FROM (SELECT DISTINCT l.payload_hash FROM objects o JOIN payload_links l ON l.object_id=o.id WHERE o.artifact_id=a.id OR o.id=a.id) d JOIN payloads p ON p.hash=d.payload_hash),0) +
       (SELECT COUNT(*)*128 FROM payload_links l JOIN objects o ON o.id=l.object_id WHERE o.artifact_id=a.id OR o.id=a.id) +
       (SELECT COUNT(*)*128 FROM state_entries s JOIN objects o ON o.id=s.object_id WHERE o.artifact_id=a.id OR o.id=a.id) +
       (SELECT COUNT(*)*256 FROM dataset_entries d JOIN objects o ON o.id=d.object_id WHERE o.artifact_id=a.id OR o.id=a.id) +
@@ -604,7 +622,7 @@ export class ArtifactStore {
       this.saveDraftState(metadata);
       this.verifyPayloads(draftId);
       return this.draft(draftId);
-    }, authorize);
+    }, authorize, reference ? [reference.artifactId] : "none");
   }
   readDraft(request: { draftId: string }): ArtifactStageDocumentRequest & { draft: ArtifactDraft } {
     const metadata = this.object<DraftMeta>(request.draftId, "draft");
@@ -634,7 +652,7 @@ export class ArtifactStore {
       this.putObject(dataSnapshotId, "snapshot", artifactId, { dataSnapshotId, artifactId, stateRevision: d.stateRevision, cause: "initial", createdAt, datasets: d.datasets }); this.db.prepare("INSERT INTO snapshots(id,artifact_id) VALUES(?,?)").run(dataSnapshotId, artifactId); this.copyLinks(d.draftId, dataSnapshotId, "slot NOT IN ('html','definition')");
       this.verifyPayloads(codeRevisionId); this.verifyPayloads(dataSnapshotId);
       this.db.prepare("UPDATE sources SET artifact_id=? WHERE draft_id=?").run(artifactId, d.draftId); this.removeObject(d.draftId); return artifact;
-    }, request.authorize);
+    }, request.authorize, (result) => [result.artifactId]);
   }
   readCode(request: { artifactId: string; codeRevisionId: string }): ArtifactCodeRevision {
     this.record(request.artifactId); const code = this.object<Omit<ArtifactCodeRevision, "html">>(request.codeRevisionId, "code"); if (code.artifactId !== request.artifactId) missing(); return { ...code, format: normalizeFormat(code.format), html: this.readPayload(request.codeRevisionId, "html") };
@@ -666,7 +684,7 @@ export class ArtifactStore {
       if (size > ARTIFACT_LIMITS.stateBytes) throw new ArtifactError("over-limit", "User state exceeds byte limit");
       this.verifyPayloads(record.currentCodeRevisionId); this.verifyPayloads(id);
       return this.advance(record, record.currentCodeRevisionId, id);
-    }, request.authorize);
+    }, request.authorize, [request.artifactId]);
   }
   patchDraftState(request: Authorized<ArtifactPatchDraftStateRequest>): ArtifactDraft {
     validateArtifactJson(request.set, ARTIFACT_LIMITS.stateBytes);
@@ -683,7 +701,7 @@ export class ArtifactStore {
       this.verifyPayloads(draft.draftId);
       const updated = { ...draft, stateRevision: draft.stateRevision + 1, draftStateId: randomUUID() };
       this.updateObject(draft.draftId, updated); this.saveDraftState(updated); return this.draft(draft.draftId);
-    }, request.authorize);
+    }, request.authorize, (result) => (result.artifactId ? [result.artifactId] : []));
   }
   private makeReference(request: ArtifactCreateReferenceRequest): ArtifactReference {
     if (typeof request.includeData !== "boolean") invalid("Data consent must be explicit");
@@ -693,7 +711,7 @@ export class ArtifactStore {
     const reference: ArtifactReference = { version: 1, referenceId, ownerInstanceId: this.ownerInstanceId, artifactId: record.artifactId, codeRevisionId: code.codeRevisionId, dataSnapshotId: snapshot.dataSnapshotId, title: record.title, snapshotAt: snapshot.createdAt, includeData: request.includeData, machine: this.machine, manifestUri: `${base}/manifest`, definitionUri: `${base}/definition`, ...(request.includeData ? { dataUri: `${base}/state` } : {}), createdAt: now() };
     this.putObject(referenceId, "reference", record.artifactId, reference); this.db.prepare("INSERT INTO grants(id,artifact_id,code_id,snapshot_id,include_data) VALUES(?,?,?,?,?)").run(referenceId, record.artifactId, code.codeRevisionId, snapshot.dataSnapshotId, request.includeData ? 1 : 0); return reference;
   }
-  createReference(request: Authorized<ArtifactCreateReferenceRequest>): ArtifactReference { return this.mutate(() => this.makeReference(request), request.authorize); }
+  createReference(request: Authorized<ArtifactCreateReferenceRequest>): ArtifactReference { return this.mutate(() => this.makeReference(request), request.authorize, [request.artifactId]); }
   readReference(request: { referenceId: string }): ArtifactReference {
     this.open(); assertArtifactUuid(request.referenceId);
     if (this.db.prepare("SELECT 1 FROM deleted_references WHERE reference_id=?").get(request.referenceId)) missing("Deleted");
@@ -752,7 +770,7 @@ export class ArtifactStore {
       for (const id of request.datasetIds) { const d = snapshot.datasets.find(d => d.id === id); if (!d) missing("Selected dataset is unavailable"); expectedDatasetHeads[id] = d.head; }
       const reference = this.makeReference({ ...request, includeData: request.includeData ?? false }); const refresh: ArtifactRefreshRequest = { refreshRequestId: randomUUID(), referenceId: reference.referenceId, artifactId: record.artifactId, codeRevisionId: request.codeRevisionId, dataSnapshotId: request.dataSnapshotId, datasetIds: [...request.datasetIds], expectedDatasetHeads, targetTabId: request.targetTabId, bound: false, lineageDir: null, runtimeKey: null, sessionId: null, createdAt: now(), status: "awaiting", ...(request.autoApply === true ? { autoApply: true as const } : {}), ...(request.scheduledBy !== undefined ? { scheduledBy: request.scheduledBy } : {}) };
       this.putObject(refresh.refreshRequestId, "refresh", record.artifactId, refresh); this.db.prepare("INSERT INTO refreshes(id,reference_id) VALUES(?,?)").run(refresh.refreshRequestId, reference.referenceId); return refresh;
-    }, request.authorize);
+    }, request.authorize, [request.artifactId]);
   }
   readRefresh(request: { refreshRequestId: string }): ArtifactRefreshRequest { return this.object(request.refreshRequestId, "refresh"); }
   /** ADR-0101 one-shot guard: true once any refresh row (any status) names this tab as its destination. */
@@ -767,7 +785,7 @@ export class ArtifactStore {
       const refresh = this.readRefresh(request);
       if (refresh.targetTabId !== request.targetTabId || (refresh.bound && (refresh.lineageDir !== request.lineageDir || refresh.runtimeKey !== request.runtimeKey || (refresh.sessionId !== null && refresh.sessionId !== request.sessionId)))) conflict("Refresh belongs to another session");
       const bound = { ...refresh, bound: true, lineageDir: request.lineageDir, runtimeKey: request.runtimeKey, sessionId: request.sessionId }; this.updateObject(refresh.refreshRequestId, bound); return bound;
-    }, request.authorize);
+    }, request.authorize, (result) => [result.artifactId]);
   }
   failRefresh(request: Authorized<{refreshRequestId: string; targetTabId: string; lineageDir: string; runtimeKey: string | null; sessionId: string | null; source: ArtifactSource; message: string}>): ArtifactRefreshRequest {
     this.owner(request.source);
@@ -781,7 +799,7 @@ export class ArtifactStore {
       const failed: ArtifactRefreshRequest = {...refresh, status: "failed", failure: {message: request.message, source: request.source, recordedAt: now()}};
       this.updateObject(refresh.refreshRequestId, failed);
       return failed;
-    }, request.authorize);
+    }, request.authorize, (result) => [result.artifactId]);
   }
   interruptRefreshes(request: Authorized<{lineageDir: string; runtimeKey: string}>): void {
     assertArtifactUuid(request.runtimeKey);
@@ -813,7 +831,7 @@ export class ArtifactStore {
       const {failure: _failure, ...clean} = refresh;
       this.updateObject(refresh.refreshRequestId, {...clean, status: "captured"});
       return { ...capture, datasets: this.datasets(capture.captureId, capture.datasets).map(({ head: _head, ...d }) => d) };
-    }, request.authorize);
+    }, request.authorize, (result) => [result.artifactId]);
   }
   applyCapture(request: Authorized<ArtifactApplyCaptureRequest>): ArtifactRecord {
     validateArtifactJson(request.expectedDatasetHeads); for (const [key, value] of Object.entries(request.expectedDatasetHeads)) { assertArtifactKey(key); assertArtifactUuid(value); }
@@ -838,7 +856,7 @@ export class ArtifactStore {
       const refresh = this.readRefresh({refreshRequestId: capture.refreshRequestId});
       this.updateObject(refresh.refreshRequestId, {...refresh, status: "applied"});
       this.db.prepare("UPDATE captures SET applied_snapshot=? WHERE id=?").run(dataSnapshotId, request.captureId); return this.advance(record, record.currentCodeRevisionId, dataSnapshotId);
-    }, request.authorize);
+    }, request.authorize, (result) => [result.artifactId]);
   }
   acceptRevision(request: Authorized<ArtifactAcceptRevisionRequest>): ArtifactRecord {
     assertArtifactUuid(request.expectedCodeRevisionId);
@@ -854,7 +872,7 @@ export class ArtifactStore {
       this.putObject(codeRevisionId, "code", record.artifactId, metadata); this.db.prepare("INSERT INTO codes(id,artifact_id) VALUES(?,?)").run(codeRevisionId, record.artifactId); this.copyLinks(d.draftId, codeRevisionId, "slot IN ('html','definition')");
       this.verifyPayloads(codeRevisionId); this.verifyPayloads(record.currentDataSnapshotId);
       this.db.prepare("UPDATE sources SET artifact_id=? WHERE draft_id=?").run(record.artifactId, d.draftId); this.removeObject(d.draftId); return this.advance({ ...record, format }, codeRevisionId, record.currentDataSnapshotId);
-    }, request.authorize);
+    }, request.authorize, (result) => [result.artifactId]);
   }
   /** Metadata-only rename: `ArtifactReference` grants keep their Keep-time titles forever (ADR-0090); only the record title moves. */
   rename(request: Authorized<ArtifactRenameRequest>): ArtifactRecord {
@@ -868,7 +886,7 @@ export class ArtifactStore {
       if (Number(moved.changes) !== 1) conflict("Artifact changed before the rename");
       this.updateObject(record.artifactId, updated);
       return updated;
-    }, request.authorize);
+    }, request.authorize, [request.artifactId]);
   }
   pin(request: Authorized<ArtifactPinRequest>): ArtifactRecord {
     this.open(); assertArtifactUuid(request.artifactId);
@@ -882,7 +900,7 @@ export class ArtifactStore {
       if (Number(moved.changes) !== 1) conflict("Artifact changed before pinning");
       this.updateObject(record.artifactId, updated);
       return updated;
-    }, request.authorize);
+    }, request.authorize, [request.artifactId]);
   }
   saveThumbnail(request: Authorized<{ artifactId: string; codeRevisionId: string; dataSnapshotId: string; dark: boolean; mime: "image/png" | "image/jpeg"; bytes: Uint8Array }>): { hash: string } | null {
     this.open();
@@ -910,7 +928,7 @@ export class ArtifactStore {
       this.addPayload(record.artifactId, imgSlot, imagePayload);
       this.addPayload(record.artifactId, metaSlot, metaPayload);
       return { hash: imagePayload.hash };
-    }, request.authorize);
+    }, request.authorize, [request.artifactId]);
   }
   readThumbnail(request: ArtifactReadThumbnailRequest): ArtifactThumbnailResult {
     this.open();
@@ -947,7 +965,7 @@ export class ArtifactStore {
         const remaining = this.db.prepare("SELECT 1 FROM objects o JOIN captures c ON c.id=o.id JOIN refreshes r ON r.id=c.refresh_id WHERE r.id=?").get(refresh.refreshRequestId);
         if (!remaining) this.updateObject(refresh.refreshRequestId, { ...refresh, status: "dismissed" });
       }
-    }, request.authorize);
+    }, request.authorize, "none");
   }
   /** Human dismissal of an awaiting/failed/interrupted refresh. The underlying agent run is NOT stopped (ADR-0091); the record stays as the late-capture guard. */
   dismissRefreshRequest(request: Authorized<ArtifactDismissRefreshRequest>): ArtifactRefreshRequest {
@@ -961,7 +979,7 @@ export class ArtifactStore {
       const dismissed: ArtifactRefreshRequest = { ...clean, status: "dismissed" };
       this.updateObject(refresh.refreshRequestId, dismissed);
       return dismissed;
-    }, request.authorize);
+    }, request.authorize, (result) => [result.artifactId]);
   }
   /**
    * Human-explicit history pruning (ADR-0090 amendment): removes analyst-chosen
@@ -995,7 +1013,7 @@ export class ArtifactStore {
       if (Number(moved.changes) !== 1) conflict("Artifact changed before pruning");
       this.updateObject(record.artifactId, updated);
       return { removedSnapshots, removedRevisions, freedLogicalBytes: Math.max(0, before - this.retainedBytes(record.artifactId)) };
-    }, request.authorize);
+    }, request.authorize, [request.artifactId]);
   }
   /** Append-only: restore copies the target's links into a NEW head snapshot with cause "restore"; the old snapshot stays. */
   restoreSnapshot(request: Authorized<ArtifactRestoreSnapshotRequest>): ArtifactRecord {
@@ -1015,10 +1033,10 @@ export class ArtifactStore {
       this.putObject(id, "snapshot", record.artifactId, metadata); this.db.prepare("INSERT INTO snapshots(id,artifact_id) VALUES(?,?)").run(id, record.artifactId); this.copyLinks(target.dataSnapshotId, id);
       this.verifyPayloads(record.currentCodeRevisionId); this.verifyPayloads(id);
       return this.advance(record, record.currentCodeRevisionId, id);
-    }, request.authorize);
+    }, request.authorize, [request.artifactId]);
   }
   discardDraft(request: Authorized<{ draftId: string }>): void {
-    assertArtifactUuid(request.draftId); this.mutate(() => { this.db.prepare("DELETE FROM sources WHERE draft_id=? AND artifact_id IS NULL").run(request.draftId); this.db.prepare("DELETE FROM objects WHERE id=? AND kind='draft'").run(request.draftId); }, request.authorize);
+    assertArtifactUuid(request.draftId); this.mutate(() => { this.db.prepare("DELETE FROM sources WHERE draft_id=? AND artifact_id IS NULL").run(request.draftId); this.db.prepare("DELETE FROM objects WHERE id=? AND kind='draft'").run(request.draftId); }, request.authorize, "none");
   }
   deleteArtifact(request: Authorized<ArtifactDeleteRequest>): void {
     if (!Number.isSafeInteger(request.expectedGeneration) || request.expectedGeneration < 1) invalid("Invalid delete generation");
@@ -1029,7 +1047,7 @@ export class ArtifactStore {
       // Candidate sources also become tombstones; cleanup must not resurrect a deleted artifact.
       this.db.prepare("UPDATE sources SET artifact_id=?,deleted=1 WHERE draft_id IN(SELECT id FROM objects WHERE artifact_id=? AND kind='draft')").run(record.artifactId, record.artifactId);
       this.db.prepare("DELETE FROM objects WHERE artifact_id=?").run(record.artifactId); this.removeObject(record.artifactId);
-    }, request.authorize);
+    }, request.authorize, "none");
   }
   dropDraftsForLineage(request: Authorized<{ lineageDir: string }>): string[] {
     if (typeof request.lineageDir !== "string" || !request.lineageDir) invalid("Invalid lineage");
@@ -1039,7 +1057,7 @@ export class ArtifactStore {
       const captures = this.db.prepare("SELECT o.id FROM objects o JOIN captures c ON c.id=o.id WHERE o.kind='capture' AND c.applied_snapshot IS NULL AND json_extract(o.metadata,'$.source.lineageDir')=?").all(request.lineageDir);
       for (const row of captures) this.removeObject(text(row.id));
       return [...rows, ...captures].map(row => text(row.id));
-    }, request.authorize);
+    }, request.authorize, "none");
   }
   adoptSourceSession(request: Authorized<{ lineageDir: string; runtimeKey: string; sessionId: string }>): void {
     if (!request.lineageDir || !request.runtimeKey || !request.sessionId) invalid("Invalid materialized source session");
@@ -1067,7 +1085,7 @@ export class ArtifactStore {
       for (const row of drafts) if (!present.has(text(row.lineage))) { const id = text(row.id); this.db.prepare("DELETE FROM sources WHERE draft_id=? AND artifact_id IS NULL").run(id); this.removeObject(id); }
       const captures = this.db.prepare("SELECT o.id,json_extract(o.metadata,'$.source.lineageDir') AS lineage FROM objects o JOIN captures c ON c.id=o.id WHERE c.applied_snapshot IS NULL").all();
       for (const row of captures) if (!present.has(text(row.lineage))) this.removeObject(text(row.id));
-    }, request.authorize);
+    }, request.authorize, "none");
   }
   close(): void {
     if (this.closed) return;

@@ -597,4 +597,79 @@ describe("MarkdownFileLinkProvider (#1538)", () => {
     expect(checkLocalFilesMock).toHaveBeenCalledTimes(3);
     expect(el.querySelectorAll("a[data-file-link]")).toHaveLength(0);
   });
+
+  it("does not re-probe project candidates on streaming or settled items, while settled items re-probe local and branchDiffRevision re-probes both", async () => {
+    checkProjectFilesMock.mockResolvedValue(["src/app.ts"]);
+    checkLocalFilesMock.mockResolvedValueOnce([]);
+
+    const el = renderTree(
+      <MarkdownFileLinkProvider tabId={TAB}>
+        <Markdown text="Check `src/app.ts` and `local://plan.md`." />
+      </MarkdownFileLinkProvider>,
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkProjectFilesMock).toHaveBeenCalledTimes(1);
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(1);
+
+    // Appending a streaming assistant item must not re-probe either project or local candidates.
+    act(() => {
+      useStore.setState({
+        rpc: {
+          [TAB]: rpcTabState({
+            items: [
+              { kind: "assistant", id: "a-stream", text: "still typing", streaming: true },
+            ] as RenderItem[],
+          }),
+        },
+      });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(64);
+    });
+    await flushMicrotasks();
+    expect(checkProjectFilesMock).toHaveBeenCalledTimes(1);
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(1);
+
+    // Settling the assistant item re-probes local:// candidates only; project stays cached.
+    checkLocalFilesMock.mockResolvedValueOnce(["plan.md"]);
+    act(() => {
+      useStore.setState({
+        rpc: {
+          [TAB]: rpcTabState({
+            items: [
+              { kind: "assistant", id: "a-stream", text: "done", streaming: false },
+            ] as RenderItem[],
+          }),
+        },
+      });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkProjectFilesMock).toHaveBeenCalledTimes(1);
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(2);
+    expect(Array.from(el.querySelectorAll("a[data-file-link]")).map((a) => a.textContent)).toEqual([
+      "src/app.ts",
+      "local://plan.md",
+    ]);
+
+    // Bumping branchDiffRevision re-probes both project and local candidates.
+    checkProjectFilesMock.mockResolvedValueOnce(["src/app.ts"]);
+    checkLocalFilesMock.mockResolvedValueOnce(["plan.md"]);
+    const key = projectKey(null, CWD);
+    act(() => {
+      useStore.setState({ branchDiffRevision: { [key]: 1 } });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(32);
+    });
+    await flushMicrotasks();
+    expect(checkProjectFilesMock).toHaveBeenCalledTimes(2);
+    expect(checkLocalFilesMock).toHaveBeenCalledTimes(3);
+  });
 });

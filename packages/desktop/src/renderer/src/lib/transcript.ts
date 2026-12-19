@@ -1644,7 +1644,9 @@ function warnOnce(type: string): void {
 }
 
 function replaceAt(items: RenderItem[], index: number, item: RenderItem): RenderItem[] {
-  return [...items.slice(0, index), item, ...items.slice(index + 1)];
+  const next = items.slice();
+  next[index] = item;
+  return next;
 }
 
 /**
@@ -1948,14 +1950,20 @@ function reduceToolcallStream(
   // message's call at the same content index. Without a streaming assistant
   // (joined mid-stream), the correlation stays positional-tail as before.
   const after = lastStreamingAssistant(items);
-  const idx = items.findIndex(
-    (i, position) =>
-      i.kind === "tool" &&
-      i.status === "running" &&
-      i.argsStreaming === true &&
-      i.streamIndex === contentIndex &&
-      (after === -1 || position > after),
-  );
+  const lowerBound = after === -1 ? 0 : after + 1;
+  let idx = -1;
+  for (let position = items.length - 1; position >= lowerBound; position--) {
+    const candidate = items[position]!;
+    if (
+      candidate.kind === "tool" &&
+      candidate.status === "running" &&
+      candidate.argsStreaming === true &&
+      candidate.streamIndex === contentIndex
+    ) {
+      idx = position;
+      break;
+    }
+  }
   if (idx === -1) {
     return [
       ...items,
@@ -2012,6 +2020,178 @@ function toolNestingFields(
   const label = str(event.toolIntentLabel) ?? existing?.toolIntentLabel;
   if (label !== undefined) out.toolIntentLabel = label;
   return out;
+}
+
+type CoalescedFrame =
+  | { kind: "text_delta"; text: string }
+  | { kind: "thinking_delta"; text: string }
+  | { kind: "toolcall_delta"; contentIndex: number; delta: string }
+  | { kind: "raw"; event: unknown };
+
+function classifyCoalescableFrame(event: unknown): CoalescedFrame {
+  if (isObj(event) && event.type === "message_update") {
+    const ame = isObj(event.assistantMessageEvent) ? event.assistantMessageEvent : null;
+    if (ame !== null) {
+      const type = str(ame.type);
+      if (type === "text_delta") {
+        return { kind: "text_delta", text: str(ame.delta) ?? str(ame.text) ?? "" };
+      }
+      if (type === "thinking_delta") {
+        return { kind: "thinking_delta", text: str(ame.delta) ?? str(ame.text) ?? "" };
+      }
+      if (type === "toolcall_delta") {
+        const contentIndex = typeof ame.contentIndex === "number" ? ame.contentIndex : -1;
+        const partial = isObj(ame.partial) ? ame.partial : null;
+        const content = Array.isArray(partial?.content) ? partial.content : [];
+        const raw = contentIndex >= 0 ? content[contentIndex] : undefined;
+        const block = isObj(raw) && raw.type === "toolCall" ? raw : null;
+        const delta = str(ame.delta);
+        if (contentIndex >= 0 && block === null && delta !== undefined) {
+          return { kind: "toolcall_delta", contentIndex, delta };
+        }
+      }
+    }
+  }
+  return { kind: "raw", event };
+}
+
+/**
+ * Coalesces adjacent streaming delta frames (`text_delta`, `thinking_delta`,
+ * and delta-mode `toolcall_delta` for the same `contentIndex`) and reduces the
+ * batch onto at most one outer working array copy per flush while preserving
+ * immutable per-item references for React reconciliation.
+ */
+export function reduceEventsBatch(
+  items: RenderItem[],
+  frames: readonly unknown[],
+): RenderItem[] {
+  if (frames.length === 0) return items;
+
+  const coalesced: CoalescedFrame[] = [];
+  for (let i = 0; i < frames.length; i++) {
+    const next = classifyCoalescableFrame(frames[i]);
+    const prev = coalesced.length > 0 ? coalesced[coalesced.length - 1] : undefined;
+    if (prev !== undefined && prev.kind === next.kind) {
+      if (prev.kind === "text_delta" && next.kind === "text_delta") {
+        prev.text += next.text;
+        continue;
+      }
+      if (prev.kind === "thinking_delta" && next.kind === "thinking_delta") {
+        prev.text += next.text;
+        continue;
+      }
+      if (
+        prev.kind === "toolcall_delta" &&
+        next.kind === "toolcall_delta" &&
+        prev.contentIndex === next.contentIndex
+      ) {
+        prev.delta += next.delta;
+        continue;
+      }
+    }
+    coalesced.push(next);
+  }
+
+  let current = items;
+  let working: RenderItem[] | null = null;
+  const ensureWorking = (): RenderItem[] => {
+    if (working === null) {
+      working = current.slice();
+      current = working;
+    }
+    return working;
+  };
+
+  for (let i = 0; i < coalesced.length; i++) {
+    const entry = coalesced[i]!;
+    if (entry.kind === "text_delta") {
+      const idx = lastStreamingAssistant(current);
+      if (idx === -1) {
+        working = null;
+        current = [
+          ...current,
+          {
+            kind: "assistant",
+            id: `assistant-${++counter}`,
+            text: entry.text,
+            thinking: "",
+            narration: "",
+            streaming: true,
+          },
+        ];
+      } else {
+        const item = kindAt(current, idx, "assistant");
+        if (item !== null) {
+          ensureWorking()[idx] = { ...item, text: item.text + entry.text };
+        }
+      }
+      continue;
+    }
+    if (entry.kind === "thinking_delta") {
+      const idx = lastStreamingAssistant(current);
+      if (idx !== -1) {
+        const item = kindAt(current, idx, "assistant");
+        if (item !== null) {
+          ensureWorking()[idx] = { ...item, thinking: item.thinking + entry.text };
+        }
+      }
+      continue;
+    }
+    if (entry.kind === "toolcall_delta") {
+      const after = lastStreamingAssistant(current);
+      const lowerBound = after === -1 ? 0 : after + 1;
+      let idx = -1;
+      for (let position = current.length - 1; position >= lowerBound; position--) {
+        const candidate = current[position]!;
+        if (
+          candidate.kind === "tool" &&
+          candidate.status === "running" &&
+          candidate.argsStreaming === true &&
+          candidate.streamIndex === entry.contentIndex
+        ) {
+          idx = position;
+          break;
+        }
+      }
+      if (idx === -1) {
+        working = null;
+        current = [
+          ...current,
+          {
+            kind: "tool",
+            id: `tool-${++counter}`,
+            toolCallId: "",
+            name: "tool",
+            args: parsePartialArgs(entry.delta),
+            argsText: entry.delta,
+            status: "running",
+            argsStreaming: true,
+            streamIndex: entry.contentIndex,
+            timestamp: Date.now(),
+          },
+        ];
+      } else {
+        const item = kindAt(current, idx, "tool");
+        if (item !== null) {
+          const argsText = (item.argsText ?? "") + entry.delta;
+          const parsed = parsePartialArgs(argsText);
+          ensureWorking()[idx] = {
+            ...item,
+            argsText,
+            args: parsed === undefined ? item.args : parsed,
+          };
+        }
+      }
+      continue;
+    }
+    const reduced = reduceEvent(current, entry.event);
+    if (reduced !== current) {
+      current = reduced;
+      working = null;
+    }
+  }
+
+  return current;
 }
 
 /**

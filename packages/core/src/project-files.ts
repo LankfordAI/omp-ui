@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import * as path from "node:path";
 import { git } from "./git";
@@ -23,24 +22,27 @@ export async function listProjectFiles(
 ): Promise<{ files: string[]; truncated: boolean }> {
   let files: string[];
   try {
-    await git(projectCwd, ["rev-parse", "--show-toplevel"]);
     // --cached --others --exclude-standard = tracked + untracked-not-ignored.
     // `-z` guards a newline-in-path; pathspec `.` scopes the output to
     // projectCwd and keeps paths projectCwd-relative even when the project is
-    // a subdirectory of its repo.
-    const out = await git(projectCwd, [
-      "ls-files",
-      "-z",
-      "--cached",
-      "--others",
-      "--exclude-standard",
-      "--",
-      ".",
+    // a subdirectory of its repo. Both queries reject outside a repo, triggering
+    // the walkProjectFiles fallback without an extra rev-parse spawn.
+    const [listedOut, deletedOut] = await Promise.all([
+      git(projectCwd, [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        ".",
+      ]),
+      git(projectCwd, ["ls-files", "-z", "--deleted", "--", "."]),
     ]);
-    files = out.split("\0").filter((f) => f !== "");
     // A tracked-but-deleted file must not highlight as resolved — omp silently
     // skips it at send time.
-    files = files.filter((f) => existsSync(path.join(projectCwd, f)));
+    const deleted = new Set(deletedOut.split("\0").filter((f) => f !== ""));
+    files = listedOut.split("\0").filter((f) => f !== "" && !deleted.has(f));
     // --cached and --others are each sorted but their concatenation is not.
     files.sort();
   } catch {

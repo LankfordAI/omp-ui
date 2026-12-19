@@ -1639,25 +1639,21 @@ export function parseMarkdown(src: string): MdBlock[] {
  * line and reuse every block before it (#858). Any other change misses and
  * parses whole — identical output to parseMarkdown. */
 interface MarkdownCacheEntry {
-  src: string;
+  rawSrc: string;
+  lines: string[];
   blocks: MdBlock[];
   lastStart: number;
 }
-const MARKDOWN_CACHE_LIMIT = 8;
+const MARKDOWN_CACHE_LIMIT = 16;
 const markdownCache: MarkdownCacheEntry[] = [];
 
 export function parseMarkdownCached(src: string): MdBlock[] {
   if (typeof src !== "string" || src === "") return [];
-  const lines = src.replace(/\r\n?/g, "\n").split("\n");
-  // Compare on normalized text: normalization is char-local, so a prefix of
-  // the source stays a prefix after normalizing (a trailing \r joined by the
-  // next \n still yields the same single \n).
-  const normalized = lines.join("\n");
 
-  // Exact hit: promote to MRU and return cached blocks without re-parsing.
+  // Exact hit: promote to MRU and return cached blocks without normalizing or splitting.
   for (let i = markdownCache.length - 1; i >= 0; i--) {
     const entry = markdownCache[i]!;
-    if (entry.src === normalized) {
+    if (entry.rawSrc === src) {
       if (i !== markdownCache.length - 1) {
         markdownCache.splice(i, 1);
         markdownCache.push(entry);
@@ -1666,30 +1662,48 @@ export function parseMarkdownCached(src: string): MdBlock[] {
     }
   }
 
-  // Longest-prefix hit: re-parse only from the last cached block's start line.
+  // Longest-prefix hit: normalize and split only the appended suffix, mutating
+  // the cache-owned `lines` array in place and re-parsing from `lastStart`.
   let bestIndex = -1;
   let bestLen = -1;
   for (let i = 0; i < markdownCache.length; i++) {
     const entry = markdownCache[i]!;
-    if (entry.src.length > bestLen && normalized.startsWith(entry.src)) {
+    if (entry.rawSrc.length > bestLen && src.startsWith(entry.rawSrc)) {
       bestIndex = i;
-      bestLen = entry.src.length;
+      bestLen = entry.rawSrc.length;
     }
   }
   if (bestIndex !== -1) {
     const entry = markdownCache.splice(bestIndex, 1)[0]!;
-    const tail = parseLines(lines, entry.lastStart);
-    const next: MarkdownCacheEntry = {
-      src: normalized,
-      blocks: [...entry.blocks.slice(0, -1), ...tail.blocks],
-      lastStart: tail.lastStart,
-    };
-    markdownCache.push(next);
-    return next.blocks;
+    let suffix = src.slice(entry.rawSrc.length);
+    // Guard CRLF split across streaming chunks: a trailing \r in rawSrc already
+    // emitted one newline in entry.lines, so a leading \n in suffix completes it.
+    if (entry.rawSrc.endsWith("\r") && suffix.startsWith("\n")) {
+      suffix = suffix.slice(1);
+    }
+    const normSuffix = suffix.includes("\r") ? suffix.replace(/\r\n?/g, "\n") : suffix;
+    const suffixLines = normSuffix.split("\n");
+    entry.lines[entry.lines.length - 1] += suffixLines[0]!;
+    for (let k = 1; k < suffixLines.length; k++) {
+      entry.lines.push(suffixLines[k]!);
+    }
+    const tail = parseLines(entry.lines, entry.lastStart);
+    entry.rawSrc = src;
+    entry.blocks = [...entry.blocks.slice(0, -1), ...tail.blocks];
+    entry.lastStart = tail.lastStart;
+    markdownCache.push(entry);
+    return entry.blocks;
   }
 
+  const normalized = src.includes("\r") ? src.replace(/\r\n?/g, "\n") : src;
+  const lines = normalized.split("\n");
   const parsed = parseLines(lines, 0);
-  markdownCache.push({ src: normalized, blocks: parsed.blocks, lastStart: parsed.lastStart });
+  markdownCache.push({
+    rawSrc: src,
+    lines,
+    blocks: parsed.blocks,
+    lastStart: parsed.lastStart,
+  });
   if (markdownCache.length > MARKDOWN_CACHE_LIMIT) markdownCache.shift();
   return parsed.blocks;
 }

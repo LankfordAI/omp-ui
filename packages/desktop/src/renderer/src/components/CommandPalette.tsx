@@ -79,8 +79,35 @@ function rank(query: string, action: Action): { score: number; hits: number[] } 
 /* ---------------------------------------------------------------- component */
 
 export function CommandPalette() {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  const [openState, setOpenState] = useState<{ seed: string; seq: number } | null>(null);
+
+  const show = useCallback((seed?: string) => {
+    setOpenState((prev) => ({ seed: seed ?? "", seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+
+  const close = useCallback(() => setOpenState(null), []);
+
+  useActionHotkeys({ commandPalette: (e) => { e.preventDefault(); show(); } });
+
+  useEffect(() => {
+    const onOpen = (e: CustomEvent<PaletteOpenDetail | undefined>): void => show(e.detail?.query);
+    window.addEventListener(PALETTE_EVENT, onOpen);
+    return () => window.removeEventListener(PALETTE_EVENT, onOpen);
+  }, [show]);
+
+  if (openState === null) return null;
+
+  return <CommandPaletteModal key={openState.seq} initialQuery={openState.seed} onClose={close} />;
+}
+
+function CommandPaletteModal({
+  initialQuery,
+  onClose,
+}: {
+  initialQuery: string;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState(initialQuery);
   const inputRef = useRef<HTMLInputElement>(null);
   const compact = useCompactShell();
 
@@ -131,8 +158,8 @@ export function CommandPalette() {
   const openNewSessionDialog = useStore((s) => s.openNewSessionDialog);
 
   useEffect(() => {
-    if (open) inputRef.current?.focus();
-  }, [open]);
+    inputRef.current?.focus();
+  }, []);
 
   const actions = useMemo<Action[]>(() => {
     const out: Action[] = [];
@@ -604,40 +631,23 @@ export function CommandPalette() {
     return scored.map((s) => s.row);
   }, [actions, query]);
 
-  const close = useCallback(() => setOpen(false), []);
   const pick = useCallback((row: Row): void => {
     // A gated row stays searchable and navigable but never runs.
     if (row.action.disabledHint !== undefined) return;
-    close();
+    onClose();
     row.action.run();
-  }, [close]);
+  }, [onClose]);
   const { active: clamped, setActive, activeRef, handleKey } = usePaletteNav({
     items: results,
     resetKey: query,
     onPick: pick,
-    onClose: close,
+    onClose,
   });
-
-  const show = useCallback((seed?: string) => {
-    setQuery(seed ?? "");
-    setActive(0);
-    setOpen(true);
-  }, [setActive]);
-
-  useActionHotkeys({ commandPalette: (e) => { e.preventDefault(); show(); } });
-
-  useEffect(() => {
-    const onOpen = (e: CustomEvent<PaletteOpenDetail | undefined>): void => show(e.detail?.query);
-    window.addEventListener(PALETTE_EVENT, onOpen);
-    return () => window.removeEventListener(PALETTE_EVENT, onOpen);
-  }, [show]);
-
-  if (!open) return null;
 
   let lastGroup = "";
 
   return (
-    <Modal onClose={close} width="w-[34rem]">
+    <Modal onClose={onClose} width="w-[34rem]">
       <PaletteSearchHeader>
         <IconSearch className="size-3.5 shrink-0 text-ink-dim" />
         <input

@@ -1348,10 +1348,10 @@ export const Markdown = memo(function Markdown({
   const projectCwd = fileLinkCtx?.projectCwd;
   const candidatePaths = useMemo(
     () =>
-      requestVerify && sessionFiles
+      !isStreaming && requestVerify && sessionFiles
         ? collectCandidateFilePaths(blocks, sessionFiles, projectCwd)
         : EMPTY_CANDIDATE_PATHS,
-    [requestVerify, blocks, sessionFiles, projectCwd],
+    [isStreaming, requestVerify, blocks, sessionFiles, projectCwd],
   );
   useEffect(() => {
     if (requestVerify && candidatePaths.length > 0) {

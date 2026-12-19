@@ -295,3 +295,46 @@ export function summarizeExchanges(
   flush();
   return map;
 }
+
+function sameExchangeChanges(a: ExchangeChanges, b: ExchangeChanges): boolean {
+  if (a === b) return true;
+  if (a.anchorId !== b.anchorId || a.files !== b.files || a.entries.length !== b.entries.length) {
+    return false;
+  }
+  for (let i = 0; i < a.entries.length; i += 1) {
+    const ae = a.entries[i]!;
+    const be = b.entries[i]!;
+    if (
+      ae.itemId !== be.itemId ||
+      ae.spawnId !== be.spawnId ||
+      ae.path !== be.path ||
+      ae.op !== be.op ||
+      ae.rows !== be.rows
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Reuses prior `ExchangeChanges` object references whenever an exchange's
+ * derived rollup is structurally identical, keeping memoized receipt cards
+ * from re-rendering during streaming ticks on later exchanges.
+ */
+export function reuseEqualExchangeChanges(
+  prev: ReadonlyMap<string, ExchangeChanges> | null,
+  next: Map<string, ExchangeChanges>,
+): Map<string, ExchangeChanges> {
+  if (prev === null || prev.size === 0 || next.size === 0) return next;
+  let allSame = prev.size === next.size;
+  for (const [anchorId, nextChanges] of next) {
+    const prevChanges = prev.get(anchorId);
+    if (prevChanges !== undefined && sameExchangeChanges(prevChanges, nextChanges)) {
+      next.set(anchorId, prevChanges);
+    } else {
+      allSame = false;
+    }
+  }
+  return allSame && prev instanceof Map ? prev : next;
+}

@@ -10,6 +10,7 @@ import {
   parseShellFork,
   preExchange,
   reduceEvent,
+  reduceEventsBatch,
   settleRunningItems,
   shellOutputFields,
   type AssistantItem,
@@ -3966,3 +3967,100 @@ describe("btw-inject custom messages (#1828)", () => {
     });
   });
 });
+
+describe("reduceEventsBatch", () => {
+  it("matches sequential reduceEvent across mixed text, thinking, delta toolcalls (split mid-escape), and lifecycle frames", () => {
+    const startFrame = { type: "message_start", message: { role: "assistant" } };
+    const toolStart = {
+      type: "message_update",
+      assistantMessageEvent: {
+        type: "toolcall_start",
+        contentIndex: 1,
+        block: { type: "toolCall", id: "call-1", name: "write", arguments: {} },
+      },
+    };
+    const jsonPayload = '{"path":"src/app.ts","content":"line1\\nline2\\u0041\\t\\"ok\\""}';
+    const deltaFrames = Array.from(jsonPayload, (ch) => ({
+      type: "message_update",
+      assistantMessageEvent: { type: "toolcall_delta", contentIndex: 1, delta: ch },
+    }));
+    const frames: unknown[] = [
+      startFrame,
+      { type: "message_update", assistantMessageEvent: { type: "thinking_delta", delta: "Plan " } },
+      { type: "message_update", assistantMessageEvent: { type: "thinking_delta", text: "step 1" } },
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "Hello " } },
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", text: "world" } },
+      toolStart,
+      ...deltaFrames.slice(0, 25),
+      { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "!" } },
+      ...deltaFrames.slice(25),
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "toolcall_end",
+          contentIndex: 1,
+          toolCall: {
+            type: "toolCall",
+            id: "call-1",
+            name: "write",
+            arguments: JSON.parse(jsonPayload),
+          },
+        },
+      },
+      {
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "Plan step 1" },
+            { type: "text", text: "Hello world!" },
+          ],
+        },
+      },
+    ];
+
+    const stripVolatile = (list: RenderItem[]) =>
+      list.map((item) => {
+        const copy: Record<string, unknown> = { ...item };
+        delete copy.id;
+        delete copy.timestamp;
+        return copy;
+      });
+
+    let sequential: RenderItem[] = [];
+    for (const frame of frames) sequential = reduceEvent(sequential, frame);
+    const batched = reduceEventsBatch([], frames);
+    expect(stripVolatile(batched)).toEqual(stripVolatile(sequential));
+  });
+
+  it("coalesces 2,000 delta-mode toolcall_delta fragments so JSON.parse runs once", () => {
+    let base = reduceEvent([], { type: "message_start", message: { role: "assistant" } });
+    base = reduceEvent(base, {
+      type: "message_update",
+      assistantMessageEvent: {
+        type: "toolcall_start",
+        contentIndex: 0,
+        block: { type: "toolCall", id: "call-big", name: "write", arguments: {} },
+      },
+    });
+    const body = "a".repeat(1980);
+    const json = `{"path":"big.txt","content":"${body}"}`;
+    const frames = Array.from(json, (ch) => ({
+      type: "message_update",
+      assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, delta: ch },
+    }));
+    expect(frames.length).toBeGreaterThan(2000);
+
+    const parseSpy = vi.spyOn(JSON, "parse");
+    try {
+      const next = reduceEventsBatch(base, frames);
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+      const tool = next.find((i): i is ToolItem => i.kind === "tool");
+      expect(tool?.args).toEqual({ path: "big.txt", content: body });
+      expect(tool?.argsText).toBe(json);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+});
+

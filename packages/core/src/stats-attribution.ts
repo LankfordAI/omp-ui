@@ -57,24 +57,127 @@ function relativeWithin(root: string, file: string): string | null {
   return relative;
 }
 
+interface StatsAttributionIndex {
+  sourceSessionsRootRaw: string;
+  sourceArchiveRootRaw: string;
+  ownedSessionsRootRaw: string;
+  ownedArchiveRootRaw: string;
+  projectsRef: readonly ProjectRecord[];
+  projectsLen: number;
+  sessionsRef: readonly OwnedSessionRecord[];
+  sessionsLen: number;
+  sourceSessionsRoot: string;
+  ownedRoots: ReadonlyArray<{ root: string; win32: boolean }>;
+  sessionsByLineagePosix: ReadonlyMap<string, OwnedSessionRecord>;
+  sessionsByLineageWin32: ReadonlyMap<string, OwnedSessionRecord>;
+  sessionsByWorktree: ReadonlyMap<string, OwnedSessionRecord>;
+  projectsByPath: ReadonlyMap<string, ProjectRecord>;
+  projectsLongestFirst: ReadonlyArray<{ path: string; project: ProjectRecord }>;
+  headerRoots: ReadonlyArray<{ root: string; archive: string | null }>;
+}
+
+const statsAttributionIndexCache = new WeakMap<StatsReadContext, StatsAttributionIndex>();
+
+function getStatsAttributionIndex(context: StatsReadContext): StatsAttributionIndex {
+  const cached = statsAttributionIndexCache.get(context);
+  if (
+    cached !== undefined &&
+    cached.sourceSessionsRootRaw === context.source.sessionsRoot &&
+    cached.sourceArchiveRootRaw === context.source.archiveRoot &&
+    cached.ownedSessionsRootRaw === context.ownedSessionsRoot &&
+    cached.ownedArchiveRootRaw === context.ownedArchiveRoot &&
+    cached.projectsRef === context.projects &&
+    cached.projectsLen === context.projects.length &&
+    cached.sessionsRef === context.sessions &&
+    cached.sessionsLen === context.sessions.length
+  ) {
+    return cached;
+  }
+
+  const sourceSessionsRoot = canonicalPath(context.source.sessionsRoot);
+  const ownedRoots = [context.ownedSessionsRoot, context.ownedArchiveRoot].map((rawRoot) => {
+    const root = canonicalPath(rawRoot);
+    return { root, win32: pathApi(root) === path.win32 };
+  });
+
+  const sessionsByLineagePosix = new Map<string, OwnedSessionRecord>();
+  const sessionsByLineageWin32 = new Map<string, OwnedSessionRecord>();
+  const sessionsByWorktree = new Map<string, OwnedSessionRecord>();
+  for (const session of context.sessions) {
+    if (!sessionsByLineagePosix.has(session.lineageDir)) {
+      sessionsByLineagePosix.set(session.lineageDir, session);
+    }
+    const lowerLineage = session.lineageDir.toLowerCase();
+    if (!sessionsByLineageWin32.has(lowerLineage)) {
+      sessionsByLineageWin32.set(lowerLineage, session);
+    }
+    if (session.worktree !== null) {
+      const worktreePath = canonicalPath(session.worktree.path);
+      if (!sessionsByWorktree.has(worktreePath)) {
+        sessionsByWorktree.set(worktreePath, session);
+      }
+    }
+  }
+
+  const projectsByPath = new Map<string, ProjectRecord>();
+  const projectsLongestFirst: Array<{ path: string; project: ProjectRecord }> = [];
+  for (const project of context.projects) {
+    const projectPath = canonicalPath(project.path);
+    if (!projectsByPath.has(projectPath)) {
+      projectsByPath.set(projectPath, project);
+    }
+    projectsLongestFirst.push({ path: projectPath, project });
+  }
+  projectsLongestFirst.sort((left, right) => right.path.length - left.path.length);
+
+  const headerRoots = [
+    { active: context.source.sessionsRoot, archive: context.source.archiveRoot },
+    { active: context.ownedSessionsRoot, archive: context.ownedArchiveRoot },
+  ].flatMap((pair) => [
+    { root: canonicalPath(pair.active), archive: canonicalPath(pair.archive) },
+    { root: canonicalPath(pair.archive), archive: null },
+  ]).sort((left, right) => right.root.length - left.root.length);
+
+  const index: StatsAttributionIndex = {
+    sourceSessionsRootRaw: context.source.sessionsRoot,
+    sourceArchiveRootRaw: context.source.archiveRoot,
+    ownedSessionsRootRaw: context.ownedSessionsRoot,
+    ownedArchiveRootRaw: context.ownedArchiveRoot,
+    projectsRef: context.projects,
+    projectsLen: context.projects.length,
+    sessionsRef: context.sessions,
+    sessionsLen: context.sessions.length,
+    sourceSessionsRoot,
+    ownedRoots,
+    sessionsByLineagePosix,
+    sessionsByLineageWin32,
+    sessionsByWorktree,
+    projectsByPath,
+    projectsLongestFirst,
+    headerRoots,
+  };
+  statsAttributionIndexCache.set(context, index);
+  return index;
+}
+
 /** Shared by attribution and the zero-use registered Project facets. */
 export function statsProjectIdentity(project: ProjectRecord): StatsProjectIdentity {
   const projectPath = canonicalPath(project.path);
   return { key: `project:${projectPath}`, kind: "project", path: projectPath, name: project.name };
 }
 
-function ownedIdentity(session: OwnedSessionRecord, context: StatsReadContext): StatsProjectIdentity {
+function ownedIdentity(session: OwnedSessionRecord, index: StatsAttributionIndex): StatsProjectIdentity {
   if (session.chat) return { key: "chat", kind: "chat" };
   const cwd = canonicalPath(session.projectCwd);
-  const project = context.projects.find((candidate) => canonicalPath(candidate.path) === cwd);
+  const project = index.projectsByPath.get(cwd);
   return project ? statsProjectIdentity(project) : { key: `unregistered:${cwd}`, kind: "unregistered", cwd };
 }
 
-function storedPath(sessionFile: string, context: StatsReadContext): string | null {
+function storedPath(sessionFile: string, index: StatsAttributionIndex): string | null {
   if (!sessionFile || sessionFile.includes("\0")) return null;
   if (absolutePath(sessionFile)) return canonicalPath(sessionFile);
   if (/^[a-z]:/i.test(sessionFile) || /^[\\/]/.test(sessionFile)) return null;
-  const root = canonicalPath(context.source.sessionsRoot);
+  const root = index.sourceSessionsRoot;
   const resolved = canonicalPath(pathApi(root).resolve(root, sessionFile));
   return relativeWithin(root, resolved) === null ? null : resolved;
 }
@@ -85,39 +188,33 @@ export function resolveOwnedStatsAttribution(
   sessionFile: string,
   context: StatsReadContext,
 ): StatsAttribution | null {
-  const file = storedPath(sessionFile, context);
+  const index = getStatsAttributionIndex(context);
+  const file = storedPath(sessionFile, index);
   if (file === null) return null;
-  for (const rawRoot of [context.ownedSessionsRoot, context.ownedArchiveRoot]) {
-    const root = canonicalPath(rawRoot);
+  for (const { root, win32 } of index.ownedRoots) {
     const relative = relativeWithin(root, file);
     if (relative === null) continue;
-    const parts = relative.split(pathApi(root).sep);
+    const parts = relative.split(win32 ? path.win32.sep : path.posix.sep);
     if (parts.length < 2) continue;
-    const session = context.sessions.find((candidate) =>
-      (pathApi(root) === path.win32 ? candidate.lineageDir.toLowerCase() : candidate.lineageDir) === parts[0],
-    );
-    if (session) return { identity: ownedIdentity(session, context), title: session.cachedTitle ?? null };
+    const session = win32
+      ? index.sessionsByLineageWin32.get(parts[0]!)
+      : index.sessionsByLineagePosix.get(parts[0]!);
+    if (session) return { identity: ownedIdentity(session, index), title: session.cachedTitle ?? null };
   }
   return null;
 }
 
-function headerIdentity(cwd: string | undefined, context: StatsReadContext): StatsProjectIdentity {
+function headerIdentity(cwd: string | undefined, index: StatsAttributionIndex): StatsProjectIdentity {
   if (!cwd || !absolutePath(cwd)) return { key: "unattributed", kind: "unattributed" };
   const normalized = canonicalPath(cwd);
-  const worktree = context.sessions.find((session) =>
-    session.worktree !== null && canonicalPath(session.worktree.path) === normalized,
-  );
-  if (worktree) return ownedIdentity(worktree, context);
-  let match: ProjectRecord | undefined;
-  let matchLength = -1;
-  for (const project of context.projects) {
-    const projectPath = canonicalPath(project.path);
-    if ((normalized === projectPath || relativeWithin(projectPath, normalized) !== null) && projectPath.length > matchLength) {
-      match = project;
-      matchLength = projectPath.length;
+  const worktree = index.sessionsByWorktree.get(normalized);
+  if (worktree) return ownedIdentity(worktree, index);
+  for (const entry of index.projectsLongestFirst) {
+    if (normalized === entry.path || relativeWithin(entry.path, normalized) !== null) {
+      return statsProjectIdentity(entry.project);
     }
   }
-  return match ? statsProjectIdentity(match) : { key: `unregistered:${normalized}`, kind: "unregistered", cwd: normalized };
+  return { key: `unregistered:${normalized}`, kind: "unregistered", cwd: normalized };
 }
 
 interface HeaderLocation {
@@ -126,15 +223,8 @@ interface HeaderLocation {
   archived: { root: string; file: string } | null;
 }
 
-function headerLocation(file: string, context: StatsReadContext): HeaderLocation | null {
-  const roots = [
-    { active: context.source.sessionsRoot, archive: context.source.archiveRoot },
-    { active: context.ownedSessionsRoot, archive: context.ownedArchiveRoot },
-  ].flatMap((pair) => [
-    { root: canonicalPath(pair.active), archive: canonicalPath(pair.archive) },
-    { root: canonicalPath(pair.archive), archive: null },
-  ]).sort((left, right) => right.root.length - left.root.length);
-  for (const candidate of roots) {
+function headerLocation(file: string, index: StatsAttributionIndex): HeaderLocation | null {
+  for (const candidate of index.headerRoots) {
     const relative = relativeWithin(candidate.root, file);
     if (relative === null) continue;
     const api = pathApi(candidate.root);
@@ -201,6 +291,7 @@ export async function resolveStatsAttributions(
   sessionFiles: readonly string[],
   context: StatsReadContext,
 ): Promise<Map<string, StatsAttribution>> {
+  const index = getStatsAttributionIndex(context);
   const result = new Map<string, StatsAttribution>();
   const groups = new Map<string, { location: HeaderLocation; sessionFiles: string[] }>();
   for (const sessionFile of sessionFiles) {
@@ -211,8 +302,8 @@ export async function resolveStatsAttributions(
       continue;
     }
     result.set(sessionFile, { identity: { key: "unattributed", kind: "unattributed" }, title: null });
-    const file = storedPath(sessionFile, context);
-    const location = file === null ? null : headerLocation(file, context);
+    const file = storedPath(sessionFile, index);
+    const location = file === null ? null : headerLocation(file, index);
     if (location === null) continue;
     const group = groups.get(location.file);
     if (group) group.sessionFiles.push(sessionFile);
@@ -236,7 +327,7 @@ export async function resolveStatsAttributions(
       if (head === null && group.location.archived !== null) {
         head = await readHeader(group.location.archived.root, group.location.archived.file);
       }
-      const attribution = { identity: headerIdentity(head?.cwd, context), title: head?.title ?? null };
+      const attribution = { identity: headerIdentity(head?.cwd, index), title: head?.title ?? null };
       for (const sessionFile of group.sessionFiles) result.set(sessionFile, attribution);
     }
   }));

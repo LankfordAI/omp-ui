@@ -43,10 +43,13 @@ export function scopedInput(store: AgentStore, agent: AgentSummary, run: Executi
     identity: { name: agent.name, purpose: agent.purpose, instructions: agent.instructions },
     knowledge: [] as unknown[], commitments: [] as unknown[], history: [] as unknown[], sources: [] as unknown[],
   };
-  if (Buffer.byteLength(JSON.stringify(input)) > 32768) throw new Error("Task and standing instructions exceed context limit");
+  let bytes = Buffer.byteLength(JSON.stringify(input), "utf8");
+  if (bytes > 32768) throw new Error("Task and standing instructions exceed context limit");
   const append = (list: unknown[], row: unknown) => {
+    const added = Buffer.byteLength(JSON.stringify(row), "utf8") + (list.length > 0 ? 1 : 0);
+    if (bytes + added > 32768) return;
     list.push(row);
-    if (Buffer.byteLength(JSON.stringify(input)) > 32768) list.pop();
+    bytes += added;
   };
   for (const grant of grants) {
     if (grant.effect !== "deny") append(input.sources, { grantId: grant.id, source: grant.source, verb: grant.verb, fields: grant.fields });

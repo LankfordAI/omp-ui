@@ -1928,3 +1928,46 @@ describe("rich markdown directives, alerts, details, diffs, and locations (#1752
     ]);
   });
 });
+
+describe("parseMarkdownCached incremental suffix splitting", () => {
+  it("matches parseMarkdown when CRLF splits across streaming chunks (trailing \\r then leading \\n)", () => {
+    const chunks = [
+      "First line\r",
+      "\nSecond line\r",
+      "\n\r",
+      "\n- item 1\r",
+      "\n- item 2\r\n\r",
+      "\n```ts\r",
+      "\nconst x = 1;\r",
+      "\n```\r\nTail",
+    ];
+    let acc = "";
+    for (const chunk of chunks) {
+      acc += chunk;
+      expect(parseMarkdownCached(acc)).toEqual(parseMarkdown(acc));
+    }
+    // Exact cache hit returns the identical parsed array reference.
+    const exact1 = parseMarkdownCached(acc);
+    const exact2 = parseMarkdownCached(acc);
+    expect(exact2).toBe(exact1);
+  });
+
+  it("retains 12 concurrent streaming documents without evicting one another", () => {
+    const docs = Array.from({ length: 12 }, (_, idx) => ({
+      prefix: `# Stream ${idx}\n\nIntro paragraph ${idx}.\n\nBody `,
+      suffix: `appended-${idx}\n\nOutro ${idx}.`,
+    }));
+    const firstPass = docs.map((d) => parseMarkdownCached(d.prefix));
+    // Re-reading every stream with exact text must hit the 16-slot cache.
+    docs.forEach((d, idx) => {
+      expect(parseMarkdownCached(d.prefix)).toBe(firstPass[idx]);
+    });
+    // Appending to all 12 streams preserves earlier prefix blocks and matches parseMarkdown.
+    docs.forEach((d, idx) => {
+      const full = d.prefix + d.suffix;
+      const updated = parseMarkdownCached(full);
+      expect(updated).toEqual(parseMarkdown(full));
+      expect(updated[0]).toBe(firstPass[idx]![0]);
+    });
+  });
+});
