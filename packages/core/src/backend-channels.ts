@@ -124,6 +124,7 @@ import type {
 import type { LiveAudioEntry, LiveAudioLoad, LiveHistoryEntry, LiveHistoryTurn } from "./live-voice";
 import type { SubagentModelMap } from "./subagent-model";
 import type { AgentPage, AgentQuery, Command, Receipt } from "./agents/types";
+import type { AgentProposalDraft } from "./agents/agent-tool-args";
 import type { KeybindingOverrides } from "./keybindings";
 import type { CouncilRosterView, CouncilWriteRequest } from "./council-config";
 import type { SessionCouncilStatus } from "./council-roster-snapshot";
@@ -2899,6 +2900,14 @@ export const BACKEND_CHANNELS = {
   /** Content-free invalidations; clients refetch an authorized page, never relay recursively. */
   onAgentsChanged: { channel: "agents:changed", ...event<[hostId: string, seq: number]>() },
   onRemoteAgentsChanged: { channel: "remote-agents:changed", ...event<[instanceId: string, seq: number]>() },
+  /**
+   * A session's model staged an agent create proposal (`omp-ui_agents_propose_create`):
+   * the owning renderer opens the New agent form prefilled. Local desktop only —
+   * never relayed to joined instances or remote web clients.
+   */
+  onAgentsProposal: { channel: "agents:proposal", ...event<[tabId: string, draft: AgentProposalDraft]>() },
+  /** The renderer cleared the staged draft (dialog cancel, consumed, or session exit); main drops its registry entry. */
+  agentsProposalConsumed: { channel: "agents:proposalConsumed", ...notify<[tabId: string]>([str()]) },
   /**
    * Routines (ADR-0100, amended §8, issue #1306). Host-owned, proxied to
    * joined instances via REMOTE_PROXY_CHANNELS; never an MCP endpoint verb.

@@ -1279,6 +1279,8 @@ explicit grants, budget and commitments. Identified by host and agent UUIDs,
 not by name, Project or live session. Observe allows approved reads and
 private organization. Act can also perform individually granted operations.
 A **primary** agent selects the initial Briefing, never changes authority.
+A session's model may stage an agent create **proposal** that prefills the
+New agent form; only the human's Create writes the identity.
 _Avoid_: Chat, Private session, always-running session, unrestricted assistant
 
 **Home host**:
@@ -2380,7 +2382,8 @@ consult once or invite up to three same-host active agents into a live,
 non-private native session with reviewed visible prose only; unshared replies
 stay operator-only until explicitly shared via attributed `omp-ui:agent-advice`
 custom messages, and models/tools can never initiate invitations or widen
-access.
+access. A session's model may stage an agent create **proposal** that prefills
+the New agent form; only the human's Create writes the identity.
 _Avoid_: bot, global copilot, ambient assistant, auto-invited agent
 
 **Session secret**:

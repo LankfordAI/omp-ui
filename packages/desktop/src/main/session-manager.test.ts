@@ -8941,6 +8941,71 @@ describe("device pane lifecycle and agent access", () => {
     expect(tools.some((tool: unknown) => Core.isObject(tool) && tool.name === Core.ROUTINE_CREATE_TOOL_NAME)).toBe(expected);
   });
 
+  it.each([
+    ["setting off", false, null, false],
+    ["setting on", true, null, true],
+    ["user-dispatched", true, "user", true],
+    ["agent-dispatched", true, "agent", false],
+    ["webhook-started", true, "webhook", false],
+    ["MCP-started", true, "mcp", false],
+    ["routine-started", true, "routine", false],
+  ] as const)("registers the agent authoring tools only behind the Persistent Agents gate for %s", async (_label, access, kind, expected) => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.setSetting("persistentAgentsEnabled", access);
+    if (kind !== null) {
+      registry.updateSession(TAB, {
+        fleet: { dispatchId: "agent-authoring-dispatch", batchId: null, dispatchedAt: "2026-12-19T00:00:00.000Z", requestedBy: { instanceId: "inst-a", label: "host-a", kind, sourceTabId: null } },
+      } as Partial<Core.OwnedSessionRecord>);
+    }
+    await resume(manager);
+    const commands = (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Array<Record<string, unknown>>;
+    const registration = commands.find((command) => command.type === "set_host_tools");
+    const tools = Array.isArray(registration?.tools) ? registration.tools : [];
+    const names = tools.filter((tool: unknown) => Core.isObject(tool) && typeof tool.name === "string" && tool.name.startsWith("omp-ui_agents_")).map((tool: unknown) => (tool as { name: string }).name);
+    if (expected) {
+      expect(names).toEqual(["omp-ui_agents_propose_create", "omp-ui_agents_update", "omp-ui_agents_list"]);
+    } else {
+      expect(names).toEqual([]);
+    }
+  });
+
+  it("never registers the agent authoring tools on a private session", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.setSetting("persistentAgentsEnabled", true);
+    registry.updateSession(TAB, { private: true });
+    await resume(manager);
+    const commands = (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Array<Record<string, unknown>>;
+    const registration = commands.find((command) => command.type === "set_host_tools");
+    const tools = Array.isArray(registration?.tools) ? registration.tools : [];
+    expect(tools.some((tool: unknown) => Core.isObject(tool) && tool.name === Core.AGENTS_PROPOSE_CREATE_TOOL_NAME)).toBe(false);
+  });
+
+  it("never registers the agent authoring tools on non-coordinator swarm workers", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.setSetting("persistentAgentsEnabled", true);
+    registry.updateSession(TAB, {
+      swarm: { swarmId: "sw-auth", handle: "worker-1", role: "worker", group: null, coordinatorTabId: "coord-1" },
+    });
+    await resume(manager);
+    const commands = (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Array<Record<string, unknown>>;
+    const registration = commands.find((command) => command.type === "set_host_tools");
+    const tools = Array.isArray(registration?.tools) ? registration.tools : [];
+    expect(tools.some((tool: unknown) => Core.isObject(tool) && tool.name === Core.AGENTS_PROPOSE_CREATE_TOOL_NAME)).toBe(false);
+  });
+
+  it("never registers the agent authoring tools for plan reviewers", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    registry.setSetting("persistentAgentsEnabled", true);
+    registry.updateSession(TAB, {
+      planReview: { linkId: "pl-auth", role: "planner", partnerTabId: "builder-1" },
+    } as Partial<Core.OwnedSessionRecord>);
+    await resume(manager);
+    const commands = (RpcClientMock.mock.calls.at(-1)?.[0]?.initialCommands ?? []) as Array<Record<string, unknown>>;
+    const registration = commands.find((command) => command.type === "set_host_tools");
+    const tools = Array.isArray(registration?.tools) ? registration.tools : [];
+    expect(tools.some((tool: unknown) => Core.isObject(tool) && tool.name === Core.AGENTS_PROPOSE_CREATE_TOOL_NAME)).toBe(false);
+  });
+
   it("settles a stuck device owner command once and fences late results and renderer fallback", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
     registry.setSetting("deviceAgentAccess", true);

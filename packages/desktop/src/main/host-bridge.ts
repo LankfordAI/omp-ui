@@ -119,6 +119,17 @@ import {
   ROUTINE_DRY_RUN_TOOL_NAME,
   ROUTINE_TOOL_CATALOG_TOOL_NAME,
   ROUTINE_TEST_SCRIPT_TOOL_NAME,
+  AGENTS_PROPOSE_CREATE_TOOL_NAME,
+  AGENTS_UPDATE_TOOL_NAME,
+  AGENTS_LIST_TOOL_NAME,
+  parseAgentToolCreateArgs,
+  parseAgentToolUpdateArgs,
+  parseAgentToolListArgs,
+  type AgentToolCreateArgs,
+  type AgentToolUpdateArgs,
+  type AgentToolListArgs,
+  type AgentToolListEntry,
+  type AgentToolUpdateOutcome,
   parseRoutineAgentCreateArgs,
   parseRoutineAgentUpdateArgs,
   parseRoutineAgentListArgs,
@@ -305,6 +316,15 @@ export interface HostBridgeDeps {
     toolCatalog(projectCwd: string): Promise<RoutineCatalogSnapshot>;
     /** Attended hook test behind `omp-ui_routines_test_script` (rides routines:testScript). */
     testScript(input: RoutineTestScriptRequest): Promise<RoutineTestScriptResult>;
+  };
+  /** The agent-authoring tools' answerers (`omp-ui_agents_*`); absent means they answer as unavailable. Create is proposal-only: nothing writes until the human presses Create in the dialog. */
+  agents?: {
+    /** Stage a create proposal for the tab; refuses when the session is ineligible. */
+    proposeCreate(tabId: string, args: AgentToolCreateArgs): Promise<{ ok: true } | { ok: false; error: string }>;
+    /** Fenced identity edit on the local owner; returns the receipt fields the tool reports. */
+    update(tabId: string, args: AgentToolUpdateArgs): Promise<AgentToolUpdateOutcome>;
+    /** Read-only roster projection for the tool. */
+    list(args: AgentToolListArgs): Promise<AgentToolListEntry[]>;
   };
   artifacts?: ArtifactService;
   /** Experimental /swarm host tools (ADR-0103, #1492); absent means swarm tools answer as unavailable. */
@@ -1136,6 +1156,56 @@ export class HostBridge {
         } else {
           const req = parseRoutineTestScriptRequest(call.args);
           frame = hostToolTextResult(call.id, JSON.stringify(await routines.testScript(req)));
+        }
+      } catch (error) {
+        frame = hostToolErrorResult(call.id, `${label} refused: ${error instanceof Error ? error.message : "unavailable"}`);
+      }
+      this.answer(call.id, frame, send);
+      return;
+    }
+    if (
+      call.toolName === AGENTS_PROPOSE_CREATE_TOOL_NAME ||
+      call.toolName === AGENTS_UPDATE_TOOL_NAME ||
+      call.toolName === AGENTS_LIST_TOOL_NAME
+    ) {
+      const agents = this.deps.agents;
+      if (agents === undefined) {
+        this.answer(call.id, hostToolErrorResult(call.id, "persistent agent tools are unavailable"), send);
+        return;
+      }
+      const label = call.toolName.replace("omp-ui_", "");
+      let frame: RpcFrame;
+      try {
+        if (call.toolName === AGENTS_PROPOSE_CREATE_TOOL_NAME) {
+          const args = parseAgentToolCreateArgs(call.args);
+          const staged = await agents.proposeCreate(tabId, args);
+          if (!staged.ok) {
+            frame = hostToolErrorResult(call.id, `agent proposal refused: ${staged.error}`);
+          } else {
+            frame = hostToolTextResult(call.id, [
+              `Staged a proposal for agent "${args.name}" — it opened the New agent form with your draft filled in.`,
+              "Nothing exists yet: the user must review and press Create in the Team view. Never claim an agent was created until the user says they did.",
+            ].join("\n"));
+          }
+        } else if (call.toolName === AGENTS_UPDATE_TOOL_NAME) {
+          const args = parseAgentToolUpdateArgs(call.args);
+          const outcome = await agents.update(tabId, args);
+          if (!outcome.ok) {
+            frame = hostToolErrorResult(call.id, `agent update refused: ${outcome.error}`);
+          } else {
+            frame = hostToolTextResult(call.id, [
+              `Updated agent "${outcome.name}" (id ${outcome.agentId}); it is now at revision ${outcome.revision}.`,
+              outcome.forcedPause
+                ? "This changed behavioral fields, so the agent was paused; the user must resume it deliberately in Team."
+                : outcome.state === "paused"
+                  ? "The agent is paused; the user must resume it deliberately in Team."
+                  : "The agent stays active.",
+            ].join("\n"));
+          }
+        } else {
+          const args = parseAgentToolListArgs(call.args);
+          const entries = await agents.list(args);
+          frame = hostToolTextResult(call.id, JSON.stringify(entries));
         }
       } catch (error) {
         frame = hostToolErrorResult(call.id, `${label} refused: ${error instanceof Error ? error.message : "unavailable"}`);

@@ -275,6 +275,8 @@ import type { FleetWakeLedgerAccess } from "./fleet-wake";
 import { HibernationTracker } from "./hibernation-tracker";
 import { CapabilityControlTracker } from "./capability-control-tracker";
 import { HostBridge, type HostBridgeDeps, type HostCallControl } from "./host-bridge";
+import { AgentProposalRegistry } from "./agents/agent-proposal-registry";
+import type { AgentProposalDraft } from "@omp-ui/core/agents/agent-tool-args";
 import { IssueBridge } from "./issue-bridge";
 import type { ArtifactService } from "./artifact-service";
 import { HostToolController } from "./host-tool-controller";
@@ -611,6 +613,8 @@ export interface SessionManagerDependencies {
     purgeSessionParticipation(sessionId: string): void;
     onAdmittedClientPrompt?(sessionId: string, tabId: string, message: string, cmdId: string | null): void;
   } | undefined;
+  /** The agent-authoring tools' answerers (`omp-ui_agents_*`); lazy like `agents` — the backend builds AgentService after this manager. Absent = the tools answer as unavailable. */
+  agentAuthoring?: HostBridgeDeps["agents"];
   /** Forces the plan proposal format regardless of registry setting (Host Lite pins "md"). */
   planFormatOverride?: PlanFormat;
   /** Controls whether vault host tools may register (default true; Host Lite passes false). */
@@ -647,6 +651,8 @@ export class SessionManager {
   private readonly vaultProjects = new Map<string, VaultProjectIdentity>();
   /** The main-process answerer for host tool/URI frames (issue #688, ADR-0043). */
   private readonly hostBridge: HostBridge;
+  /** RAM bridge between `omp-ui_agents_propose_create` and the New agent dialog; dies with the app. */
+  private readonly agentProposals = new AgentProposalRegistry();
   private readonly hostToolController = new HostToolController({
     enabled: () => this.deps.registry.getSetting("artifactLibraryEnabled"),
     current: (tabId) => {
@@ -982,6 +988,17 @@ export class SessionManager {
       // The routine authoring tool (ADR-0100 amendment); the backend builds
       // the service after this manager, so its dep is a late-bound closure.
       routines: deps.routines,
+      // The agent-authoring tools (omp-ui_agents_*): the backend builds
+      // AgentService after this manager, so its dep is a late-bound closure.
+      // Propose-create stages into the RAM registry and broadcasts the draft
+      // to the renderer; update and list ride the service's fenced paths.
+      agents: deps.agentAuthoring === undefined ? undefined : {
+        proposeCreate: (tabId, args) =>
+          deps.agentAuthoring!.proposeCreate(tabId, args),
+        update: (tabId, args) =>
+          deps.agentAuthoring!.update(tabId, args),
+        list: (args) => deps.agentAuthoring!.list(args),
+      },
       swarm: (tabId, sessionId, call, control) => {
         const record = deps.registry.findSession(tabId);
         const remoteCoord = record?.swarm?.remoteCoordinator ?? null;
@@ -1512,6 +1529,9 @@ export class SessionManager {
       this.collab.noteLiveChange();
       this.deps.attention?.sessionExit(tabId);
       this.hostBridge.forget(tabId);
+      // A staged agent create proposal dies with its session: the dialog is
+      // the review surface, and there is no residue on disk to clean up.
+      this.agentProposals.forget(tabId);
       for (const [cmdId, pending] of this.#rpcCommandAcks) {
         if (pending.tabId === tabId) {
           this.#rpcCommandAcks.delete(cmdId);
@@ -3277,6 +3297,16 @@ export class SessionManager {
           current.fleet?.requestedBy.kind !== "agent" &&
           !(current.swarm != null && current.swarm.role !== "coordinator") &&
           current.planReview?.role !== "planner",
+        // The agent-authoring tools (omp-ui_agents_*): Persistent Agents on,
+        // the same outside-sender and sub-session exclusions as the secrets
+        // gate, plus private sessions — webhook/MCP/routine senders never mint
+        // or edit agents, and a private session never authors one.
+        agents: this.deps.registry.getSetting("persistentAgentsEnabled") &&
+          !isOutsideSenderKind(current.fleet?.requestedBy.kind) &&
+          current.fleet?.requestedBy.kind !== "agent" &&
+          !(current.swarm != null && current.swarm.role !== "coordinator") &&
+          current.planReview?.role !== "planner" &&
+          !current.private,
       });
       const hostUriSchemes = setHostUriSchemesCommand("omp-ui-host-uri-1", {
         renderUi: resolved.renderUi,
@@ -5577,6 +5607,8 @@ export class SessionManager {
     if (!isPrivate) return;
     this.#observedLeafByTab.delete(tabId);
     this.clearAdviceWaitersForTab(tabId);
+    // A private session never authors agents: drop any staged draft too.
+    this.agentProposals.forget(tabId);
     const sid = this.deps.registry.sessions.find((s) => s.tabId === tabId)?.sessionId;
     if (sid) this.deps.agents?.()?.purgeSessionParticipation(sid);
   }
@@ -5587,6 +5619,16 @@ export class SessionManager {
       this.#agentAdviceWaiters.delete(wakeId);
       waiter.resolve("failed");
     }
+  }
+
+  /** Stage one tab's agent create proposal draft (RAM only; dies with the app). */
+  stageAgentProposal(tabId: string, draft: AgentProposalDraft): void {
+    this.agentProposals.stage(tabId, draft);
+  }
+
+  /** Drop one tab's staged draft (dialog cancel or consume). */
+  forgetAgentProposal(tabId: string): void {
+    this.agentProposals.forget(tabId);
   }
 
   rpcSend(tabId: string, cmd: RpcFrame): boolean {

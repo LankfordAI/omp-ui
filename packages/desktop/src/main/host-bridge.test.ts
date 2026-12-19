@@ -3560,3 +3560,127 @@ describe("HostBridge managed OpenUI artifacts (Phase 2 / #1583)", () => {
     expect(stageCapture).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("HostBridge agent authoring tools (omp-ui_agents_*)", () => {
+  function agentFixture(overrides: Partial<NonNullable<HostBridgeDeps["agents"]>> = {}) {
+    const f = fixture();
+    const received: { propose?: unknown[]; update?: unknown[]; list?: unknown[] } = { propose: [], update: [], list: [] };
+    const deps: HostBridgeDeps = {
+      readPlanFile: async () => ({ ok: false, reason: "unreadable" }),
+      planSnapshot: () => null,
+      planRoot: () => null,
+      notify: () => "posted",
+      capabilitySessionId: () => null,
+      log: () => {},
+      agents: {
+        proposeCreate: async (tabId, args) => {
+          received.propose!.push([tabId, args]);
+          return overrides.proposeCreate
+            ? await overrides.proposeCreate(tabId, args)
+            : { ok: true as const };
+        },
+        update: async (tabId, args) => {
+          received.update!.push([tabId, args]);
+          return overrides.update
+            ? await overrides.update(tabId, args)
+            : { ok: true as const, agentId: args.agentId, name: args.name, revision: 4, state: "paused" as const, forcedPause: true };
+        },
+        list: async (args) => {
+          received.list!.push(args);
+          return overrides.list
+            ? await overrides.list(args)
+            : [{ agentId: "agent-1", name: "Atlas", purpose: "p", instructions: "i", avatar: "A", modelId: null, thinkingLevel: null, timeZone: "UTC", revision: 3, state: "active" as const }];
+        },
+      },
+    };
+    return { ...f, bridge: new HostBridge(deps), received };
+  }
+
+  it("answers unavailable when the agents dep is absent", async () => {
+    const f = fixture();
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_list", {}), f.send);
+    await settled();
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).toMatchObject({ id: "h1", isError: true });
+    expect(resultText(f.sent[0]!)).toContain("persistent agent tools are unavailable");
+  });
+
+  it("stages a propose-create and answers with the review pointer", async () => {
+    const f = agentFixture();
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_propose_create", { name: "Watcher", purpose: "Watch PRs" }), f.send);
+    await settled();
+    expect(f.received.propose).toHaveLength(1);
+    const [tabId, args] = f.received.propose![0] as [string, { name: string }];
+    expect(tabId).toBe("t1");
+    expect(args.name).toBe("Watcher");
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0]).not.toHaveProperty("isError");
+    const text = resultText(f.sent[0]!);
+    expect(text).toContain('Staged a proposal for agent "Watcher"');
+    expect(text).toContain("the user must review and press Create in the Team view");
+  });
+
+  it("passes a propose-create refusal through verbatim", async () => {
+    const f = agentFixture({ proposeCreate: async () => ({ ok: false as const, error: "Persistent Agents is disabled on this host" }) });
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_propose_create", { name: "Watcher" }), f.send);
+    await settled();
+    expect(f.sent[0]).toMatchObject({ id: "h1", isError: true });
+    expect(resultText(f.sent[0]!)).toContain("Persistent Agents is disabled on this host");
+  });
+
+  it("refuses forbidden create fields by name", async () => {
+    const f = agentFixture();
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_propose_create", { name: "Watcher", grants: [] }), f.send);
+    await settled();
+    expect(f.received.propose).toHaveLength(0);
+    expect(f.sent[0]).toMatchObject({ id: "h1", isError: true });
+    expect(resultText(f.sent[0]!)).toContain("grants");
+  });
+
+  it("reports the revision and the forced pause on a successful update", async () => {
+    const f = agentFixture();
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_update", { name: "Atlas", agentId: "agent-1", expectedRevision: 3, purpose: "New" }), f.send);
+    await settled();
+    expect(f.received.update).toHaveLength(1);
+    const text = resultText(f.sent[0]!);
+    expect(text).toContain("revision 4");
+    expect(text).toContain("the agent was paused");
+    expect(text).toContain("resume it deliberately in Team");
+  });
+
+  it("passes a conflict reason through and never auto-retries", async () => {
+    const f = agentFixture({ update: async () => ({ ok: false as const, error: "Revision conflict: the agent is at revision 7; re-list and retry only if the user confirms." }) });
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_update", { name: "Atlas", agentId: "agent-1", expectedRevision: 3 }), f.send);
+    await settled();
+    expect(f.received.update).toHaveLength(1);
+    expect(f.sent[0]).toMatchObject({ id: "h1", isError: true });
+    expect(resultText(f.sent[0]!)).toContain("revision 7");
+  });
+
+  it("passes a blocked reason through verbatim", async () => {
+    const f = agentFixture({ update: async () => ({ ok: false as const, error: "Archived" }) });
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_update", { name: "Atlas", agentId: "agent-1", expectedRevision: 3 }), f.send);
+    await settled();
+    expect(resultText(f.sent[0]!)).toContain("Archived");
+  });
+
+  it("answers list as compact JSON of identity fields only", async () => {
+    const f = agentFixture();
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_list", { agentId: "agent-1" }), f.send);
+    await settled();
+    expect(f.received.list).toEqual([{ agentId: "agent-1" }]);
+    const parsed = JSON.parse(resultText(f.sent[0]!));
+    expect(parsed).toEqual([
+      { agentId: "agent-1", name: "Atlas", purpose: "p", instructions: "i", avatar: "A", modelId: null, thinkingLevel: null, timeZone: "UTC", revision: 3, state: "active" },
+    ]);
+  });
+
+  it("refuses forbidden update fields by name", async () => {
+    const f = agentFixture();
+    f.bridge.route("t1", toolCallFrame("h1", "omp-ui_agents_update", { name: "Atlas", agentId: "agent-1", expectedRevision: 3, bindings: [] }), f.send);
+    await settled();
+    expect(f.received.update).toHaveLength(0);
+    expect(f.sent[0]).toMatchObject({ id: "h1", isError: true });
+    expect(resultText(f.sent[0]!)).toContain("bindings");
+  });
+});

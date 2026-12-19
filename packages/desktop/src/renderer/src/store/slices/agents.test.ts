@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentPage, AgentQuery, Command, Knowledge, Receipt } from "@omp-ui/core/agents/types";
 import type { UiStore } from "../types";
 import { backendState, remoteInstance } from "../../test/fixtures";
 import { createAgentsSlice } from "./agents";
 
-const { read, submit, backendFor } = vi.hoisted(() => {
+const { read, submit, backendFor, agentsProposalConsumed, backend } = vi.hoisted(() => {
   const read = vi.fn();
   const submit = vi.fn();
-  return { read, submit, backendFor: vi.fn<(instance: string | null) => { getAgents: typeof read; commandAgent: typeof submit }>(() => ({ getAgents: read, commandAgent: submit })) };
+  const agentsProposalConsumed = vi.fn();
+  const backend = { agentsProposalConsumed };
+  return { read, submit, agentsProposalConsumed, backend, backendFor: vi.fn<(instance: string | null) => { getAgents: typeof read; commandAgent: typeof submit }>(() => ({ getAgents: read, commandAgent: submit })) };
 });
-vi.mock("../../backend", () => ({ backendFor, displayMessage: String }));
+vi.mock("../../backend", () => ({ backend, backendFor, displayMessage: String }));
 vi.mock("./view", () => ({ bumpNavigationGeneration: vi.fn() }));
 const hostId = crypto.randomUUID();
 function harness() {
@@ -155,4 +157,71 @@ it("stages a destination instead of discarding an unsaved Routine", () => {
   expect(s.pendingRoutineDiscard).toMatchObject({ kind: "agents", view: { page: "team" } });
   expect(s.agentsView).toBeNull();
   expect(read).not.toHaveBeenCalled();
+});
+
+describe("agent create proposals (omp-ui_agents_propose_create)", () => {
+  const draft = (overrides: Record<string, unknown> = {}) => ({
+    hostId,
+    name: "Watcher",
+    purpose: "Watch PRs",
+    instructions: "Be terse.",
+    avatar: "👁",
+    modelId: null,
+    thinkingLevel: null,
+    timeZone: "UTC",
+    promoteSessionId: null,
+    proposedAtMs: 1797000000000,
+    ...overrides,
+  });
+
+  it("opens the prefilled create form when the proposing tab is active", () => {
+    const s = harness();
+    s.refreshAgents = vi.fn(async () => {});
+    // The create page needs the local workspace v1 feature.
+    s.state = { ...s.state!, agentFeatures: { ...s.state!.agentFeatures!, workspaceVersion: 1 } };
+    s.activeTabId = "tab-1";
+    s.stageAgentProposal("tab-1", draft());
+    expect(s.agentsView).toMatchObject({
+      page: "create",
+      createMode: "scratch",
+      promoteSessionId: null,
+      proposalDraft: draft(),
+    });
+  });
+
+  it("maps promoteSessionId to promote mode with the session preselected", () => {
+    const s = harness();
+    s.refreshAgents = vi.fn(async () => {});
+    s.state = { ...s.state!, agentFeatures: { ...s.state!.agentFeatures!, workspaceVersion: 1 } };
+    s.activeTabId = "tab-1";
+    s.stageAgentProposal("tab-1", draft({ promoteSessionId: "sess-9" }));
+    expect(s.agentsView).toMatchObject({
+      page: "create",
+      createMode: "promote",
+      promoteSessionId: "sess-9",
+      proposalDraft: draft({ promoteSessionId: "sess-9" }),
+    });
+  });
+
+  it("stages nothing when the proposing tab is not active or the gate is off", () => {
+    const s = harness();
+    s.refreshAgents = vi.fn(async () => {});
+    s.activeTabId = "tab-other";
+    s.stageAgentProposal("tab-1", draft());
+    expect(s.agentsView).toBeNull();
+    s.state = { ...s.state!, persistentAgentsEnabled: false };
+    s.activeTabId = "tab-1";
+    s.stageAgentProposal("tab-1", draft());
+    expect(s.agentsView).toBeNull();
+  });
+
+  it("consumeAgentProposal clears the local draft and tells main", () => {
+    const s = harness();
+    s.refreshAgents = vi.fn(async () => {});
+    s.activeTabId = "tab-1";
+    s.stageAgentProposal("tab-1", draft());
+    s.consumeAgentProposal("tab-1");
+    expect(s.agentsView?.proposalDraft).toBeNull();
+    expect(agentsProposalConsumed).toHaveBeenCalledWith("tab-1");
+  });
 });

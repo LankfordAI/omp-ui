@@ -1,6 +1,7 @@
 import type { AgentPage, AgentQuery, AgentRef, Command, Receipt } from "@omp-ui/core/agents/types";
+import type { AgentProposalDraft } from "@omp-ui/core/agents/agent-tool-args";
 import type { BackendState } from "@omp-ui/core/types";
-import { backendFor, displayMessage } from "../../backend";
+import { backend, backendFor, displayMessage } from "../../backend";
 import type { GetState, SetState } from "./shared";
 import { bumpNavigationGeneration } from "./view";
 
@@ -22,6 +23,8 @@ export interface AgentsViewState {
   promoteSessionId?: string | null;
   workerId?: string | null;
   returnTo?: AgentsReturnTo | null;
+  /** A staged `omp-ui_agents_propose_create` draft prefilling the create form. */
+  proposalDraft?: AgentProposalDraft | null;
 }
 export interface AgentsSlice {
   agentsView: AgentsViewState | null;
@@ -40,6 +43,10 @@ export interface AgentsSlice {
   loadEarlierAgentMessages(): Promise<void>;
   submitAgent(command: Command, hostId?: string): Promise<Receipt>;
   clearAgents(): void;
+  /** Main staged a create proposal for the given tab (the `agents:proposal` event). */
+  stageAgentProposal(tabId: string, draft: AgentProposalDraft): void;
+  /** The dialog opened or was cancelled: clear the local copy and tell main to drop its registry entry. */
+  consumeAgentProposal(tabId: string): void;
 }
 
 /** Only a positive route can authorize a request. Cached rosters and last-seen
@@ -161,6 +168,7 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
         createMode: view?.createMode ?? null,
         promoteSessionId: view?.promoteSessionId ?? null,
         workerId: view?.workerId ?? null,
+        proposalDraft: view?.proposalDraft ?? null,
         returnTo: view?.returnTo ?? (s.agentsView === null && s.activeTabId ? { tabId: s.activeTabId } : s.agentsView?.returnTo ?? null),
       };
       if (s.lab) s.closeLab();
@@ -325,6 +333,28 @@ export function createAgentsSlice(set: SetState, get: GetState): AgentsSlice {
       await get().refreshAgents(id);
       checkOwner();
       return receipt;
+    },
+    stageAgentProposal(tabId, draft) {
+      const s = get();
+      if (!s.state?.persistentAgentsEnabled) return;
+      // A staged proposal is not a question the agent is blocked on: no
+      // attention entry. When the tab is the active one, open the New agent
+      // form prefilled; otherwise the draft sits in main's registry and the
+      // model's reply points the user at Team → New agent.
+      if (s.activeTabId !== tabId) return;
+      get().openAgents({
+        page: "create",
+        createMode: draft.promoteSessionId ? "promote" : "scratch",
+        promoteSessionId: draft.promoteSessionId,
+        proposalDraft: draft,
+      });
+    },
+    consumeAgentProposal(tabId) {
+      const view = get().agentsView;
+      if (view?.proposalDraft != null) {
+        get().openAgents({ page: view.page, ref: view.ref, proposalDraft: null });
+      }
+      backend.agentsProposalConsumed(tabId);
     },
   };
 }

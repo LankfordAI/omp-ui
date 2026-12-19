@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Accent, AgentPage, AgentStyle, Mark, PromotionEntry } from "@omp-ui/core/agents/types";
+import type { AgentProposalDraft } from "@omp-ui/core/agents/agent-tool-args";
 import { SPECIALIST_PRESETS } from "@omp-ui/core/agents/template-catalog";
 import { useStore } from "../../store";
 import { Button } from "../ui";
@@ -24,20 +25,31 @@ export function AgentCreate({
   page,
   initialMode = "scratch",
   initialSessionId,
+  proposalDraft,
   onCancel,
   onCreated,
 }: {
   page: AgentPage;
   initialMode?: "scratch" | "learn" | "import" | "promote";
   initialSessionId?: string;
+  /** A staged `omp-ui_agents_propose_create` draft; prefills the form and shows the review banner. */
+  proposalDraft?: AgentProposalDraft | null;
   onCancel: () => void;
   onCreated?: (agentId: string) => void;
 }) {
   const submitAgent = useStore((s) => s.submitAgent);
   const fetchAgentPage = useStore((s) => s.fetchAgentPage);
   const openAgents = useStore((s) => s.openAgents);
+  const consumeAgentProposal = useStore((s) => s.consumeAgentProposal);
   const state = useStore((s) => s.state);
   const activeTabId = useStore((s) => s.activeTabId);
+  // Cancelling the dialog drops the staged draft in main too: the model's
+  // answer text is already stale, and the RAM registry keeps no residue.
+  // The draft was staged for the active tab, which is this session's tab.
+  const cancel = () => {
+    if (proposalDraft != null && activeTabId !== null) consumeAgentProposal(activeTabId);
+    onCancel();
+  };
   const [mode, setMode] = useState<"scratch" | "learn" | "import" | "promote">(initialMode);
   const [promoteSessionId, setPromoteSessionId] = useState(initialSessionId ?? "");
   const [promoteEntries, setPromoteEntries] = useState<PromotionEntry[]>([]);
@@ -75,13 +87,18 @@ export function AgentCreate({
 
   const { models: catalogModels, instanceId } = useAgentHostCatalog(page.hostId, page.models);
   const favorites = useAgentHostFavorites(instanceId);
-  const [name, setName] = useState("Atlas");
-  const [purpose, setPurpose] = useState("Help keep track of commitments, summaries, and follow-ups.");
+  const [name, setName] = useState(() => proposalDraft?.name || "Atlas");
+  const [purpose, setPurpose] = useState(() =>
+    proposalDraft?.purpose || "Help keep track of commitments, summaries, and follow-ups.",
+  );
   const [mark, setMark] = useState<Mark>("apex");
   const [accent, setAccent] = useState<Accent>("signal");
-  const [modelId, setModelId] = useState<string | null>(() => page.models[0]?.id ?? null);
-  const [thinkingLevel, setThinkingLevel] = useState<string | null>(null);
-  const [modelTouched, setModelTouched] = useState(false);
+  const [modelId, setModelId] = useState<string | null>(() =>
+    proposalDraft?.modelId !== undefined ? proposalDraft.modelId : page.models[0]?.id ?? null,
+  );
+  const [thinkingLevel, setThinkingLevel] = useState<string | null>(() => proposalDraft?.thinkingLevel ?? null);
+  const [instructions, setInstructions] = useState(() => proposalDraft?.instructions ?? "");
+  const [modelTouched, setModelTouched] = useState(() => proposalDraft?.modelId != null || proposalDraft?.thinkingLevel != null);
   const [makePrimary, setMakePrimary] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -141,6 +158,19 @@ export function AgentCreate({
         ),
         page.hostId,
       );
+      // A staged proposal's standing instructions ride as a follow-up edit on
+      // the fresh receipt (the create intent carries no instructions field);
+      // only when the draft carried text and the human kept it.
+      if (proposalDraft != null && instructions.trim() !== "") {
+        const edit = await submitAgent(
+          agentCommand(ref, { kind: "edit", patch: { instructions: instructions.trim() } }, receipt.revision),
+          page.hostId,
+        );
+        if (edit.status === "blocked" || edit.status === "conflict") {
+          setError(edit.reason ?? "Could not apply the proposed instructions; the agent exists — paste them in Team.");
+          return;
+        }
+      }
       if (makePrimary) {
         const st = useStore.getState();
         const localId = st.state?.agentFeatures?.hostId ?? page.hostId;
@@ -165,7 +195,7 @@ export function AgentCreate({
         <div className="mx-auto max-w-2xl space-y-4">
           <div className="flex items-center gap-2">
             <Button size="xs" variant="ghost" onClick={() => setMode("scratch")}>Back to create</Button>
-            <Button size="xs" variant="ghost" className="ml-auto" onClick={onCancel}>Cancel</Button>
+            <Button size="xs" variant="ghost" className="ml-auto" onClick={cancel}>Cancel</Button>
           </div>
           <AgentImport
             hostId={page.hostId}
@@ -223,7 +253,7 @@ export function AgentCreate({
           <div className="flex items-center gap-2">
             <h2 className="mr-auto font-display text-lg font-semibold text-ink">Create agent from session</h2>
             <Button size="xs" variant="ghost" onClick={() => setMode("scratch")}>Back to create</Button>
-            <Button size="xs" variant="ghost" onClick={onCancel}>Cancel</Button>
+            <Button size="xs" variant="ghost" onClick={cancel}>Cancel</Button>
           </div>
           <label className="grid gap-1 text-xs">
             Agent name
@@ -267,6 +297,14 @@ export function AgentCreate({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
       <div className="mx-auto max-w-2xl space-y-5">
+        {proposalDraft != null && (
+          <p
+            role="note"
+            className="rounded-md border border-signal bg-signal-wash px-3 py-2 text-xs text-ink"
+          >
+            Proposed by this session's model — review every field before creating.
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-display text-xl font-semibold text-ink mr-auto">
             {mode === "learn" ? "Get to know me" : "Create an agent"}
@@ -283,7 +321,7 @@ export function AgentCreate({
           <Button size="xs" variant="ghost" onClick={() => setMode("import")}>
             Import
           </Button>
-          <Button size="xs" variant="ghost" onClick={onCancel}>Cancel</Button>
+          <Button size="xs" variant="ghost" onClick={cancel}>Cancel</Button>
         </div>
 
         {mode === "learn" && step < 4 ? (
@@ -410,6 +448,17 @@ export function AgentCreate({
                 />
               </label>
 
+              <label className="grid gap-1 text-xs text-ink-mid">
+                Standing instructions
+                <textarea
+                  rows={4}
+                  value={instructions}
+                  onChange={(e) => setInstructions(e.target.value)}
+                  placeholder="Optional standing instructions for the agent"
+                  className="rounded-md border border-line bg-void p-2 text-sm text-ink"
+                />
+              </label>
+
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="grid gap-1 text-xs text-ink-mid">
                   Communication style
@@ -452,7 +501,7 @@ export function AgentCreate({
                 <Button variant="solid" disabled={saving || !name.trim()} onClick={() => void create()}>
                   {saving ? "Creating…" : "Create agent"}
                 </Button>
-                <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+                <Button variant="ghost" onClick={cancel}>Cancel</Button>
               </div>
             </section>
           </div>

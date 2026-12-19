@@ -1,7 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { AgentStore } from "@omp-ui/core/agents/store";
 import { parseAgentCommand, parseAgentQuery } from "@omp-ui/core/agents/parse";
-import type { Actor, AgentFeatures, AgentPage, AgentQuery, Command, Receipt } from "@omp-ui/core/agents/types";
+import type {
+  Actor,
+  AgentFeatures,
+  AgentPage,
+  AgentQuery,
+  AgentSettings,
+  Command,
+  Receipt,
+} from "@omp-ui/core/agents/types";
+import { activity } from "@omp-ui/core/agents/store";
+import type {
+  AgentToolListEntry,
+  AgentToolUpdateArgs,
+  AgentToolUpdateOutcome,
+} from "@omp-ui/core/agents/agent-tool-args";
 import { ModelCatalog } from "./catalog";
 import { probeAgentIsolation } from "./isolation";
 import type { RoutineService } from "../routine-service";
@@ -566,6 +580,113 @@ export class AgentService {
     if (!this.admitted) return;
     if (!this.options.routinesEnabled()) this.schedules?.tick(this.now());
     this.coordinator?.wake();
+  }
+
+  /**
+   * The read-only identity roster behind `omp-ui_agents_list`: projected down
+   * to the tool's fields — never memory, messages, grants, outputs, or
+   * bindings. Rides the existing roster query; no new query page.
+   */
+  listForAgentTool(args: { agentId?: string }): AgentToolListEntry[] {
+    const page = this.query(operator, { page: "roster" });
+    const entries = page.agents
+      .filter((agent) => args.agentId === undefined || agent.agentId === args.agentId)
+      .map((agent): AgentToolListEntry => ({
+        agentId: agent.agentId,
+        name: agent.name,
+        purpose: agent.purpose,
+        instructions: agent.instructions,
+        avatar: agent.avatar,
+        modelId: agent.modelId,
+        thinkingLevel: agent.thinkingLevel ?? null,
+        timeZone: agent.timeZone,
+        revision: agent.revision,
+        state: agent.state,
+      }));
+    if (args.agentId !== undefined && entries.length === 0) {
+      throw new Error("Agent not found");
+    }
+    return entries;
+  }
+
+  /**
+   * The fenced identity edit behind `omp-ui_agents_update`. Rides the store's
+   * own operator path (`edit` intent, `expectedRevision` lock, `scanSecrets`,
+   * epoch invalidation); what it adds around the store is the field
+   * whitelist, the forced pause on any behavioral change, and one activity
+   * row so the audit trail distinguishes a session tool edit from a UI edit.
+   */
+  async updateForAgentTool(args: AgentToolUpdateArgs): Promise<AgentToolUpdateOutcome> {
+    if (!this.admitted || !this.store) {
+      return { ok: false, error: this.status.reason ?? "Agent owner not ready" };
+    }
+    const store = this.store;
+    const row = store.db
+      .prepare("SELECT revision,state FROM agents WHERE id=? AND hostId=?")
+      .get(args.agentId, this.options.hostId) as { revision: number; state: string } | undefined;
+    if (!row) return { ok: false, error: "Agent not found" };
+    if (row.state === "archived") return { ok: false, error: "Archived" };
+    const patch: Partial<AgentSettings> = {};
+    if (args.name !== undefined) patch.name = args.name;
+    if (args.avatar !== undefined) patch.avatar = args.avatar;
+    if (args.purpose !== undefined) patch.purpose = args.purpose;
+    if (args.instructions !== undefined) patch.instructions = args.instructions;
+    if (args.modelId !== undefined) patch.modelId = args.modelId;
+    if (args.thinkingLevel !== undefined) patch.thinkingLevel = args.thinkingLevel;
+    if (args.timeZone !== undefined) patch.timeZone = args.timeZone;
+    if (Object.keys(patch).length === 0) {
+      return { ok: false, error: "No editable identity field was sent" };
+    }
+    const behavioral = Object.keys(patch).some((key) => key !== "name" && key !== "avatar");
+    const editReceipt = await this.submit(operator, {
+      requestId: randomUUID(),
+      target: { hostId: this.options.hostId, agentId: args.agentId },
+      expectedRevision: args.expectedRevision,
+      intent: { kind: "edit", patch },
+    });
+    if (editReceipt.status === "blocked") {
+      return { ok: false, error: editReceipt.reason ?? "Edit blocked" };
+    }
+    if (editReceipt.status === "conflict") {
+      return { ok: false, error: `Revision conflict: the agent is at revision ${editReceipt.revision}; re-list and retry only if the user confirms.` };
+    }
+    if (editReceipt.status !== "accepted") {
+      return { ok: false, error: `Edit did not apply (${editReceipt.status}).` };
+    }
+    // Keep the audit trail distinguishable from a UI edit: the store already
+    // wrote its own "edit" row; this marks the session-tool origin.
+    activity(store.db, args.agentId, this.now(), "agentTool:edit");
+    if (behavioral && row.state === "active") {
+      const pauseReceipt = await this.submit(operator, {
+        requestId: randomUUID(),
+        target: { hostId: this.options.hostId, agentId: args.agentId },
+        expectedRevision: editReceipt.revision,
+        intent: { kind: "pause" },
+      });
+      if (pauseReceipt.status !== "accepted") {
+        // The edit landed but the forced pause did not: report honestly
+        // instead of claiming a pause that never happened.
+        return {
+          ok: true,
+          agentId: args.agentId,
+          name: args.name,
+          revision: editReceipt.revision,
+          state: "active",
+          forcedPause: false,
+        };
+      }
+    }
+    const after = store.db.prepare("SELECT revision,state FROM agents WHERE id=?").get(args.agentId) as
+      | { revision: number; state: string }
+      | undefined;
+    return {
+      ok: true,
+      agentId: args.agentId,
+      name: args.name,
+      revision: after?.revision ?? editReceipt.revision,
+      state: after?.state === "active" ? "active" : "paused",
+      forcedPause: behavioral && row.state === "active",
+    };
   }
 
   stopAll(): Promise<Receipt> {

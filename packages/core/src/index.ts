@@ -399,6 +399,7 @@ export * from "./host-tool-preferences";
 export * from "./capabilities";
 export * from "./event-filter";
 export * from "./host-bridge";
+export * from "./agents/agent-tool-args";
 export * from "./html-artifact";
 export * from "./browser-pane";
 export * from "./device-pane";

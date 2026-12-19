@@ -22,6 +22,7 @@
     "./agents/templates": "./src/agents/templates.ts",
     "./agents/template-catalog": "./src/agents/template-catalog.ts",
     "./agents/store-studio": "./src/agents/store-studio.ts",
+    "./agents/agent-tool-args": "./src/agents/agent-tool-args.ts",
     "./agents/store-participation": "./src/agents/store-participation.ts",
     "./carryover-context": "./src/carryover-context.ts",
     "./model-role": "./src/model-role.ts",

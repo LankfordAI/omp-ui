@@ -241,6 +241,7 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
           page={base}
           initialMode={view.createMode ?? createMode}
           initialSessionId={view.promoteSessionId ?? undefined}
+          proposalDraft={view.proposalDraft ?? undefined}
           onCancel={() => navigate("team")}
         />
       ) : view.page === "catalog" && workspaceV1 ? (

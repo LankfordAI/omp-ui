@@ -759,6 +759,7 @@ const VALID_ARGS = {
   setCustomizationsSources: [{ githubMcp: true, skillsSh: true, skillshare: true }],
   setSettledRetentionDays: [30],
   setSettledRetentionNoticeSeen: [true],
+  agentsProposalConsumed: ["tab-1"],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {
