@@ -518,4 +518,27 @@ describe("HibernationTracker lazy deadline timer", () => {
       vi.useRealTimers();
     }
   });
+
+  it("re-arms the full idle window when a real frame arrives after suspendForVerdict", async () => {
+    vi.useFakeTimers();
+    try {
+      const { tracker, rpcSend } = harness({ hibernateIdleMinutes: 60 });
+      tracker.onFrame(TAB, { type: "turn_end" } as RpcFrame);
+      tracker.suspendForVerdict(TAB);
+
+      // A real frame arrives 1m after verdict — must overwrite the 30m settle timer with the 60m idle window.
+      await vi.advanceTimersByTimeAsync(60_000);
+      tracker.onFrame(TAB, { type: "turn_end" } as RpcFrame);
+
+      // At t=31m (30m after frame, past the original 30m settle deadline), must NOT probe early.
+      await vi.advanceTimersByTimeAsync(WINDOW);
+      expect(rpcSend).not.toHaveBeenCalled();
+
+      // At t=61m (60m after the frame), the full idle window lapses and probes.
+      await vi.advanceTimersByTimeAsync(WINDOW);
+      expect(rpcSend).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

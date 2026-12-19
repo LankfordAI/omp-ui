@@ -404,11 +404,12 @@ export function readCurrentSessionBranchTail(
   // to the full branch parse so anchor occurrence indices stay 100% identical.
   if (entries.length === 2 && fileSize > TAIL_READ_BYTES) {
     const tailAnchorNeedles = entries.map((e) => {
-      // Search for a bounded raw JSON substring (first 128 chars) so even a
-      // chunked/block-split prior occurrence triggers the safe fallback.
+      // Encode the full JSON string body to UTF-8 first, then slice to <= 128
+      // bytes without ever splitting a UTF-16 surrogate pair (which would turn
+      // into U+FFFD and miss a genuine duplicate) or breaking a UTF-8 sequence.
       const encoded = JSON.stringify(e.text);
-      const inner = encoded.slice(1, -1);
-      return Buffer.from(inner.slice(0, 128), "utf8");
+      const fullBuf = Buffer.from(encoded.slice(1, -1), "utf8");
+      return fullBuf.length <= 128 ? fullBuf : fullBuf.subarray(0, 128);
     });
     const prefixFd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     let duplicateCandidate = false;

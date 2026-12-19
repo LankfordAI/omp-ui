@@ -229,7 +229,7 @@ export class HibernationTracker implements FrameObserver {
       if (this.timers.has(tabId)) this.stopTimer(tabId);
       return;
     }
-    if (!this.timers.has(tabId) || minutes < rec.armedMinutes) {
+    if (!this.timers.has(tabId) || rec.armedMinutes === 0 || minutes < rec.armedMinutes) {
       this.armHibernateTimer(tabId);
     }
   }
