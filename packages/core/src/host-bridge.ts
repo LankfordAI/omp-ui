@@ -18,6 +18,12 @@ import {
   ROUTINE_SCRIPT_MAX,
   ROUTINE_TIMEOUT_MAX_MINUTES,
 } from "./routine";
+import {
+  AGENT_AVATAR_MAX,
+  AGENT_INSTRUCTIONS_MAX as AGENT_TOOL_INSTRUCTIONS_MAX,
+  AGENT_NAME_MAX,
+  AGENT_PURPOSE_MAX_BYTES,
+} from "./agents/agent-tool-args";
 import { issueDraftTool, issueFileTool } from "./issue-tool";
 import { themeListTool, themeSetTool, themeTool } from "./theme-tool";
 import {
@@ -170,6 +176,8 @@ export interface HostToolOptions {
    *  Requires artifacts: true; ignored when artifacts is false. */
   artifactCapture?: boolean;
   routines: boolean;
+  /** Registers the three discoverable agent-authoring tools; gated on Persistent Agents and a local, non-private, interactive session. */
+  agents?: boolean;
   swarmRole?: SwarmHostToolRole;
   planReviewRole?: PlanReviewHostToolRole;
   secrets?: boolean;
@@ -189,8 +197,14 @@ export const ROUTINE_DRY_RUN_TOOL_NAME = "omp-ui_routines_dry_run";
 export const ROUTINE_TOOL_CATALOG_TOOL_NAME = "omp-ui_routines_tool_catalog";
 /** Run one hook command on demand behind `routines:testScript`; nothing persisted. (#1311) */
 export const ROUTINE_TEST_SCRIPT_TOOL_NAME = "omp-ui_routines_test_script";
+/** Stage a Persistent agent create proposal; writes nothing — only the human's Create in the Team dialog persists. */
+export const AGENTS_PROPOSE_CREATE_TOOL_NAME = "omp-ui_agents_propose_create";
+/** Fenced identity edit on the local owner; a behavioral change forces the agent paused. */
+export const AGENTS_UPDATE_TOOL_NAME = "omp-ui_agents_update";
+/** Read-only identity roster projection; never memory, messages, grants, outputs, or bindings. */
+export const AGENTS_LIST_TOOL_NAME = "omp-ui_agents_list";
 
-/** Notify (discoverable), render_html, and render_ui (essential) are always present; registered vaults enable the ten essential vault tools; the session gate enables essential omp-ui_session_dispatch and omp-ui_project_list plus discoverable session follow-ups and omp-ui_project_add; the fleet host gate enables the six discoverable remote fleet tools; the device agent-access setting enables essential omp-ui_device; the theme agent-access setting enables discoverable omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list; the issue agent-access setting enables discoverable omp-ui_issue_draft and omp-ui_issue_file; artifacts + artifactCapture enables essential omp-ui_artifact_capture; the Routines gate enables the eight discoverable routines tools; swarmRole enables essential swarm tools; the session-secrets gate enables essential omp-ui_secret_exec and omp-ui_secret_http. */
+/** Notify (discoverable), render_html, and render_ui (essential) are always present; registered vaults enable the ten essential vault tools; the session gate enables essential omp-ui_session_dispatch and omp-ui_project_list plus discoverable session follow-ups and omp-ui_project_add; the fleet host gate enables the six discoverable remote fleet tools; the device agent-access setting enables essential omp-ui_device; the theme agent-access setting enables discoverable omp-ui_theme_save, omp-ui_theme_set and omp-ui_theme_list; the issue agent-access setting enables discoverable omp-ui_issue_draft and omp-ui_issue_file; artifacts + artifactCapture enables essential omp-ui_artifact_capture; the Routines gate enables the eight discoverable routines tools; the agent-authoring gate enables the three discoverable omp-ui_agents tools; swarmRole enables essential swarm tools; the session-secrets gate enables essential omp-ui_secret_exec and omp-ui_secret_http. */
 export function hostToolsDefinition(
   opts: HostToolOptions = { vault: false, sessions: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, secrets: false },
 ): RpcHostToolDefinition[] {
@@ -236,6 +250,7 @@ export function hostToolsDefinition(
       routineToolCatalogTool(),
       routineTestScriptTool(),
     );
+  if (opts.agents) tools.push(agentProposeCreateTool(), agentUpdateTool(), agentListTool());
   const swarmRole = opts.swarmRole ?? "none";
   if (swarmRole === "coordinator") {
     tools.push(swarmCoordinatorTool(), swarmPostTool(), swarmReadTool());
@@ -594,6 +609,98 @@ function routineTestScriptTool(): RpcHostToolDefinition {
       properties: {
         projectCwd: { type: "string", description: "Registered project path the hook command runs in." },
         command: { type: "string", maxLength: ROUTINE_SCRIPT_MAX, description: "The shell command to test." },
+      },
+    },
+  };
+}
+
+/**
+ * The agent-authoring create proposal. Like `routineCreateTool`, the human is
+ * the launch: the answerer stages a draft and opens the New agent form
+ * prefilled; nothing lands in the owner database until the user presses
+ * Create. Identity fields only — grants, bindings, schedules, budgets, mode,
+ * and every other widened-access field are refused by name, not ignored.
+ */
+function agentProposeCreateTool(): RpcHostToolDefinition {
+  return {
+    name: AGENTS_PROPOSE_CREATE_TOOL_NAME,
+    loadMode: "discoverable",
+    description:
+      "Stage a Persistent agent identity proposal for the user's review when the user explicitly asks you to author a new agent. " +
+      "It writes nothing: the host opens the Team view's New agent form with your draft filled in, and the user must review every field and press Create themselves — nothing exists until they do. Never claim an agent was created until the user says they pressed Create. " +
+      `Identity fields only: name ≤ ${AGENT_NAME_MAX} characters, purpose ≤ ${AGENT_PURPOSE_MAX_BYTES} bytes, instructions ≤ ${AGENT_TOOL_INSTRUCTIONS_MAX} characters, avatar a short emoji or letter string, timeZone an IANA zone. ` +
+      "Omit modelId unless the user named a model. promoteSessionId (the session whose transcript excerpts should seed the agent) is optional; omit it for a from-scratch agent. " +
+      "Interview the user first (purpose, what it should watch out for, which model) and draft the identity from their answers; do not invent grants, schedules, or access of any kind.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name"],
+      properties: {
+        name: { type: "string", maxLength: AGENT_NAME_MAX, description: "The agent's display name." },
+        purpose: { type: "string", description: "What the agent is for, in the user's terms." },
+        instructions: { type: "string", description: "Standing instructions for the agent; reviewed by the human before Create." },
+        avatar: { type: "string", maxLength: AGENT_AVATAR_MAX, description: "Short emoji or letter avatar." },
+        modelId: { type: ["string", "null"], description: "Model selector; omit unless the user named one. null = machine default." },
+        thinkingLevel: { type: ["string", "null"], description: "Thinking level; null = machine default." },
+        timeZone: { type: "string", description: "IANA time zone, e.g. America/New_York; defaults to the session's zone." },
+        promoteSessionId: { type: "string", description: "Session id whose excerpts seed the agent (promote mode); omit for from-scratch." },
+      },
+    },
+  };
+}
+
+/**
+ * The fenced identity edit. Rides the store's own `edit` intent with the
+ * caller's `expectedRevision`, so a stale write conflicts instead of
+ * clobbering; a behavioral change (anything besides name/avatar) forces the
+ * agent paused and the answer reports it.
+ */
+function agentUpdateTool(): RpcHostToolDefinition {
+  return {
+    name: AGENTS_UPDATE_TOOL_NAME,
+    loadMode: "discoverable",
+    description:
+      "Edit an existing Persistent agent's identity fields when the user explicitly asks to change it. " +
+      "Fenced: pass the agent's current revision from omp-ui_agents_list as expectedRevision; a stale revision conflicts and you must re-list and only retry when the user confirms. " +
+      "Field-level merge: only the fields you send change; omitted keys keep their current values. " +
+      `Identity fields only: name ≤ ${AGENT_NAME_MAX} characters, purpose ≤ ${AGENT_PURPOSE_MAX_BYTES} bytes, instructions ≤ ${AGENT_TOOL_INSTRUCTIONS_MAX} characters, avatar a short emoji or letter string, timeZone an IANA zone. ` +
+      "Changing any behavioral field (purpose, instructions, modelId, thinkingLevel, timeZone) pauses the agent automatically; the user must resume it deliberately in Team. Cosmetic-only edits (name, avatar) never change state. " +
+      "Report the new revision and the pause when one happened.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["name", "agentId", "expectedRevision"],
+      properties: {
+        name: { type: "string", maxLength: AGENT_NAME_MAX, description: "The agent's new display name." },
+        agentId: { type: "string", description: "The agent id from omp-ui_agents_list." },
+        expectedRevision: { type: "integer", minimum: 1, description: "The agent's current revision (from omp-ui_agents_list)." },
+        purpose: { type: "string", description: "New purpose; omit to keep the current one. Pauses the agent." },
+        instructions: { type: "string", description: "New standing instructions; omit to keep the current ones. Pauses the agent." },
+        avatar: { type: "string", maxLength: AGENT_AVATAR_MAX, description: "New avatar; cosmetic, never pauses." },
+        modelId: { type: ["string", "null"], description: "New model selector; null resets to machine default. Pauses the agent." },
+        thinkingLevel: { type: ["string", "null"], description: "New thinking level; null resets to machine default. Pauses the agent." },
+        timeZone: { type: "string", description: "IANA time zone; omit to keep the current one. Pauses the agent." },
+      },
+    },
+  };
+}
+
+/**
+ * The read-only roster projection. Answers compact JSON of identity fields
+ * only — never memory, messages, grants, outputs, or bindings.
+ */
+function agentListTool(): RpcHostToolDefinition {
+  return {
+    name: AGENTS_LIST_TOOL_NAME,
+    loadMode: "discoverable",
+    description:
+      "List the local owner's Persistent agents as compact JSON: identity fields, revision, and state only — never memory, messages, grants, outputs, or bindings. " +
+      "Pass agentId for one agent. Use the revision you get back as expectedRevision for omp-ui_agents_update.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "One agent's id; omit for the whole roster." },
       },
     },
   };

@@ -1853,6 +1853,7 @@ export function createLifecycleSlice(
       ),
       ...focusOn(tabId),
     }));
+    get().surfacePendingAgentProposal(tabId);
   };
 
   const hideTab = (tabId: string): void => {
