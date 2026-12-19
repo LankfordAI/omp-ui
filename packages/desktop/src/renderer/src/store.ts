@@ -792,6 +792,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onAgentAlertOpen?.((itemId) => get().openAgents({ page: "queue", itemId }));
       backend.onAgentsChanged?.((hostId, seq) => get().invalidateAgents(hostId, seq, false));
       backend.onRemoteAgentsChanged?.((instanceId, seq) => get().invalidateAgents(instanceId, seq, true));
+      // A session's model staged an agent create proposal: open the New agent
+      // form prefilled when that session's tab is the active one.
+      backend.onAgentsProposal?.((tabId, draft) => get().stageAgentProposal(tabId, draft));
       window.addEventListener("offline", () => get().clearAgents());
       window.addEventListener("online", () => get().syncAgents());
       backend.onRoutinesState((routines) => get().replaceRoutines(routines));

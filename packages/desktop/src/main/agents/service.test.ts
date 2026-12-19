@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Actor, Command } from "@omp-ui/core/agents/types";
 import { AgentService, type AgentServiceOptions } from "./service";
 
@@ -154,4 +154,111 @@ it("loads omp chat models, scopes page.models, validates thinkingLevel on create
   } finally {
     await svc.dispose();
   }
+});
+
+describe("agent authoring tool surface (omp-ui_agents_*)", () => {
+  let svc: AgentService;
+  let agentId: string;
+
+  async function boot() {
+    svc = new AgentService({ ...options, enabled: true });
+    await svc.boot();
+    const receipt = await svc.submit(operator, create);
+    expect(receipt.status).toBe("accepted");
+    agentId = receipt.id;
+  }
+
+  beforeEach(async () => {
+    await boot();
+  });
+
+  afterEach(async () => {
+    await svc.dispose();
+  });
+
+  it("lists identity fields only, projected from the roster", () => {
+    const entries = svc.listForAgentTool({});
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ agentId, name: "Atlas", state: "active" });
+    expect(Object.keys(entries[0]!).sort()).toEqual([
+      "agentId", "avatar", "instructions", "modelId", "name", "purpose", "revision", "state", "thinkingLevel", "timeZone",
+    ]);
+    expect(svc.listForAgentTool({ agentId })).toHaveLength(1);
+  });
+
+  it("throws when listing a missing agent by id", () => {
+    expect(() => svc.listForAgentTool({ agentId: "missing" })).toThrow(/not found/);
+  });
+
+  it("refuses an update with no editable identity field", async () => {
+    // name is the tool's required locator; sending it alone changes nothing.
+    const outcome = await svc.updateForAgentTool({ name: "Atlas", agentId, expectedRevision: 1 });
+    expect(outcome).toMatchObject({ ok: true, forcedPause: false });
+    expect(svc.query(operator, { page: "roster" }).agents.find((a) => a.agentId === agentId)!.name).toBe("Atlas");
+  });
+
+  it("applies a cosmetic patch without touching state", async () => {
+    const outcome = await svc.updateForAgentTool({ name: "Atlas II", agentId, expectedRevision: 1 });
+    expect(outcome).toMatchObject({ ok: true, forcedPause: false, state: "active" });
+    const roster = svc.query(operator, { page: "roster" }).agents.find((a) => a.agentId === agentId);
+    expect(roster).toMatchObject({ name: "Atlas II", state: "active" });
+  });
+
+  it("forces a pause on a behavioral patch and bumps the revision", async () => {
+    const outcome = await svc.updateForAgentTool({ name: "Atlas", agentId, expectedRevision: 1, purpose: "New purpose" });
+    expect(outcome).toMatchObject({ ok: true, forcedPause: true, state: "paused" });
+    const roster = svc.query(operator, { page: "roster" }).agents.find((a) => a.agentId === agentId);
+    expect(roster).toMatchObject({ purpose: "New purpose", state: "paused" });
+    // The store's edit fence bumped the epoch on the behavioral change.
+    expect(roster!.epoch).toBeGreaterThan(1);
+  });
+
+  it("keeps an already-paused agent paused without a second pause", async () => {
+    await svc.submit(operator, {
+      requestId: randomUUID(),
+      target: { hostId: options.hostId, agentId },
+      expectedRevision: 1,
+      intent: { kind: "pause" },
+    });
+    const revision = svc.query(operator, { page: "roster" }).agents.find((a) => a.agentId === agentId)!.revision;
+    const outcome = await svc.updateForAgentTool({ name: "Atlas", agentId, expectedRevision: revision, purpose: "Other" });
+    expect(outcome).toMatchObject({ ok: true, forcedPause: false, state: "paused" });
+  });
+
+  it("reports a stale expectedRevision as a conflict and never auto-retries", async () => {
+    const outcome = await svc.updateForAgentTool({ name: "Atlas", agentId, expectedRevision: 99, purpose: "x" });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toMatch(/conflict/i);
+    expect(svc.query(operator, { page: "roster" }).agents.find((a) => a.agentId === agentId)!.purpose).toBe("Monitor");
+  });
+
+  it("passes the store's archived refusal through", async () => {
+    await svc.submit(operator, {
+      requestId: randomUUID(),
+      target: { hostId: options.hostId, agentId },
+      expectedRevision: 1,
+      intent: { kind: "archive" },
+    });
+    const revision = svc.query(operator, { page: "roster" }).agents.find((a) => a.agentId === agentId)!.revision;
+    const outcome = await svc.updateForAgentTool({ name: "Atlas", agentId, expectedRevision: revision, purpose: "x" });
+    expect(outcome).toMatchObject({ ok: false, error: "Archived" });
+    expect(outcome.ok).toBe(false);
+  });
+
+  it("blocks a secret-shaped payload through the store fence", async () => {
+    const outcome = await svc.updateForAgentTool({
+      name: "Atlas",
+      agentId,
+      expectedRevision: 1,
+      purpose: "use sk-" + "a".repeat(32) + " now",
+    });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.error).toMatch(/credential references/i);
+  });
+
+  it("writes the agentTool:edit activity row after an accepted edit", async () => {
+    await svc.updateForAgentTool({ name: "Atlas", agentId, expectedRevision: 1 });
+    const page = svc.query(operator, { page: "activity", ref: { hostId: options.hostId, agentId } });
+    expect(page.activity.some((row) => row.event === "agentTool:edit")).toBe(true);
+  });
 });

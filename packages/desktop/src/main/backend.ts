@@ -301,6 +301,16 @@ import {
   type SwarmWorkerToolReplyPayload,
   type SwarmRoleModels,
 } from "@omp-ui/core";
+import {
+  isAgentAuthoringSessionEligible,
+  type AgentProposalDraft,
+  type AgentToolCreateArgs,
+  type AgentToolListArgs,
+  type AgentToolListEntry,
+  type AgentToolUpdateArgs,
+  type AgentToolUpdateOutcome,
+} from "@omp-ui/core/agents/agent-tool-args";
+import { hasSecretPayload } from "@omp-ui/core/agents/store-studio";
 import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
@@ -833,6 +843,15 @@ export class MainBackend {
         onTurnEnded: (tabId) => this.pullRequests?.onTurnEnded(tabId),
         planReviews: () => this.planReviews,
       agents: () => this.agents,
+        // The agent-authoring host tools (omp-ui_agents_*): lazy like `agents`
+        // — AgentService is constructed after this manager. Propose-create
+        // stages into the SessionManager's RAM registry and broadcasts the
+        // draft; update and list ride the service's fenced paths.
+        agentAuthoring: {
+          proposeCreate: (tabId, args) => this.stageAgentProposal(tabId, args),
+          update: (tabId, args) => this.agentToolUpdate(tabId, args),
+          list: (tabId, args) => this.agentToolList(tabId, args),
+        },
         attention: this.notifier,
         breadcrumb: this.breadcrumbs,
         spawnGate: this.spawnGate,
@@ -2085,6 +2104,67 @@ export class MainBackend {
       this.exportInFlight = false;
     }
   }
+  /**
+   * The call-time authoring gate: the tool roster is only recomputed on rpc
+   * launch, so a Persistent Agents flip (or a privacy change) after launch
+   * must still refuse every `omp-ui_agents_*` call here.
+   */
+  private agentsAuthoringGate(tabId: string): boolean {
+    if (this.registry.getSetting("persistentAgentsEnabled") !== true || !this.agents.isReady()) return false;
+    return isAgentAuthoringSessionEligible(this.registry.findSession(tabId));
+  }
+
+  private async agentToolUpdate(tabId: string, args: AgentToolUpdateArgs): Promise<AgentToolUpdateOutcome> {
+    if (!this.agentsAuthoringGate(tabId)) return { ok: false, error: "Persistent Agents is disabled on this host" };
+    return this.agents.updateForAgentTool(args);
+  }
+
+  private async agentToolList(tabId: string, args: AgentToolListArgs): Promise<AgentToolListEntry[]> {
+    if (!this.agentsAuthoringGate(tabId)) throw new Error("Persistent Agents is disabled on this host");
+    return this.agents.listForAgentTool(args);
+  }
+
+  /**
+   * The `omp-ui_agents_propose_create` answerer's staging step: re-check the
+   * gate and owner at call time (the roster can lag a setting flip), reject
+   * secret-shaped text, stage the draft in the SessionManager's RAM registry,
+   * and broadcast it to this app's renderers. Never writes SQLite.
+   */
+  private async stageAgentProposal(
+    tabId: string,
+    args: AgentToolCreateArgs,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!this.agentsAuthoringGate(tabId)) {
+      return { ok: false, error: "Persistent Agents is disabled on this host" };
+    }
+    if (args.promoteSessionId !== undefined) {
+      const callerSessionId = this.registry.findSession(tabId)?.sessionId ?? null;
+      if (callerSessionId === null || args.promoteSessionId !== callerSessionId) {
+        return { ok: false, error: "promoteSessionId must match the calling session" };
+      }
+    }
+    const timeZone = args.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? "UTC";
+    const draft: AgentProposalDraft = {
+      hostId: this.registry.getSetting("instanceId"),
+      name: args.name,
+      purpose: args.purpose,
+      instructions: args.instructions,
+      avatar: args.avatar,
+      modelId: args.modelId,
+      thinkingLevel: args.thinkingLevel,
+      timeZone,
+      promoteSessionId: args.promoteSessionId ?? null,
+      proposedAtMs: Date.now(),
+    };
+    const payload = JSON.stringify(draft);
+    if (hasSecretPayload(payload)) {
+      return { ok: false, error: "Use credential references only" };
+    }
+    this.sessions.stageAgentProposal(tabId, draft);
+    this.sendToRenderers(CH.onAgentsProposal, [tabId, draft]);
+    return { ok: true };
+  }
+
   /**
    * Electron IPC and remote WebSocket share the channel table, with desktop-only
    * consent changes explicitly refused for remote clients.
@@ -3422,6 +3502,9 @@ export class MainBackend {
         [CH.devicePaneSetOpen]: (tabId: string, open: boolean) =>
           this.sessions.devicePaneSetOpen(tabId, open),
         [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => this.sessions.clientRpcSend(tabId, cmd),
+        [CH.agentsProposalConsumed]: (tabId: string) => {
+          this.sessions.forgetAgentProposal(tabId);
+        },
         [CH.tabViewed]: (clientId: string, tabId: string | null) =>
           this.sessions.setViewedTab(clientId, tabId),
         [CH.reportStallCap]: (tabId: string, paused: boolean) =>

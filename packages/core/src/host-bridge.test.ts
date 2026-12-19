@@ -811,6 +811,77 @@ describe("routine tool schemas (#1311)", () => {
   });
 });
 
+describe("agent authoring tool schemas", () => {
+  const byName = new Map(
+    hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, agents: true })
+      .filter((tool) => tool.name.startsWith("omp-ui_agents_"))
+      .map((tool) => [tool.name, tool]),
+  );
+
+  it("registers exactly the three discoverable tools behind the gate", () => {
+    expect([...byName.keys()]).toEqual([
+      "omp-ui_agents_propose_create",
+      "omp-ui_agents_update",
+      "omp-ui_agents_list",
+    ]);
+    for (const tool of byName.values()) {
+      expect(tool.loadMode).toBe("discoverable");
+      expect(tool.parameters).toMatchObject({ type: "object", additionalProperties: false });
+    }
+  });
+
+  it("registers none of them by default or when agents is false", () => {
+    for (const opts of [hostToolsDefinition(), hostToolsDefinition({ vault: false, fleet: false, device: false, theme: false, issues: false, artifacts: false, routines: false, agents: false })]) {
+      expect(opts.map((tool) => tool.name).filter((name) => name.startsWith("omp-ui_agents_"))).toEqual([]);
+    }
+  });
+
+  it("gives the tools exact required keys and identity-only properties", () => {
+    expect(byName.get("omp-ui_agents_propose_create")!.parameters.required).toEqual(["name"]);
+    expect(byName.get("omp-ui_agents_update")!.parameters.required).toEqual(["name", "agentId", "expectedRevision"]);
+    expect(byName.get("omp-ui_agents_list")!.parameters.required ?? []).toEqual([]);
+    const createProps = byName.get("omp-ui_agents_propose_create")!.parameters.properties as Record<string, unknown>;
+    expect(Object.keys(createProps).sort()).toEqual([
+      "avatar",
+      "instructions",
+      "modelId",
+      "name",
+      "promoteSessionId",
+      "purpose",
+      "thinkingLevel",
+      "timeZone",
+    ]);
+    const updateProps = byName.get("omp-ui_agents_update")!.parameters.properties as Record<string, unknown>;
+    expect(Object.keys(updateProps).sort()).toEqual([
+      "agentId",
+      "avatar",
+      "expectedRevision",
+      "instructions",
+      "modelId",
+      "name",
+      "purpose",
+      "thinkingLevel",
+      "timeZone",
+    ]);
+    // The scope guard: no access-widening field is expressible in any schema.
+    for (const forbidden of ["grants", "bindings", "schedules", "mode", "learning", "dailyMicroUsd", "setPrimary", "state", "resume"]) {
+      expect(createProps).not.toHaveProperty(forbidden);
+      expect(updateProps).not.toHaveProperty(forbidden);
+    }
+  });
+
+  it("registers the tools after the routines block when both gates are on", () => {
+    const names = hostToolsDefinition({
+      vault: false, fleet: false, device: false, theme: false, issues: false,
+      artifacts: false, routines: true, agents: true,
+    }).map((tool) => tool.name);
+    const routinesEnd = names.lastIndexOf("omp-ui_routines_test_script");
+    const agentsStart = names.indexOf("omp-ui_agents_propose_create");
+    expect(routinesEnd).toBeGreaterThanOrEqual(0);
+    expect(agentsStart).toBe(routinesEnd + 1);
+  });
+});
+
 describe("swarm tool schemas (ADR-0103)", () => {
   const baseOpts = {
     vault: false,
