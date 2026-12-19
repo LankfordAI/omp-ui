@@ -38,13 +38,17 @@ export { parseRemoteWebUrl, pullRequestUrl, resolveBranchPushRemote } from "./pr
 export {
   allPullRequestsMerged,
   listBranchPullRequests,
+  listRepositoryPullRequests,
   parsePullRequestLinks,
   parsePullRequestNodes,
+  PR_ALIASES_PER_QUERY,
+  PR_BRANCHES_PER_QUERY,
   runGh,
   type GhResult,
   type GhRunner,
   type PullRequestLookup,
   type PullRequestLookupFailure,
+  type RepositoryPullRequestLookup,
 } from "./pull-requests";
 export {
   addWorktree,

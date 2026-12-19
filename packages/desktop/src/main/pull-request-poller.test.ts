@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AutoSettledSession, OwnedSessionRecord, PullRequestLink, PullRequestLookup } from "@omp-ui/core";
+import type {
+  AutoSettledSession,
+  OwnedSessionRecord,
+  PullRequestLink,
+  PullRequestLookup,
+  RepositoryPullRequestLookup,
+} from "@omp-ui/core";
 import {
   PR_POLL_FOCUSED_MS,
   PR_REFRESH_COOLDOWN_MS,
@@ -800,5 +806,111 @@ describe("PullRequestPoller (issue #985)", () => {
     // Auto-settle triggers on builder (which settles the nested planner atomically)
     expect(h.settle).toHaveBeenCalledWith("t-builder");
     expect(h.settle).not.toHaveBeenCalledWith("t-planner");
+  });
+
+  it("polls checkout sessions with linked PRs by number, auto-settles on merge, and never reclaims a worktree", async () => {
+    const checkout = ownedSessionRecord({
+      tabId: "t-checkout",
+      projectCwd: "/repo",
+      worktree: null,
+      pullRequests: [{ number: 42, url: "https://github.com/o/r/pull/42", state: "open", checks: null }],
+    });
+    const emptyCheckout = ownedSessionRecord({
+      tabId: "t-empty",
+      projectCwd: "/other-repo",
+      worktree: null,
+      pullRequests: [],
+    });
+    let byNumber = new Map<number, PullRequestLink>([
+      [42, { number: 42, url: "https://github.com/o/r/pull/42", state: "open", checks: "passing" }],
+    ]);
+    const lookupRepo = vi.fn(
+      async (): Promise<RepositoryPullRequestLookup> => ({ ok: true, byBranch: new Map(), byNumber }),
+    );
+    const settle = vi.fn(async () => true);
+    const reclaimMergedWorktree = vi.fn(async () => true);
+    const broadcast = vi.fn();
+    const announced: AutoSettledSession[][] = [];
+    const poller = new PullRequestPoller({
+      sessions: () => [checkout, emptyCheckout],
+      updateSession: (tabId, patch) => {
+        const rec = [checkout, emptyCheckout].find((r) => r.tabId === tabId)!;
+        Object.assign(rec, patch);
+      },
+      autoSettleDefault: () => true,
+      isLive: () => true,
+      liveStartedAt: () => 1_000,
+      isTurnRunning: () => false,
+      settle,
+      reclaimMergedWorktree,
+      broadcast,
+      announceSettled: (s) => announced.push(s),
+      isFocused: () => true,
+      lookupRepo,
+    });
+
+    // First poll updates checks for checkout session and skips emptyCheckout's repo.
+    await poller.poll();
+    expect(lookupRepo).toHaveBeenCalledTimes(1);
+    expect(lookupRepo).toHaveBeenCalledWith("/repo", { branches: [], numbers: [42] });
+    expect(checkout.pullRequests[0]?.checks).toBe("passing");
+    expect(settle).not.toHaveBeenCalled();
+
+    // Second poll observes open -> merged and auto-settles without calling reclaimMergedWorktree.
+    byNumber = new Map([
+      [42, { number: 42, url: "https://github.com/o/r/pull/42", state: "merged", checks: "passing", mergedAtMs: 2_000 }],
+    ]);
+    await poller.poll();
+    expect(checkout.pullRequests[0]?.state).toBe("merged");
+    expect(settle).toHaveBeenCalledWith("t-checkout");
+    expect(reclaimMergedWorktree).not.toHaveBeenCalled();
+    expect(announced).toHaveLength(1);
+  });
+
+  it("preserves existing checkout PR links (keep-last rule) when byNumber omits a PR and refreshes on onTurnEnded", async () => {
+    vi.useFakeTimers();
+    const initial: PullRequestLink = {
+      number: 55,
+      url: "https://github.com/o/r/pull/55",
+      state: "open",
+      checks: "pending",
+    };
+    const checkout = ownedSessionRecord({
+      tabId: "t-checkout",
+      projectCwd: "/repo",
+      worktree: null,
+      pullRequests: [initial],
+    });
+    const lookupRepo = vi.fn(
+      async (): Promise<RepositoryPullRequestLookup> => ({ ok: true, byBranch: new Map(), byNumber: new Map() }),
+    );
+    const broadcast = vi.fn();
+    const poller = new PullRequestPoller({
+      sessions: () => [checkout],
+      updateSession: (_tabId, patch) => Object.assign(checkout, patch),
+      autoSettleDefault: () => true,
+      isLive: () => true,
+      isTurnRunning: () => false,
+      settle: vi.fn(async () => true),
+      broadcast,
+      announceSettled: vi.fn(),
+      isFocused: () => true,
+      lookupRepo,
+    });
+    try {
+      poller.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lookupRepo).toHaveBeenCalledTimes(1);
+      expect(checkout.pullRequests).toEqual([initial]);
+      expect(broadcast).not.toHaveBeenCalled();
+
+      poller.onTurnEnded("t-checkout");
+      await vi.advanceTimersByTimeAsync(PR_REFRESH_DEBOUNCE_MS);
+      expect(lookupRepo).toHaveBeenCalledTimes(2);
+      expect(checkout.pullRequests).toEqual([initial]);
+    } finally {
+      await poller.dispose();
+      vi.useRealTimers();
+    }
   });
 });
