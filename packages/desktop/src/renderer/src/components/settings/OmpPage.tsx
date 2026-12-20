@@ -169,7 +169,7 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
     "Enable plan mode (default on). Off blocks native plan-mode entry. Changes apply to sessions started afterwards.",
   // omp 19.8.3 (issue #1836)
   "spotlight.experiment.enabled":
-    "Turns the Spotlight experiment on for new and resumed sessions (default off). Every Spotlight request — tool-output shaping, find ranking, spotlight compaction, omp spot — checks it when sent, so turning it off stops them mid-session. A Stencil sign-in alone no longer enables Spotlight. PI_SPOTLIGHT_EXPERIMENT overrides it. Changes apply to sessions started afterwards.",
+    "Turns the Spotlight experiment on for new and resumed sessions (default off). Every Spotlight request — tool-output shaping, find ranking, spotlight compaction, omp spot — checks it when sent, so turning it off stops them mid-session. A Stencil sign-in alone no longer enables Spotlight. PI_SPOTLIGHT_EXPERIMENT overrides it.",
   // omp 19.8.3 (issue #1836)
   "btw.inject":
     "When on, /btw answers wrap a steering prompt you ask for in <inject>…</inject> (default off); Alt+I (app.btw.inject) sends it to the main session — a steer while it runs, else a new turn. RPC btw follows this setting when inject is omitted. Changes apply to sessions started afterwards.",
