@@ -192,6 +192,9 @@ let shellExitCb: ((tabId: string, code: number) => void) | null = null;
 
 const mockBackend = {
   getState: vi.fn(async () => backendState),
+  handoffPreview: vi.fn(),
+  continueOnHost: vi.fn(),
+  onHandoffProgress: vi.fn(),
   rpcSend: vi.fn((tabId: string, cmd: Record<string, unknown>) => {
     sent.push({ tabId, cmd });
   }),

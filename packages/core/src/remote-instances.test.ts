@@ -103,6 +103,31 @@ describe("sidebar snooze routing (issue #935)", () => {
 
 });
 
+describe("session handoff proxy routing (issue #1858)", () => {
+  const hostLegs = [
+    "session:handoff-info",
+    "session:handoff-stop",
+    "session:handoff-git-open",
+    "session:handoff-preflight",
+    "session:handoff-git-cleanup",
+    "session:handoff-finish",
+    "session:handoff-mark-moved",
+    "session:ingest-abort",
+  ];
+
+  it("proxies every source/target host leg and ingest abort to joined instances", () => {
+    for (const channel of hostLegs) expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(true);
+  });
+
+  it("keeps acting-app orchestration, preview, and progress local-only", () => {
+    for (const channel of ["session:handoffPreview", "session:continueOnHost", "session:handoffProgress"]) {
+      expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(false);
+      expect(TAB_ROUTED_REQUESTS.has(channel), channel).toBe(false);
+      expect(REMOTE_TAB_EVENTS.has(channel), channel).toBe(false);
+    }
+  });
+});
+
 describe("knowledge vault channels (issue #764)", () => {
   // The registry and Obsidian's vault list are host-local: no vault:* channel
   // but the names-only list is proxied to a joined instance.

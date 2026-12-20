@@ -810,6 +810,9 @@ export async function prepareResumeRecord(
   record: OwnedSessionRecord,
   deps: PrepareResumeDeps,
 ): Promise<OwnedSessionRecord> {
+    if (record.movedTo != null) {
+      throw new Error(`this session was moved to ${record.movedTo.label} — open it there`);
+    }
     if (record.worktree && !fs.existsSync(record.worktree.path)) {
       throw new Error(
         "this session's worktree checkout is gone — delete the session from the sidebar",

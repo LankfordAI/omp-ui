@@ -614,20 +614,20 @@ export class FleetGitBundleService {
       const dirtyCount = await countDirtyEntries(worktreePath, this.#runGit);
       const hasSubmodules = hasSubmodulesFile(worktreePath);
 
-      let targetSha: string | null;
       let resolvedBranch = req.branch;
-      if (req.includeDirty === true && dirtyCount > 0) {
-        targetSha = await snapshotWipCommit(worktreePath, this.#runGit);
-      } else {
-        targetSha = await resolveCommitSha(worktreePath, req.branch, this.#runGit);
-        if (targetSha === null) {
-          targetSha = await resolveCommitSha(worktreePath, "HEAD", this.#runGit);
-          resolvedBranch = "HEAD";
-        }
+      let branchSha = await resolveCommitSha(worktreePath, resolvedBranch, this.#runGit);
+      if (branchSha === null) {
+        branchSha = await resolveCommitSha(worktreePath, "HEAD", this.#runGit);
+        resolvedBranch = "HEAD";
       }
-      if (targetSha === null) {
+      if (branchSha === null) {
         return { status: "refused", reason: `cannot resolve commit for "${req.branch}"` };
       }
+      const targetSha =
+        req.includeDirty === true && dirtyCount > 0
+          ? await snapshotWipCommit(worktreePath, this.#runGit)
+          : branchSha;
+      let bundleBaseSha: string | null = null;
 
       // Create a temporary ref pointing to targetSha so `git bundle create` always gets a named ref
       // (git bundle create rejects bare SHAs in some versions when not referenced).
@@ -648,6 +648,7 @@ export class FleetGitBundleService {
             (await isAncestorCommit(worktreePath, candidateBase, targetSha, this.#runGit))
           ) {
             baseSha = candidateBase;
+            bundleBaseSha = candidateBase;
           }
         }
 
@@ -705,6 +706,8 @@ export class FleetGitBundleService {
         branch: resolvedBranch,
         dirtyCount,
         hasSubmodules,
+        branchSha,
+        baseSha: bundleBaseSha,
       };
     } catch (err) {
       if (tempDir !== null) safeCleanupDir(tempDir);

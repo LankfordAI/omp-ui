@@ -61,6 +61,7 @@ import {
   dropLiveVoiceBadge,
   dropTuiHandoff,
   peekTabRuntime,
+  waitForSessionOwner,
   type GetState,
   type SetState,
   type StoreMachinery,
@@ -1791,6 +1792,40 @@ export function createLifecycleSlice(
     tabId: string,
     opts: { activate?: boolean; forkCheck?: boolean } = {},
   ): Promise<void> => {
+    // A moved source is read-only: follow its movedTo chain to the target row
+    // before any tab lookup or resume (issue #1858). The backend resume guard
+    // remains the safety net for direct non-renderer callers.
+    if (findRecord(get().state, tabId)?.movedTo != null) {
+      let currentTabId = tabId;
+      const visited = new Set<string>();
+      for (;;) {
+        if (visited.has(currentTabId)) {
+          get().reportError(new Error("The moved-session chain loops back on itself."));
+          return;
+        }
+        visited.add(currentTabId);
+        const ref = findRecord(get().state, currentTabId)?.movedTo ?? null;
+        if (ref === null) break;
+        let owner = findOwner(get().state, ref.tabId);
+        if (owner === undefined) {
+          const instance = findInstance(get().state, ref.instanceId);
+          if (ref.instanceId !== null && instance?.status !== "joined") {
+            get().reportError(new Error(`${instance?.nickname ?? ref.instanceId} is not joined`));
+            return;
+          }
+          owner = await waitForSessionOwner(get, ref.tabId, ref.instanceId);
+        }
+        if (owner === undefined) {
+          get().reportError(new Error(`The moved session's target on ${ref.label} did not appear`));
+          return;
+        }
+        currentTabId = ref.tabId;
+      }
+      if (currentTabId !== tabId) {
+        await openSession(currentTabId, opts);
+        return;
+      }
+    }
     // Opening/draining a session is the wholesale clear: every unseen reply
     // becomes seen, whether or not the tab ends up focused afterwards (#1037).
     if (opts.activate !== false) get().clearUnread(tabId);

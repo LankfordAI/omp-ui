@@ -27,7 +27,10 @@ import { parseRemoteWebUrl } from "./pr-url";
 const GIT_TIMEOUT_MS = 10_000;
 
 /** The remote a member clones: `origin`, else the only remote; its https web URL and how the checkout reaches it. */
-async function cloneRemote(root: string, runGit: GitRunner): Promise<{ repositoryUrl: string | null; remote: ProjectCopyRemote }> {
+export async function resolveProjectCloneUrl(
+  root: string,
+  runGit: GitRunner = git,
+): Promise<{ repositoryUrl: string | null; remote: ProjectCopyRemote }> {
   const names = await listRemoteNames(root, runGit).catch((): string[] => []);
   const name = names.includes("origin") ? "origin" : names.length === 1 ? names[0]! : null;
   if (name === null) return { repositoryUrl: null, remote: "none" };
@@ -78,7 +81,7 @@ async function scan(projectCwd: string, runGit: GitRunner): Promise<{ root: stri
   } catch {
     throw new Error(`${projectCwd} is not a git checkout`);
   }
-  const { repositoryUrl, remote } = await cloneRemote(root, runGit);
+  const { repositoryUrl, remote } = await resolveProjectCloneUrl(root, runGit);
   // `matching` names the ignored path itself (a folder only when the folder
   // matched a pattern); NUL-separated, so no quoting.
   const status = await runGit(root, ["status", "--porcelain=v1", "-z", "--ignored=matching", "--untracked-files=all"], {

@@ -3287,3 +3287,76 @@ describe("silent reclaim of empty/clean worktrees on delete (Slice 3.2)", () => 
     expect(h.mockBackend.deleteSession).toHaveBeenCalledWith(h.TAB, false);
   });
 });
+
+describe("moved-session click chain (issue #1858)", () => {
+  const SOURCE = "moved-source";
+  const TARGET = "moved-target";
+  const INSTANCE = "inst-move";
+
+  const sourceRef = { instanceId: INSTANCE, tabId: TARGET, label: "box-a", movedAtMs: 1_700_000_000_000 };
+  const backRef = { instanceId: null, tabId: SOURCE, label: "This computer", movedAtMs: 1_700_000_000_000 };
+
+  function movedState(status: "joined" | "unreachable" = "joined", includeTarget = true): BackendState {
+    const base = h.stateWithRecord("sess-1", "dormant");
+    const group = base.projects[0]!;
+    const source = { ...group.sessions[0]!, tabId: SOURCE, movedTo: sourceRef };
+    const target = { ...group.sessions[0]!, tabId: TARGET, movedFrom: backRef };
+    return makeBackendState({
+      projects: [{ ...group, sessions: [source] }],
+      remoteInstances: [
+        remoteInstance({
+          id: INSTANCE,
+          nickname: "box-a",
+          status,
+          projects: [{ ...group, sessions: includeTarget ? [target] : [] }],
+        }),
+      ],
+    });
+  }
+
+  beforeEach(() => {
+    h.mockBackend.spawnSession.mockReset();
+    h.useStore.setState({
+      state: movedState(),
+      tabs: [],
+      activeTabId: null,
+      exited: {},
+      hibernated: {},
+      errorNotices: [],
+    });
+  });
+
+  it("follows movedTo to a remote target row and resumes that tab instead of the read-only source", async () => {
+    h.mockBackend.spawnSession.mockResolvedValueOnce({ tabId: TARGET });
+    await h.useStore.getState().openSession(SOURCE);
+    expect(h.mockBackend.spawnSession).toHaveBeenCalledWith({
+      origin: "resume",
+      resumeTabId: TARGET,
+      cols: 80,
+      rows: 24,
+    });
+    expect(h.mockBackend.spawnSession).not.toHaveBeenCalledWith(expect.objectContaining({ resumeTabId: SOURCE }));
+    const st = h.useStore.getState();
+    expect(st.activeTabId).toBe(TARGET);
+    expect(st.tabs).toEqual([tabInfo({ tabId: TARGET, mode: "rpc-ui", projectCwd: "/p", instanceId: INSTANCE })]);
+  });
+
+  it("reports a loop in the moved chain before any resume", async () => {
+    const base = h.stateWithRecord("sess-1", "dormant");
+    const group = base.projects[0]!;
+    const a = { ...group.sessions[0]!, tabId: SOURCE, movedTo: { instanceId: null, tabId: TARGET, label: "This computer", movedAtMs: 1 } };
+    const b = { ...group.sessions[0]!, tabId: TARGET, movedTo: { instanceId: null, tabId: SOURCE, label: "This computer", movedAtMs: 1 } };
+    h.useStore.setState({ state: makeBackendState({ projects: [{ ...group, sessions: [a, b] }] }) });
+    await h.useStore.getState().openSession(SOURCE);
+    expect(h.mockBackend.spawnSession).not.toHaveBeenCalled();
+    expect(h.errorMessages().at(-1)).toBe("The moved-session chain loops back on itself.");
+  });
+
+  it("reports an unreachable target host immediately without polling", async () => {
+    h.useStore.setState({ state: movedState("unreachable", false), errorNotices: [] });
+    await h.useStore.getState().openSession(SOURCE);
+    expect(h.mockBackend.spawnSession).not.toHaveBeenCalled();
+    expect(h.mockBackend.refreshRemoteInstanceState).not.toHaveBeenCalled();
+    expect(h.errorMessages().at(-1)).toBe("box-a is not joined");
+  });
+});

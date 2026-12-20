@@ -12470,6 +12470,34 @@ describe("reserveCheckout & checkout-mode convertToWorktree (Slice 2)", { timeou
     expect(fs.existsSync(dirtyWt.path)).toBe(true);
   });
 
+  it("never reclaims a moved source's empty worktree on settle or merged reclaim (#1858)", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      projectCwd: project,
+      mode: "rpc-ui",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: { mint: { branch: "omp-ui/moved-clean", baseRef: "main", baseBranch: null } },
+    });
+    const rpc = rpcInstances.at(-1)!;
+    rpc.kill.mockImplementation(() => rpc.exit(0));
+    const wt = registry.sessions.find((s) => s.tabId === tabId)!.worktree!;
+    expect(fs.existsSync(wt.path)).toBe(true);
+    registry.updateSession(tabId, {
+      movedTo: { instanceId: "inst-a", tabId: "target-tab", label: "box-a", movedAtMs: 1_700_000_000_000 },
+    });
+
+    await manager.settleSession(tabId);
+    expect(registry.sessions.find((s) => s.tabId === tabId)!.worktree?.path).toBe(wt.path);
+    expect(fs.existsSync(wt.path)).toBe(true);
+    await expect(manager.reclaimMergedWorktree(tabId)).resolves.toBe(false);
+    expect(fs.existsSync(wt.path)).toBe(true);
+  });
+
   it("serializes empty-worktree reclaim in settleSession against a concurrent resume", async () => {
     const { manager, registry } = setup({ mode: "rpc-ui" });
     const project = await gitProject(base);

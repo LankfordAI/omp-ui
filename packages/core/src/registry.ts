@@ -6,6 +6,7 @@ import { isApprovalMode } from "./approval";
 import { councilDocumentFromLegacy, isCouncilDocument, type CouncilDocument } from "./council-config";
 import { isSubagentModelMap, type SubagentModelMap } from "./subagent-model";
 import { parseProposedPlans } from "./plan";
+import { parseSessionMoveRef } from "./session-handoff";
 import { parseVaultRegistry } from "./vault-registry";
 import { isKnowledgeHome } from "./vault-shared";
 import { isHeldPrompt } from "./held-prompt";
@@ -1309,6 +1310,10 @@ function parseRegistryData(raw: unknown): RegistryData | null {
         reminderAtMs: !snoozed && settledAtMs === null ? (s.reminderAtMs ?? null) : null,
         pinnedAtMs: s.pinnedAtMs ?? null,
         settledAtMs,
+        // Handoff provenance post-dates schema-1; absent or malformed normalizes
+        // to null so the record survives.
+        movedTo: parseSessionMoveRef(s.movedTo),
+        movedFrom: parseSessionMoveRef(s.movedFrom),
         // Never a validity gate (the councilRoster rule): a malformed held prompt
         // (issue #986) normalizes to null so the session always survives.
         heldPrompt: isHeldPrompt(s.heldPrompt) ? s.heldPrompt : null,

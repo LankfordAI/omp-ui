@@ -55,9 +55,36 @@ import {
   disposeLiveSwitch,
   resetLiveSwitchForTests,
 } from "./live-switch";
-import { findRecord } from "./view";
+import { findOwner, findRecord, type SessionOwner } from "./view";
 
 export type SetState = StoreApi<UiStore>["setState"];
+
+/**
+ * Waits for a moved target session's owner to land in renderer state
+ * (issue #1858): refreshes a remote instance once if the owner is absent,
+ * then polls findOwner every 50 ms up to the timeout.
+ */
+export async function waitForSessionOwner(
+  get: GetState,
+  tabId: string,
+  instanceId: string | null,
+  timeoutMs = 5000,
+): Promise<SessionOwner | undefined> {
+  const existing = findOwner(get().state, tabId);
+  if (existing !== undefined) return existing;
+  if (instanceId !== null) {
+    await backend.refreshRemoteInstanceState(instanceId).catch(() => undefined);
+  }
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const owner = findOwner(get().state, tabId);
+    if (owner !== undefined) return owner;
+    if (Date.now() >= deadline) return undefined;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    setTimeout(resolve, 50);
+    await promise;
+  }
+}
 export type GetState = StoreApi<UiStore>["getState"];
 
 export interface Watchers {

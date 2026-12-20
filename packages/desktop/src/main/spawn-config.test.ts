@@ -22,6 +22,7 @@ import {
   writeRpcOverlays,
   writeSessionOverlays,
   resolveSkillOverrides,
+  prepareResumeRecord,
   type RpcBridgeWriters,
 } from "./spawn-config";
 import { ownedSessionRecord } from "./test/fixtures";
@@ -935,6 +936,25 @@ describe("resolveSkillOverrides (issue #1431)", () => {
         env,
       ),
     ).toBeNull();
+  });
+});
+
+describe("moved session resume guard (issue #1858)", () => {
+  it("refuses a moved source before worktree or transcript checks", async () => {
+    const updateSession = vi.fn();
+    const record = ownedSessionRecord({
+      tabId: "moved-source",
+      movedTo: { instanceId: "inst-a", tabId: "target-tab", label: "box-a", movedAtMs: 1_700_000_000_000 },
+      worktree: { path: "/missing-worktree", branch: "feature/x", base: "main" },
+    });
+    await expect(
+      prepareResumeRecord(record, {
+        sessionsRoot: "/missing-sessions",
+        archiveRoot: "/missing-archive",
+        updateSession,
+      }),
+    ).rejects.toThrow("this session was moved to box-a — open it there");
+    expect(updateSession).not.toHaveBeenCalled();
   });
 });
 

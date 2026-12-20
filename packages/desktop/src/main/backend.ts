@@ -135,13 +135,11 @@ import {
   type WebhookPatch,
   resolveOmpBinary,
   anonymizeSession,
-  adoptIntoLineage,
   authExport,
   authImport,
   markSessionMoved,
   packSessionFile,
   shredFile,
-  unpackSessionArchive,
   unarchiveSession,
   resolveSessionLocation,
   isSafeAgentName,
@@ -246,7 +244,6 @@ import {
   type DiagnosticsExportResult,
   type AnonymizeSessionResult,
   type AuthCarryResult,
-  type IngestFinishResult,
   type PackStartResult,
   type DiagnosticsOptions,
   type RemoteInstanceInput,
@@ -268,6 +265,15 @@ import {
   type FinishOutcome,
   type ProjectWorktreeSetup,
   type SessionSummary,
+  type SessionHandoffInfoRequest,
+  type SessionHandoffStopRequest,
+  type SessionHandoffGitOpenRequest,
+  type SessionHandoffPreflightRequest,
+  type SessionHandoffGitCleanupRequest,
+  type SessionHandoffFinishRequest,
+  type SessionHandoffMarkMovedRequest,
+  type SessionHandoffPreviewRequest,
+  type ContinueOnHostRequest,
   type PlanReviewVerdict,
   type ProjectGroup,
   type ProjectRecord,
@@ -376,6 +382,7 @@ import { DESKTOP_PANE_PORT, DESKTOP_PANE_PORT_REQUEST, type DesktopFrameDelivery
 import { createDesktopPaneStream } from "./browser-pane-desktop-stream";
 import { resolveAgentDeviceBin } from "./agent-device-bin";
 import { TransferState } from "./transfer-state";
+import { SessionHandoff } from "./session-handoff";
 import { SnoozeClock } from "./snooze-clock";
 import { PullRequestPoller } from "./pull-request-poller";
 import { UsageTelemetry } from "./usage-telemetry";
@@ -545,6 +552,7 @@ export class MainBackend {
   /** #888 bundle staging: pack archives in, ingest bundles out; shredded on
    * abort, finish, or the idle sweep. */
   private readonly transfers = new TransferState();
+  private readonly sessionHandoff: SessionHandoff;
   /**
    * Provider credentials for every omp launch. Never written to main's
    * `process.env` (finding 9); delivered per-spawn via `providerKeyEnv`.
@@ -1718,6 +1726,25 @@ export class MainBackend {
       deliverSettle: (req) => this.sessions.fleetSettle(req),
       // The member's terminal bytes reach its socket clients; sendToRenderers drops them for this window.
       sendToClients: (channel, args) => this.send(channel, ...args),
+    });
+    this.sessionHandoff = new SessionHandoff({
+      registry: this.registry,
+      sessions: this.sessions,
+      fleetServer: this.fleetServer,
+      remoteInstances: this.remoteInstances,
+      fleetHosts: this.fleetHosts,
+      transfers: this.transfers,
+      sessionsRoot: this.sessionsRoot,
+      worktreesRoot: this.worktreesRoot,
+      ompPath: () => this.ompPath,
+      ompVersion: () => (this.ompPath ? readInstalledOmpVersion(this.ompPath) : Promise.resolve(null)),
+      registeredProjectPath: (projectPath) => this.registeredProjectPath(projectPath),
+      registeredProjectOrWorktreePath: (cwd) => this.registeredProjectOrWorktreePath(cwd),
+      markSessionMoved: (tabId, label) => this.markSessionMoved(tabId, label),
+      packStartLocal: (tabId) => this.packStart(tabId),
+      broadcast: () => this.broadcast(),
+      emitProgress: (progress) => this.sendToRenderers(CH.onHandoffProgress, [progress]),
+      refreshRemote: (instanceId) => this.remoteInstances.refresh(instanceId),
     });
     this.fleetTerminals = new FleetTerminalClient({
       remotes: () => this.remoteInstances.summaries(),
@@ -3406,7 +3433,21 @@ export class MainBackend {
         [CH.ingestPush]: (transferId: string, chunkBase64: string) =>
           this.transfers.push(transferId, chunkBase64),
         [CH.ingestFinish]: (transferId: string, projectCwd: string) =>
-          this.ingestFinish(transferId, projectCwd),
+          this.sessionHandoff.ingestTranscript(transferId, projectCwd),
+        [CH.ingestAbort]: (transferId: string) => this.transfers.abortIngest(transferId),
+        [CH.handoffPreview]: (req: SessionHandoffPreviewRequest) =>
+          this.sessionHandoff.previewSource(req),
+        [CH.continueOnHost]: (req: ContinueOnHostRequest) => this.sessionHandoff.continueOnHost(req),
+        [CH.handoffInfo]: (req: SessionHandoffInfoRequest) => this.sessionHandoff.sourceInfo(req),
+        [CH.handoffStop]: (req: SessionHandoffStopRequest) => this.sessionHandoff.stopSource(req),
+        [CH.handoffGitOpen]: (req: SessionHandoffGitOpenRequest) => this.sessionHandoff.openSourceGit(req),
+        [CH.handoffPreflight]: (req: SessionHandoffPreflightRequest) =>
+          this.sessionHandoff.preflightTarget(req),
+        [CH.handoffGitCleanup]: (req: SessionHandoffGitCleanupRequest) =>
+          this.sessionHandoff.cleanupTargetGit(req),
+        [CH.handoffFinish]: (req: SessionHandoffFinishRequest) => this.sessionHandoff.finishTarget(req),
+        [CH.handoffMarkMoved]: (req: SessionHandoffMarkMovedRequest) =>
+          this.sessionHandoff.markSourceMoved(req),
         [CH.markSessionMoved]: (tabId: string, toLabel: string) =>
           this.markSessionMoved(tabId, toLabel),
         [CH.authCarryToInstance]: (instanceId: string) => this.authCarryToInstance(instanceId),
@@ -4188,106 +4229,6 @@ export class MainBackend {
     } catch (err) {
       await this.transfers.abortPack(staging.packId);
       return refusal(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  /** Close the staged bundle, unpack it with omp, relocate the placed
-   * transcript into a minted ADR-0003 lineage dir, register the row (fork's
-   * registration shape, session-manager.ts forkSession), and shred the temp
-   * bundle. On any failure after unpack, the renamed transcript, artifacts,
-   * and minted dir are removed — an orphan in the default session dir is a
-   * bare `omp --resume` double-open hazard. */
-  private async ingestFinish(transferId: string, projectCwd: string): Promise<IngestFinishResult> {
-    const bundleFile = await this.transfers.finishIngest(transferId).catch((err: unknown) => {
-      throw err instanceof Error ? err : new Error(String(err));
-    });
-    try {
-      // The ingest target must be a registered project or an owned worktree
-      // (same gate getBranchDiff/listBranches/checkoutBranch use): a chat
-      // scratch dir is deliberately excluded — chats are host-local
-      // (ADR-0059) and pack-start already refuses transcript-less rows.
-      this.registeredProjectOrWorktreePath(projectCwd);
-      if (!this.ompPath) return { ok: false, tabId: null, message: "omp binary not resolved" };
-      if (!fs.existsSync(projectCwd) || !fs.statSync(projectCwd).isDirectory()) {
-        return { ok: false, tabId: null, message: `target directory ${projectCwd} does not exist` };
-      }
-      const unpacked = await unpackSessionArchive(this.ompPath, bundleFile, projectCwd);
-      if (!unpacked.ok) return { ok: false, tabId: null, message: unpacked.message };
-      let adopted: { lineageDir: string; sessionId: string };
-      try {
-        adopted = await adoptIntoLineage(this.sessionsRoot, unpacked.sessionFile, projectCwd);
-      } catch (err) {
-        return { ok: false, tabId: null, message: err instanceof Error ? err.message : String(err) };
-      }
-      const dir = path.join(this.sessionsRoot, adopted.lineageDir);
-      try {
-        // Hydrate for the display-bearing fields; an unreadable transcript
-        // still registers (the watcher hub self-heals title/id later).
-        let cachedTitle: string | null = null;
-        try {
-          const h = await hydrateSessionFile(path.join(dir, path.basename(unpacked.sessionFile)));
-          cachedTitle = h.title?.trim() ? h.title : null;
-        } catch {
-          cachedTitle = null;
-        }
-        const project = this.registry.projects.find((p) => p.path === projectCwd);
-        const now = new Date().toISOString();
-        const added = this.registry.addSession({
-          tabId: randomUUID(),
-          sessionId: adopted.sessionId,
-          lineageDir: adopted.lineageDir,
-          projectCwd,
-          // Worktrees are host-local (ADR-0018); a dead checkout path makes
-          // prepareResumeRecord throw ("worktree checkout is gone").
-          worktree: null,
-          planImplementationSource: null,
-          experiment: null,
-          // A migrated session is not a dispatch, wherever it was dispatched from.
-          fleet: null,
-          launchedAt: now,
-          mode: this.registry.getSetting("defaultMode"),
-          agentMode: "build",
-          compactionMethod: this.registry.getSetting("defaultCompactionMethod"),
-          approvalMode: null,
-          serviceTier: null,
-          model: project?.defaultModel ?? project?.lastModel ?? null,
-          thinkingLevel: this.registry.getSetting("defaultAutoThinking") ? "auto" : null,
-          advisor: false,
-          advisorModel: null,
-          subagentModels: null,
-          // The target's lineage dir carries the packed artifacts but no plan
-          // review record; nothing can be re-presented from the source host.
-          proposedPlans: [],
-          cachedTitle,
-          cachedModified: now,
-          autoTitled: false,
-          snoozed: false,
-          snoozedUntilMs: null,
-          reminderAtMs: null,
-          routine: null,
-          pinnedAtMs: null,
-          settledAtMs: null,
-          heldPrompt: null,
-          scheduledPrompt: null,
-          pullRequests: [],
-          autoSettleOnMerge: null,
-          capabilityOverrides: null,
-          private: false,
-          // A migrated session always lands in a project.
-          chat: false,
-          askSource: null,
-        });
-        await this.broadcast();
-        return { ok: true, tabId: added.tabId };
-      } catch (err) {
-        // Registration failed after the rename: sweep the minted dir so no
-        // orphan transcript waits in the sessions root.
-        await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-        return { ok: false, tabId: null, message: err instanceof Error ? err.message : String(err) };
-      }
-    } finally {
-      await shredFile(bundleFile).catch(() => undefined);
-      await fs.promises.rm(path.dirname(bundleFile), { recursive: true, force: true }).catch(() => undefined);
     }
   }
 

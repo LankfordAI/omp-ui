@@ -215,6 +215,19 @@ through a desktop notification, or at the next launch if the app was closed
 (ADR-0068 addenda, #979, #1323).
 _Avoid_: parked session, hidden session, waiting session
 
+**Moved session**:
+An owned session moved to another joined fleet host through its sidebar row's
+context menu (**Continue on host…**, issue #1858). The source record carries a
+read-only provenance marker (`movedTo`) pointing at the target host and tab;
+the target record carries `movedFrom` pointing back. The source keeps its
+transcript, artifacts, and worktree checkout on disk, refuses resume, clears
+snooze/reminders/held/scheduled prompts, and jumps to the target on click or
+**Open on &lt;label&gt;**. A worktree session carries its transcript, settings,
+branch commits, uncommitted tracked edits, and untracked non-ignored files to a
+new worktree on the target; a checkout session carries only transcript and
+settings. Chats are host-local and never move.
+_Avoid_: transferred session, relocated thread
+
 **Pinned session**:
 An owned session the user pinned through its sidebar row's context menu
 (*Pin* / *Unpin*). The record keeps the pin time (`pinnedAtMs`), stamped by the

@@ -809,7 +809,7 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   },
 });
 
-type SessionOwner = { instanceId: string | null; record: SessionSummary };
+export type SessionOwner = { instanceId: string | null; record: SessionSummary };
 const ownerIndexes = new WeakMap<BackendState, ReadonlyMap<string, SessionOwner>>();
 
 function ownerIndex(state: BackendState): ReadonlyMap<string, SessionOwner> {

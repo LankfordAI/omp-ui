@@ -69,6 +69,26 @@ import {
   type FleetGitHasCommitRequest,
   type FleetPullBranchOptions,
 } from "./fleet-git-sync";
+import {
+  parseContinueOnHostRequest,
+  parseSessionHandoffFinishRequest,
+  parseSessionHandoffGitCleanupRequest,
+  parseSessionHandoffGitOpenRequest,
+  parseSessionHandoffInfoRequest,
+  parseSessionHandoffMarkMovedRequest,
+  parseSessionHandoffPreflightRequest,
+  parseSessionHandoffPreviewRequest,
+  parseSessionHandoffStopRequest,
+  type ContinueOnHostRequest,
+  type SessionHandoffFinishRequest,
+  type SessionHandoffGitCleanupRequest,
+  type SessionHandoffGitOpenRequest,
+  type SessionHandoffInfoRequest,
+  type SessionHandoffMarkMovedRequest,
+  type SessionHandoffPreflightRequest,
+  type SessionHandoffPreviewRequest,
+  type SessionHandoffStopRequest,
+} from "./session-handoff";
 import type { RpcFrame } from "./rpc/codec";
 import type { BrowserPaneInputEvent, BrowserPaneNavigate } from "./browser-pane";
 import {
@@ -1506,6 +1526,46 @@ export const fleetGitBundlePullAbortRequestCodec: ArgCodec<FleetGitBundlePullAbo
     }
   },
 };
+
+function sessionHandoffCodec<T>(expected: string, parse: (value: unknown) => T): ArgCodec<T> {
+  return {
+    expected,
+    decode(value, path) {
+      try {
+        return parse(value);
+      } catch (error) {
+        return fail(path, `${this.expected} (${(error as Error).message})`);
+      }
+    },
+  };
+}
+
+export const sessionHandoffPreviewRequestCodec: ArgCodec<SessionHandoffPreviewRequest> =
+  sessionHandoffCodec("a valid session handoff preview request", parseSessionHandoffPreviewRequest);
+
+export const continueOnHostRequestCodec: ArgCodec<ContinueOnHostRequest> =
+  sessionHandoffCodec("a valid continue on host request", parseContinueOnHostRequest);
+
+export const sessionHandoffInfoRequestCodec: ArgCodec<SessionHandoffInfoRequest> =
+  sessionHandoffCodec("a valid session handoff info request", parseSessionHandoffInfoRequest);
+
+export const sessionHandoffStopRequestCodec: ArgCodec<SessionHandoffStopRequest> =
+  sessionHandoffCodec("a valid session handoff stop request", parseSessionHandoffStopRequest);
+
+export const sessionHandoffGitOpenRequestCodec: ArgCodec<SessionHandoffGitOpenRequest> =
+  sessionHandoffCodec("a valid session handoff git-open request", parseSessionHandoffGitOpenRequest);
+
+export const sessionHandoffPreflightRequestCodec: ArgCodec<SessionHandoffPreflightRequest> =
+  sessionHandoffCodec("a valid session handoff preflight request", parseSessionHandoffPreflightRequest);
+
+export const sessionHandoffGitCleanupRequestCodec: ArgCodec<SessionHandoffGitCleanupRequest> =
+  sessionHandoffCodec("a valid session handoff git cleanup request", parseSessionHandoffGitCleanupRequest);
+
+export const sessionHandoffFinishRequestCodec: ArgCodec<SessionHandoffFinishRequest> =
+  sessionHandoffCodec("a valid session handoff finish request", parseSessionHandoffFinishRequest);
+
+export const sessionHandoffMarkMovedRequestCodec: ArgCodec<SessionHandoffMarkMovedRequest> =
+  sessionHandoffCodec("a valid session handoff mark-moved request", parseSessionHandoffMarkMovedRequest);
 
 export const fleetPullBranchOptionsCodec: ArgCodec<FleetPullBranchOptions> = {
   expected: "fleet pull branch options",

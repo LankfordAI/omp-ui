@@ -344,6 +344,67 @@ describe("FleetGitBundleService and local helpers (real git repos)", () => {
     }
   });
 
+  it("reports branchSha before WIP snapshot, baseSha only for strict-ancestor bundles, and branchSha for base parts", async () => {
+    const root = makeTempDir("omp-git-pull-shas-");
+    const repo = path.join(root, "repo");
+    await initRepo(repo);
+    const baseSha = await commitFile(repo, "app.txt", "base\n", "base");
+    await git(repo, ["checkout", "-b", "feature/work"]);
+    const branchSha = await commitFile(repo, "app.txt", "feature\n", "feature");
+
+    const service = new FleetGitBundleService({ tmpDir: path.join(root, "tmp") });
+    try {
+      const clean = await service.pullStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        worktreePath: repo,
+        baseRef: baseSha,
+        branch: "feature/work",
+        includeDirty: false,
+      });
+      expect(clean).toMatchObject({ status: "accepted", branchSha, baseSha, headSha: branchSha });
+      if (clean.status === "accepted") service.pullAbort(REQUESTER.instanceId, { requester: REQUESTER, transferId: clean.transferId });
+
+      fs.writeFileSync(path.join(repo, "dirty.txt"), "dirty\n");
+      const dirty = await service.pullStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        worktreePath: repo,
+        baseRef: baseSha,
+        branch: "feature/work",
+        includeDirty: true,
+      });
+      expect(dirty.status).toBe("accepted");
+      if (dirty.status !== "accepted") throw new Error("expected accepted");
+      expect(dirty.branchSha).toBe(branchSha);
+      expect(dirty.baseSha).toBe(baseSha);
+      expect(dirty.headSha).not.toBe(branchSha);
+      service.pullAbort(REQUESTER.instanceId, { requester: REQUESTER, transferId: dirty.transferId });
+
+      // No base: full bundle, so no baseSha.
+      const full = await service.pullStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        worktreePath: repo,
+        baseRef: null,
+        branch: "feature/work",
+        includeDirty: false,
+      });
+      expect(full).toMatchObject({ status: "accepted", branchSha, baseSha: null, headSha: branchSha });
+      if (full.status === "accepted") service.pullAbort(REQUESTER.instanceId, { requester: REQUESTER, transferId: full.transferId });
+
+      // Base commit itself: baseRef not ancestor of branchSha, so full bundle.
+      const basePart = await service.pullStart(REQUESTER.instanceId, {
+        requester: REQUESTER,
+        worktreePath: repo,
+        baseRef: baseSha,
+        branch: baseSha,
+        includeDirty: false,
+      });
+      expect(basePart).toMatchObject({ status: "accepted", branchSha: baseSha, baseSha: null, headSha: baseSha });
+      if (basePart.status === "accepted") service.pullAbort(REQUESTER.instanceId, { requester: REQUESTER, transferId: basePart.transferId });
+    } finally {
+      service.dispose();
+    }
+  });
+
   it("refuses bundles exceeding the max-bytes cap on pushStart, pushChunk, and pullStart", async () => {
     const root = makeTempDir("omp-git-cap-");
     const repo = path.join(root, "repo");
