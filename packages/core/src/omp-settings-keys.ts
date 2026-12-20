@@ -732,10 +732,14 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // idle Antigravity CLI conversations after 14 days; off keeps them
       // indefinitely.
       "providers.antigravity-cli.conversationSweep",
-      // omp 19.8.0 (issue #1821): boolean, default true. Sends only changed
-      // session content over WebSocket after the first Stencil request to
-      // reduce upload size, falling back to HTTP when disabled or declined.
-      "providers.stencilDeltaTunnel",
+      // omp 19.8.3 (issue #1835): renamed from providers.stencilDeltaTunnel
+      // (omp 19.8.0, issue #1821); existing values migrate. Boolean, default
+      // true. Sends only changed session content over a WebSocket delta
+      // tunnel after the first request to reduce upload size, falling back
+      // to HTTP when disabled or declined; covers omp pass (stencil) and
+      // transport: pi-native auth gateways. An older binary publishes the
+      // retired key only, so the per-key skip rule hides the row there.
+      "providers.deltaTunnel",
     ],
   },
   {
