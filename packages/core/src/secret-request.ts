@@ -100,6 +100,8 @@ export type SecretRequestPrompt =
       reason: string | null;
       /** false => card renders password input; true => 1-click Allow/Deny. */
       held: boolean;
+      /** Held secret kept for the session (reused without a card); false when not held. */
+      alwaysUse: boolean;
       argv: string[];
       /** Resolved display cwd. */
       cwd: string;
@@ -114,6 +116,8 @@ export type SecretRequestPrompt =
       name: string;
       reason: string | null;
       held: boolean;
+      /** Held secret kept for the session (reused without a card); false when not held. */
+      alwaysUse: boolean;
       method: SecretHttpMethod;
       origin: string;
       pathAndQuery: string;

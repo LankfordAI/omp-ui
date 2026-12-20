@@ -36,6 +36,7 @@ const EXEC_NEW: SecretRequestPrompt = {
   name: "sudo-pass",
   reason: "Restart the local service",
   held: false,
+  alwaysUse: false,
   argv: ["sudo", "-S", "systemctl", "restart", "demo svc"],
   cwd: "/workspace/app",
   deliver: { kind: "stdin", appendNewline: true },
@@ -49,6 +50,7 @@ const HTTP_HELD: SecretRequestPrompt = {
   name: "stripe-api",
   reason: "Fetch invoices",
   held: true,
+  alwaysUse: true,
   method: "GET",
   origin: "https://api.stripe.com",
   pathAndQuery: "/v1/invoices?limit=5",
@@ -147,6 +149,7 @@ describe("SecretRequestCard (ADR-0105)", () => {
     expect(secretInput()).toBeNull();
     expect(card()!.textContent).toContain("GET https://api.stripe.com/v1/invoices?limit=5");
     expect(card()!.textContent).toContain("Using held secret");
+    expect(card()!.textContent).toContain("It is always used until this session settles");
     expect(document.querySelector("[data-secret-auto-approve]")).toBeNull();
     await act(async () => button("Allow").click());
     expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-http-1", "allow");

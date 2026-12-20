@@ -3920,6 +3920,7 @@ describe("human-answer published state (issue #436)", () => {
       name: "deploy-key",
       reason: "deploy",
       held: false,
+      alwaysUse: false,
       argv: ["my-cli", "push"],
       cwd: "/proj",
       deliver: { kind: "stdin", appendNewline: true },
