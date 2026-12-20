@@ -2196,7 +2196,8 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     return rec?.live === "live" && rec.mode === "rpc-ui";
   });
   const remoteSurface = useRemoteSurface();
-  const compact = useCompactShell() || remoteSurface;
+  const compactShell = useCompactShell();
+  const compact = compactShell || remoteSurface;
   const linkedBuilderChip = linkedBuilderTabId !== null && (
     <button
       type="button"

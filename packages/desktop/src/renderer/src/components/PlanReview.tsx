@@ -223,7 +223,9 @@ export function PlanReview({
   const reportError = useStore((s) => s.reportError);
   /** True after "not now": the pane is dismissed but the gate is unanswered. */
   const deferred = useStore((s) => s.rpc[tabId]?.planDeferred === true);
-  const compact = useCompactShell() || useRemoteSurface();
+  const compactShell = useCompactShell();
+  const remoteSurface = useRemoteSurface();
+  const compact = compactShell || remoteSurface;
   const [sheetTab, setSheetTab] = useState<PlanReviewSheetTab | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const voiceTriggerRef = useRef<HTMLButtonElement>(null);

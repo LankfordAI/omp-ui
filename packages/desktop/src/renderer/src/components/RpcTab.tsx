@@ -539,7 +539,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
 
   const content = (
     <div className="ambient relative flex h-full flex-col stage-surface">
-      {compact && <SessionHud tabId={tabId} active={active} />}
+      {(compact || remoteSurface) && <SessionHud tabId={tabId} active={active} />}
 
       {/* The find bar (issue #270) rides the tab's top edge. While the
           subagent view or plan-review dock owns the surface — or the tab has
