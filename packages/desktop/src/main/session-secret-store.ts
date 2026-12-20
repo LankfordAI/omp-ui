@@ -7,14 +7,14 @@ interface HeldSecretRecord {
   name: string;
   value: Buffer;
   pinnedOrigin: string | null;
-  autoApproveOrigin: boolean;
+  alwaysUse: boolean;
   useCount: number;
   createdAt: string;
 }
 
 export interface SetSessionSecretOptions {
   pinnedOrigin?: string | null;
-  autoApproveOrigin?: boolean;
+  alwaysUse?: boolean;
   now?: Date;
 }
 
@@ -22,7 +22,7 @@ export interface AcquiredSessionSecret {
   /** Fresh copy of the secret bytes; caller must zero via `.fill(0)` in `finally`. */
   value: Buffer;
   pinnedOrigin: string | null;
-  autoApproveOrigin: boolean;
+  alwaysUse: boolean;
 }
 
 /**
@@ -40,7 +40,7 @@ export class SessionSecretStore {
     return {
       name: rec.name,
       pinnedOrigin: rec.pinnedOrigin,
-      autoApproveOrigin: rec.autoApproveOrigin,
+      alwaysUse: rec.alwaysUse,
       useCount: rec.useCount,
       createdAt: rec.createdAt,
     };
@@ -81,12 +81,12 @@ export class SessionSecretStore {
       existing.value.fill(0);
     }
     const pinnedOrigin = opts?.pinnedOrigin ?? null;
-    const autoApproveOrigin = pinnedOrigin !== null && opts?.autoApproveOrigin === true;
+    const alwaysUse = opts?.alwaysUse === true;
     tabMap.set(name, {
       name,
       value: buf,
       pinnedOrigin,
-      autoApproveOrigin,
+      alwaysUse,
       useCount: 0,
       createdAt: (opts?.now ?? new Date()).toISOString(),
     });
@@ -104,17 +104,16 @@ export class SessionSecretStore {
     return {
       value: Buffer.from(rec.value),
       pinnedOrigin: rec.pinnedOrigin,
-      autoApproveOrigin: rec.autoApproveOrigin,
+      alwaysUse: rec.alwaysUse,
     };
   }
 
-  /** Pins an unpinned held secret to `origin` and updates its per-origin auto-approve flag. */
-  updateOriginPolicy(tabId: string, name: string, origin: string, autoApproveOrigin: boolean): boolean {
+  /** Pins an unpinned held secret to `origin` without altering alwaysUse. */
+  updateOriginPolicy(tabId: string, name: string, origin: string): boolean {
     const rec = this.tabs.get(tabId)?.get(name);
     if (rec === undefined) return false;
     if (rec.pinnedOrigin !== null && rec.pinnedOrigin !== origin) return false;
     rec.pinnedOrigin = origin;
-    rec.autoApproveOrigin = autoApproveOrigin;
     return true;
   }
 
@@ -165,7 +164,7 @@ export class SessionSecretStore {
     return Array.from(tabMap.values(), (rec): HeldSecretSummary => ({
       name: rec.name,
       pinnedOrigin: rec.pinnedOrigin,
-      autoApproveOrigin: rec.autoApproveOrigin,
+      alwaysUse: rec.alwaysUse,
       useCount: rec.useCount,
       createdAt: rec.createdAt,
     })).sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.name.localeCompare(b.name));

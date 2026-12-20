@@ -5144,7 +5144,6 @@ export class SessionManager {
     promptId: string,
     secret: string,
     keep: boolean,
-    autoApproveOrigin: boolean,
   ): { ok: true } | { ok: false; reason: string } {
     const pending = this.secretRequests.prompt(tabId);
     if (pending === null || pending.promptId !== promptId) {
@@ -5156,12 +5155,7 @@ export class SessionManager {
     if (secret.length === 0) {
       return { ok: false, reason: "enter a secret value to allow" };
     }
-    return this.secretRequests.answer(tabId, promptId, {
-      kind: "allow-new",
-      secret,
-      keep,
-      autoApproveOrigin,
-    });
+    return this.secretRequests.answer(tabId, promptId, { kind: "allow-new", secret, keep });
   }
 
   /**
@@ -5172,7 +5166,6 @@ export class SessionManager {
     tabId: string,
     promptId: string,
     decision: "allow" | "deny",
-    autoApproveOrigin: boolean,
   ): { ok: true } | { ok: false; reason: string } {
     const pending = this.secretRequests.prompt(tabId);
     if (pending === null || pending.promptId !== promptId) {
@@ -5184,10 +5177,7 @@ export class SessionManager {
     if (!pending.held) {
       return { ok: false, reason: "this request requires entering a new secret on the desktop app" };
     }
-    return this.secretRequests.answer(tabId, promptId, {
-      kind: "allow-held",
-      autoApproveOrigin,
-    });
+    return this.secretRequests.answer(tabId, promptId, { kind: "allow-held" });
   }
 
   /** Revokes and zeroes one held secret for `tabId`, cancelling any open held-reuse card for it. */

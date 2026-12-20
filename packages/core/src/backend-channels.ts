@@ -1699,9 +1699,9 @@ export const BACKEND_CHANNELS = {
   answerSecretRequestNew: {
     channel: "secret-request:answer-new",
     ...request<
-      [tabId: string, promptId: string, secret: string, keep: boolean, autoApproveOrigin: boolean],
+      [tabId: string, promptId: string, secret: string, keep: boolean],
       { ok: true } | { ok: false; reason: string }
-    >([str(), str(), str(), bool(), bool()]),
+    >([str(), str(), str(), bool()]),
   },
   /**
    * Answers an open session-secret card without sending secret bytes (ADR-0105):
@@ -1710,9 +1710,9 @@ export const BACKEND_CHANNELS = {
   answerSecretRequestHeld: {
     channel: "secret-request:answer-held",
     ...request<
-      [tabId: string, promptId: string, decision: "allow" | "deny", autoApproveOrigin: boolean],
+      [tabId: string, promptId: string, decision: "allow" | "deny"],
       { ok: true } | { ok: false; reason: string }
-    >([str(), str(), oneOf("allow", "deny"), bool()]),
+    >([str(), str(), oneOf("allow", "deny")]),
   },
   /** Revokes and zeroes one held session secret by name for `tabId` (ADR-0105). */
   revokeSessionSecret: {

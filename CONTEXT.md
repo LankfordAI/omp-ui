@@ -2394,7 +2394,8 @@ for one interactive native session via `omp-ui_secret_exec` or
 request session secrets*, default off). Plaintext bytes never cross the `omp`
 RPC wire, never enter LLM context or `.jsonl` transcripts, never persist to
 disk, and live strictly partitioned by `tabId` inside main's
-`SessionSecretStore` as zeroed `Buffer`s. First-time entry is
+`SessionSecretStore` as zeroed `Buffer`s. A kept secret is always used without
+re-confirming for the rest of the session. First-time entry is
 desktop-owner-local only; held secrets survive idle hibernation and in-place
 `/new`/`/switch`/`/branch` within the same tab, surface only non-sensitive
 metadata in the Session HUD's secrets chip, and are zeroed immediately when the

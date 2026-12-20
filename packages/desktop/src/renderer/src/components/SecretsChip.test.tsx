@@ -17,14 +17,14 @@ const SECRETS: HeldSecretSummary[] = [
   {
     name: "deploy-token",
     pinnedOrigin: null,
-    autoApproveOrigin: false,
+    alwaysUse: true,
     useCount: 1,
     createdAt: "2026-12-02T09:00:00.000Z",
   },
   {
     name: "stripe-api",
     pinnedOrigin: "https://api.stripe.com",
-    autoApproveOrigin: true,
+    alwaysUse: true,
     useCount: 3,
     createdAt: "2026-12-02T09:05:00.000Z",
   },
@@ -66,7 +66,7 @@ describe("SecretsChip (ADR-0105)", () => {
     expect(popover!.textContent).toContain("1 use");
     expect(popover!.textContent).toContain("stripe-api");
     expect(popover!.textContent).toContain("https://api.stripe.com");
-    expect(popover!.textContent).toContain("Auto-approve");
+    expect(popover!.textContent).toContain("Always use");
     expect(popover!.textContent).toContain("3 uses");
 
     const deployRow = popover!.querySelector('[data-secret-row="deploy-token"]')!;

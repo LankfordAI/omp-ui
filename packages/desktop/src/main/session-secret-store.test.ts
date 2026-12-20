@@ -72,11 +72,19 @@ describe("SessionSecretStore (ADR-0105)", () => {
     expect(store.set("tab-1", "key-0", "updated-secret")).toEqual({ ok: true });
   });
 
+  it("keeps alwaysUse when set without a pinnedOrigin and defaults to false", () => {
+    const store = new SessionSecretStore();
+    store.set("tab-1", "exec-key", "secret", { alwaysUse: true });
+    store.set("tab-1", "plain", "secret");
+    expect(store.peek("tab-1", "exec-key")?.alwaysUse).toBe(true);
+    expect(store.peek("tab-1", "plain")?.alwaysUse).toBe(false);
+  });
+
   it("publishes sorted non-sensitive summaries without values", () => {
     const store = new SessionSecretStore();
     store.set("tab-1", "b-key", "secret-bbb", {
       pinnedOrigin: "https://api.example.com",
-      autoApproveOrigin: true,
+      alwaysUse: true,
       now: new Date("2026-12-02T10:00:00.000Z"),
     });
     store.set("tab-1", "a-key", "secret-aaa", {
@@ -87,14 +95,14 @@ describe("SessionSecretStore (ADR-0105)", () => {
       {
         name: "a-key",
         pinnedOrigin: null,
-        autoApproveOrigin: false,
+        alwaysUse: false,
         useCount: 0,
         createdAt: "2026-12-02T09:00:00.000Z",
       },
       {
         name: "b-key",
         pinnedOrigin: "https://api.example.com",
-        autoApproveOrigin: true,
+        alwaysUse: true,
         useCount: 0,
         createdAt: "2026-12-02T10:00:00.000Z",
       },

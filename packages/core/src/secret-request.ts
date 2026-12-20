@@ -100,6 +100,10 @@ export type SecretRequestPrompt =
       reason: string | null;
       /** false => card renders password input; true => 1-click Allow/Deny. */
       held: boolean;
+      /** Held secret kept for the session (reused without a card); false when not held. */
+      alwaysUse: boolean;
+      /** Pinned HTTPS origin of the held secret; null when not held or unpinned. */
+      pinnedOrigin: string | null;
       argv: string[];
       /** Resolved display cwd. */
       cwd: string;
@@ -114,6 +118,10 @@ export type SecretRequestPrompt =
       name: string;
       reason: string | null;
       held: boolean;
+      /** Held secret kept for the session (reused without a card); false when not held. */
+      alwaysUse: boolean;
+      /** Pinned HTTPS origin of the held secret; null when not held or unpinned. */
+      pinnedOrigin: string | null;
       method: SecretHttpMethod;
       origin: string;
       pathAndQuery: string;
@@ -128,16 +136,16 @@ export interface HeldSecretSummary {
   name: string;
   /** Pinned HTTPS origin if this secret was created or pinned for secret_http; null otherwise. */
   pinnedOrigin: string | null;
-  /** True when the user enabled per-origin auto-approve for secret_http on pinnedOrigin. */
-  autoApproveOrigin: boolean;
+  /** True when the user kept this secret for the session; reused without a card until settled or revoked. */
+  alwaysUse: boolean;
   useCount: number;
   createdAt: string;
 }
 
 /** Decision sent from the renderer to settle CardRequestGate. */
 export type SecretRequestDecision =
-  | { kind: "allow-new"; secret: string; keep: boolean; autoApproveOrigin: boolean }
-  | { kind: "allow-held"; autoApproveOrigin: boolean }
+  | { kind: "allow-new"; secret: string; keep: boolean }
+  | { kind: "allow-held" }
   | { kind: "deny" };
 
 export type SecretParseResult<T> = { ok: true; value: T } | { ok: false; error: string };

@@ -3853,13 +3853,13 @@ export function createSessionParamsSlice(
         ok: false as const,
         reason: displayMessage(err),
       })),
-    answerSecretRequestNew: (tabId, promptId, secret, keep, autoApproveOrigin) =>
-      backend.answerSecretRequestNew(tabId, promptId, secret, keep, autoApproveOrigin).catch((err: unknown) => ({
+    answerSecretRequestNew: (tabId, promptId, secret, keep) =>
+      backend.answerSecretRequestNew(tabId, promptId, secret, keep).catch((err: unknown) => ({
         ok: false as const,
         reason: displayMessage(err),
       })),
-    answerSecretRequestHeld: (tabId, promptId, decision, autoApproveOrigin) =>
-      backend.answerSecretRequestHeld(tabId, promptId, decision, autoApproveOrigin).catch((err: unknown) => ({
+    answerSecretRequestHeld: (tabId, promptId, decision) =>
+      backend.answerSecretRequestHeld(tabId, promptId, decision).catch((err: unknown) => ({
         ok: false as const,
         reason: displayMessage(err),
       })),
