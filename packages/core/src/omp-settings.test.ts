@@ -2809,7 +2809,7 @@ describe("readWebSearchProviders", () => {
     }
   });
 
-  it("reads, writes, and skips omp 19.7.1–19.8.2 keys (#1815, #1821, #1827)", async () => {
+  it("reads, writes, and skips omp 19.7.1–19.8.3 keys (#1815, #1821, #1827, #1835)", async () => {
     const humanListing = [
       "  live.provider = stencil (auto|codex|stencil)",
       "  steeringTarget = aside (steer|aside)",
@@ -2820,7 +2820,7 @@ describe("readWebSearchProviders", () => {
         {
           global: {
             "providers.antigravity-cli.conversationSweep": entry(false),
-            "providers.stencilDeltaTunnel": entry(false),
+            "providers.deltaTunnel": entry(false),
             "live.provider": entry("stencil", "enum"),
             steeringTarget: entry("aside", "enum"),
             "tools.textToolCalls": entry(false),
@@ -2829,7 +2829,7 @@ describe("readWebSearchProviders", () => {
           },
           pristine: {
             "providers.antigravity-cli.conversationSweep": entry(true),
-            "providers.stencilDeltaTunnel": entry(true),
+            "providers.deltaTunnel": entry(true),
             "live.provider": entry("auto", "enum"),
             steeringTarget: entry("steer", "enum"),
             "tools.textToolCalls": entry(true),
@@ -2845,7 +2845,7 @@ describe("readWebSearchProviders", () => {
     expect(
       snapshot.entries.find((e) => e.key === "providers.antigravity-cli.conversationSweep"),
     ).toMatchObject({ type: "boolean", value: false, layer: "global" });
-    expect(snapshot.entries.find((e) => e.key === "providers.stencilDeltaTunnel")).toMatchObject({
+    expect(snapshot.entries.find((e) => e.key === "providers.deltaTunnel")).toMatchObject({
       type: "boolean",
       value: false,
       layer: "global",
@@ -2888,7 +2888,7 @@ describe("readWebSearchProviders", () => {
       writeRunner,
     );
     await writeOmpSetting(
-      { ompPath: OMP, key: "providers.stencilDeltaTunnel", value: false },
+      { ompPath: OMP, key: "providers.deltaTunnel", value: false },
       writeRunner,
     );
     await writeOmpSetting({ ompPath: OMP, key: "live.provider", value: "stencil" }, writeRunner);
@@ -2904,7 +2904,7 @@ describe("readWebSearchProviders", () => {
     );
     expect(writes).toEqual([
       ["config", "set", "providers.antigravity-cli.conversationSweep", "false", "--json"],
-      ["config", "set", "providers.stencilDeltaTunnel", "false", "--json"],
+      ["config", "set", "providers.deltaTunnel", "false", "--json"],
       ["config", "set", "live.provider", "stencil", "--json"],
       ["config", "set", "steeringTarget", "aside", "--json"],
       ["config", "set", "tools.textToolCalls", "false", "--json"],
@@ -2918,7 +2918,7 @@ describe("readWebSearchProviders", () => {
     );
     for (const key of [
       "providers.antigravity-cli.conversationSweep",
-      "providers.stencilDeltaTunnel",
+      "providers.deltaTunnel",
       "live.provider",
       "steeringTarget",
       "tools.textToolCalls",
@@ -3076,9 +3076,6 @@ describe("readWebSearchProviders", () => {
       expect(
         snapshot.entries.find((e) => e.key === "providers.antigravity-cli.conversationSweep"),
       ).toMatchObject({ type: "boolean" });
-      expect(snapshot.entries.find((e) => e.key === "providers.stencilDeltaTunnel")).toMatchObject({
-        type: "boolean",
-      });
       expect(snapshot.entries.find((e) => e.key === "live.provider")).toMatchObject({
         type: "enum",
         options: expect.arrayContaining(["auto", "codex", "stencil"]),
@@ -3095,6 +3092,11 @@ describe("readWebSearchProviders", () => {
       });
       expect(snapshot.entries.find((e) => e.key === "mcp.namespaceThreshold")).toMatchObject({
         type: "number",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.8.3") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "providers.deltaTunnel")).toMatchObject({
+        type: "boolean",
       });
     }
   }, 30_000);

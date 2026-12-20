@@ -157,9 +157,10 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp 19.7.1 (issue #1815): Antigravity CLI idle conversation cleanup.
   "providers.antigravity-cli.conversationSweep":
     "Runs a daily sweep that removes idle Antigravity CLI conversations after 14 days (default on). Off keeps saved conversations indefinitely. Changes apply to sessions started afterwards.",
-  // omp 19.8.0 (issue #1821): Stencil WebSocket delta tunnel.
-  "providers.stencilDeltaTunnel":
-    "Sends only changed session content over a WebSocket delta tunnel after the first Stencil request to reduce upload size (default on), falling back to HTTP when disabled or declined. Changes apply to sessions started afterwards.",
+  // omp 19.8.3 (issue #1835): renamed from providers.stencilDeltaTunnel
+  // (omp 19.8.0, issue #1821); covers omp pass and pi-native gateways.
+  "providers.deltaTunnel":
+    "Sends only changed session content over a WebSocket delta tunnel after the first request to reduce upload size (default on), falling back to HTTP when disabled or declined. Covers omp pass (stencil) and transport: pi-native auth gateways. Changes apply to sessions started afterwards.",
   // omp 19.8.2 (issue #1827): live voice backend selector.
   "live.provider":
     "Backend for /live voice calls: auto (default) uses your Codex login when available and falls back to Stencil Cloud; codex or stencil forces that backend. A configured live.endpoint overrides this setting.",
