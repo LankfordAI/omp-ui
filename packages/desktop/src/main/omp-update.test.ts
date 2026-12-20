@@ -74,7 +74,7 @@ function makeUpdater(overrides: Partial<OmpUpdaterDeps> = {}): MadeUpdater {
     installPath: "/managed/omp",
     autoUpgrade: () => true,
     fetchImpl: registryFetch({ version: "19.9.0" }),
-    runner: async () => "omp/19.8.2",
+    runner: async () => "omp/19.8.6",
     targetPath: "/managed/bin/omp",
     stampManager: (p) => stamped.push(p),
     ...overrides,
@@ -138,7 +138,7 @@ describe("OmpUpdater.checkNow", () => {
     const pushes = sent.filter((s) => s.state.status === "available");
     expect(pushes).toHaveLength(1);
     expect(pushes[0].channel).toBe("omp:updateState");
-    expect(pushes[0].state.installedVersion).toBe("19.8.2");
+    expect(pushes[0].state.installedVersion).toBe("19.8.6");
     expect(pushes[0].state.latestVersion).toBe("19.9.0");
     expect(pushes[0].state.installPath).toBe("/managed/omp");
   });
@@ -155,24 +155,24 @@ describe("OmpUpdater.checkNow", () => {
   });
 
   it("stays silent in the background when already current", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.2" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.6" }) });
     await updater.checkNow(false);
     expect(updater.state.status).toBe("idle");
     expect(statuses()).toEqual(["checking", "idle"]);
   });
 
   it("records the resolved install facts when no update is offered (issue #76)", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.2" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.6" }) });
     await updater.checkNow(false);
     expect(updater.state.installPath).toBe("/managed/omp");
-    expect(updater.state.installedVersion).toBe("19.8.2");
+    expect(updater.state.installedVersion).toBe("19.8.6");
   });
 
   it("answers a manual same-version check with up-to-date", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.2" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.6" }) });
     await updater.checkNow(true);
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.8.2");
+    expect(updater.state.installedVersion).toBe("19.8.6");
   });
 
   it("keeps the locally read version when the registry is unreachable", async () => {
@@ -318,7 +318,7 @@ describe("OmpUpdater.download", () => {
       installPath,
       targetPath: target,
       // The installed binary reads fine; the downloaded body is garbage.
-      runner: async (p) => (p === installPath ? "omp/19.8.2" : "garbage"),
+      runner: async (p) => (p === installPath ? "omp/19.8.6" : "garbage"),
       downloadFetchImpl: streamFetch([Buffer.from("captive-portal-html")]),
     });
     await updater.checkNow(false);
@@ -335,7 +335,7 @@ describe("OmpUpdater.download", () => {
 describe("OmpUpdater dismissal reaping (issue #88)", () => {
   it("drops a dismissal the installed omp has caught up to", async () => {
     const { updater, dismissed } = makeUpdater();
-    dismissed.value = MIN_SUPPORTED_OMP; // the runner reports omp/19.8.2
+    dismissed.value = MIN_SUPPORTED_OMP; // the runner reports omp/19.8.6
     await updater.checkNow(false);
     expect(dismissed.value).toBeNull();
   });
@@ -363,10 +363,10 @@ describe("OmpUpdater dismissal reaping (issue #88)", () => {
       targetPath: target,
       downloadFetchImpl: streamFetch([Buffer.from("#!/bin/sh\n")]),
     });
-    // Newer than the installed 19.8.2 (survives the check), older than the 19.9.0 offer.
-    dismissed.value = "19.8.3";
+    // Newer than the installed 19.8.6 (survives the check), older than the 19.9.0 offer.
+    dismissed.value = "19.8.7";
     await updater.checkNow(false);
-    expect(dismissed.value).toBe("19.8.3");
+    expect(dismissed.value).toBe("19.8.7");
     await updater.download();
     expect(updater.state.status).toBe("installed");
     expect(dismissed.value).toBeNull();
@@ -504,24 +504,24 @@ describe("OmpUpdater.probeInstalled and stale-op guards", () => {
     let runnerCalls = 0;
     const { updater } = makeUpdater({
       installPath: "/managed/omp",
-      fetchImpl: registryFetch({ version: "19.8.2" }),
+      fetchImpl: registryFetch({ version: "19.8.6" }),
       runner: () => {
         runnerCalls++;
-        return runnerCalls === 1 ? probeGate.promise : Promise.resolve("omp/19.8.2");
+        return runnerCalls === 1 ? probeGate.promise : Promise.resolve("omp/19.8.6");
       },
     });
 
     const probe = updater.probeInstalled();
     await updater.checkNow(true);
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.8.2");
+    expect(updater.state.installedVersion).toBe("19.8.6");
     const pushCountAfterManual = sent.length;
 
     probeGate.resolve("omp/18.0.0");
     await probe;
 
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.8.2");
+    expect(updater.state.installedVersion).toBe("19.8.6");
     expect(updater.state.belowMinimum).toBe(false);
     expect(sent).toHaveLength(pushCountAfterManual);
   });
@@ -531,21 +531,21 @@ describe("OmpUpdater.probeInstalled and stale-op guards", () => {
     let fetchCalls = 0;
     const { updater } = makeUpdater({
       installPath: "/managed/omp",
-      runner: async () => "omp/19.8.2",
+      runner: async () => "omp/19.8.6",
       fetchImpl: async (url) => {
         fetchCalls++;
         if (fetchCalls === 1) {
           await bgGate.promise;
           return registryFetch({ version: "19.9.0" })(url);
         }
-        return registryFetch({ version: "19.8.2" })(url);
+        return registryFetch({ version: "19.8.6" })(url);
       },
     });
 
     const bg = updater.checkNow(false);
     await updater.checkNow(true);
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.8.2");
+    expect(updater.state.installedVersion).toBe("19.8.6");
     const pushCountAfterManual = sent.length;
 
     bgGate.resolve();

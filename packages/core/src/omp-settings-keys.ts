@@ -229,6 +229,10 @@ export const LIVE_OUTPUT_DEVICE_KEY = "live.outputDevice";
 export const LIVE_ECHO_CANCELLATION_KEY = "live.echoCancellation";
 export const LIVE_NOISE_SUPPRESSION_KEY = "live.noiseSuppression";
 export const LIVE_AUTO_GAIN_KEY = "live.autoGain";
+/** omp 19.8.6 (issue #1853, upstream #23409): minutes of inactivity before
+ *  /live auto-stops (default 10; 0 keeps calls open). Numeric row in the
+ *  dedicated Live voice section. */
+export const LIVE_IDLE_STOP_MINUTES_KEY = "live.idleStopMinutes";
 export const LIVE_VOICE_SETTING_GROUP: OmpSettingGroup = {
   title: "Live voice",
   keys: [
@@ -243,6 +247,7 @@ export const LIVE_VOICE_SETTING_GROUP: OmpSettingGroup = {
     LIVE_ECHO_CANCELLATION_KEY,
     LIVE_NOISE_SUPPRESSION_KEY,
     LIVE_AUTO_GAIN_KEY,
+    LIVE_IDLE_STOP_MINUTES_KEY,
   ],
 };
 
@@ -775,6 +780,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // the documented clear, so SettingControl's empty-draft no-op needs this
       // key in its sentinel list.
       "tui.titlePrefix",
+      // omp 19.8.6 (issue #1853): seconds to wait before showing the stalled-reply
+      // request status line (default 60). Plain number row; older binaries:
+      // per-key skip rule.
+      "display.requestStatusDelaySeconds",
     ],
   },
   {
@@ -808,6 +817,11 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // when inject is omitted. Plain boolean row; older binaries: per-key
       // skip rule.
       "btw.inject",
+      // omp 19.8.4 (issue #1843): line count above which pastes save straight
+      // to a local:// file instead of opening the large-paste menu (default 2000;
+      // 0 disables auto-filing). Plain number row; older binaries: per-key
+      // skip rule.
+      "paste.autoFileThreshold",
     ],
   },
   {
@@ -1053,6 +1067,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // messaged or resumed. 0 removes the limit. Plain number row; an older
       // binary publishes no key, so the per-key skip rule hides it.
       "task.maxIdleAgents",
+      // omp 19.8.6 (issue #1853): when on (default off), subagents started
+      // together on OpenAI GPT-5.6+ share a prompt cache write. Plain boolean
+      // row; older binaries: per-key skip rule.
+      "task.promptCacheFanout",
     ],
   },
   GIT_SETTING_GROUP,

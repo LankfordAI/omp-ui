@@ -3011,6 +3011,104 @@ describe("readWebSearchProviders", () => {
     }
   });
 
+  it("reads, writes, and skips omp 19.8.4–19.8.6 keys (#1843, #1853)", async () => {
+    const schema = {
+      "paste.autoFileThreshold": {
+        type: "number",
+        value: 2000,
+        description: "Auto-file large pastes threshold",
+      },
+      "live.idleStopMinutes": {
+        type: "number",
+        value: 10,
+        description: "Idle auto-stop minutes",
+      },
+      "task.promptCacheFanout": {
+        type: "boolean",
+        value: false,
+        description: "Share prompt cache write across fanout subagents",
+      },
+      "display.requestStatusDelaySeconds": {
+        type: "number",
+        value: 60,
+        description: "Delay before showing stalled request status",
+      },
+    };
+    const calls: (readonly string[])[] = [];
+    const runner: OmpConfigRunner = async (args) => {
+      calls.push(args);
+      if (args[0] === "config" && args[1] === "list") return JSON.stringify(schema);
+      if (args[0] === "config" && args[1] === "set") return "";
+      throw new Error(`unexpected: ${args.join(" ")}`);
+    };
+    const snapshot = await readOmpSettings({ ompPath: "/bin/omp", projectCwd: null }, runner);
+    expect(snapshot.error).toBeNull();
+    expect(snapshot.entries.find((e) => e.key === "paste.autoFileThreshold")).toMatchObject({
+      type: "number",
+      value: 2000,
+    });
+    expect(snapshot.entries.find((e) => e.key === "live.idleStopMinutes")).toMatchObject({
+      type: "number",
+      value: 10,
+    });
+    expect(snapshot.entries.find((e) => e.key === "task.promptCacheFanout")).toMatchObject({
+      type: "boolean",
+      value: false,
+    });
+    expect(
+      snapshot.entries.find((e) => e.key === "display.requestStatusDelaySeconds"),
+    ).toMatchObject({
+      type: "number",
+      value: 60,
+    });
+
+    await writeOmpSetting(
+      { ompPath: "/bin/omp", key: "paste.autoFileThreshold", value: 0 },
+      runner,
+    );
+    await writeOmpSetting(
+      { ompPath: "/bin/omp", key: "paste.autoFileThreshold", value: 500 },
+      runner,
+    );
+    await writeOmpSetting(
+      { ompPath: "/bin/omp", key: "live.idleStopMinutes", value: 0 },
+      runner,
+    );
+    await writeOmpSetting(
+      { ompPath: "/bin/omp", key: "live.idleStopMinutes", value: 15 },
+      runner,
+    );
+    await writeOmpSetting(
+      { ompPath: "/bin/omp", key: "task.promptCacheFanout", value: true },
+      runner,
+    );
+    await writeOmpSetting(
+      { ompPath: "/bin/omp", key: "display.requestStatusDelaySeconds", value: 30 },
+      runner,
+    );
+    expect(calls.filter((c) => c[1] === "set")).toEqual([
+      ["config", "set", "paste.autoFileThreshold", "0", "--json"],
+      ["config", "set", "paste.autoFileThreshold", "500", "--json"],
+      ["config", "set", "live.idleStopMinutes", "0", "--json"],
+      ["config", "set", "live.idleStopMinutes", "15", "--json"],
+      ["config", "set", "task.promptCacheFanout", "true", "--json"],
+      ["config", "set", "display.requestStatusDelaySeconds", "30", "--json"],
+    ]);
+
+    const older = await readOmpSettings(
+      { ompPath: "/bin/omp", projectCwd: null },
+      async () => JSON.stringify({}),
+    );
+    for (const key of [
+      "paste.autoFileThreshold",
+      "live.idleStopMinutes",
+      "task.promptCacheFanout",
+      "display.requestStatusDelaySeconds",
+    ]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
+
   it("parity with the live omp binary — skipped when there is none", async () => {
     const ompPath = resolveOmpBinary();
     if (ompPath === null) return;
@@ -3179,6 +3277,24 @@ describe("readWebSearchProviders", () => {
     if (version !== null && compareVersions(version, "19.8.3") >= 0) {
       expect(snapshot.entries.find((e) => e.key === "providers.deltaTunnel")).toMatchObject({
         type: "boolean",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.8.4") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "paste.autoFileThreshold")).toMatchObject({
+        type: "number",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.8.6") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "live.idleStopMinutes")).toMatchObject({
+        type: "number",
+      });
+      expect(snapshot.entries.find((e) => e.key === "task.promptCacheFanout")).toMatchObject({
+        type: "boolean",
+      });
+      expect(
+        snapshot.entries.find((e) => e.key === "display.requestStatusDelaySeconds"),
+      ).toMatchObject({
+        type: "number",
       });
     }
   }, 30_000);

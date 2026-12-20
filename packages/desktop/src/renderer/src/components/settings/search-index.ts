@@ -17,6 +17,7 @@ import {
   DISPLAY_USAGE_ITEMS_KEY,
   LIVE_AUTO_GAIN_KEY,
   LIVE_ECHO_CANCELLATION_KEY,
+  LIVE_IDLE_STOP_MINUTES_KEY,
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
@@ -279,6 +280,12 @@ const CUSTOM_OMP_KEY_ROUTE: Record<
     subTab: "notifications",
     title: "Live auto gain (live.autoGain)",
     keywords: ["live", "voice", "gain", "microphone", "audio", "volume"],
+  },
+  [LIVE_IDLE_STOP_MINUTES_KEY]: {
+    domain: "appearance",
+    subTab: "notifications",
+    title: "Live idle auto-stop (live.idleStopMinutes)",
+    keywords: ["live", "voice", "idle", "stop", "timeout", "minutes", "billing", "auto"],
   },
   [STATUS_LINE_SEGMENT_OPTIONS_KEY]: {
     domain: "appearance",

@@ -9,11 +9,10 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.8.2 is adopted with the omp v19.7.1–v19.8.2 parity ports (#1814–#1818,
- * #1820–#1821, #1825, #1827–#1829): `/reload` / `/reload keep`, Antigravity/
- * Stencil/Tools/Input/MCP settings rows, `modelRoles.speech` TTS catalog,
- * attached approval cards, pasted leading-`!` guard, audio prompt attachments,
- * curated Stencil OAuth + `pricingStatus`, `btw-inject` / `steeringTarget:
- * aside`, and Stencil Cloud live voice.
+ * 19.8.6 is adopted with the omp v19.8.3–v19.8.6 parity ports (#1835–#1839,
+ * #1843, #1853): `providers.deltaTunnel` rename, 19.8.3 settings rows, native
+ * RPC plan mode, 19.8.3 `get_state` fields, SubQ provider,
+ * `paste.autoFileThreshold`, `live.idleStopMinutes`, `task.promptCacheFanout`,
+ * and `display.requestStatusDelaySeconds`.
  */
-export const MIN_SUPPORTED_OMP = "19.8.2";
+export const MIN_SUPPORTED_OMP = "19.8.6";
