@@ -91,8 +91,8 @@ export function RemoteTriageView({
     );
   }, [state, unread, derive, hostFilter]);
 
-  const { working, ready } = useMemo(() => {
-    if (!state) return { working: [] as SidebarEntry[], ready: [] as SidebarEntry[] };
+  const { working, ready, readyTotal } = useMemo(() => {
+    if (!state) return { working: [] as SidebarEntry[], ready: [] as SidebarEntry[], readyTotal: 0 };
     const lists = buildSidebarLists(state, DEFAULT_REMOTE_VIEW, { backgroundWorkTabIds });
     const all = [
       ...lists.pinned,
@@ -109,7 +109,7 @@ export function RemoteTriageView({
         readyEntries.push(entry);
       }
     }
-    return { working: workingEntries, ready: readyEntries.slice(0, 8) };
+    return { working: workingEntries, ready: readyEntries.slice(0, 8), readyTotal: readyEntries.length };
   }, [state, backgroundWorkTabIds, hostFilter, derive]);
 
   useEffect(() => {
@@ -364,8 +364,10 @@ export function RemoteTriageView({
       )}
 
       {ready.length > 0 && (
-        <section aria-label={`Ready (${ready.length})`} className="space-y-1.5">
-          <h2 className="chrome-label px-1 text-ink-dim">Ready ({ready.length})</h2>
+        <section aria-label={`Ready (${readyTotal})`} className="space-y-1.5">
+          <h2 className="chrome-label px-1 text-ink-dim">
+            {readyTotal > ready.length ? `Ready (${ready.length} of ${readyTotal})` : `Ready (${readyTotal})`}
+          </h2>
           <div className="space-y-1">
             {ready.map((entry) => {
               const { session } = entry;
