@@ -67,6 +67,20 @@ export class SecretRequestService {
     if (!resolvedCwd.ok) return resolvedCwd;
 
     const held = this.deps.store.peek(tabId, args.name);
+    if (held !== null && held.alwaysUse) {
+      const acquired = this.deps.store.get(tabId, args.name);
+      if (acquired === null) {
+        return { ok: false, error: `secret "${args.name}" was revoked before execution` };
+      }
+      void this.deps.broadcast();
+      try {
+        control.rearmWatchdog(args.timeoutMs + WATCHDOG_HEADROOM_MS);
+        const outcome = await this.execRunner(args, acquired.value, { sessionCwd, signal: control.signal });
+        return formatSecretExecOutcome(outcome);
+      } finally {
+        acquired.value.fill(0);
+      }
+    }
     const prompt: SecretRequestPrompt = {
       promptId: crypto.randomUUID(),
       kind: "exec",
@@ -107,18 +121,19 @@ export class SecretRequestService {
       };
     }
 
-    // Fast path: held secret pinned to this origin with per-origin auto-approve enabled.
-    if (held !== null && held.pinnedOrigin === args.origin && held.autoApproveOrigin) {
+    // Fast path: held secret kept for the session (alwaysUse) and pinned to this origin.
+    if (held !== null && held.pinnedOrigin === args.origin && held.alwaysUse) {
       const acquired = this.deps.store.get(tabId, args.name);
-      if (acquired !== null) {
-        void this.deps.broadcast();
-        try {
-          control.rearmWatchdog(args.timeoutMs + WATCHDOG_HEADROOM_MS);
-          const outcome = await this.httpRunner(args, acquired.value, { signal: control.signal });
-          return formatSecretHttpOutcome(outcome);
-        } finally {
-          acquired.value.fill(0);
-        }
+      if (acquired === null) {
+        return { ok: false, error: `secret "${args.name}" was revoked before execution` };
+      }
+      void this.deps.broadcast();
+      try {
+        control.rearmWatchdog(args.timeoutMs + WATCHDOG_HEADROOM_MS);
+        const outcome = await this.httpRunner(args, acquired.value, { signal: control.signal });
+        return formatSecretHttpOutcome(outcome);
+      } finally {
+        acquired.value.fill(0);
       }
     }
 
@@ -175,7 +190,7 @@ export class SecretRequestService {
       if (outcome.keep) {
         const stored = this.deps.store.set(tabId, prompt.name, outcome.secret, {
           pinnedOrigin: httpOrigin,
-          autoApproveOrigin: httpOrigin !== null && outcome.autoApproveOrigin,
+          alwaysUse: true,
           now: this.now(),
         });
         if (!stored.ok) return { ok: false, error: stored.reason };
@@ -202,12 +217,7 @@ export class SecretRequestService {
           error: `secret "${prompt.name}" is pinned to ${acquired.pinnedOrigin} and cannot be sent to ${httpOrigin}; use a distinct secret name for this origin`,
         };
       }
-      this.deps.store.updateOriginPolicy(
-        tabId,
-        prompt.name,
-        httpOrigin,
-        outcome.autoApproveOrigin || acquired.autoApproveOrigin,
-      );
+      this.deps.store.updateOriginPolicy(tabId, prompt.name, httpOrigin);
     }
     void this.deps.broadcast();
     return { ok: true, buf: acquired.value };

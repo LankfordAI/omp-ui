@@ -1652,7 +1652,8 @@ function secretExecTool(): RpcHostToolDefinition {
     description:
       "Run one local command (argv array, shell: false — no shell interpretation) with a secret injected by omp-ui via child stdin or a single validated environment variable. " +
       "The user enters the secret on an omp-ui confirmation card; never pass secrets in arguments. " +
-      "Secrets never enter the model context or transcript, are never returned in tool output, cannot be read from bash/eval, and live only in memory for this session until settled or revoked.",
+      "Secrets never enter the model context or transcript, are never returned in tool output, cannot be read from bash/eval, and live only in memory for this session until settled or revoked. " +
+      "A kept secret is reused without a confirmation card for the session.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -1721,7 +1722,8 @@ function secretHttpTool(): RpcHostToolDefinition {
     description:
       "Perform one HTTPS request from omp-ui with a secret injected into a single HTTP request header (redirects are never followed). " +
       "The user enters the secret on an omp-ui confirmation card; never pass secrets in arguments, URLs, or headers. " +
-      "Secrets never enter the model context or transcript, are never returned in tool output, cannot be read from bash/eval, and live only in memory for this session until settled or revoked.",
+      "Secrets never enter the model context or transcript, are never returned in tool output, cannot be read from bash/eval, and live only in memory for this session until settled or revoked. " +
+      "A kept secret is reused without a confirmation card for the session.",
     parameters: {
       type: "object",
       additionalProperties: false,

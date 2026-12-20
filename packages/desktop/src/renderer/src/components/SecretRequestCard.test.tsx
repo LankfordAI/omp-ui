@@ -13,7 +13,6 @@ const answerSecretRequestNew = vi.fn<
     promptId: string,
     secret: string,
     keep: boolean,
-    autoApproveOrigin: boolean,
   ) => Promise<{ ok: true } | { ok: false; reason: string }>
 >(async () => ({ ok: true }));
 
@@ -22,7 +21,6 @@ const answerSecretRequestHeld = vi.fn<
     tabId: string,
     promptId: string,
     decision: "allow" | "deny",
-    autoApproveOrigin: boolean,
   ) => Promise<{ ok: true } | { ok: false; reason: string }>
 >(async () => ({ ok: true }));
 
@@ -89,7 +87,6 @@ function renderRemote(request: SecretRequestPrompt): void {
 const card = (): Element | null => document.querySelector("[data-secret-request-card]");
 const secretInput = (): HTMLInputElement | null => document.querySelector("[data-secret-request-input]");
 const keepCheckbox = (): HTMLInputElement | null => document.querySelector("[data-secret-keep]");
-const autoApproveCheckbox = (): HTMLInputElement | null => document.querySelector("[data-secret-auto-approve]");
 
 function button(label: string): HTMLButtonElement {
   const found = [...document.querySelectorAll("button")].find((b) => b.textContent === label);
@@ -141,18 +138,18 @@ describe("SecretRequestCard (ADR-0105)", () => {
     await act(async () => {
       secretInput()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     });
-    expect(answerSecretRequestNew).toHaveBeenCalledWith(TAB, "p-exec-1", "  exact password  ", true, false);
+    expect(answerSecretRequestNew).toHaveBeenCalledWith(TAB, "p-exec-1", "  exact password  ", true);
+    expect(el.textContent).toContain("Always use until this session settles");
   });
 
-  it("renders 1-click Allow/Deny without password input for held secrets and supports auto-approve on HTTP", async () => {
+  it("renders 1-click Allow/Deny without password input for held secrets and no auto-approve toggle", async () => {
     renderLocal(HTTP_HELD);
     expect(secretInput()).toBeNull();
     expect(card()!.textContent).toContain("GET https://api.stripe.com/v1/invoices?limit=5");
     expect(card()!.textContent).toContain("Using held secret");
-
-    act(() => autoApproveCheckbox()!.click());
+    expect(document.querySelector("[data-secret-auto-approve]")).toBeNull();
     await act(async () => button("Allow").click());
-    expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-http-1", "allow", true);
+    expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-http-1", "allow");
   });
 
   it("renders read-only notice with working Deny on remote instances for first entry, but allows held reuse", async () => {
@@ -160,7 +157,7 @@ describe("SecretRequestCard (ADR-0105)", () => {
     expect(secretInput()).toBeNull();
     expect(document.querySelector("[data-secret-remote-notice]")?.textContent).toContain("desktop app hosting this session");
     await act(async () => button("Deny").click());
-    expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-exec-1", "deny", false);
+    expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-exec-1", "deny");
 
     // Clean up and render held reuse on remote instance.
     act(() => root?.unmount());
@@ -169,7 +166,7 @@ describe("SecretRequestCard (ADR-0105)", () => {
     renderRemote(HTTP_HELD);
     expect(secretInput()).toBeNull();
     await act(async () => button("Allow").click());
-    expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-http-1", "allow", false);
+    expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-http-1", "allow");
   });
 
   it("denies on Escape key", async () => {
@@ -177,7 +174,7 @@ describe("SecretRequestCard (ADR-0105)", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-exec-1", "deny", false);
+    expect(answerSecretRequestHeld).toHaveBeenCalledWith(TAB, "p-exec-1", "deny");
   });
 
   it("wraps long unbroken argv tokens without truncating and bounds argv height", () => {

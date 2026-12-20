@@ -2621,19 +2621,10 @@ export class MainBackend {
         ) => this.sessions.answerPlanReview(tabId, frameId, verdict, sourceHash),
         [CH.answerProjectRequest]: (tabId: string, promptId: string, decision: "allow" | "deny", parent: string | null) =>
           this.sessions.answerProjectRequest(tabId, promptId, decision, parent),
-        [CH.answerSecretRequestNew]: (
-          tabId: string,
-          promptId: string,
-          secret: string,
-          keep: boolean,
-          autoApproveOrigin: boolean,
-        ) => this.sessions.answerSecretRequestNew(tabId, promptId, secret, keep, autoApproveOrigin),
-        [CH.answerSecretRequestHeld]: (
-          tabId: string,
-          promptId: string,
-          decision: "allow" | "deny",
-          autoApproveOrigin: boolean,
-        ) => this.sessions.answerSecretRequestHeld(tabId, promptId, decision, autoApproveOrigin),
+        [CH.answerSecretRequestNew]: (tabId: string, promptId: string, secret: string, keep: boolean) =>
+          this.sessions.answerSecretRequestNew(tabId, promptId, secret, keep),
+        [CH.answerSecretRequestHeld]: (tabId: string, promptId: string, decision: "allow" | "deny") =>
+          this.sessions.answerSecretRequestHeld(tabId, promptId, decision),
         [CH.revokeSessionSecret]: (tabId: string, name: string) =>
           this.sessions.revokeSessionSecret(tabId, name),
         [CH.revokeAllSessionSecrets]: (tabId: string) =>

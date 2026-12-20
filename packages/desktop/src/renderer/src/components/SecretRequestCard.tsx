@@ -20,6 +20,7 @@ function formatArgvToken(token: string): string {
  *   button so plaintext secrets never cross remote transports.
  * - Held reuse (`held === true`): 1-click Allow / Deny with no secret input
  *   (works on both owner desktop and remote viewers via `answerSecretRequestHeld`).
+ *   A kept secret is always used until settled; held reuse offers no auto-approve toggle.
  */
 export function SecretRequestCard({ tabId }: { tabId: string }) {
   const request = useStore((s) => findRecord(s.state, tabId)?.secretRequest ?? null);
@@ -31,7 +32,6 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
 
   const [secret, setSecret] = useState<{ promptId: string; value: string } | null>(null);
   const [keep, setKeep] = useState<{ promptId: string; value: boolean } | null>(null);
-  const [autoApproveOrigin, setAutoApproveOrigin] = useState<{ promptId: string; value: boolean } | null>(null);
   const [failure, setFailure] = useState<{ promptId: string; reason: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -46,8 +46,6 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
 
   const value = secret !== null && secret.promptId === promptId ? secret.value : "";
   const keepChecked = keep !== null && keep.promptId === promptId ? keep.value : false;
-  const autoApproveChecked =
-    autoApproveOrigin !== null && autoApproveOrigin.promptId === promptId ? autoApproveOrigin.value : false;
   const reason = failure !== null && failure.promptId === promptId ? failure.reason : null;
 
   const deny = useCallback(async (): Promise<void> => {
@@ -55,7 +53,7 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
     setSecret(null);
     setBusy(true);
     try {
-      const result = await answerSecretRequestHeld(tabId, promptId, "deny", false);
+      const result = await answerSecretRequestHeld(tabId, promptId, "deny");
       if (!result.ok) setFailure({ promptId, reason: result.reason });
     } finally {
       setBusy(false);
@@ -67,24 +65,13 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
     setBusy(true);
     try {
       if (request.held) {
-        const result = await answerSecretRequestHeld(
-          tabId,
-          promptId,
-          "allow",
-          request.kind === "http" && autoApproveChecked,
-        );
+        const result = await answerSecretRequestHeld(tabId, promptId, "allow");
         if (!result.ok) setFailure({ promptId, reason: result.reason });
         return;
       }
       const submitted = value;
       setSecret(null);
-      const result = await answerSecretRequestNew(
-        tabId,
-        promptId,
-        submitted,
-        keepChecked,
-        request.kind === "http" && keepChecked && autoApproveChecked,
-      );
+      const result = await answerSecretRequestNew(tabId, promptId, submitted, keepChecked);
       if (!result.ok) setFailure({ promptId, reason: result.reason });
     } finally {
       setBusy(false);
@@ -196,20 +183,8 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
         {request.held ? (
           <div className="space-y-1.5">
             <p className="text-ink">
-              Using held secret <span className="font-mono">&lsquo;{request.name}&rsquo;</span> from this session.
+              Using held secret <span className="font-mono">&lsquo;{request.name}&rsquo;</span> from this session. It is always used until this session settles.
             </p>
-            {request.kind === "http" && (
-              <label className="flex cursor-pointer items-center gap-2 text-ink-mid">
-                <input
-                  data-secret-auto-approve
-                  type="checkbox"
-                  checked={autoApproveChecked}
-                  disabled={busy}
-                  onChange={(e) => setAutoApproveOrigin({ promptId: request.promptId, value: e.target.checked })}
-                />
-                <span>Auto-approve {request.origin} until settled</span>
-              </label>
-            )}
           </div>
         ) : canEnterNewSecret ? (
           <div className="space-y-2">
@@ -242,26 +217,10 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
                   type="checkbox"
                   checked={keepChecked}
                   disabled={busy}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setKeep({ promptId: request.promptId, value: checked });
-                    if (!checked) setAutoApproveOrigin({ promptId: request.promptId, value: false });
-                  }}
+                  onChange={(e) => setKeep({ promptId: request.promptId, value: e.target.checked })}
                 />
-                <span>Keep until this session settles</span>
+                <span>Always use until this session settles</span>
               </label>
-              {request.kind === "http" && keepChecked && (
-                <label className="ml-5 flex cursor-pointer items-center gap-2 text-ink-mid">
-                  <input
-                    data-secret-auto-approve
-                    type="checkbox"
-                    checked={autoApproveChecked}
-                    disabled={busy}
-                    onChange={(e) => setAutoApproveOrigin({ promptId: request.promptId, value: e.target.checked })}
-                  />
-                  <span>Auto-approve {request.origin} until settled</span>
-                </label>
-              )}
             </div>
           </div>
         ) : (

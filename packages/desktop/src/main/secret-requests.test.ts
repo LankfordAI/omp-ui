@@ -56,7 +56,6 @@ describe("SecretRequestService (ADR-0105)", () => {
         kind: "allow-new",
         secret: "one-shot-secret",
         keep: false,
-        autoApproveOrigin: false,
       }),
       broadcast: async () => {},
       execRunner: async (_args, buf) => {
@@ -78,7 +77,7 @@ describe("SecretRequestService (ADR-0105)", () => {
     expect(seenBuf!.every((b) => b === 0)).toBe(true);
   });
 
-  it("enforces origin pinning on secret_http and skips the card on autoApproveOrigin", async () => {
+  it("enforces origin pinning on secret_http and skips the card when kept", async () => {
     const store = new SessionSecretStore();
     const prompts: SecretRequestPrompt[] = [];
     const broadcast = vi.fn(async () => {});
@@ -92,7 +91,6 @@ describe("SecretRequestService (ADR-0105)", () => {
           kind: "allow-new",
           secret: "api-secret-xyz",
           keep: true,
-          autoApproveOrigin: true,
         };
       },
       broadcast,
@@ -102,7 +100,7 @@ describe("SecretRequestService (ADR-0105)", () => {
       },
     });
 
-    // 1. First request prompts, pins to https://api.example.com with autoApproveOrigin.
+    // 1. First request prompts, pins to https://api.example.com with alwaysUse.
     const first = await svc.http(
       "tab-1",
       {
@@ -122,7 +120,7 @@ describe("SecretRequestService (ADR-0105)", () => {
     expect(prompts).toHaveLength(1);
     expect(prompts[0]!.held).toBe(false);
 
-    // 2. Second request to same origin skips card via autoApproveOrigin fast path.
+    // 2. Second request to same origin skips card via alwaysUse fast path.
     const second = await svc.http(
       "tab-1",
       {
@@ -173,7 +171,7 @@ describe("SecretRequestService (ADR-0105)", () => {
       store,
       ask: async (): Promise<CardOutcome<SecretRequestDecision>> => {
         store.revoke("tab-1", "deploy");
-        return { kind: "allow-held", autoApproveOrigin: false };
+        return { kind: "allow-held" };
       },
       broadcast: async () => {},
       execRunner,
@@ -185,5 +183,41 @@ describe("SecretRequestService (ADR-0105)", () => {
     );
     expect(res).toEqual({ ok: false, error: 'secret "deploy" was revoked before execution' });
     expect(execRunner).not.toHaveBeenCalled();
+  });
+
+  it("exec fast path: alwaysUse skips card", async () => {
+    const store = new SessionSecretStore();
+    store.set("tab-1", "deploy", "deploy-secret", { alwaysUse: true });
+    const ask = vi.fn();
+    const svc = new SecretRequestService({
+      eligibility: () => null, sessionCwd: () => os.tmpdir(), store, ask,
+      broadcast: async () => {},
+      execRunner: async (_args, buf) => { expect(buf.toString("utf8")).toBe("deploy-secret"); return { ok: true, exitCode: 0, signal: null, timedOut: false, aborted: false, stdout: "ok", stderr: "" }; },
+    });
+    const args: Parameters<typeof svc.exec>[1] = { name: "deploy", reason: null, argv: ["echo", "ok"], cwd: null, deliver: { kind: "stdin", appendNewline: true }, timeoutMs: 5_000 };
+    expect((await svc.exec("tab-1", args, makeControl())).ok).toBe(true);
+    expect((await svc.exec("tab-1", args, makeControl())).ok).toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+    expect(store.peek("tab-1", "deploy")?.useCount).toBe(2);
+  });
+
+  it("HTTP first-use pinning: unpinned alwaysUse shows one held card then fast-paths", async () => {
+    const store = new SessionSecretStore();
+    store.set("tab-1", "api", "api-secret", { alwaysUse: true });
+    const prompts: SecretRequestPrompt[] = [];
+    const svc = new SecretRequestService({
+      eligibility: () => null, sessionCwd: () => os.tmpdir(), store,
+      ask: async (_t, prompt): Promise<CardOutcome<SecretRequestDecision>> => { prompts.push(prompt); return { kind: "allow-held" }; },
+      broadcast: async () => {},
+      httpRunner: async (_a, buf) => { expect(buf.toString("utf8")).toBe("api-secret"); return { ok: true, status: 200, statusText: "OK", headers: {}, body: "done", truncated: false }; },
+    });
+    const mk = (origin: string): Parameters<typeof svc.http>[1] => ({ name: "api", reason: null, method: "GET", url: origin + "/v1/me", origin, headers: {}, inject: { header: "Authorization", prefix: "Bearer " }, body: null, timeoutMs: 10_000 });
+    expect((await svc.http("tab-1", mk("https://api.example.com"), makeControl())).ok).toBe(true);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]!.held).toBe(true);
+    expect((await svc.http("tab-1", mk("https://api.example.com"), makeControl())).ok).toBe(true);
+    expect(prompts).toHaveLength(1);
+    const refused = await svc.http("tab-1", mk("https://evil.example.com"), makeControl());
+    expect(refused.ok).toBe(false);
   });
 });

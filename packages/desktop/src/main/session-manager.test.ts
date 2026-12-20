@@ -3928,17 +3928,17 @@ describe("human-answer published state (issue #436)", () => {
     };
     const open = manager.secretRequests.request(tabId, prompt, new AbortController().signal);
     expect(manager.pendingAnswer(tabId)).toBe(true);
-    expect(manager.answerSecretRequestNew(tabId, "sr-1", "", false, false)).toEqual({
+    expect(manager.answerSecretRequestNew(tabId, "sr-1", "", false)).toEqual({
       ok: false,
       reason: "enter a secret value to allow",
     });
     // Held-only allow is refused when held === false.
-    expect(manager.answerSecretRequestHeld(tabId, "sr-1", "allow", false).ok).toBe(false);
-    expect(manager.answerSecretRequestNew(tabId, "sr-1", "  exact-pass  ", true, false)).toEqual({ ok: true });
-    expect(await open).toEqual({ kind: "allow-new", secret: "  exact-pass  ", keep: true, autoApproveOrigin: false });
+    expect(manager.answerSecretRequestHeld(tabId, "sr-1", "allow").ok).toBe(false);
+    expect(manager.answerSecretRequestNew(tabId, "sr-1", "  exact-pass  ", true)).toEqual({ ok: true });
+    expect(await open).toEqual({ kind: "allow-new", secret: "  exact-pass  ", keep: true });
     expect(manager.pendingAnswer(tabId)).toBe(false);
     // Duplicate/stale answer fails safely.
-    expect(manager.answerSecretRequestNew(tabId, "sr-1", "x", false, false)).toEqual({
+    expect(manager.answerSecretRequestNew(tabId, "sr-1", "x", false)).toEqual({
       ok: false,
       reason: "this request is no longer pending",
     });

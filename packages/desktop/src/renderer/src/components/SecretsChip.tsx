@@ -127,11 +127,13 @@ export function SecretsChip({
                           <span className="truncate font-mono" title={item.pinnedOrigin}>
                             {item.pinnedOrigin}
                           </span>
-                          {item.autoApproveOrigin && (
-                            <span className="rounded bg-copper/15 px-1 py-0.25 text-[10px] text-copper">
-                              Auto-approve
-                            </span>
-                          )}
+                        </div>
+                      )}
+                      {item.alwaysUse && (
+                        <div>
+                          <span className="rounded bg-copper/15 px-1 py-0.25 text-[10px] text-copper">
+                            Always use
+                          </span>
                         </div>
                       )}
                     </div>

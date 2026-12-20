@@ -54,3 +54,4 @@ This feature provides **human consent** and **transcript/model non-disclosure**,
 
 - **ADR-0043:** generalizes `#1127` direct-call admission in `HostBridge` from artifact-only calls to all direct-card host tools (`omp-ui_render_html`, `omp-ui_artifact_capture`, `omp-ui_secret_exec`, `omp-ui_secret_http`).
 - **ADR-0065:** clarifies that remote fleet exec (`omp-ui_fleet_exec`) still never handles passwords; ephemeral local session secrets are strictly local to the interactive desktop host session under ADR-0105.
+- **Keep means always use:** `autoApproveOrigin` is replaced by session-scoped `alwaysUse` — checking Keep on first entry always uses the secret for both `secret_exec` and `secret_http` until settle or revoke; the HTTP origin pin still gates the fast path.

@@ -128,16 +128,16 @@ export interface HeldSecretSummary {
   name: string;
   /** Pinned HTTPS origin if this secret was created or pinned for secret_http; null otherwise. */
   pinnedOrigin: string | null;
-  /** True when the user enabled per-origin auto-approve for secret_http on pinnedOrigin. */
-  autoApproveOrigin: boolean;
+  /** True when the user kept this secret for the session; reused without a card until settled or revoked. */
+  alwaysUse: boolean;
   useCount: number;
   createdAt: string;
 }
 
 /** Decision sent from the renderer to settle CardRequestGate. */
 export type SecretRequestDecision =
-  | { kind: "allow-new"; secret: string; keep: boolean; autoApproveOrigin: boolean }
-  | { kind: "allow-held"; autoApproveOrigin: boolean }
+  | { kind: "allow-new"; secret: string; keep: boolean }
+  | { kind: "allow-held" }
   | { kind: "deny" };
 
 export type SecretParseResult<T> = { ok: true; value: T } | { ok: false; error: string };

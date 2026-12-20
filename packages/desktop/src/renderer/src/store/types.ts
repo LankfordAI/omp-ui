@@ -2202,14 +2202,12 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     promptId: string,
     secret: string,
     keep: boolean,
-    autoApproveOrigin: boolean,
   ): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Answers an open session-secret card without sending secret bytes (deny or 1-click held allow). */
   answerSecretRequestHeld(
     tabId: string,
     promptId: string,
     decision: "allow" | "deny",
-    autoApproveOrigin: boolean,
   ): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Revokes and zeroes one held session secret for `tabId` (ADR-0105). */
   revokeSessionSecret(tabId: string, name: string): Promise<{ ok: boolean }>;
