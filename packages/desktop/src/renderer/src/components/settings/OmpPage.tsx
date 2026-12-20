@@ -161,6 +161,27 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // (omp 19.8.0, issue #1821); covers omp pass and pi-native gateways.
   "providers.deltaTunnel":
     "Sends only changed session content over a WebSocket delta tunnel after the first request to reduce upload size (default on), falling back to HTTP when disabled or declined. Covers omp pass (stencil) and transport: pi-native auth gateways. Changes apply to sessions started afterwards.",
+  // omp 19.8.3 (issue #1836)
+  extendedContext:
+    "Opt in to larger model windows for models that offer them (default off); /extended-context on, off, or status does the same per session. Extended windows can carry long-context pricing tiers. Changes apply to sessions started afterwards.",
+  // omp 19.8.3 (issue #1836)
+  "plan.enabled":
+    "Enable plan mode (default on). Off blocks native plan-mode entry. Changes apply to sessions started afterwards.",
+  // omp 19.8.3 (issue #1836)
+  "spotlight.experiment.enabled":
+    "Turns the Spotlight experiment on for new and resumed sessions (default off). Every Spotlight request — tool-output shaping, find ranking, spotlight compaction, omp spot — checks it when sent, so turning it off stops them mid-session. A Stencil sign-in alone no longer enables Spotlight. PI_SPOTLIGHT_EXPERIMENT overrides it. Changes apply to sessions started afterwards.",
+  // omp 19.8.3 (issue #1836)
+  "btw.inject":
+    "When on, /btw answers wrap a steering prompt you ask for in <inject>…</inject> (default off); Alt+I (app.btw.inject) sends it to the main session — a steer while it runs, else a new turn. RPC btw follows this setting when inject is omitted. Changes apply to sessions started afterwards.",
+  // omp 19.8.3 (issue #1836)
+  "tools.artifactSpillThreshold":
+    "KB of tool output above which output spills to a saved artifact instead of staying inline (default 50). Applies to bash/eval inline output. Changes apply to sessions started afterwards.",
+  // omp 19.8.3 (issue #1836)
+  "tools.artifactTailBytes":
+    "KB of tail kept inline when output spills to an artifact (default 20). Changes apply to sessions started afterwards.",
+  // omp 19.8.3 (issue #1836)
+  "tools.artifactTailLines":
+    "Max tail lines kept inline when output spills to an artifact (default 500). Changes apply to sessions started afterwards.",
   // omp 19.8.2 (issue #1827): live voice backend selector.
   "live.provider":
     "Backend for /live voice calls: auto (default) uses your Codex login when available and falls back to Stencil Cloud; codex or stencil forces that backend. A configured live.endpoint overrides this setting.",

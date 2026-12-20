@@ -637,6 +637,14 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // first edit (default @smol). Plain strings: model selector or @role.
       "prewalk.from",
       "prewalk.into",
+      // omp 19.8.3 (issue #1836): opt into larger model windows (default
+      // false); /extended-context on|off|status does the same per session.
+      // Plain boolean row; an older binary publishes no key, so the per-key
+      // skip rule hides the row.
+      "extendedContext",
+      // omp 19.8.3 (issue #1836): gates native plan mode entry (default
+      // true). Plain boolean row; older binaries: per-key skip rule.
+      "plan.enabled",
     ],
   },
   SHARPSHOOTER_SETTING_GROUP,
@@ -795,6 +803,11 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // routing mid-run messages either directly to main or to a /btw side
       // turn that hands off an <inject> refocus when done.
       "steeringTarget",
+      // omp 19.8.3 (issue #1836): /btw answers wrap a steering prompt in
+      // <inject>…</inject> when on (default false); RPC btw follows it
+      // when inject is omitted. Plain boolean row; older binaries: per-key
+      // skip rule.
+      "btw.inject",
     ],
   },
   {
@@ -910,6 +923,17 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // target, not omp-ui's embedded browser pane. An older binary publishes
       // no key; the per-key skip rule hides the row.
       "browser.relayBrowser",
+      // omp 19.8.3 (issue #1836): Spotlight experiment gate (default false).
+      // On, Spotlight shaping, find ranking, spotlight compaction and
+      // omp spot run; a Stencil sign-in alone no longer enables them.
+      // Plain boolean row; older binaries: per-key skip rule.
+      "spotlight.experiment.enabled",
+      // omp 19.8.3 (issue #1836): artifact spill/tail inline windows for
+      // bash/eval output (KB, KB, lines; defaults 50 / 20 / 500). Plain
+      // number rows; older binaries: per-key skip rule.
+      "tools.artifactSpillThreshold",
+      "tools.artifactTailBytes",
+      "tools.artifactTailLines",
     ],
   },
   {
