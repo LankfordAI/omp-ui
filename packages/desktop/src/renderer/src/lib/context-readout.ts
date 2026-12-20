@@ -12,7 +12,11 @@ export interface ContextReadout {
 }
 
 /** The context fill math the context meter and the gauge chip share. */
-export function contextReadout(usage: ContextUsage, markerTokens: number | null | undefined): ContextReadout {
+export function contextReadout(
+  usage: ContextUsage,
+  markerTokens: number | null | undefined,
+  extendedContext = false,
+): ContextReadout {
   const window = usage.contextWindow > 0 ? usage.contextWindow : 0;
   const fraction = window > 0 ? usage.tokens / window : 0;
   const percent = Number.isFinite(usage.percent) ? usage.percent : fraction * 100;
@@ -23,7 +27,10 @@ export function contextReadout(usage: ContextUsage, markerTokens: number | null 
   const thresholdLine = threshold
     ? `omp auto-compacts when context exceeds ${exactNum(threshold.tokens)} of ${exactNum(window)} tokens (${((threshold.tokens / window) * 100).toFixed(1)}% of window)`
     : null;
-  const exact = `${exactNum(usage.tokens)} of ${window > 0 ? exactNum(window) : "?"} context tokens (${percent.toFixed(2)}%)${thresholdLine ? `\n${thresholdLine}` : ""}`;
+  const extendedLine = extendedContext
+    ? "Extended context enabled (larger model window)"
+    : null;
+  const exact = `${exactNum(usage.tokens)} of ${window > 0 ? exactNum(window) : "?"} context tokens (${percent.toFixed(2)}%)${thresholdLine ? `\n${thresholdLine}` : ""}${extendedLine ? `\n${extendedLine}` : ""}`;
   return { window, fraction, percent, marker: threshold?.at ?? null, exact };
 }
 

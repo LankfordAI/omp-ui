@@ -5237,3 +5237,77 @@ describe("referenceSession (issue #984)", () => {
     expect(appendNotice).toHaveBeenCalledWith(h.TAB, expect.stringContaining("saved transcript"), "warn");
   });
 });
+
+describe("omp 19.8.3 get_state convergence & slash refreshes (#1838)", () => {
+  beforeEach(() => {
+    h.backendState = h.stateWithRecord("sess-1");
+    h.useStore.setState({ state: h.backendState, rpc: { [h.TAB]: rpcTabState() } });
+    h.sent.length = 0;
+  });
+
+  it("resets absent 19.8.3 fields on full get_state while partial frames preserve them", async () => {
+    // Seed all 19.8.3 fields via refreshState (get_state full snapshot)
+    const p1 = h.useStore.getState().refreshState(h.TAB);
+    const cmd1 = h.sent.find((s) => s.cmd.type === "get_state")!.cmd;
+    h.respond(h.TAB, cmd1, {
+      fastModeSupported: true,
+      advisorEnabled: true,
+      advisors: [{ name: "watchdog", status: "running", model: { provider: "anthropic", id: "claude-opus-4-6" } }],
+      extendedContextEnabled: true,
+      computerActive: true,
+    });
+    await p1;
+    let session = h.useStore.getState().rpc[h.TAB]!.session;
+    expect(session.fastModeSupported).toBe(true);
+    expect(session.advisorEnabled).toBe(true);
+    expect(session.advisors).toEqual([
+      { name: "watchdog", status: "running", model: { provider: "anthropic", id: "claude-opus-4-6" } },
+    ]);
+    expect(session.extendedContextEnabled).toBe(true);
+    expect(session.computerActive).toBe(true);
+
+    // Partial frame (session_info_update) omitting them must preserve previous values
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "session_info_update",
+      messageCount: 5,
+    });
+    session = h.useStore.getState().rpc[h.TAB]!.session;
+    expect(session.fastModeSupported).toBe(true);
+    expect(session.advisorEnabled).toBe(true);
+    expect(session.advisors).toHaveLength(1);
+    expect(session.extendedContextEnabled).toBe(true);
+    expect(session.computerActive).toBe(true);
+
+    // Next full get_state omitting them resets each to its neutral default
+    h.sent.length = 0;
+    const p2 = h.useStore.getState().refreshState(h.TAB);
+    const cmd2 = h.sent.find((s) => s.cmd.type === "get_state")!.cmd;
+    h.respond(h.TAB, cmd2, { messageCount: 6 });
+    await p2;
+    session = h.useStore.getState().rpc[h.TAB]!.session;
+    expect(session.fastModeSupported).toBeNull();
+    expect(session.advisorEnabled).toBeNull();
+    expect(session.advisors).toBeNull();
+    expect(session.extendedContextEnabled).toBe(false);
+    expect(session.computerActive).toBe(false);
+  });
+
+  it.each(["extended-context", "computer", "advisor"])(
+    "triggers get_state refresh after /%s slash command settles",
+    async (name) => {
+      h.useStore.setState({
+        rpc: { [h.TAB]: rpcTabState({ commands: [{ name, description: "" }] }) },
+      });
+      const done = h.useStore.getState().runSlashCommand(h.TAB, `/${name}`);
+      await h.flushMicrotasks();
+      const promptCmd = h.sent.find((s) => s.cmd.type === "prompt")!.cmd;
+      h.sent.length = 0;
+      h.respond(h.TAB, promptCmd, { agentInvoked: false });
+      await h.flushMicrotasks();
+      const getStateCmd = h.sent.find((s) => s.cmd.type === "get_state");
+      expect(getStateCmd).toBeDefined();
+      for (const { tabId, cmd } of h.sent.splice(0)) h.respond(tabId, cmd, {});
+      await done;
+    },
+  );
+});

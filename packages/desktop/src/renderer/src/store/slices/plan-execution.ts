@@ -759,7 +759,12 @@ export function createPlanExecutionSlice(
       // turn ends and its review genuinely follows — refine keeps the planner
       // in the same turn and is left immediate. The watcher owns the gate; the
       // store just checks its own advisor config for whether a review is coming.
-      const configured = get().rpc[tabId]?.advisorStats?.configured === true;
+      const tab = get().rpc[tabId];
+      const runtimeEnabled = tab?.session.advisorEnabled;
+      const configured =
+        runtimeEnabled !== null && runtimeEnabled !== undefined
+          ? runtimeEnabled
+          : tab?.advisorStats?.configured === true;
       if ((options?.addressAdvisor ?? true) && configured && !represented) {
         concern.begin(tabId, {
           context,

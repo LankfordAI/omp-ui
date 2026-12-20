@@ -463,6 +463,11 @@ export function MentionPalette({
                   <bdi>{row.address.detail}</bdi>
                 </span>
               )}
+              {row.kind === "integration" && row.integration.active === true && (
+                <Chip tone="signal" title="Computer use is loaded in this session">
+                  Loaded
+                </Chip>
+              )}
               {row.kind === "integration" && <Chip>{row.badge}</Chip>}
               {row.kind === "namespace" && <Chip>{row.prefix}</Chip>}
               {row.isDir && <Chip>dir</Chip>}

@@ -2996,7 +2996,10 @@ export function createSessionParamsSlice(
       command.name === "compact" ||
       command.name === "fast" ||
       command.name === "slow" ||
-      command.name === "plan"
+      command.name === "plan" ||
+      command.name === "extended-context" ||
+      command.name === "computer" ||
+      command.name === "advisor"
     )
       await m.refreshUsage(tabId);
     // `agentInvoked` absent (older runtime): stay running — prompt_result's

@@ -3324,3 +3324,57 @@ describe("SessionHud precise mode chip (#1747)", () => {
     expect(chip!.textContent).toContain("1/3");
   });
 });
+
+describe("SessionHud omp 19.8.3 status fields (#1838)", () => {
+  it("renders Computer chip, Extended context badge, runtime-only advisor section, and read-only forced-Fast chip", () => {
+    wideMedia();
+    useStore.setState({
+      state,
+      tabs: [tabInfo({ tabId: TAB, mode: "rpc-ui", projectCwd: "/p" })],
+      activeTabId: TAB,
+      rpc: {
+        [TAB]: rpcTabState({
+          status: "ready",
+          advisorStats: null,
+          session: {
+            ...rpcTabState().session,
+            computerActive: true,
+            extendedContextEnabled: true,
+            advisorEnabled: true,
+            advisors: [
+              { name: "watchdog", status: "running", model: { provider: "anthropic", id: "claude-opus-4-6" } },
+            ],
+            fastModeSupported: false,
+            fastModeEnabled: false,
+            fastModeActive: true,
+          },
+        }),
+      },
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+
+    // With 2 steady chips (fast + computer), ActiveChip folds them behind "2 active"; open it to inspect both
+    const activeBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("2 active"),
+    )!;
+    expect(activeBtn).toBeDefined();
+    act(() => activeBtn.click());
+    expect(document.body.textContent ?? "").toContain("Computer");
+    const fastBtn = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Fast mode active — always on for this model"]',
+    );
+    expect(fastBtn).not.toBeNull();
+    expect(fastBtn!.disabled).toBe(true);
+
+    // Open GaugeChip popover to inspect Extended badge and runtime-only advisor roster
+    const gaugeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
+    act(() => gaugeBtn.click());
+    const bodyText = document.body.textContent ?? "";
+    expect(bodyText).toContain("Extended");
+    expect(bodyText).toContain("watchdog");
+    expect(bodyText).toContain("1 running");
+  });
+});

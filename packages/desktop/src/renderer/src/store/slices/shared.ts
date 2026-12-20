@@ -1564,10 +1564,17 @@ export function createMachinery(
     // unlike the partial frames (session_info_update, config_update) that
     // parseSessionRuntime also serves, where key absence carries no meaning.
     const parsed = parseSessionRuntime(payload, tab.session);
-    const session =
-      // `in` alone: a present key — even one valued undefined — counts as
-      // reported, and parseSessionRuntime already fell back to previous.
-      "usageLimit" in payload ? parsed : { ...parsed, usageLimit: null };
+    // `in` alone: a present key — even one valued undefined — counts as
+    // reported, and parseSessionRuntime already fell back to previous.
+    const session: SessionRuntime = {
+      ...parsed,
+      ...("usageLimit" in payload ? {} : { usageLimit: null }),
+      ...("fastModeSupported" in payload ? {} : { fastModeSupported: null }),
+      ...("advisorEnabled" in payload ? {} : { advisorEnabled: null }),
+      ...("advisors" in payload ? {} : { advisors: null }),
+      ...("extendedContextEnabled" in payload ? {} : { extendedContextEnabled: false }),
+      ...("computerActive" in payload ? {} : { computerActive: false }),
+    };
     patchRpc(tabId, {
       todos:
         "todoPhases" in payload

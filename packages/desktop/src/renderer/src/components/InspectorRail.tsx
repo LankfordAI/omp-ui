@@ -989,6 +989,8 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
   const status = useStore((s) => s.rpc[tabId]?.status);
   const queueChip = queueChipView(status === "running", session?.queuedMessageCount ?? 0);
   const contextUsage = session?.contextUsage ?? stats?.contextUsage ?? null;
+  const extendedContext = session?.extendedContextEnabled === true;
+  const computerActive = session?.computerActive === true;
   // The per-category split (issue #1611) is the bridge's authoritative read;
   // null until first observed, `available:false` (omp < 19.4.7) hides it too.
   const contextBreakdown = useStore((s) => s.rpc[tabId]?.contextBreakdown ?? null);
@@ -1019,8 +1021,8 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
    *  stored permutation (voice included), so the saved slot stays exact;
    *  only voice's drop-index measurement and insertion line skip it. */
   const rendered = useMemo(
-    () => order.filter((id) => (id === "context" ? contextUsage !== null : true)),
-    [order, contextUsage],
+    () => order.filter((id) => (id === "context" ? contextUsage !== null || extendedContext : true)),
+    [order, contextUsage, extendedContext],
   );
 
   const moveBlock = (id: SessionPaneBlock, toRenderedIndex: number): void => {
@@ -1137,21 +1139,32 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
     const grip = gripFor(id);
     switch (id) {
       case "context":
-        if (contextUsage === null) return null;
+        if (contextUsage === null && !extendedContext) return null;
         return (
           <Section key={id} grip={grip} title="context">
             <dl>
-              <Row label="Used" title={contextReadout(contextUsage, null).exact}>
-                <Num tone="ink">
-                  {Math.round(contextReadout(contextUsage, null).percent)}%
-                </Num>
-              </Row>
-              <Row label="Tokens">
-                <Num title={`${exactNum(contextUsage.tokens)} / ${contextUsage.contextWindow > 0 ? exactNum(contextUsage.contextWindow) : "?"}`}>
-                  {compactNum(contextUsage.tokens)}
-                  {contextUsage.contextWindow > 0 ? ` / ${compactNum(contextUsage.contextWindow)}` : ""}
-                </Num>
-              </Row>
+              {contextUsage !== null && (
+                <>
+                  <Row label="Used" title={contextReadout(contextUsage, null, extendedContext).exact}>
+                    <Num tone="ink">
+                      {Math.round(contextReadout(contextUsage, null, extendedContext).percent)}%
+                    </Num>
+                  </Row>
+                  <Row label="Tokens">
+                    <Num title={`${exactNum(contextUsage.tokens)} / ${contextUsage.contextWindow > 0 ? exactNum(contextUsage.contextWindow) : "?"}`}>
+                      {compactNum(contextUsage.tokens)}
+                      {contextUsage.contextWindow > 0 ? ` / ${compactNum(contextUsage.contextWindow)}` : ""}
+                    </Num>
+                  </Row>
+                </>
+              )}
+              {extendedContext && (
+                <Row label="Window">
+                  <Chip tone="iris" title="Larger context window enabled via settings or /extended-context">
+                    Extended
+                  </Chip>
+                </Row>
+              )}
             </dl>
             {breakdownReady !== null && (
               <div className="pt-1">
@@ -1238,6 +1251,11 @@ function SessionPane({ tabId, onJump }: { tabId: string; onJump?: () => void }) 
                       queueChip && status !== "running" ? " (parked)" : ""
                     }`}
                   </Num>
+                </Row>
+              )}
+              {computerActive && (
+                <Row label="Computer">
+                  <Chip tone="signal">Active</Chip>
                 </Row>
               )}
               <Row label="id">

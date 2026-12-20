@@ -6310,3 +6310,67 @@ describe("precise mode toggle and status chip (#1747)", () => {
     expect(modeSegment?.textContent).toBe("Precise");
   });
 });
+
+describe("omp 19.8.3 fastModeSupported & computerActive (#1838)", () => {
+  it("shows Fast mode on a non-heuristic host when fastModeSupported is true and hides when false", () => {
+    seed("ready");
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          model: { id: "claude-sonnet", name: "Sonnet", provider: "custom-host" },
+          session: { ...s.rpc[TAB]!.session, fastModeSupported: true },
+        },
+      },
+    }));
+    renderComposer();
+    act(() =>
+      document.body.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click(),
+    );
+    expect(document.body.querySelector('button[role="switch"][aria-label="Fast mode"]')).not.toBeNull();
+
+    act(() =>
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            session: { ...s.rpc[TAB]!.session, fastModeSupported: false },
+          },
+        },
+      })),
+    );
+    expect(document.body.querySelector('button[role="switch"][aria-label="Fast mode"]')).toBeNull();
+  });
+
+  it("shows Loaded chip on @computer in MentionPalette when computerActive is true and omits it when false", async () => {
+    seed("ready");
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          session: { ...s.rpc[TAB]!.session, computerActive: true },
+        },
+      },
+    }));
+    renderComposer();
+    typeDraft("check @computer");
+    await act(async () => {});
+    expect(document.body.textContent ?? "").toContain("Loaded");
+
+    act(() =>
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            session: { ...s.rpc[TAB]!.session, computerActive: false },
+          },
+        },
+      })),
+    );
+    expect(document.body.textContent ?? "").not.toContain("Loaded");
+  });
+});

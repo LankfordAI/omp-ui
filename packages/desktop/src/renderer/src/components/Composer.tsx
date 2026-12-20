@@ -755,10 +755,16 @@ export const Composer = memo(function Composer({
    * bridge; until a snapshot lands, every known keyword paints.
    */
   const capabilities = useStore((s) => s.rpc[tabId]?.capabilities ?? null);
+  const computerActive = useStore((s) => s.rpc[tabId]?.session.computerActive === true);
   const integrationMentionsEnabled = supportsIntegrationMentions(capabilities?.ompVersion ?? null);
   const allowIntegrations = integrationMentionsEnabled && !isShellDraft;
   const mentionIntegrations = useMemo<readonly IntegrationMention[]>(() => {
     if (!allowIntegrations) return [];
+    const preludes = computerActive
+      ? MENTIONABLE_PRELUDES.map((p) =>
+          p.id === "prelude:computer" ? { ...p, active: true } : p,
+        )
+      : MENTIONABLE_PRELUDES;
     const mcpItems =
       capabilities?.mcpResources.status === "available"
         ? capabilities.mcpResources.items.map<IntegrationMention>((r) => ({
@@ -771,8 +777,8 @@ export const Composer = memo(function Composer({
             server: r.server,
           }))
         : [];
-    return [...MENTIONABLE_PRELUDES, ...mcpItems];
-  }, [allowIntegrations, capabilities]);
+    return [...preludes, ...mcpItems];
+  }, [allowIntegrations, capabilities, computerActive]);
   const firing = useMemo(() => firingKeywords(capabilities), [capabilities]);
   const segments = useMemo(() => magicKeywordSegments(text, firing), [text, firing]);
   /** First armed keyword in the draft; its palette runs the idle border ring. */

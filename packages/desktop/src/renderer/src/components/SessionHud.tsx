@@ -29,7 +29,7 @@ import { deltaLabel } from "./lab/experiment-state";
 import { projectKey } from "../lib/project-key";
 import { identityWash } from "../lib/project-colors";
 import { ProjectMonogram } from "./ProjectMonogram";
-import type { ContextUsage, SubagentInfo, UsageLimit } from "../lib/rpc-types";
+import type { ContextUsage, RuntimeAdvisorInfo, SubagentInfo, UsageLimit } from "../lib/rpc-types";
 import { JOB_WIDGET_TONE, backgroundWorkInFlight, freshestWidgetJob, jobWidgetFigure, runningJobCount } from "../lib/async-jobs";
 import type { AsyncJob } from "@omp-ui/core/async-jobs";
 import { canSettle, findInstance, findOwner, findRecord, forkSourceOf, isChatTab, sessionCwd, sessionProjectFace, useStore } from "../store";
@@ -568,12 +568,20 @@ function TitleField({ tabId, title }: { tabId: string; title: string }) {
 function ContextCluster({
   usage,
   markerTokens,
+  extendedContext = false,
+  showExtendedBadge = false,
 }: {
   usage: ContextUsage;
   /** Token count where omp auto-compacts; null/undefined = no notch. */
   markerTokens?: number | null;
+  extendedContext?: boolean;
+  showExtendedBadge?: boolean;
 }) {
-  const { window, fraction, percent, marker, exact } = contextReadout(usage, markerTokens);
+  const { window, fraction, percent, marker, exact } = contextReadout(
+    usage,
+    markerTokens,
+    extendedContext,
+  );
   return (
     <div className="flex shrink-0 items-center gap-2" title={exact}>
       <Meter fraction={fraction} marker={marker} className="titlebar-context-meter w-20" title={exact} />
@@ -583,6 +591,11 @@ function ContextCluster({
       <span className={cn("font-mono text-xs tabular-nums", percentTone(percent))}>
         {percent.toFixed(1)}%
       </span>
+      {extendedContext && showExtendedBadge && (
+        <Chip tone="iris" title="Extended context enabled — larger context window active (/extended-context)">
+          Extended
+        </Chip>
+      )}
     </div>
   );
 }
@@ -1615,13 +1628,16 @@ function GaugeChip({
   tabId,
   usage,
   markerTokens,
+  extendedContext,
   mainSpend,
   sessionSpend,
   spawnedSpend,
   warmingMethod,
   limits,
   breakdown,
+  showAdvisor,
   advisor,
+  runtimeAdvisors,
   notices,
   compacting,
   autoCompaction,
@@ -1633,6 +1649,7 @@ function GaugeChip({
   tabId: string;
   usage: ContextUsage | null;
   markerTokens: number | null;
+  extendedContext: boolean;
   mainSpend: MainSpend | null;
   sessionSpend: SessionSpendSnapshot | null;
   spawnedSpend: SpawnedSpendSummary | null;
@@ -1643,8 +1660,11 @@ function GaugeChip({
   limits: LimitsView | null;
   /** Only when the bridge published an available split with categories. */
   breakdown: ContextBreakdownView | null;
-  /** Only when the advisor readout should show. */
+  /** True when the advisor section should render (wire advisorEnabled or extension stats). */
+  showAdvisor: boolean;
+  /** Extension accounting when available; null when only runtime roster is present. */
   advisor: AdvisorStatsView | null;
+  runtimeAdvisors: RuntimeAdvisorInfo[] | null;
   notices: [string, string][];
   compacting: boolean;
   autoCompaction: boolean;
@@ -1685,7 +1705,7 @@ function GaugeChip({
     restoreFocus: () => buttonRef.current?.focus(),
   });
 
-  const readout = usage ? contextReadout(usage, markerTokens) : null;
+  const readout = usage ? contextReadout(usage, markerTokens, extendedContext) : null;
   let advisorReadout: ReactNode = null;
   if (advisor) {
     const ctxWindow = advisor.contextWindow > 0 ? advisor.contextWindow : 0;
@@ -1701,6 +1721,13 @@ function GaugeChip({
         <Meter fraction={ctxWindow > 0 ? advisor.contextTokens / ctxWindow : 0} className="w-14" title={exact} />
         <span className="text-ink-dim">{percent.toFixed(1)}%</span>
         <span className="text-ink-faint">{subscribed ? "sub" : formatCost(advisor.cost)}</span>
+      </span>
+    );
+  } else if (showAdvisor && runtimeAdvisors !== null && runtimeAdvisors.length > 0) {
+    const runningCount = runtimeAdvisors.filter((a) => a.status === "running").length;
+    advisorReadout = (
+      <span className="font-mono text-xs tabular-nums text-ink-dim">
+        {runningCount > 0 ? `${runningCount} running` : `${runtimeAdvisors.length} configured`}
       </span>
     );
   }
@@ -1761,12 +1788,24 @@ function GaugeChip({
         createPortal(
           <div ref={panelRef} role="dialog" aria-label="Context and spend" className="fixed z-[70]" style={pos}>
             <Panel className="edge-lit animate-pop-down origin-top-right max-h-[calc(100vh-3rem)] w-[22rem] overflow-y-auto p-3 text-xs">
-              {usage && (
+              {usage ? (
                 <div className={cn(GAUGE_SECTION, GAUGE_HEADER)}>
                   <Label>context</Label>
-                  <ContextCluster usage={usage} markerTokens={markerTokens} />
+                  <ContextCluster
+                    usage={usage}
+                    markerTokens={markerTokens}
+                    extendedContext={extendedContext}
+                    showExtendedBadge
+                  />
                 </div>
-              )}
+              ) : extendedContext ? (
+                <div className={cn(GAUGE_SECTION, GAUGE_HEADER)}>
+                  <Label>context</Label>
+                  <Chip tone="iris" title="Extended context enabled — larger context window active (/extended-context)">
+                    Extended
+                  </Chip>
+                </div>
+              ) : null}
               <div className={cn(GAUGE_SECTION, GAUGE_HEADER)}>
                 <Button
                   size="xs"
@@ -1899,7 +1938,7 @@ function GaugeChip({
               {breakdown && (
                 <ContextBreakdownSection breakdown={breakdown} className={GAUGE_SECTION} />
               )}
-              {advisor && (
+              {showAdvisor && (
                 <div className={cn(GAUGE_SECTION, "gauge-advisor space-y-2")}>
                   <div className={GAUGE_HEADER}>
                     <Label>advisor</Label>
@@ -1918,15 +1957,17 @@ function GaugeChip({
                           }
                     }
                   />
-                  <div className={GAUGE_HEADER}>
-                    <Label>advisor total</Label>
-                    <span
-                      className="font-mono tabular-nums text-ink-mid"
-                      title={`Session-tree advisor usage: ${exactNum(advisor.totalTokens)} tokens · ${formatCost(advisor.cost)}`}
-                    >
-                      {`${compactNum(advisor.totalTokens)} tok · ${advisor.subscription && advisor.cost === 0 ? "sub" : formatCost(advisor.cost)}`}
-                    </span>
-                  </div>
+                  {advisor !== null && (
+                    <div className={GAUGE_HEADER}>
+                      <Label>advisor total</Label>
+                      <span
+                        className="font-mono tabular-nums text-ink-mid"
+                        title={`Session-tree advisor usage: ${exactNum(advisor.totalTokens)} tokens · ${formatCost(advisor.cost)}`}
+                      >
+                        {`${compactNum(advisor.totalTokens)} tok · ${advisor.subscription && advisor.cost === 0 ? "sub" : formatCost(advisor.cost)}`}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
               {notices.length > 0 && (
@@ -2310,8 +2351,15 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // stale after an advisor-toggle relaunch. The extension's `configured` is
   // omp's own runtime truth for "advisor is enabled", so a genuinely-running
   // advisor shows even if the record lags; an off session stays hidden.
+  const runtimeAdvisorEnabled = session?.advisorEnabled ?? null;
+  const runtimeAdvisors = session?.advisors ?? null;
+  const advisorStatsReady = advisorStats?.available === true;
   const showAdvisor =
-    advisorStats?.available === true && (advisor === true || advisorStats.configured === true);
+    runtimeAdvisorEnabled !== null
+      ? runtimeAdvisorEnabled
+      : advisorStatsReady && (advisor === true || advisorStats.configured === true);
+  const extendedContext = session?.extendedContextEnabled === true;
+  const computerActive = session?.computerActive === true;
   // The goal chip renders in both faces beside the mode chip, inside a no-drag
   // box in the wide HUD like every other control in that row.
   const goalChip = goal != null && (
@@ -2362,6 +2410,16 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         className={compact ? "shrink-0" : "shrink-0 [app-region:no-drag]"}
       />
     );
+  const computerChip = computerActive && (
+    <Chip
+      tone="signal"
+      mono
+      title="Computer use is loaded in this session (/computer)"
+      className={compact ? "shrink-0" : "shrink-0 [app-region:no-drag]"}
+    >
+      Computer
+    </Chip>
+  );
   // Durable until the next full get_state reports usageLimit absent; the chip
   // is null outside both account stages (issue #777).
   const usageLimitChip = session?.usageLimit != null && (
@@ -2511,9 +2569,10 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {jobsChip}
           {autoresearchChip}
           {fastChip}
+          {computerChip}
           {approvalChip}
           <span className="min-w-0 flex-1" />
-          {usage && <ContextCluster usage={usage} markerTokens={markerTokens} />}
+          {usage && <ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} />}
           {!remoteSurface && <ConsoleToggle tabId={tabId} className="size-11" />}
           {!remoteSurface && <BrowserPaneToggle tabId={tabId} className="size-11" />}
           {!remoteSurface && <DevicePaneToggle tabId={tabId} className="size-11" />}
@@ -2529,11 +2588,16 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         <Sheet open={active && surface === "session-actions"} placement="bottom" label="Session actions" onClose={closeCompactSurface}>
           <div className="space-y-4 p-4">
             <TitleField tabId={tabId} title={title ?? "Untitled"} />
-            {(usage || breakdownReady || mainSpend || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate) && (
+            {(usage || extendedContext || computerActive || breakdownReady || mainSpend || showAdvisor || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate) && (
               <div className="space-y-2 rounded-lg border border-line bg-raised/60 p-3">
                 {worktree && <div className="space-y-1"><div className="flex items-center justify-between gap-3"><Label>worktree</Label><span className="flex items-center gap-1"><Chip mono title={worktree.path}>⎇ {worktree.branch}</Chip><CopyButton text={worktree.branch} label="Copy" doneLabel="copied" /></span></div><div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={worktree.path}>{worktree.path}</span><span className="flex shrink-0 items-center gap-1"><CopyButton text={worktree.path} label="Copy" doneLabel="copied" /><Button variant="ghost" size="xs" onClick={() => { closeCompactSurface(); useStore.getState().openFinishWorktree(planReviewMembership?.role === "planner" ? planReviewMembership.partnerTabId : tabId); }}>Finish worktree…</Button></span></div></div>}
                 {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="Private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
-                {usage && <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} /></div>}
+                {computerActive && <div className="flex items-center justify-between gap-3"><Label>Computer</Label><Chip tone="signal" title="Computer use is loaded in this session (/computer)">Active</Chip></div>}
+                {usage ? (
+                  <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} showExtendedBadge /></div>
+                ) : extendedContext ? (
+                  <div className="flex items-center justify-between gap-3"><Label>context</Label><Chip tone="iris" title="Extended context enabled — larger context window active (/extended-context)">Extended</Chip></div>
+                ) : null}
                 {breakdownReady && <ContextBreakdownSection breakdown={breakdownReady} />}
                 {mainSpend && (
                   <div className="flex items-center justify-between gap-3">
@@ -2566,8 +2630,8 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 {quotaEvent != null && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{quotaChip}</div>}
                 {usageLimitChip && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{usageLimitChip}</div>}
                 {limitsCluster && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{limitsCluster}</div>}
-                {showAdvisor && (advisorStats.advisors.length > 0 || advisorStats.configWarnings.length > 0) && <AdvisorRosterView tabId={tabId} instanceId={instanceId} cwd={cwd} onEdit={projectCwd && !chat ? () => openProjectSettingsForRoster(projectCwd, instanceId, "advisors") : undefined} />}
-                {showAdvisor && <div className="flex items-center justify-between gap-3"><Label>advisor total</Label><span className="font-mono text-xs tabular-nums text-ink-mid" title={`Session-tree advisor usage: ${exactNum(advisorStats.totalTokens)} tokens · ${formatCost(advisorStats.cost)}`}>{`${compactNum(advisorStats.totalTokens)} tok · ${advisorStats.subscription && advisorStats.cost === 0 ? "sub" : formatCost(advisorStats.cost)}`}</span></div>}
+                {showAdvisor && ((runtimeAdvisors?.length ?? 0) > 0 || (advisorStats?.advisors.length ?? 0) > 0 || (advisorStats?.configWarnings.length ?? 0) > 0) && <AdvisorRosterView tabId={tabId} instanceId={instanceId} cwd={cwd} onEdit={projectCwd && !chat ? () => openProjectSettingsForRoster(projectCwd, instanceId, "advisors") : undefined} />}
+                {showAdvisor && advisorStats?.available === true && <div className="flex items-center justify-between gap-3"><Label>advisor total</Label><span className="font-mono text-xs tabular-nums text-ink-mid" title={`Session-tree advisor usage: ${exactNum(advisorStats.totalTokens)} tokens · ${formatCost(advisorStats.cost)}`}>{`${compactNum(advisorStats.totalTokens)} tok · ${advisorStats.subscription && advisorStats.cost === 0 ? "sub" : formatCost(advisorStats.cost)}`}</span></div>}
                 {notices.length > 0 && <div className="flex flex-wrap gap-1.5">{notices.map(([key, text]) => <Chip key={key} mono truncate title={`${key}: ${text}`}>{text}</Chip>)}</div>}
               </div>
             )}
@@ -2627,6 +2691,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   if (jobsChip) steady.push({ key: "jobs", label: "Jobs", node: jobsChip });
   if (autoresearchChip) steady.push({ key: "autoresearch", label: "Autoresearch", node: autoresearchChip });
   if (fastChip) steady.push({ key: "fast", label: "Fast mode", node: fastChip });
+  if (computerChip) steady.push({ key: "computer", label: "Computer use", node: computerChip });
   if (approvalChip) steady.push({ key: "approval", label: "Approval", node: approvalChip });
   const fold = steady.length >= 2;
   return (
@@ -2688,13 +2753,16 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         tabId={tabId}
         usage={usage}
         markerTokens={markerTokens}
+        extendedContext={extendedContext}
         mainSpend={mainSpend}
         sessionSpend={sessionSpend}
         spawnedSpend={spawnedSpend}
         warmingMethod={warmingMethod}
         limits={limitsReady}
         breakdown={breakdownReady}
-        advisor={showAdvisor ? advisorStats : null}
+        showAdvisor={showAdvisor}
+        advisor={showAdvisor && advisorStatsReady ? advisorStats : null}
+        runtimeAdvisors={runtimeAdvisors}
         notices={notices}
         compacting={session?.isCompacting === true || compacting}
         autoCompaction={session?.autoCompactionEnabled ?? false}

@@ -212,7 +212,12 @@ export function PlanReview({
   const liveArmed = useStore((s) => s.liveVoice[tabId]?.armed === true);
   const rpcStatus = useStore((s) => s.rpc[tabId]?.status);
   const exited = useStore((s) => s.exited[tabId] !== undefined);
-  const advisorConfigured = useStore((s) => s.rpc[tabId]?.advisorStats?.configured === true);
+  const advisorConfigured = useStore((s) => {
+    const tab = s.rpc[tabId];
+    const runtimeEnabled = tab?.session.advisorEnabled;
+    if (runtimeEnabled !== null && runtimeEnabled !== undefined) return runtimeEnabled;
+    return tab?.advisorStats?.configured === true;
+  });
   const councilCount = useSessionCouncilMembers(tabId);
   const executePlan = useStore((s) => s.executePlan);
   const refinePlan = useStore((s) => s.refinePlan);

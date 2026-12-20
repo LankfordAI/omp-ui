@@ -6,6 +6,7 @@
  * throwing. A renderer must never crash because omp added or dropped a key.
  */
 import { arrField, boolField, field, isObj, numField, strField } from "./fields";
+import type { AdvisorMemberStatus } from "@omp-ui/core/advisor-stats";
 import { parseTapeCommands, type BashProgramEntry } from "@omp-ui/core/bash-trace-commands";
 
 export type ModelPricingStatus = "fixed" | "free" | "included" | "variable" | "unknown";
@@ -96,6 +97,47 @@ export function modelFastTier(model: ModelInfo | null): "ultrafast" | "priority"
   return modelSupportsFastMode(model) ? "priority" : null;
 }
 
+/** Whether fast mode should be offered for the active model: prefers omp's
+ *  authoritative `get_state.fastModeSupported` (>= 19.8.3) over the catalog/
+ *  family heuristic. */
+export function fastModeOffered(
+  model: ModelInfo | null,
+  fastModeSupported: boolean | null,
+): boolean {
+  if (fastModeSupported !== null) return fastModeSupported;
+  return modelFastTier(model) !== null;
+}
+
+/** One advisor reported by get_state.advisors (omp >= 19.8.3, upstream #23206). */
+export interface RuntimeAdvisorInfo {
+  name: string;
+  status: AdvisorMemberStatus;
+  /** Resolved runtime model ("provider/id" when formatted); null when no runtime is attached. */
+  model: { provider: string; id: string } | null;
+}
+
+export function formatRuntimeAdvisorModel(
+  model: RuntimeAdvisorInfo["model"],
+): string | null {
+  return model === null ? null : `${model.provider}/${model.id}`;
+}
+
+/**
+ * Effective advisor-enabled truth for a live tab:
+ * 1. get_state.advisorEnabled when reported (omp >= 19.8.3)
+ * 2. generated advisorStats extension's configured flag when available
+ * 3. session record's advisor flag (dormant tabs or pre-boot)
+ */
+export function effectiveAdvisorEnabled(
+  runtimeEnabled: boolean | null | undefined,
+  stats: { available?: boolean; configured?: boolean } | null | undefined,
+  recordAdvisor: boolean | undefined,
+): boolean {
+  if (typeof runtimeEnabled === "boolean") return runtimeEnabled;
+  if (stats?.available === true) return stats.configured === true || recordAdvisor === true;
+  return recordAdvisor === true;
+}
+
 export interface SlashCommandInfo {
   name: string;
   description: string;
@@ -164,6 +206,19 @@ export interface SessionRuntime {
   *  leave it true while fastModeEnabled is false. Never derive one from the
   *  other; display reads this, the switch reads the setting. */
   fastModeActive: boolean;
+  /** Authoritative whether turning Fast on changes requests for the active model
+  *  (omp >= 19.8.3). null = absent/unknown (older omp or not yet loaded). */
+  fastModeSupported: boolean | null;
+  /** Authoritative advisor setting from get_state (omp >= 19.8.3).
+  *  null = absent/unknown (older omp). */
+  advisorEnabled: boolean | null;
+  /** Authoritative configured advisor roster from get_state (omp >= 19.8.3).
+  *  Empty array while advisorEnabled is false; null = absent/unknown (older omp). */
+  advisors: RuntimeAdvisorInfo[] | null;
+  /** Larger context windows enabled via settings or /extended-context (omp >= 19.8.3). */
+  extendedContextEnabled: boolean;
+  /** Computer use loaded in this session via settings or /computer (omp >= 19.8.3). */
+  computerActive: boolean;
   /** The account-stage readout; null outside both stages and on older omp. */
   usageLimit: UsageLimit | null;
   sessionId: string | null;
@@ -262,6 +317,11 @@ export function emptySessionRuntime(): SessionRuntime {
     autoCompactionEnabled: false,
     fastModeEnabled: false,
     fastModeActive: false,
+    fastModeSupported: null,
+    advisorEnabled: null,
+    advisors: null,
+    extendedContextEnabled: false,
+    computerActive: false,
     planModeEnabled: false,
     usageLimit: null,
     sessionId: null,
@@ -298,6 +358,38 @@ const USAGE_LIMIT_STAGES: Record<string, UsageLimitStage> = {
   wrap_up: "wrap_up",
   low_priority: "low_priority",
 };
+
+const RUNTIME_ADVISOR_STATUSES: Record<string, AdvisorMemberStatus> = {
+  running: "running",
+  paused: "paused",
+  quota_exhausted: "quota_exhausted",
+  error: "error",
+  no_model: "no_model",
+};
+
+export function parseRuntimeAdvisors(value: unknown): RuntimeAdvisorInfo[] | null {
+  if (!Array.isArray(value)) return null;
+  const rows: RuntimeAdvisorInfo[] = [];
+  for (const item of value) {
+    if (!isObj(item) || Array.isArray(item)) continue;
+    const name = strField(item, "name");
+    if (name === undefined || name.length === 0) continue;
+    const rawStatus = strField(item, "status");
+    const status: AdvisorMemberStatus =
+      rawStatus !== undefined && Object.hasOwn(RUNTIME_ADVISOR_STATUSES, rawStatus)
+        ? RUNTIME_ADVISOR_STATUSES[rawStatus]
+        : "unknown";
+    const modelRaw = field(item, "model");
+    let model: { provider: string; id: string } | null = null;
+    if (isObj(modelRaw) && !Array.isArray(modelRaw)) {
+      const provider = strField(modelRaw, "provider");
+      const id = strField(modelRaw, "id");
+      if (provider && id) model = { provider, id };
+    }
+    rows.push({ name, status, model });
+  }
+  return rows;
+}
 
 /** An absent key, a non-object, or an unrecognized stage reads as null —
  *  null means "no stage reported", never "stage unknown". The `hasOwn` guard
@@ -439,6 +531,12 @@ export function parseSessionRuntime(value: unknown, previous: SessionRuntime): S
     fastModeEnabled: boolField(value, "fastModeEnabled") ?? previous.fastModeEnabled,
     planModeEnabled: boolField(value, "planModeEnabled") ?? previous.planModeEnabled,
     fastModeActive: boolField(value, "fastModeActive") ?? previous.fastModeActive,
+    fastModeSupported: boolField(value, "fastModeSupported") ?? previous.fastModeSupported,
+    advisorEnabled: boolField(value, "advisorEnabled") ?? previous.advisorEnabled,
+    advisors: parseRuntimeAdvisors(field(value, "advisors")) ?? previous.advisors,
+    extendedContextEnabled:
+      boolField(value, "extendedContextEnabled") ?? previous.extendedContextEnabled,
+    computerActive: boolField(value, "computerActive") ?? previous.computerActive,
     usageLimit: parseUsageLimit(field(value, "usageLimit")) ?? previous.usageLimit,
     sessionId: strField(value, "sessionId") ?? previous.sessionId,
     sessionFile: strField(value, "sessionFile") ?? previous.sessionFile,
