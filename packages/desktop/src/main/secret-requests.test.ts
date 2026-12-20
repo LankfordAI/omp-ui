@@ -201,6 +201,22 @@ describe("SecretRequestService (ADR-0105)", () => {
     expect(store.peek("tab-1", "deploy")?.useCount).toBe(2);
   });
 
+  it("exec fast path does not fire for origin-pinned secrets", async () => {
+    const store = new SessionSecretStore();
+    store.set("tab-1", "api", "api-secret", { pinnedOrigin: "https://api.example.com", alwaysUse: true });
+    const prompts: SecretRequestPrompt[] = [];
+    const svc = new SecretRequestService({
+      eligibility: () => null, sessionCwd: () => os.tmpdir(), store,
+      ask: async (_t, prompt): Promise<CardOutcome<SecretRequestDecision>> => { prompts.push(prompt); return { kind: "allow-held" }; },
+      broadcast: async () => {},
+      execRunner: async (_a, buf) => { expect(buf.toString("utf8")).toBe("api-secret"); return { ok: true, exitCode: 0, signal: null, timedOut: false, aborted: false, stdout: "ok", stderr: "" }; },
+    });
+    const res = await svc.exec("tab-1", { name: "api", reason: null, argv: ["echo", "ok"], cwd: null, deliver: { kind: "stdin", appendNewline: true }, timeoutMs: 5_000 }, makeControl());
+    expect(res.ok).toBe(true);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]!.held).toBe(true);
+  });
+
   it("HTTP first-use pinning: unpinned alwaysUse shows one held card then fast-paths", async () => {
     const store = new SessionSecretStore();
     store.set("tab-1", "api", "api-secret", { alwaysUse: true });

@@ -67,7 +67,9 @@ export class SecretRequestService {
     if (!resolvedCwd.ok) return resolvedCwd;
 
     const held = this.deps.store.peek(tabId, args.name);
-    if (held !== null && held.alwaysUse) {
+    // Fast path only for exec-created (unpinned) secrets: an origin-pinned secret
+    // falls through to the held card so the argv is always shown before use.
+    if (held !== null && held.alwaysUse && held.pinnedOrigin === null) {
       const acquired = this.deps.store.get(tabId, args.name);
       if (acquired === null) {
         return { ok: false, error: `secret "${args.name}" was revoked before execution` };
@@ -122,7 +124,7 @@ export class SecretRequestService {
     }
 
     // Fast path: held secret kept for the session (alwaysUse) and pinned to this origin.
-    if (held !== null && held.pinnedOrigin === args.origin && held.alwaysUse) {
+    if (held !== null && held.pinnedOrigin !== null && held.pinnedOrigin === args.origin && held.alwaysUse) {
       const acquired = this.deps.store.get(tabId, args.name);
       if (acquired === null) {
         return { ok: false, error: `secret "${args.name}" was revoked before execution` };
