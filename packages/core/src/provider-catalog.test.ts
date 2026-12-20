@@ -212,6 +212,64 @@ describe("Stencil curated OAuth row (issue #1821)", () => {
   });
 });
 
+describe("SubQ provider (issue #1839)", () => {
+  it("catalogs the SUBQ_API_KEY credential row", () => {
+    expect(providerSpecById("subq")).toEqual({
+      id: "subq",
+      label: "SubQ",
+      group: "models",
+      env: "SUBQ_API_KEY",
+      hint: "console.subq.ai",
+    });
+    expect(PROVIDER_ENV_NAMES).toContain("SUBQ_API_KEY");
+  });
+
+  it("redacts SUBQ_API_KEY from inherited environments", () => {
+    expect(withoutProviderKeys({ SUBQ_API_KEY: "x", KEEP_ME: "y" })).toEqual({ KEEP_ME: "y" });
+  });
+
+  it("forwards SUBQ_API_KEY for subq models", () => {
+    expect(providerEnvNamesForModel("subq/subq-snap-1.3")).toContain("SUBQ_API_KEY");
+  });
+
+  it("resolves the curated SubQ sign-in row after Codex, ahead of uncurated rows", () => {
+    const rows = resolveOAuthProviderSpecs([
+      roster("subq", "SubQ"),
+      roster("openai-codex", "ChatGPT Plus/Pro"),
+      roster("google", "Gemini API key"),
+    ]);
+    expect(rows.map((row) => row.providerId)).toEqual(["openai-codex", "subq", "google"]);
+    expect(rows[1]).toEqual({
+      id: "subq",
+      providerId: "subq",
+      label: "SubQ",
+      hint: "SubQ API key — models appear as subq/…",
+    });
+  });
+
+  it("omits the SubQ sign-in row when absent or unavailable in the roster", () => {
+    expect(
+      resolveOAuthProviderSpecs([roster("openai-codex", "ChatGPT Plus/Pro")]).map(
+        (row) => row.providerId,
+      ),
+    ).toEqual(["openai-codex"]);
+    expect(
+      resolveOAuthProviderSpecs([
+        { id: "subq", name: "SubQ", available: false, authenticated: false },
+        roster("openai-codex", "ChatGPT Plus/Pro"),
+      ]).map((row) => row.providerId),
+    ).toEqual(["openai-codex"]);
+  });
+
+  it("flags the curated SubQ row if a future roster marks it with the risk suffix", () => {
+    const rows = resolveOAuthProviderSpecs([
+      roster("subq", `SubQ${OAUTH_LOGIN_RISK_NAME_SUFFIX}`),
+    ]);
+    expect(rows[0]?.riskWarningLogin).toBe(true);
+    expect(rows[0]?.label).toBe("SubQ");
+  });
+});
+
 describe("login-risk providers (issue #1197)", () => {
   it("flags a discovered roster entry whose name carries omp's risk suffix", () => {
     // Names exactly as omp v18.18.7+ getOAuthProviders() reports them.

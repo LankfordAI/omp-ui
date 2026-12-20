@@ -189,6 +189,14 @@ describe("provider-oauth IPC", () => {
         credentials: [],
         accountsUnsupported: false,
       },
+      {
+        id: "subq",
+        providerId: "subq",
+        label: "SubQ",
+        hint: "SubQ API key — models appear as subq/…",
+        credentials: [],
+        accountsUnsupported: false,
+      },
     ]);
     expect(JSON.stringify(rows)).not.toContain(VALUE);
   });

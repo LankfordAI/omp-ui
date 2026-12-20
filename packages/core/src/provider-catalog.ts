@@ -143,6 +143,7 @@ export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
     env: "CORAL_SUBSCRIPTION_KEY",
     alsoRead: ["CORALBRICKS_SUBSCRIPTION_KEY"],
   },
+  { id: "subq", label: "SubQ", group: "models", env: "SUBQ_API_KEY", hint: "console.subq.ai" },
   { id: "exa", label: "Exa", group: "search", env: "EXA_API_KEY" },
   { id: "brave", label: "Brave", group: "search", env: "BRAVE_API_KEY" },
   { id: "tavily", label: "Tavily", group: "search", env: "TAVILY_API_KEY" },
@@ -331,7 +332,16 @@ export const OAUTH_PROVIDER_SPECS: readonly OAuthProviderSpec[] = [
     label: "ChatGPT Plus/Pro",
     hint: "Codex subscription — models appear as openai-codex/…",
   },
+  {
+    // omp 19.8.3 registers the native subq provider (Savant chat models and
+    // Snap decision models) authenticated by SUBQ_API_KEY or /login subq.
+    id: "subq",
+    providerId: "subq",
+    label: "SubQ",
+    hint: "SubQ API key — models appear as subq/…",
+  },
 ];
+
 
 /** Provider sign-in metadata returned by omp's `get_login_providers` command. */
 export interface LoginProvider {
