@@ -5780,6 +5780,7 @@ export class SessionManager {
           return false;
         }
         const isPlanToggle =
+          entry.nativePlan &&
           typeof cmd.message === "string" &&
           (cmd.message.trim() === "/plan on" || cmd.message.trim() === "/plan off");
         const isTurnCommand =
@@ -5868,7 +5869,7 @@ export class SessionManager {
     }
     if (!MODEL_HOLD_COMMANDS.has(String(cmd.type))) return false;
     if (typeof cmd.message === "string" && cmd.message.startsWith("/omp-ui-")) return false;
-    if (typeof cmd.message === "string" && (cmd.message.trim() === "/plan on" || cmd.message.trim() === "/plan off")) return false;
+    if (entry.nativePlan && typeof cmd.message === "string" && (cmd.message.trim() === "/plan on" || cmd.message.trim() === "/plan off")) return false;
     const hold = entry.modelHold!;
     this.deps.send(CH.onRpcFrame, tabId, {
       type: "response",

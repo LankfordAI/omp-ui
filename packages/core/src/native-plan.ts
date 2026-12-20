@@ -31,11 +31,12 @@ const LOCAL_BASENAME = /^[A-Za-z0-9_-]+\.(?:md|html)$/;
  * cwd-relative or otherwise non-local files.
  */
 export function nativePlanLocalRef(planFilePath: string, planAbsPath: string): string | null {
-  const marker = "/local/";
-  const idx = planAbsPath.lastIndexOf(marker);
-  if (idx === -1 || planFilePath !== planAbsPath) return null;
-  const basename = planAbsPath.slice(idx + marker.length);
-  if (!basename || basename.includes("/") || !LOCAL_BASENAME.test(basename)) return null;
+  if (planFilePath !== planAbsPath) return null;
+  const segments = planAbsPath.split(/[\\/]+/);
+  const localIdx = segments.lastIndexOf("local");
+  if (localIdx === -1 || localIdx !== segments.length - 2) return null;
+  const basename = segments[segments.length - 1] ?? "";
+  if (!LOCAL_BASENAME.test(basename)) return null;
   return `local://${basename}`;
 }
 

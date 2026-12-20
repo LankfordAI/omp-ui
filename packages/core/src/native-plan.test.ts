@@ -70,6 +70,7 @@ describe("nativePlanLocalRef", () => {
     expect(nativePlanLocalRef("/home/u/work/PLAN.md", "/home/u/work/PLAN.md")).toBeNull();
     expect(nativePlanLocalRef("local://my-plan.md", ABS)).toBeNull();
     expect(nativePlanLocalRef("/a/local/sub/plan.md", "/a/local/sub/plan.md")).toBeNull();
+    expect(nativePlanLocalRef("C:\\Users\\u\\.omp\\agent\\sessions\\proj\\local\\my-plan.md", "C:\\Users\\u\\.omp\\agent\\sessions\\proj\\local\\my-plan.md")).toBe("local://my-plan.md");
     expect(nativePlanLocalRef("/a/local/PLAN.txt", "/a/local/PLAN.txt")).toBeNull();
   });
 });

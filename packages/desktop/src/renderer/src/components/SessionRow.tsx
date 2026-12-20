@@ -387,11 +387,12 @@ export const SessionRow = memo(function SessionRow({
   const livePlan = useStore((st) =>
     s.live === "live" && rpc && !s.chat ? st.rpc[s.tabId]?.plan ?? null : null,
   );
+  const nativePlanMode = useStore((st) => st.rpc[s.tabId]?.session.planModeEnabled === true);
   const planMode =
     rpc &&
     !s.chat &&
     (s.bridgeAvailability?.nativePlan === true
-      ? useStore.getState().rpc[s.tabId]?.session.planModeEnabled === true
+      ? nativePlanMode
       : livePlan !== null
         ? livePlan.unavailable === undefined && livePlan.enabled
         : s.bridgeAvailability?.plan !== false && s.agentMode === "plan");
