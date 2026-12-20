@@ -1,4 +1,5 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { LOCAL_MACHINE_ID } from "../../lib/sidebar-view";
 import { useAndroidBack } from "../../lib/android-back";
 import { cn } from "../../lib/cn";
 import { resolveDockedSidebarWidth, SIDEBAR_DEFAULT_WIDTH } from "../../lib/panel-layout";
@@ -35,9 +36,23 @@ export function RemoteShell({
   const remoteFocusMode = useStore((s) => s.remoteFocusMode);
   const toggleRemoteFocusMode = useStore((s) => s.toggleRemoteFocusMode);
 
+  const remoteHostFilter = useStore((s) => s.remoteHostFilter);
+  const setRemoteHostFilter = useStore((s) => s.setRemoteHostFilter);
   const activeTabId = useStore((s) => s.activeTabId);
   const tabs = useStore((s) => s.tabs);
   const state = useStore((s) => s.state);
+
+  useEffect(() => {
+    if (remoteHostFilter === null || state === null) return;
+    const instances = state.remoteInstances;
+    if (instances.length === 0) {
+      setRemoteHostFilter(null);
+      return;
+    }
+    if (remoteHostFilter !== LOCAL_MACHINE_ID && !instances.some((inst) => inst.id === remoteHostFilter)) {
+      setRemoteHostFilter(null);
+    }
+  }, [remoteHostFilter, state, setRemoteHostFilter]);
   const routinesOpen = useStore((s) => s.routinesOpen);
   const closeRoutines = useStore((s) => s.closeRoutines);
   const agentsView = useStore((s) => s.agentsView);
