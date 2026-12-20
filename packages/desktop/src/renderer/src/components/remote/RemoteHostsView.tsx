@@ -35,9 +35,13 @@ export function RemoteHostsView() {
           <div className="flex min-h-11 items-center justify-between rounded-lg border border-line bg-raised px-3.5 py-2.5">
             <div>
               <div className="text-sm font-medium text-ink">Primary host</div>
-              <div className="text-xs text-ink-dim">Connected</div>
+              <div className="text-xs text-ink-dim">
+                {state === null ? "Connecting…" : "Connected"}
+              </div>
             </div>
-            <Chip tone="signal">Online</Chip>
+            <Chip tone={state === null ? "neutral" : "signal"}>
+              {state === null ? "Loading" : "Online"}
+            </Chip>
           </div>
 
           {remoteInstances.map((inst) => (

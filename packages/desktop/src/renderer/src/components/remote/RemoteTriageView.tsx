@@ -119,7 +119,17 @@ export function RemoteTriageView({
   }, [working.length]);
 
   const joinedInstances = state?.remoteInstances ?? [];
-  const needsCount = attentionEntries.length + agentAttention.length;
+  const filteredAgentAttention = useMemo(() => {
+    if (hostFilter === null) return agentAttention;
+    if (hostFilter === LOCAL_MACHINE_ID) {
+      const localHostId = state?.agentFeatures?.hostId;
+      return localHostId ? agentAttention.filter((a) => a.hostId === localHostId) : [];
+    }
+    const inst = joinedInstances.find((r) => r.id === hostFilter);
+    const remoteHostId = inst?.agentFeatures?.hostId;
+    return remoteHostId ? agentAttention.filter((a) => a.hostId === remoteHostId) : [];
+  }, [agentAttention, hostFilter, state?.agentFeatures?.hostId, joinedInstances]);
+  const needsCount = attentionEntries.length + filteredAgentAttention.length;
 
   const handleOpen = (tabId: string) => {
     void openSession(tabId);
@@ -189,7 +199,7 @@ export function RemoteTriageView({
           </div>
         ) : (
           <div className="space-y-2">
-            {agentAttention.map((entry) => {
+            {filteredAgentAttention.map((entry) => {
               const { hostId } = entry;
               if ("decision" in entry) {
                 const { decision } = entry;
