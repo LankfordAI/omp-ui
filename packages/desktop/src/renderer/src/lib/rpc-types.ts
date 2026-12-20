@@ -134,7 +134,7 @@ export function effectiveAdvisorEnabled(
   recordAdvisor: boolean | undefined,
 ): boolean {
   if (typeof runtimeEnabled === "boolean") return runtimeEnabled;
-  if (stats?.available === true) return stats.configured === true || recordAdvisor === true;
+  if (stats?.available === true) return stats.configured === true;
   return recordAdvisor === true;
 }
 

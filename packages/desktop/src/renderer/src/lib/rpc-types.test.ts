@@ -448,6 +448,7 @@ describe("omp 19.8.3 get_state status fields (#1838)", () => {
     expect(effectiveAdvisorEnabled(true, { available: true, configured: false }, false)).toBe(true);
     expect(effectiveAdvisorEnabled(false, { available: true, configured: true }, true)).toBe(false);
     expect(effectiveAdvisorEnabled(null, { available: true, configured: true }, false)).toBe(true);
+    expect(effectiveAdvisorEnabled(null, { available: true, configured: false }, true)).toBe(false);
     expect(effectiveAdvisorEnabled(null, null, true)).toBe(true);
     expect(formatRuntimeAdvisorModel({ provider: "openai", id: "gpt-5" })).toBe("openai/gpt-5");
     expect(formatRuntimeAdvisorModel(null)).toBeNull();
