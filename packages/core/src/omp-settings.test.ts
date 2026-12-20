@@ -2809,7 +2809,7 @@ describe("readWebSearchProviders", () => {
     }
   });
 
-  it("reads, writes, and skips omp 19.7.1–19.8.3 keys (#1815, #1821, #1827, #1835)", async () => {
+  it("reads, writes, and skips omp 19.7.1–19.8.3 keys (#1815, #1821, #1827, #1835, #1836)", async () => {
     const humanListing = [
       "  live.provider = stencil (auto|codex|stencil)",
       "  steeringTarget = aside (steer|aside)",
@@ -2826,6 +2826,13 @@ describe("readWebSearchProviders", () => {
             "tools.textToolCalls": entry(false),
             "edit.recoverInlineEdits": entry(false),
             "mcp.namespaceThreshold": entry(20, "number"),
+            extendedContext: entry(true),
+            "plan.enabled": entry(false),
+            "spotlight.experiment.enabled": entry(true),
+            "btw.inject": entry(true),
+            "tools.artifactSpillThreshold": entry(100, "number"),
+            "tools.artifactTailBytes": entry(40, "number"),
+            "tools.artifactTailLines": entry(800, "number"),
           },
           pristine: {
             "providers.antigravity-cli.conversationSweep": entry(true),
@@ -2835,6 +2842,13 @@ describe("readWebSearchProviders", () => {
             "tools.textToolCalls": entry(true),
             "edit.recoverInlineEdits": entry(true),
             "mcp.namespaceThreshold": entry(12, "number"),
+            extendedContext: entry(false),
+            "plan.enabled": entry(true),
+            "spotlight.experiment.enabled": entry(false),
+            "btw.inject": entry(false),
+            "tools.artifactSpillThreshold": entry(50, "number"),
+            "tools.artifactTailBytes": entry(20, "number"),
+            "tools.artifactTailLines": entry(500, "number"),
           },
           human: humanListing,
         },
@@ -2877,6 +2891,41 @@ describe("readWebSearchProviders", () => {
       value: 20,
       layer: "global",
     });
+    expect(snapshot.entries.find((e) => e.key === "extendedContext")).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "plan.enabled")).toMatchObject({
+      type: "boolean",
+      value: false,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "spotlight.experiment.enabled")).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "btw.inject")).toMatchObject({
+      type: "boolean",
+      value: true,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "tools.artifactSpillThreshold")).toMatchObject({
+      type: "number",
+      value: 100,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "tools.artifactTailBytes")).toMatchObject({
+      type: "number",
+      value: 40,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "tools.artifactTailLines")).toMatchObject({
+      type: "number",
+      value: 800,
+      layer: "global",
+    });
 
     const writes: (readonly string[])[] = [];
     const writeRunner: OmpConfigRunner = async (args) => {
@@ -2902,6 +2951,25 @@ describe("readWebSearchProviders", () => {
       { ompPath: OMP, key: "mcp.namespaceThreshold", value: 20 },
       writeRunner,
     );
+    await writeOmpSetting({ ompPath: OMP, key: "extendedContext", value: true }, writeRunner);
+    await writeOmpSetting({ ompPath: OMP, key: "plan.enabled", value: false }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: "spotlight.experiment.enabled", value: true },
+      writeRunner,
+    );
+    await writeOmpSetting({ ompPath: OMP, key: "btw.inject", value: true }, writeRunner);
+    await writeOmpSetting(
+      { ompPath: OMP, key: "tools.artifactSpillThreshold", value: 100 },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: "tools.artifactTailBytes", value: 40 },
+      writeRunner,
+    );
+    await writeOmpSetting(
+      { ompPath: OMP, key: "tools.artifactTailLines", value: 800 },
+      writeRunner,
+    );
     expect(writes).toEqual([
       ["config", "set", "providers.antigravity-cli.conversationSweep", "false", "--json"],
       ["config", "set", "providers.deltaTunnel", "false", "--json"],
@@ -2910,6 +2978,13 @@ describe("readWebSearchProviders", () => {
       ["config", "set", "tools.textToolCalls", "false", "--json"],
       ["config", "set", "edit.recoverInlineEdits", "false", "--json"],
       ["config", "set", "mcp.namespaceThreshold", "20", "--json"],
+      ["config", "set", "extendedContext", "true", "--json"],
+      ["config", "set", "plan.enabled", "false", "--json"],
+      ["config", "set", "spotlight.experiment.enabled", "true", "--json"],
+      ["config", "set", "btw.inject", "true", "--json"],
+      ["config", "set", "tools.artifactSpillThreshold", "100", "--json"],
+      ["config", "set", "tools.artifactTailBytes", "40", "--json"],
+      ["config", "set", "tools.artifactTailLines", "800", "--json"],
     ]);
 
     const older = await readOmpSettings(
@@ -2924,6 +2999,13 @@ describe("readWebSearchProviders", () => {
       "tools.textToolCalls",
       "edit.recoverInlineEdits",
       "mcp.namespaceThreshold",
+      "extendedContext",
+      "plan.enabled",
+      "spotlight.experiment.enabled",
+      "btw.inject",
+      "tools.artifactSpillThreshold",
+      "tools.artifactTailBytes",
+      "tools.artifactTailLines",
     ]) {
       expect(older.entries.find((e) => e.key === key)).toBeUndefined();
     }
