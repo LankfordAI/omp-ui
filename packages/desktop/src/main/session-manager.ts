@@ -5718,10 +5718,16 @@ export class SessionManager {
     }
     if (this.deps.planReviews?.()?.preventsModeTransition(tabId) === true) {
       const msg = typeof cmd.message === "string" ? cmd.message.trim() : "";
+      // Planner lock is off-only on the native driver: `/plan off` exits, so
+      // it passes; bare/on/task enter. On the extension path `/plan` is not a
+      // native command, so the whole family stays blocked (ADR-0007).
+      const liveEntry = this.live.get(tabId);
+      const nativePlan = liveEntry?.kind === "rpc-ui" && liveEntry.nativePlan;
       const isBlockedModeCmd =
         cmd.type === "goal" ||
-        // Planner lock is off-only: `/plan off` exits, so it passes; bare/on/task enter.
-        /^\/(?:plan(?!\s+off(?:\s|$))|vibe|goal|swarm|omp-ui-plan\s+off|omp-ui-vibe)(\s|$)/i.test(msg);
+        (nativePlan
+          ? /^\/(?:plan(?!\s+off(?:\s|$))|vibe|goal|swarm|omp-ui-plan\s+off|omp-ui-vibe)(\s|$)/i.test(msg)
+          : /^\/(plan|vibe|goal|swarm|omp-ui-plan\s+off|omp-ui-vibe)(\s|$)/i.test(msg));
       if (isBlockedModeCmd) {
         this.refuseArtifactPrompt(
           tabId,
