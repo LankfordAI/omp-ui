@@ -116,6 +116,11 @@ export interface PlanReviewRequest {
   sourceHash?: string;
   /** Re-presented through the `review` verb (ADR-0033); answers no agent tool call. */
   represented?: true;
+  /**
+   * Native approval select (omp ≥ 19.8.3, `@omp-ui/core/native-plan`):
+   * Markdown only, no `sourceHash`; approving executes the plan in-process.
+   */
+  native?: true;
 }
 
 /** Parses the JSON published on {@link PLAN_STATUS_KEY}; null when malformed. */

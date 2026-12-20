@@ -351,9 +351,10 @@ const localCommands: readonly LocalCommand[] = [
         .then(() => undefined);
     },
   },
-  // omp-ui's plan toggle: omp's /plan is TUI-only, so over rpc it would
-  // reach the model as literal prompt text and start an agent turn
-  // (ADR-0007). Bare forms only — "/plan …" with any other argument still
+  // omp-ui's plan toggle: below omp 19.8.3 /plan is TUI-only, so over rpc
+  // it would reach the model as literal prompt text and start an agent turn
+  // (ADR-0007). On ≥ 19.8.3 this intercept drives native `/plan` instead.
+  // Bare forms only — "/plan …" with any other argument still
   // reaches omp verbatim, and a pty tab's TUI owns its own /plan.
   {
     match: /^\/plan(?:\s+on)?$/,
@@ -2907,16 +2908,27 @@ export function createSessionParamsSlice(
 
   const setPlanMode = async (tabId: string, enabled: boolean): Promise<void> => {
     if (!m.acceptsCommands(tabId)) return;
-    if (
+    const native = findRecord(get().state, tabId)?.bridgeAvailability?.nativePlan === true;
+    if (!native && (
       get().rpc[tabId]?.plan?.unavailable !== undefined ||
       findRecord(get().state, tabId)?.bridgeAvailability?.plan === false
-    ) {
+    )) {
       return;
     }
     // Entering Plan while Precise is active exits Precise cleanly first so the
     // user doesn't have to make two clicks to switch modes (issue #1747).
     if (enabled && get().rpc[tabId]?.precise?.enabled === true) {
       await setPreciseMode(tabId, false);
+    }
+    if (native) {
+      // Native state rides get_state; re-read after the toggle so the control
+      // follows the refusal cases (plan.enabled off, goal set, …) too.
+      await m.runCommand(tabId, {
+        type: "prompt",
+        message: enabled ? "/plan on" : "/plan off",
+      });
+      await m.refreshUsage(tabId);
+      return;
     }
     // The extension owns the state; the UI never assumes the toggle took —
     // it re-renders when the extension publishes its status frame.
@@ -2983,7 +2995,8 @@ export function createSessionParamsSlice(
     if (
       command.name === "compact" ||
       command.name === "fast" ||
-      command.name === "slow"
+      command.name === "slow" ||
+      command.name === "plan"
     )
       await m.refreshUsage(tabId);
     // `agentInvoked` absent (older runtime): stay running — prompt_result's
@@ -3272,7 +3285,7 @@ export function createSessionParamsSlice(
       fail("Routine authoring tools are not available in this session.");
       return;
     }
-    if (get().rpc[tabId]?.plan?.enabled === true) {
+    if (effectivePlanEnabled(get(), tabId)) {
       fail("Exit plan mode before starting a guided routine.");
       return;
     }

@@ -38,6 +38,8 @@ export interface ScheduledPromptRunnerDeps {
   canSendNow: (tabId: string) => boolean;
   /** True while the live process carries omp-ui's plan bridge. */
   planBridgeLoaded: (tabId: string) => boolean;
+  /** True while the live process drives plan mode natively (omp ≥ 19.8.3). */
+  nativePlan: (tabId: string) => boolean;
   /** The normal prompt path (`rpcSend`). */
   send: (tabId: string, cmd: RpcFrame) => void;
   /** Resumes the session in Build; the due prompt rides `initialCommands`. */
@@ -152,11 +154,15 @@ export class ScheduledPromptRunner implements FrameObserver {
     const now = Date.now();
     if (scheduled === null || scheduled.nextRunAtMs === null || scheduled.nextRunAtMs > now || modelHeld) return [];
     const prompt = this.advance(record, scheduled, now, scheduled.nextRunAtMs, true);
-    return bootsInPlan ? [this.buildCommand(), prompt] : [prompt];
+    return bootsInPlan ? [this.buildCommand(record.tabId), prompt] : [prompt];
   }
 
-  private buildCommand(): RpcFrame {
-    return { type: "prompt", id: `omp-ui-scheduled-build-${randomUUID()}`, message: planMessage(false, "html") };
+  private buildCommand(tabId: string): RpcFrame {
+    return {
+      type: "prompt",
+      id: `omp-ui-scheduled-build-${randomUUID()}`,
+      message: this.deps.nativePlan(tabId) ? "/plan off" : planMessage(false, "html"),
+    };
   }
 
   /** Fires every due schedule the session can take now, then re-arms for the next occurrence. */
@@ -238,7 +244,7 @@ export class ScheduledPromptRunner implements FrameObserver {
   /** Sends a fire on a live process: Build first, then the prompt. */
   private dispatch(record: OwnedSessionRecord, scheduled: ScheduledPrompt, now: number, due: number, onSchedule: boolean): void {
     const tabId = record.tabId;
-    if (record.agentMode === "plan" && this.deps.planBridgeLoaded(tabId)) this.deps.send(tabId, this.buildCommand());
+    if (record.agentMode === "plan" && (this.deps.planBridgeLoaded(tabId) || this.deps.nativePlan(tabId))) this.deps.send(tabId, this.buildCommand(tabId));
     this.deps.send(tabId, this.advance(record, scheduled, now, due, onSchedule));
   }
 

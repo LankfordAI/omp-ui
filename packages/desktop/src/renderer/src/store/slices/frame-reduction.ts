@@ -78,6 +78,7 @@ import {
   routeExtensionRequest,
 } from "../../lib/extension-router";
 import { parseApprovalPrompt } from "@omp-ui/core/approval";
+import { parseNativePlanApproval } from "@omp-ui/core/native-plan";
 import { arrField, boolField, field, strField } from "../../lib/fields";
 import {
   parseCommandList,
@@ -956,7 +957,8 @@ export function createFrameReductionSlice(
           // internals (title, statusKey, url) stay unknown into the
           // per-domain parsers below.
           const frameId = control?.kind === "ext_request" ? control.id : undefined;
-          const review = parsePlanReviewTitle(strField(frame, "title"));
+          const review =
+            parsePlanReviewTitle(strField(frame, "title")) ?? parseNativePlanApproval(frame);
           if (review) {
             const nextReview = { request: review, frame };
             if (tab.planReview !== null &&

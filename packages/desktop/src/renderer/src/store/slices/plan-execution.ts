@@ -361,6 +361,7 @@ export function createPlanExecutionSlice(
             planAbsPath: pending.planAbsPath,
             ...(pending.sourceHash !== undefined ? { sourceHash: pending.sourceHash } : {}),
             ...(pending.represented === true ? { represented: true as const } : {}),
+            ...(pending.native === true ? { native: true as const } : {}),
           },
           frame: { id: pending.frameId },
         });
@@ -717,6 +718,20 @@ export function createPlanExecutionSlice(
         })
       : null;
     if (!planImplementationSource || review === undefined || gateKey === undefined) return;
+    if (review.native === true) {
+      // Native approval is self-executing: omp exits plan mode and runs the
+      // plan itself. Existing context only; staged model/thinking apply
+      // first, then the acknowledged verdict — no dispatch, no advisor hold.
+      if (context !== "existing") return;
+      void (async () => {
+        await m.applyStagedParams(tabId, options ?? {});
+        if (await acknowledgePlanReview(tabId, PLAN_EXECUTE)) {
+          if (planKey) settlePlanReview(tabId, planKey, "executed", gateKey);
+          void m.refreshUsage(tabId);
+        }
+      })();
+      return;
+    }
     const html = isHtmlPlanPath(review.planFilePath);
     if (
       html &&
@@ -797,9 +812,10 @@ export function createPlanExecutionSlice(
       settlePlanReview(tabId, review.planFilePath, "refined", gateKey);
       after(review);
     };
-    if (isHtmlPlanPath(review.planFilePath)) {
-      // Refine needs the same gate identity but NOT unchanged disk bytes —
-      // the planner re-reads the artifact itself (§6).
+    if (review.native === true || isHtmlPlanPath(review.planFilePath)) {
+      // Native gates take the acknowledged path like HTML. Refine needs the
+      // same gate identity but NOT unchanged disk bytes — the planner
+      // re-reads the artifact itself (§6).
       void (async () => {
         if (await acknowledgePlanReview(tabId, "refine")) settled();
       })();
@@ -831,7 +847,9 @@ export function createPlanExecutionSlice(
           : `${lead} per the attached change notes.`;
       const message = represented ? `${body}\n\nThen propose it again.` : body;
       // Refine notes carry resolved scratch paths, never raw bytes (ADR-0044).
-      void get().sendPrompt(tabId, message, "steer", images, documents, { annotations });
+      // Native refine: the turn already ended, upstream waits for the next
+      // user message — a follow-up prompt, not a steer.
+      void get().sendPrompt(tabId, message, review.native === true ? "follow_up" : "steer", images, documents, { annotations });
     });
   };
 
@@ -843,7 +861,7 @@ export function createPlanExecutionSlice(
         attached: (notes?.images?.length ?? 0) > 0 || (notes?.documents?.length ?? 0) > 0,
       });
       // Same wire as refine notes: resolved scratch paths, annotations lead (ADR-0044, ADR-0077).
-      void get().sendPrompt(tabId, message, "steer", notes?.images, notes?.documents, {
+      void get().sendPrompt(tabId, message, review.native === true ? "follow_up" : "steer", notes?.images, notes?.documents, {
         annotations: notes?.annotations,
       });
     });
@@ -854,6 +872,7 @@ export function createPlanExecutionSlice(
     planFilePath: string,
     title: string,
   ): Promise<void> => {
+    if (findRecord(get().state, tabId)?.bridgeAvailability?.nativePlan === true) return;
     const tab = get().rpc[tabId];
     // omp refuses an extension command mid-stream, and one review at a time is
     // the extension's own rule; the pane disables the action in both cases.
@@ -886,9 +905,10 @@ export function createPlanExecutionSlice(
     const settle = (): void => {
       if (planKey) settlePlanReview(tabId, planKey, "dismissed", gateKey);
     };
-    if (gate.request !== undefined && isHtmlPlanPath(gate.request.planFilePath)) {
-      // HTML: only main's accepted answer settles the gate (§6). Dismiss needs
-      // the gate identity but NOT unchanged disk bytes (issue #1012).
+    if (gate.request !== undefined && (gate.request.native === true || isHtmlPlanPath(gate.request.planFilePath))) {
+      // HTML and native: only main's accepted answer settles the gate (§6).
+      // Dismiss needs the gate identity but NOT unchanged disk bytes (issue #1012).
+      // Native dismiss translates to a cancelled response in main.
       try {
         const frameId = strField(gate.frame, "id") ?? "";
         const result = await backend.answerPlanReview(tabId, frameId, "dismiss", null);

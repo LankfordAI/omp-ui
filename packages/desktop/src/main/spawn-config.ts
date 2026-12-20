@@ -666,6 +666,8 @@ export interface RpcBridgeFlags {
   routineDeniedBuiltins?: readonly string[];
   /** The record's MCP false-names (issue #1431); the capabilities bridge bakes them in as its spawn-time mask literal. */
   capabilityOverrideMcpServers?: readonly string[];
+  /** omp ≥ 19.8.3: native plan mode replaces the plan bridge. */
+  nativePlan?: boolean;
 }
 
 const RPC_BRIDGES: ReadonlyArray<{
@@ -674,7 +676,7 @@ const RPC_BRIDGES: ReadonlyArray<{
   warning: string;
   enabled: (flags: RpcBridgeFlags) => boolean;
 }> = [
-  { id: "plan", logId: "plan", warning: "plan", enabled: () => true },
+  { id: "plan", logId: "plan", warning: "plan", enabled: (flags) => !flags.nativePlan },
   { id: "advisorStats", logId: "advisor", warning: "advisor-stats", enabled: () => true },
   { id: "mcpStatus", logId: "mcp", warning: "MCP-status", enabled: () => true },
   { id: "capabilities", logId: "capabilities", warning: "capabilities", enabled: () => true },

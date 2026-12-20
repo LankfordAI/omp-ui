@@ -28,6 +28,7 @@
     "./model-role": "./src/model-role.ts",
     "./backend-channels": "./src/backend-channels.ts",
     "./plan": "./src/plan.ts",
+    "./native-plan": "./src/native-plan.ts",
     "./plan-review": "./src/plan-review.ts",
     "./project-files-limit": "./src/project-files-limit.ts",
     "./file-preview": "./src/file-preview.ts",
