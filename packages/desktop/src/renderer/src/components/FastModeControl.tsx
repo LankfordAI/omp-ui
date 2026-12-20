@@ -63,6 +63,7 @@ export function FastModeControl({
 }) {
   const enabled = useStore((s) => s.rpc[tabId]?.session.fastModeEnabled ?? false);
   const active = useStore((s) => s.rpc[tabId]?.session.fastModeActive ?? false);
+  const supported = useStore((s) => s.rpc[tabId]?.session.fastModeSupported ?? null);
   const model = useStore((s) => s.rpc[tabId]?.model ?? null);
   const recordTier = useStore((s) => findRecord(s.state, tabId)?.serviceTier ?? null);
   const ultrafastCapable = modelFastTier(model) === "ultrafast";
@@ -82,45 +83,72 @@ export function FastModeControl({
   const setFastMode = useStore((s) => s.setFastMode);
   const setServiceTier = useStore((s) => s.setServiceTier);
   const state = fastModeState(enabled, active);
+  const unsupported = supported === false;
+  // Forced-Fast SKU or provider-forced tier where /fast cannot toggle it.
+  const forcedActive = unsupported && active && !enabled;
+  // Do not offer enable when omp >= 19.8.3 reports fastModeSupported: false.
+  const enableBlocked = unsupported && !enabled;
+
   // Never guard on `target !== enabled`: the declined retry IS a same-value
   // enable. runCommand admission (starting/hibernated tabs) is runCommand's
   // own gate, matching setAutoCompaction. Same-value tier picks send for the
   // same reason: the declined ultrafast retry re-runs `/fast ultra`.
-  const click = () => void setFastMode(tabId, state !== "on");
+  const click = () => {
+    if (enableBlocked) return;
+    if (unsupported && enabled) {
+      void setFastMode(tabId, false);
+      return;
+    }
+    void setFastMode(tabId, state !== "on");
+  };
   const pick = (choice: TierChoice) => {
     if (choice === "off") void setFastMode(tabId, false);
-    else void setServiceTier(tabId, choice);
+    else if (!unsupported) void setServiceTier(tabId, choice);
   };
   const isUltra = ultrafastCapable && recordTier === "ultrafast";
-  const inlineTitle =
-    isUltra && enabled
-      ? state === "declined"
-        ? "Fast mode enabled but the provider declined it · click to retry"
-        : "Fast mode active — ultrafast serving live · click to turn off"
-      : FAST_MODE_TITLE[state];
+  const inlineTitle = forcedActive
+    ? "Fast mode active — always on for this model"
+    : enableBlocked
+      ? "Fast mode is not supported for the active model"
+      : unsupported && enabled
+        ? active
+          ? "Fast mode active — click to turn off"
+          : "Fast mode not supported for this model · click to turn off"
+        : isUltra && enabled
+          ? state === "declined"
+            ? "Fast mode enabled but the provider declined it · click to retry"
+            : "Fast mode active — ultrafast serving live · click to turn off"
+          : FAST_MODE_TITLE[state];
 
   if (layout === "sheet") {
-    if (ultrafastCapable) {
+    if (ultrafastCapable && (!unsupported || enabled)) {
       const tierValue: TierChoice = !enabled
         ? "off"
         : recordTier === "ultrafast" && ultraAdvertised
           ? "ultrafast"
           : "priority";
+      const tierDisabled = disabled || unsupported;
       const titleFor = (choice: TierChoice): string =>
-        choice === tierValue && state === "declined"
-          ? "Fast mode enabled but the provider declined it · click to retry"
-          : choice === "off"
-            ? "Fast mode off · click to enable priority serving"
-            : choice === "priority"
-              ? "Priority serving · click to set this tier"
-              : enabled && active
-                ? "Fast mode active — ultrafast serving live · click to turn off"
-                : "Ultrafast serving · click to set this tier";
+        choice === "off"
+          ? unsupported
+            ? "Fast mode not supported for the active model · click to turn off"
+            : "Fast mode off · click to enable priority serving"
+          : unsupported
+            ? "Fast mode is not supported for the active model"
+            : choice === tierValue && state === "declined"
+              ? "Fast mode enabled but the provider declined it · click to retry"
+              : choice === "priority"
+                ? "Priority serving · click to set this tier"
+                : enabled && active
+                  ? "Fast mode active — ultrafast serving live · click to turn off"
+                  : "Ultrafast serving · click to set this tier";
       return (
         <div className={cn("flex min-h-11 items-center justify-between gap-2", className)}>
           <span className="flex min-w-0 flex-col">
             <span className="text-xs">Fast mode</span>
-            <span className="font-mono text-xs">{FAST_MODE_LABEL[state]}</span>
+            <span className="font-mono text-xs">
+              {unsupported && !active ? "Not supported" : FAST_MODE_LABEL[state]}
+            </span>
           </span>
           <ChoiceCapsule
             label="Fast mode"
@@ -128,9 +156,9 @@ export function FastModeControl({
             value={tierValue}
             options={[
               { value: "off" as const, label: "Off", title: titleFor("off"), disabled },
-              { value: "priority" as const, label: "Priority", title: titleFor("priority"), disabled },
+              { value: "priority" as const, label: "Priority", title: titleFor("priority"), disabled: tierDisabled },
               ...(ultraAdvertised
-                ? [{ value: "ultrafast" as const, label: "Ultrafast", title: titleFor("ultrafast"), disabled }]
+                ? [{ value: "ultrafast" as const, label: "Ultrafast", title: titleFor("ultrafast"), disabled: tierDisabled }]
                 : []),
             ]}
             onChange={pick}
@@ -141,18 +169,33 @@ export function FastModeControl({
     // The switch position (`enabled`) and the state text (`active`)
     // deliberately disagree in the declined case — that disagreement IS the
     // feature: the setting is on, the provider refused to honor it.
+    const sheetLabel = forcedActive
+      ? "Always on"
+      : enableBlocked || (unsupported && enabled && !active)
+        ? "Not supported"
+        : FAST_MODE_LABEL[state];
+    const sheetTitle = forcedActive
+      ? "Fast mode is always active for this model"
+      : enableBlocked
+        ? "Fast mode is not supported for the active model"
+        : unsupported && enabled
+          ? "Fast mode is not supported for the active model · click to turn off"
+          : FAST_MODE_TITLE[state];
     return (
       <div className={cn("flex min-h-11 items-center justify-between gap-2", className)}>
         <span className="flex min-w-0 flex-col">
           <span className="text-xs">Fast mode</span>
-          <span className="font-mono text-xs">{FAST_MODE_LABEL[state]}</span>
+          <span className="font-mono text-xs">{sheetLabel}</span>
         </span>
         <Switch
-          on={enabled}
-          disabled={disabled}
+          on={forcedActive ? true : enabled}
+          disabled={disabled || enableBlocked}
           label="Fast mode"
-          title={FAST_MODE_TITLE[state]}
-          onChange={(next) => void setFastMode(tabId, next)}
+          title={sheetTitle}
+          onChange={(next) => {
+            if (next && unsupported) return;
+            void setFastMode(tabId, next);
+          }}
         />
       </div>
     );
@@ -166,7 +209,7 @@ export function FastModeControl({
     >
       <button
         type="button"
-        disabled={disabled}
+        disabled={disabled || enableBlocked}
         onClick={click}
         aria-label={inlineTitle}
         className={cn(CAPSULE_SEGMENT, "text-xs font-mono")}

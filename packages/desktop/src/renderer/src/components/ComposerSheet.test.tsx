@@ -476,3 +476,61 @@ describe("ComposerSheet live voice gate (issue #968)", () => {
     expect(document.body.textContent).not.toContain("Start live voice");
   });
 });
+
+describe("ComposerSheet fastModeSupported states (#1838)", () => {
+  it("hides the compact sheet fallback Fast mode row when fastModeSupported is false", () => {
+    seed("ready");
+    useStore.setState((s) => ({
+      rpc: {
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          model: { id: "m", name: "M", provider: "custom" },
+          session: { ...s.rpc[TAB]!.session, fastModeSupported: false, fastModeEnabled: false, fastModeActive: false },
+        },
+      },
+    }));
+    render(true);
+    expect(document.body.querySelector('button[role="switch"][aria-label="Fast mode"]')).toBeNull();
+  });
+
+  it("renders forced-Fast as read-only Always on and never invokes setFastMode", async () => {
+    seed("ready");
+    const setFastMode = vi.fn(async () => {});
+    useStore.setState((s) => ({
+      setFastMode,
+      rpc: {
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          model: { id: "m", name: "M", provider: "custom" },
+          session: { ...s.rpc[TAB]!.session, fastModeSupported: false, fastModeEnabled: false, fastModeActive: true },
+        },
+      },
+    }));
+    render(true);
+    expect(document.body.textContent ?? "").toContain("Always on");
+    const sw = document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Fast mode"]')!;
+    expect(sw.disabled).toBe(true);
+    await act(async () => sw.click());
+    expect(setFastMode).not.toHaveBeenCalled();
+  });
+
+  it("allows turning off carried-over fastModeEnabled when fastModeSupported is false", async () => {
+    seed("ready");
+    const setFastMode = vi.fn(async () => {});
+    useStore.setState((s) => ({
+      setFastMode,
+      rpc: {
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          model: { id: "m", name: "M", provider: "custom" },
+          session: { ...s.rpc[TAB]!.session, fastModeSupported: false, fastModeEnabled: true, fastModeActive: false },
+        },
+      },
+    }));
+    render(true);
+    const sw = document.body.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Fast mode"]')!;
+    expect(sw.disabled).toBe(false);
+    await act(async () => sw.click());
+    expect(setFastMode).toHaveBeenCalledWith(TAB, false);
+  });
+});

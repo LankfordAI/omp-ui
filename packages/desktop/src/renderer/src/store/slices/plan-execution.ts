@@ -23,6 +23,7 @@ import { goalOwnsSession as coreGoalOwnsSession } from "@omp-ui/core/goal";
 import { councilPlanReviewPrompt } from "@omp-ui/core/council";
 import { backend } from "../../backend";
 import { arrField, field, strField } from "../../lib/fields";
+import { effectiveAdvisorEnabled } from "../../lib/rpc-types";
 import { AdvisorReplyWatcher } from "../../lib/advisor-reply";
 import {
   PlanConcernWatcher,
@@ -759,7 +760,8 @@ export function createPlanExecutionSlice(
       // turn ends and its review genuinely follows — refine keeps the planner
       // in the same turn and is left immediate. The watcher owns the gate; the
       // store just checks its own advisor config for whether a review is coming.
-      const configured = get().rpc[tabId]?.advisorStats?.configured === true;
+      const tab = get().rpc[tabId];
+      const configured = effectiveAdvisorEnabled(tab?.session.advisorEnabled, tab?.advisorStats, false);
       if ((options?.addressAdvisor ?? true) && configured && !represented) {
         concern.begin(tabId, {
           context,

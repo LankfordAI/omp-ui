@@ -28,7 +28,7 @@ import { shortModelLabel } from "../lib/format";
 import { projectKey } from "../lib/project-key";
 import { NATIVE_LIVE_MIN_OMP, supportsNativeLive } from "../lib/live-voice";
 import { useCompactShell, useRemoteSurface } from "../lib/responsive";
-import type { ModelInfo } from "../lib/rpc-types";
+import { effectiveAdvisorEnabled, type ModelInfo } from "../lib/rpc-types";
 import { checkoutOccupant, effectiveWorkspacePolicy, findInstance, findOwner, findRecord, useStore } from "../store";
 import type { PlanRevisionNotes } from "../store/types";
 import { findPlanReviewForPlanner } from "../lib/sidebar-sessions";
@@ -212,7 +212,10 @@ export function PlanReview({
   const liveArmed = useStore((s) => s.liveVoice[tabId]?.armed === true);
   const rpcStatus = useStore((s) => s.rpc[tabId]?.status);
   const exited = useStore((s) => s.exited[tabId] !== undefined);
-  const advisorConfigured = useStore((s) => s.rpc[tabId]?.advisorStats?.configured === true);
+  const advisorConfigured = useStore((s) => {
+    const tab = s.rpc[tabId];
+    return effectiveAdvisorEnabled(tab?.session.advisorEnabled, tab?.advisorStats, false);
+  });
   const councilCount = useSessionCouncilMembers(tabId);
   const executePlan = useStore((s) => s.executePlan);
   const refinePlan = useStore((s) => s.refinePlan);

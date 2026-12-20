@@ -86,6 +86,101 @@ describe("AdvisorRosterView", () => {
     await mount(<AdvisorRosterView tabId="t" instanceId={null} cwd="/p" />);
     expect(document.body.textContent).toContain("older omp");
   });
+
+  it("renders runtime-only get_state.advisors when advisorStats is unavailable", async () => {
+    useStore.setState({
+      rpc: {
+        t: {
+          ...rpcTabState(),
+          session: {
+            ...rpcTabState().session,
+            advisorEnabled: true,
+            advisors: [
+              { name: "watchdog", status: "running", model: { provider: "anthropic", id: "claude-opus-4-6" } },
+            ],
+          },
+          advisorStats: null,
+        },
+      },
+    });
+    await mount(<AdvisorRosterView tabId="t" instanceId={null} cwd="/p" />);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("watchdog");
+    expect(text).toContain("anthropic/claude-opus-4-6");
+    expect(text).toContain("Running");
+    expect(text).not.toContain("descendant advisor spend");
+  });
+
+  it("merges get_state.advisors wire status/model with advisorStats accounting", async () => {
+    useStore.setState({
+      rpc: {
+        t: {
+          ...rpcTabState(),
+          session: {
+            ...rpcTabState().session,
+            advisorEnabled: true,
+            advisors: [
+              { name: "watchdog", status: "paused", model: { provider: "anthropic", id: "claude-opus-4-6" } },
+            ],
+          },
+          advisorStats: {
+            available: true,
+            configured: true,
+            active: true,
+            model: "anthropic/claude-sonnet-4-5",
+            subscription: false,
+            contextWindow: 200_000,
+            contextTokens: 20_000,
+            cost: 0.42,
+            totalTokens: 50_000,
+            advisors: [
+              {
+                name: "watchdog",
+                model: "anthropic/claude-sonnet-4-5",
+                status: "running",
+                contextWindow: 200_000,
+                contextTokens: 20_000,
+                cost: 0.42,
+                totalTokens: 50_000,
+                yielded: false,
+              },
+            ],
+            configWarnings: [],
+          },
+        },
+      },
+    });
+    await mount(<AdvisorRosterView tabId="t" instanceId={null} cwd="/p" />);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("watchdog");
+    expect(text).toContain("Paused");
+    expect(text).toContain("anthropic/claude-opus-4-6");
+    expect(text).toContain("10.0%");
+    expect(text).toContain("$0.42");
+  });
+
+  it("retains extension-only rows with accounting when get_state.advisors omits them", async () => {
+    useStore.setState({
+      rpc: {
+        t: {
+          ...rpcTabState(),
+          session: {
+            ...rpcTabState().session,
+            advisorEnabled: true,
+            advisors: [],
+          },
+          advisorStats: stats({
+            advisors: [member("legacy-reviewer", "running", "openai/gpt-5")],
+          }),
+        },
+      },
+    });
+    await mount(<AdvisorRosterView tabId="t" instanceId={null} cwd="/p" />);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("legacy-reviewer");
+    expect(text).toContain("openai/gpt-5");
+    expect(text).toContain("$0.10");
+  });
 });
 
 describe("AdvisorRosterEditor", () => {

@@ -225,4 +225,28 @@ describe("advisor controls under a dev/test override (issue #372)", () => {
     const modelChip = buttons().find((b) => b.textContent?.includes("Advisor A"))!;
     expect(modelChip.disabled).toBe(false);
   });
+
+  it("reflects runtime advisorEnabled: true on live session with record.advisor: false and shows resolved runtime model fallback (#1838)", async () => {
+    seed({ gate: null, models: [advisorA], recordPatch: { advisor: false, advisorModel: null, live: "live" } });
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          session: {
+            ...s.rpc[TAB]!.session,
+            advisorEnabled: true,
+            advisors: [
+              { name: "watchdog", status: "running", model: { provider: "p", id: "advisor-a" } },
+            ],
+          },
+        },
+      },
+    }));
+    await render();
+
+    const toggle = advisorSwitch();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(document.body.textContent ?? "").toContain("Advisor A");
+  });
 });

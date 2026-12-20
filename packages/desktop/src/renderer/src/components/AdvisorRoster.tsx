@@ -17,7 +17,7 @@ import { parseModelRole } from "@omp-ui/core/model-role";
 import { backendFor, displayMessage } from "../backend";
 import { cn } from "../lib/cn";
 import { compactNum, formatCost } from "../lib/format";
-import type { ModelInfo } from "../lib/rpc-types";
+import { formatRuntimeAdvisorModel, type ModelInfo } from "../lib/rpc-types";
 import { findInstance, useStore } from "../store";
 import { ModelPalette } from "./ModelSelector";
 import { Button, Chip, Label, Panel, Switch, type Tone } from "./ui";
@@ -59,6 +59,18 @@ const STATUS: Record<AdvisorMemberStatus, { label: string; tone: Tone }> = {
   unknown: { label: "Unknown", tone: "neutral" },
 };
 
+interface MergedAdvisorRow {
+  name: string;
+  status: AdvisorMemberStatus;
+  model: string | null;
+  accounting: {
+    contextWindow: number;
+    contextTokens: number;
+    cost: number;
+    totalTokens: number;
+  } | null;
+}
+
 export function AdvisorRosterView({
   tabId,
   instanceId,
@@ -71,10 +83,69 @@ export function AdvisorRosterView({
   onEdit?: () => void;
 }) {
   const stats = useStore((s) => s.rpc[tabId]?.advisorStats);
+  const runtimeEnabled = useStore((s) => s.rpc[tabId]?.session.advisorEnabled ?? null);
+  const runtimeAdvisors = useStore((s) => s.rpc[tabId]?.session.advisors ?? null);
   const [load] = useRosterLoad(cwd, instanceId);
   const effective = load.status === "loaded" && load.result.status === "available" ? load.result.effective : [];
-  if (stats?.available !== true) return null;
-  const off = !stats.configured;
+  if (stats?.available !== true && runtimeEnabled === null) return null;
+  const off = runtimeEnabled !== null ? !runtimeEnabled : !(stats?.configured === true);
+  const extAdvisors = stats?.available === true ? stats.advisors : [];
+  const rows: MergedAdvisorRow[] = (() => {
+    if (runtimeAdvisors === null) {
+      return extAdvisors.map((ext) => ({
+        name: ext.name,
+        status: ext.status,
+        model: ext.model,
+        accounting: {
+          contextWindow: ext.contextWindow,
+          contextTokens: ext.contextTokens,
+          cost: ext.cost,
+          totalTokens: ext.totalTokens,
+        },
+      }));
+    }
+    const matched = new Set<number>();
+    const merged: MergedAdvisorRow[] = runtimeAdvisors.map((rt) => {
+      const slug = advisorSlug(rt.name);
+      let idx = extAdvisors.findIndex((e, i) => !matched.has(i) && advisorSlug(e.name) === slug);
+      if (idx === -1) idx = extAdvisors.findIndex((e, i) => !matched.has(i) && e.name === rt.name);
+      const ext = idx !== -1 ? extAdvisors[idx] : undefined;
+      if (idx !== -1) matched.add(idx);
+      return {
+        name: rt.name,
+        status: rt.status,
+        model: formatRuntimeAdvisorModel(rt.model) ?? ext?.model ?? null,
+        accounting:
+          ext !== undefined
+            ? {
+                contextWindow: ext.contextWindow,
+                contextTokens: ext.contextTokens,
+                cost: ext.cost,
+                totalTokens: ext.totalTokens,
+              }
+            : null,
+      };
+    });
+    // Retain any extension-only rows with accounting so spend/context never
+    // silently disappears when get_state.advisors is a subset or temporarily empty.
+    for (let i = 0; i < extAdvisors.length; i++) {
+      if (matched.has(i)) continue;
+      const ext = extAdvisors[i]!;
+      merged.push({
+        name: ext.name,
+        status: ext.status,
+        model: ext.model,
+        accounting: {
+          contextWindow: ext.contextWindow,
+          contextTokens: ext.contextTokens,
+          cost: ext.cost,
+          totalTokens: ext.totalTokens,
+        },
+      });
+    }
+    return merged;
+  })();
+  const configWarnings = stats?.available === true ? stats.configWarnings : [];
   return (
     <div className="flex flex-col gap-2 text-xs" data-testid="advisor-roster-view">
       <div className="flex items-center justify-between gap-2">
@@ -90,10 +161,10 @@ export function AdvisorRosterView({
           Advisor is off for this session — every entry is inactive.
         </Panel>
       )}
-      {stats.configWarnings.length > 0 && (
+      {configWarnings.length > 0 && (
         <Panel tone="copper" className="p-2">
           <ul className="list-disc pl-4">
-            {stats.configWarnings.map((w, i) => (
+            {configWarnings.map((w, i) => (
               <li key={i} className="break-words">
                 {w}
               </li>
@@ -101,10 +172,13 @@ export function AdvisorRosterView({
           </ul>
         </Panel>
       )}
-      {stats.advisors.length === 0 && stats.configured && (
+      {rows.length === 0 && !off && runtimeAdvisors === null && (
         <p className="text-ink-faint">omp reported no per-advisor data (older omp?) — showing session totals only.</p>
       )}
-      {stats.advisors.length > 0 && (
+      {rows.length === 0 && !off && runtimeAdvisors !== null && configWarnings.length === 0 && (
+        <p className="text-ink-faint">No advisors configured.</p>
+      )}
+      {rows.length > 0 && (
         <table className="w-full text-left">
           <thead className="text-xs uppercase tracking-wide text-ink-faint">
             <tr>
@@ -115,9 +189,12 @@ export function AdvisorRosterView({
             </tr>
           </thead>
           <tbody>
-            {stats.advisors.map((row, i) => {
+            {rows.map((row, i) => {
               const file = effective.find((e) => e.slug === advisorSlug(row.name));
-              const pct = row.contextWindow > 0 ? (row.contextTokens / row.contextWindow) * 100 : 0;
+              const pct =
+                row.accounting !== null && row.accounting.contextWindow > 0
+                  ? (row.accounting.contextTokens / row.accounting.contextWindow) * 100
+                  : 0;
               const st = STATUS[row.status];
               const mutates = file?.tools.some((x) => WATCHDOG_MUTATING_TOOLS.includes(x)) ?? false;
               const model =
@@ -135,10 +212,18 @@ export function AdvisorRosterView({
                     </div>
                   </td>
                   <td className="py-1 pr-2 font-mono text-ink-mid break-all">{model}</td>
-                  <td className="py-1 pr-2 text-right font-mono tabular-nums text-ink-mid">{pct.toFixed(1)}%</td>
+                  <td className="py-1 pr-2 text-right font-mono tabular-nums text-ink-mid">
+                    {row.accounting !== null ? `${pct.toFixed(1)}%` : "—"}
+                  </td>
                   <td className="py-1 text-right font-mono tabular-nums text-ink-mid">
-                    <div>{stats.subscription && row.cost === 0 ? "sub" : formatCost(row.cost)}</div>
-                    <div className="text-xs text-ink-faint">{compactNum(row.totalTokens)} tok</div>
+                    {row.accounting !== null ? (
+                      <>
+                        <div>{stats?.subscription && row.accounting.cost === 0 ? "sub" : formatCost(row.accounting.cost)}</div>
+                        <div className="text-xs text-ink-faint">{compactNum(row.accounting.totalTokens)} tok</div>
+                      </>
+                    ) : (
+                      "—"
+                    )}
                   </td>
                 </tr>
               );
@@ -146,7 +231,9 @@ export function AdvisorRosterView({
           </tbody>
         </table>
       )}
-      <p className="text-xs text-ink-faint">Rows describe this session's own advisors; descendant advisor spend is in the total above.</p>
+      {stats?.available === true && (
+        <p className="text-xs text-ink-faint">Rows describe this session's own advisors; descendant advisor spend is in the total above.</p>
+      )}
     </div>
   );
 }

@@ -28,6 +28,8 @@ export interface IntegrationMention {
   readonly detail: string;
   /** Owning MCP server name for MCP resources. */
   readonly server?: string;
+  /** True when the integration is already loaded/active in this session (e.g. computerActive). */
+  readonly active?: boolean;
 }
 
 /** Built-in eval preludes omp 19.5.0 authorizes when mentioned as help://eval/<name>. */

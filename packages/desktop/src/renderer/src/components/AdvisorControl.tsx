@@ -5,7 +5,7 @@ import { cn } from "../lib/cn";
 import { thinkingDisplayLabel, thinkingLevelTitle } from "../lib/thinking-labels";
 import { shortModelLabel } from "../lib/format";
 import { useDismissal } from "../lib/use-dismissal";
-import type { ModelInfo } from "../lib/rpc-types";
+import { effectiveAdvisorEnabled, formatRuntimeAdvisorModel, type ModelInfo } from "../lib/rpc-types";
 import { projectKey } from "../lib/project-key";
 import { findInstance, findOwner, useStore } from "../store";
 import { Capsule, CAPSULE_SEGMENT, Label, Switch } from "./ui";
@@ -15,12 +15,11 @@ import { ModelPalette } from "./ModelSelector";
 /**
  * The advisor switch, in the composer next to the model it affects.
  *
- * omp gives this no runtime surface at all (v17.1.8): `get_state` reports no
- * advisor field, `/advisor` accepts only on/off/status/dump/configure, and
- * `--advisor=<model>` discards its value. Both the enable flag and the
- * `advisor` role are bound when the process starts. So flipping either one
- * relaunches the session with `--resume` — the same relaunch a mode switch
- * does, and lossless for the same reason: the transcript is on disk.
+ * omp >= 19.8.3 reports `advisorEnabled` and `advisors` in `get_state` so the
+ * control reflects true runtime state and resolved models on live sessions,
+ * while changing the model/role still restarts the session with `--resume`
+ * via the per-lineage `--config` overlay (ADR-0005) — lossless because the
+ * transcript is on disk.
  *
  * That cost is why this control is explicit about restarting rather than
  * pretending the change applied in place.
@@ -76,6 +75,8 @@ export function AdvisorControl({
     }),
   );
   const models = useStore((s) => s.rpc[tabId]?.availableModels ?? EMPTY);
+  const runtimeAdvisorEnabled = useStore((s) => s.rpc[tabId]?.session.advisorEnabled ?? null);
+  const runtimeAdvisors = useStore((s) => s.rpc[tabId]?.session.advisors ?? null);
   const setSessionAdvisor = useStore((s) => s.setSessionAdvisor);
   const setAdvisorModel = useStore((s) => s.setAdvisorModel);
   const loadAdvisorDefaults = useStore((s) => s.loadAdvisorDefaults);
@@ -125,14 +126,18 @@ export function AdvisorControl({
 
   if (!recordPresent) return null;
 
-  const on = advisorOn;
   const live = recordLive;
+  const on = effectiveAdvisorEnabled(live ? runtimeAdvisorEnabled : null, undefined, advisorOn);
   const gated = gateAdvisor !== null;
   /** Display precedence (issue #372): the instance's gate wins over every
-   *  saved choice; nothing here writes back. This reports the configured
-   *  selection, not a runtime observation — lineage overlays and the
-   *  advisor-stats extension remain the runtime evidence. */
+   *  saved choice; nothing here writes back. When unpinned and omp >= 19.8.3
+   *  reports a resolved runtime model, display it instead of "Pick model". */
   const effective = gateAdvisor ?? advisorModel ?? defaults?.model ?? null;
+  const runtimeModel =
+    !gated && effective === null && runtimeAdvisors !== null
+      ? formatRuntimeAdvisorModel(runtimeAdvisors.find((a) => a.model !== null)?.model ?? null)
+      : null;
+  const displaySelector = effective ?? runtimeModel;
   const inherited = !gated && advisorModel === null;
 
   /** The effective model and its thinking level, split apart (omp encodes the
@@ -142,7 +147,21 @@ export function AdvisorControl({
   const effectiveLevel = effectiveSplit?.level ?? null;
   // The level selector offers only the model's own valid efforts.
   const effectiveModel = models.find((m) => `${m.provider}/${m.id}` === effectiveModelSelector) ?? null;
+  const displayModel =
+    effectiveModel ??
+    (runtimeModel !== null ? (models.find((m) => `${m.provider}/${m.id}` === runtimeModel) ?? null) : null);
   const efforts = effectiveModel?.thinking?.efforts ?? [];
+
+  const degradedStatusNote = (() => {
+    if (!on || runtimeAdvisors === null || runtimeAdvisors.length === 0) return "";
+    if (runtimeAdvisors.some((a) => a.status === "running")) return "";
+    const first = runtimeAdvisors[0]?.status;
+    if (first === "no_model") return " · no model";
+    if (first === "quota_exhausted") return " · quota exhausted";
+    if (first === "error") return " · error";
+    if (first === "paused") return " · paused";
+    return "";
+  })();
 
   const setLevel = (level: string) => {
     setLevelMenu(false);
@@ -179,10 +198,10 @@ export function AdvisorControl({
       : `${gatedSentence}${"advisor off · click to turn on"}${pinNote}${" · restarts the session"}`
     : on
       ? `${"advisor on"}${
-          effective === null
+          displaySelector === null
             ? " (omp picks the model)"
-            : ` — ${effective}`
-        }${inherited && effective !== null ? " (from omp config)" : ""}${" · click to turn off"}${pinNote}${" · restarts the session"}`
+            : ` — ${displaySelector}`
+        }${inherited && effective !== null ? " (from omp config)" : ""}${degradedStatusNote}${" · click to turn off"}${pinNote}${" · restarts the session"}`
       : `${"advisor off · click to turn on"}${
           defaults?.model === null || defaults?.model === undefined
             ? ""
@@ -229,9 +248,9 @@ export function AdvisorControl({
               )}
             >
               <span className="min-w-0 truncate">
-                {effective === null
+                {displaySelector === null
                   ? "Pick model"
-                  : effectiveModel?.name || effectiveModel?.id || shortModelLabel(effective)}
+                  : displayModel?.name || displayModel?.id || shortModelLabel(displaySelector)}
               </span>
             </button>
 
@@ -333,7 +352,7 @@ export function AdvisorControl({
           instanceId={instanceId}
           favoritesInstanceId={isEphemeral ? null : instanceId}
           models={models}
-          current={effective}
+          current={displaySelector}
           inherited={inherited}
           defaultModel={defaults?.model ?? null}
           onClose={() => setPicking(false)}

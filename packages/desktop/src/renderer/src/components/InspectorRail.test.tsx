@@ -2512,3 +2512,34 @@ describe("inspectorBadges swarm actionable count", () => {
     expect(inspectorBadgeTotal(undefined, undefined, closedSummary)).toBe(0);
   });
 });
+
+describe("InspectorRail omp 19.8.3 status rows (#1838)", () => {
+  it("renders Window: Extended (even with contextUsage: null) and Computer: Active", async () => {
+    renderRail();
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            session: {
+              ...s.rpc[TAB]!.session,
+              contextUsage: null,
+              extendedContextEnabled: true,
+              computerActive: true,
+            },
+          },
+        },
+      }));
+      useStore.getState().focusRailPane(TAB, "session");
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("Window");
+    expect(text).toContain("Extended");
+    expect(text).toContain("Computer");
+    expect(text).toContain("Active");
+  });
+});

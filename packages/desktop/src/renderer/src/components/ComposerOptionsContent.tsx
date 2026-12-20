@@ -5,7 +5,7 @@ import { findPlanReviewForPlanner } from "../lib/sidebar-sessions";
 import { defaultManualEffort, thinkingDisplayLabel } from "../lib/thinking-labels";
 import { projectKey } from "../lib/project-key";
 import { selectableHostsForSession, type SelectableHost } from "../lib/repository-members";
-import { modelFastTier } from "../lib/rpc-types";
+import { effectiveAdvisorEnabled, fastModeOffered } from "../lib/rpc-types";
 import { thinkingLevelColor } from "../lib/thinking-colors";
 import { effectivePlanEnabled, findOwner, findRecord, useStore } from "../store";
 import { AdvisorControl } from "./AdvisorControl";
@@ -70,6 +70,7 @@ export function useComposerOptionsState({
   const efforts = useStore((s) => s.rpc[tabId]?.model?.thinking?.efforts ?? NO_EFFORTS);
   const fastEnabled = useStore((s) => s.rpc[tabId]?.session.fastModeEnabled ?? false);
   const fastActive = useStore((s) => s.rpc[tabId]?.session.fastModeActive ?? false);
+  const fastSupported = useStore((s) => s.rpc[tabId]?.session.fastModeSupported ?? null);
   const key = projectCwd === undefined ? undefined : projectKey(instanceId, projectCwd);
   const info = useStore((s) => (key === undefined ? undefined : s.branches[key]));
   const memberCount = useStore((s) =>
@@ -88,7 +89,8 @@ export function useComposerOptionsState({
     efforts,
     auto: thinkingConfigured === "auto",
     levelColour: thinkingLevelColor(efforts.indexOf(thinkingLevel ?? ""), efforts.length),
-    fastVisible: modelFastTier(model) !== null || fastEnabled || fastActive,
+    fastVisible: fastModeOffered(model, fastSupported) || fastEnabled || fastActive,
+    fastSupported,
     branchVisible: !chat && info !== undefined && info.repoRoot !== null,
     machineVisible: offerMachine && memberCount >= 2,
     info,
@@ -116,7 +118,7 @@ export function ComposerOptionsContent({
     workspaceDisabled, onCreateWorktree, finishTabId, offerMachine,
     machineDisabled, onPickMachine, onModeSelected, hotkeyOpens,
   } = props;
-  const { planEnabled, precise, thinkingLevel, efforts, auto, levelColour, fastVisible, branchVisible, machineVisible } = useComposerOptionsState(props);
+  const { planEnabled, precise, thinkingLevel, efforts, auto, levelColour, fastVisible, fastSupported, branchVisible, machineVisible } = useComposerOptionsState(props);
   const setThinkingLevel = useStore((s) => s.setThinkingLevel);
   const setPreciseMode = useStore((s) => s.setPreciseMode);
   const goal = useStore((s) => s.rpc[tabId]?.goal ?? null);
@@ -140,7 +142,13 @@ export function ComposerOptionsContent({
       : planReviewLocksPlan
         ? "Linked plan review keeps this planner read-only in Plan mode while active."
         : undefined;
-  const advisorOn = useStore((s) => findRecord(s.state, tabId)?.advisor ?? false);
+  const advisorOn = useStore((s) =>
+    effectiveAdvisorEnabled(
+      s.rpc[tabId]?.session.advisorEnabled,
+      undefined,
+      findRecord(s.state, tabId)?.advisor,
+    ),
+  );
   const autoTitle = `Auto — omp classifies each prompt; this turn: ${thinkingLevel ?? "—"}`;
   const levelText = thinkingLevel !== null ? thinkingDisplayLabel(thinkingLevel) : "Thinking —";
   const density = compact ? "touch" : "desktop";
@@ -241,8 +249,9 @@ export function ComposerOptionsContent({
           </span>
           <AdvisorControl tabId={tabId} disabled={disabled} placement="flow" density={density} />
         </OptionRow>
-        {/* Preserve the compact sheet's always-available session toggle. */}
-        {compact && !fastVisible && fastRow}
+        {/* Preserve the compact sheet's always-available session toggle on older
+            omp hosts; hide when omp >= 19.8.3 explicitly reports unsupported. */}
+        {compact && !fastVisible && fastSupported !== false && fastRow}
         {sessionExtras}
       </section>
 

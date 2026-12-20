@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  effectiveAdvisorEnabled,
   emptySessionRuntime,
+  fastModeOffered,
+  formatRuntimeAdvisorModel,
   modelFastTier,
   modelSupportsFastMode,
   parseModelInfo,
   parseQueuedMessages,
+  parseRuntimeAdvisors,
   parseSessionRuntime,
   parseSessionStats,
   parseUsageLimit,
@@ -369,5 +373,84 @@ describe("parseSessionStats editRejections (issue #953)", () => {
   it("reads an absent or non-record field as no failed edits", () => {
     expect(parseSessionStats({})?.editRejections).toEqual([]);
     expect(parseSessionStats({ editRejections: [4] })?.editRejections).toEqual([]);
+  });
+});
+
+describe("omp 19.8.3 get_state status fields (#1838)", () => {
+  it("parses fastModeSupported, advisorEnabled, advisors, extendedContextEnabled, computerActive and ignores dictationAvailable", () => {
+    const parsed = parseSessionRuntime(
+      {
+        fastModeSupported: true,
+        advisorEnabled: true,
+        advisors: [
+          { name: "watchdog", status: "running", model: { provider: "anthropic", id: "claude-opus-4-6" } },
+          { name: "sec", status: "quota_exhausted", model: null },
+          { name: "bad-status", status: "constructor" },
+          { name: "unknown-status", status: "mystery" },
+          { name: "", status: "running" },
+          null,
+        ],
+        extendedContextEnabled: true,
+        computerActive: true,
+        dictationAvailable: true,
+      },
+      emptySessionRuntime(),
+    );
+    expect(parsed.fastModeSupported).toBe(true);
+    expect(parsed.advisorEnabled).toBe(true);
+    expect(parsed.advisors).toEqual([
+      { name: "watchdog", status: "running", model: { provider: "anthropic", id: "claude-opus-4-6" } },
+      { name: "sec", status: "quota_exhausted", model: null },
+      { name: "bad-status", status: "unknown", model: null },
+      { name: "unknown-status", status: "unknown", model: null },
+    ]);
+    expect(parsed.extendedContextEnabled).toBe(true);
+    expect(parsed.computerActive).toBe(true);
+    expect("dictationAvailable" in parsed).toBe(false);
+  });
+
+  it("preserves previous values on partial frames that omit the new fields", () => {
+    const seeded = parseSessionRuntime(
+      {
+        fastModeSupported: false,
+        advisorEnabled: true,
+        advisors: [{ name: "a", status: "paused" }],
+        extendedContextEnabled: true,
+        computerActive: true,
+      },
+      emptySessionRuntime(),
+    );
+    const partial = parseSessionRuntime({ isStreaming: true }, seeded);
+    expect(partial.fastModeSupported).toBe(false);
+    expect(partial.advisorEnabled).toBe(true);
+    expect(partial.advisors).toEqual([{ name: "a", status: "paused", model: null }]);
+    expect(partial.extendedContextEnabled).toBe(true);
+    expect(partial.computerActive).toBe(true);
+  });
+
+  it("returns null from parseRuntimeAdvisors for non-array values", () => {
+    expect(parseRuntimeAdvisors(undefined)).toBeNull();
+    expect(parseRuntimeAdvisors("nope")).toBeNull();
+    expect(parseRuntimeAdvisors({})).toBeNull();
+    expect(parseRuntimeAdvisors([])).toEqual([]);
+  });
+
+  it("fastModeOffered prefers wire fastModeSupported over heuristic", () => {
+    const customHost: ModelInfo = { id: "claude-sonnet", name: "Sonnet", provider: "custom" };
+    const anthropicModel: ModelInfo = { id: "claude-sonnet", name: "Sonnet", provider: "anthropic", api: "anthropic-messages" };
+    expect(fastModeOffered(customHost, true)).toBe(true);
+    expect(fastModeOffered(anthropicModel, false)).toBe(false);
+    expect(fastModeOffered(customHost, null)).toBe(false);
+    expect(fastModeOffered(anthropicModel, null)).toBe(true);
+  });
+
+  it("effectiveAdvisorEnabled prioritizes runtimeEnabled over stats and record", () => {
+    expect(effectiveAdvisorEnabled(true, { available: true, configured: false }, false)).toBe(true);
+    expect(effectiveAdvisorEnabled(false, { available: true, configured: true }, true)).toBe(false);
+    expect(effectiveAdvisorEnabled(null, { available: true, configured: true }, false)).toBe(true);
+    expect(effectiveAdvisorEnabled(null, { available: true, configured: false }, true)).toBe(false);
+    expect(effectiveAdvisorEnabled(null, null, true)).toBe(true);
+    expect(formatRuntimeAdvisorModel({ provider: "openai", id: "gpt-5" })).toBe("openai/gpt-5");
+    expect(formatRuntimeAdvisorModel(null)).toBeNull();
   });
 });
