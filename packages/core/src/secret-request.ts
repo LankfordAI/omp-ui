@@ -102,6 +102,8 @@ export type SecretRequestPrompt =
       held: boolean;
       /** Held secret kept for the session (reused without a card); false when not held. */
       alwaysUse: boolean;
+      /** Pinned HTTPS origin of the held secret; null when not held or unpinned. */
+      pinnedOrigin: string | null;
       argv: string[];
       /** Resolved display cwd. */
       cwd: string;
@@ -118,6 +120,8 @@ export type SecretRequestPrompt =
       held: boolean;
       /** Held secret kept for the session (reused without a card); false when not held. */
       alwaysUse: boolean;
+      /** Pinned HTTPS origin of the held secret; null when not held or unpinned. */
+      pinnedOrigin: string | null;
       method: SecretHttpMethod;
       origin: string;
       pathAndQuery: string;

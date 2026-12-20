@@ -183,7 +183,7 @@ export function SecretRequestCard({ tabId }: { tabId: string }) {
         {request.held ? (
           <div className="space-y-1.5">
             <p className="text-ink">
-              Using held secret <span className="font-mono">&lsquo;{request.name}&rsquo;</span> from this session.{request.alwaysUse ? " It is always used until this session settles." : ""}
+              Using held secret <span className="font-mono">&lsquo;{request.name}&rsquo;</span> from this session.{request.alwaysUse && (request.kind === "http" ? request.pinnedOrigin === request.origin : request.pinnedOrigin === null) ? " It is always used until this session settles." : ""}
             </p>
           </div>
         ) : canEnterNewSecret ? (
