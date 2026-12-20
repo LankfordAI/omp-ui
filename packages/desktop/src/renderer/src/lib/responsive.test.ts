@@ -218,10 +218,22 @@ describe("responsive viewport hooks", () => {
     expect(isRemoteSurface()).toBe(true);
     expect(readHooks()).toEqual({ remote: true, docked: true, remoteDocked: true, compact: true });
 
-    // Wide web browser (1280x800, not Android)
+    // Narrow remote web client (471x744, served via main.web.tsx)
     delete window.__ompAndroidViewport;
+    (window as Window & { __ompRemoteWebClient?: boolean }).__ompRemoteWebClient = true;
+    stubViewport(471, 744);
+    expect(isRemoteSurface()).toBe(true);
+    expect(readHooks()).toEqual({ remote: true, docked: false, remoteDocked: false, compact: true });
+
+    // Wide web browser (1280x800, not Android)
     stubViewport(1280, 800);
     expect(isRemoteSurface()).toBe(false);
     expect(readHooks()).toEqual({ remote: false, docked: false, remoteDocked: true, compact: false });
+
+    // Narrow non-remote desktop window (700x700)
+    delete (window as Window & { __ompRemoteWebClient?: boolean }).__ompRemoteWebClient;
+    stubViewport(700, 700);
+    expect(isRemoteSurface()).toBe(false);
+    expect(readHooks()).toEqual({ remote: false, docked: true, remoteDocked: true, compact: true });
   });
 });

@@ -49,14 +49,18 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
+function isRemoteWebClient(): boolean {
+  return typeof window !== "undefined" && (window as Window & { __ompRemoteWebClient?: boolean }).__ompRemoteWebClient === true;
+}
+
 export function isRemoteSurface(): boolean {
   if (isAndroidShell()) return true;
-  return !IS_ELECTRON && matchesQuery(COMPACT_SHELL_QUERY);
+  return isRemoteWebClient() && !IS_ELECTRON && matchesQuery(COMPACT_SHELL_QUERY);
 }
 
 export function useRemoteSurface(): boolean {
   const compact = useCompactShell();
-  return isAndroidShell() || (!IS_ELECTRON && compact);
+  return isAndroidShell() || (isRemoteWebClient() && !IS_ELECTRON && compact);
 }
 
 export function useCompactShell(): boolean {
