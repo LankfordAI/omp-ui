@@ -2,6 +2,7 @@ import {
   isBlockingDialogMethod,
   normalizeControlFrame,
   parseExtensionDialogCancel,
+  parseNativePlanApproval,
   parsePlanReviewTitle,
   type RpcFrame,
 } from "@omp-ui/core";
@@ -44,6 +45,8 @@ export class DialogGateTracker implements FrameObserver {
     // queue — the exact guard the renderer applies at frame-reduction time,
     // so main and the transcript never disagree about who owns the frame.
     if (title !== undefined && parsePlanReviewTitle(title) !== null) return;
+    // Native approvals belong exclusively to PlanGateTracker.
+    if (parseNativePlanApproval(frame) !== null) return;
     let byId = this.open.get(tabId);
     if (byId === undefined) {
       byId = new Map();

@@ -31,7 +31,9 @@ import {
 } from "./plan";
 
 /**
- * omp's plan mode has no rpc surface (verified against v17.1.8): the
+ * This generated extension is the pre-19.8.3 fallback: omp's plan mode had no
+ * rpc surface (verified against v17.1.8; native RPC plan mode landed in
+ * 19.8.3, ADR-0111), so the
  * `RpcCommand` union carries no plan variant, `get_state` reports no mode,
  * `/plan` defines only `handleTui` so rpc-ui falls through and sends it to the
  * model as literal text, and `plan.defaultOnStartup` is read by

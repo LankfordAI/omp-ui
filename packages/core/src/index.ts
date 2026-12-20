@@ -554,6 +554,15 @@ export {
   type PlanReviewVerdict,
   type PlanStatus,
 } from "./plan";
+export {
+  NATIVE_PLAN_APPROVE,
+  NATIVE_PLAN_MIN_OMP,
+  NATIVE_PLAN_REFINE,
+  nativePlanLocalRef,
+  nativePlanResponseFor,
+  parseNativePlanApproval,
+  supportsNativePlan,
+} from "./native-plan";
 export { readMemoryOverview } from "./memory-store";
 export {
   historyDbCandidates,

@@ -9,6 +9,8 @@ import {
   removeSessionTempDir,
   sessionTempChildEnv,
   supportsSessionTempIsolation,
+  readInstalledOmpVersionCached,
+  supportsNativePlan,
   type OwnedSessionRecord,
   type Registry,
 } from "@omp-ui/core";
@@ -93,6 +95,8 @@ export function warmPlanKey(input: {
   advisorModel: string | null;
   autoresearchEnabled: boolean;
   councilEnabled: boolean;
+  /** omp ≥ 19.8.3 slots skip the plan bridge; an in-place upgrade must miss. */
+  nativePlan?: boolean;
 }): string {
   return JSON.stringify([
     input.ompPath,
@@ -102,6 +106,7 @@ export function warmPlanKey(input: {
     input.advisorModel,
     input.autoresearchEnabled,
     input.councilEnabled,
+    input.nativePlan === true,
   ]);
 }
 
@@ -335,6 +340,7 @@ export class WarmRpcPool {
         throw new Error(`council initialization failed (${council.failure.stage}): ${council.failure.message}`);
       }
       const { paths: extensions } = writeRpcExtensions(dir, {
+        nativePlan: supportsNativePlan(await readInstalledOmpVersionCached(plan.ompPath)),
         autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
       });
       if (council.extensionPath !== null) extensions.push(council.extensionPath);

@@ -836,6 +836,15 @@ export function effectivePlanEnabled(
   tabId: string,
 ): boolean {
   const tab = state.rpc[tabId];
+  // Native plan mode (omp ≥ 19.8.3): get_state is authoritative; a stale
+  // extension `tab.plan` must not win. The published flag is the only driver.
+  if (findRecord(state.state, tabId)?.bridgeAvailability?.nativePlan === true) {
+    if (tab?.status === "starting") return false;
+    // Live runtime wins; a dormant/hibernated tab falls back to the mirrored
+    // record mode, exactly like the extension path below.
+    if (tab?.session !== undefined) return tab.session.planModeEnabled === true;
+    return findRecord(state.state, tabId)?.agentMode === "plan";
+  }
   if (tab?.plan != null) return tab.plan.unavailable === undefined && tab.plan.enabled;
   if (tab?.status === "starting") return false;
   const rec = findRecord(state.state, tabId);

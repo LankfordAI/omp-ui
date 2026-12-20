@@ -248,6 +248,14 @@ describe("usageLimit in session state", () => {
   });
 });
 
+describe("planModeEnabled in session state", () => {
+  it("parses planModeEnabled from get_state and keeps previous when absent", () => {
+    expect(parseSessionRuntime({ planModeEnabled: true }, emptySessionRuntime()).planModeEnabled).toBe(true);
+    expect(parseSessionRuntime({ messageCount: 3 }, { ...emptySessionRuntime(), planModeEnabled: true }).planModeEnabled).toBe(true);
+    expect(emptySessionRuntime().planModeEnabled).toBe(false);
+  });
+});
+
 describe("parseSubagents", () => {
   it("reads status and completionPercent from the nested progress object", () => {
     const [entry] = parseSubagents({

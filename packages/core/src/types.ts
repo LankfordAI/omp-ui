@@ -826,6 +826,8 @@ export interface PendingPlan {
    * (ADR-0033): no agent tool call is blocked on it. Absent otherwise.
    */
   represented?: true;
+  /** Native approval select (omp ≥ 19.8.3); Markdown only, no `sourceHash`. */
+  native?: true;
 }
 
 /** Latest verdict that closed a gate, so renderers that did not answer can settle their rows. */
@@ -900,6 +902,11 @@ export interface SessionSummary extends OwnedSessionRecord {
   bridgeAvailability?: {
     plan: boolean;
     advisorStats: boolean;
+    /**
+     * Owning host drove plan mode natively (omp ≥ 19.8.3) instead of via the
+     * plan bridge. Absent on older remote hosts: reads as extension.
+     */
+    nativePlan?: boolean;
   };
   /** Main-process watchdog aborted a silently wedged turn (issue #248); sidebar badge. */
   streamStalled: boolean;

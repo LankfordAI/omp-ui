@@ -157,6 +157,8 @@ export interface SessionRuntime {
   /** omp's fast-mode SETTING (the /fast toggle). Frame- and get_state-owned;
   *  no record seed — get_state reports it directly at boot. */
   fastModeEnabled: boolean;
+  /** Native plan mode (omp ≥ 19.8.3): get_state.planModeEnabled; extension hosts never report it. */
+  planModeEnabled: boolean;
   /** Whether priority serving is ACTUALLY live: provider rejection can leave
   *  this false while fastModeEnabled is true; Fireworks' provider tier can
   *  leave it true while fastModeEnabled is false. Never derive one from the
@@ -260,6 +262,7 @@ export function emptySessionRuntime(): SessionRuntime {
     autoCompactionEnabled: false,
     fastModeEnabled: false,
     fastModeActive: false,
+    planModeEnabled: false,
     usageLimit: null,
     sessionId: null,
     sessionFile: null,
@@ -434,6 +437,7 @@ export function parseSessionRuntime(value: unknown, previous: SessionRuntime): S
     autoCompactionEnabled:
       boolField(value, "autoCompactionEnabled") ?? previous.autoCompactionEnabled,
     fastModeEnabled: boolField(value, "fastModeEnabled") ?? previous.fastModeEnabled,
+    planModeEnabled: boolField(value, "planModeEnabled") ?? previous.planModeEnabled,
     fastModeActive: boolField(value, "fastModeActive") ?? previous.fastModeActive,
     usageLimit: parseUsageLimit(field(value, "usageLimit")) ?? previous.usageLimit,
     sessionId: strField(value, "sessionId") ?? previous.sessionId,

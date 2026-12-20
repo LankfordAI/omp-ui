@@ -387,12 +387,15 @@ export const SessionRow = memo(function SessionRow({
   const livePlan = useStore((st) =>
     s.live === "live" && rpc && !s.chat ? st.rpc[s.tabId]?.plan ?? null : null,
   );
+  const nativePlanMode = useStore((st) => st.rpc[s.tabId]?.session.planModeEnabled === true);
   const planMode =
     rpc &&
     !s.chat &&
-    (livePlan !== null
-      ? livePlan.unavailable === undefined && livePlan.enabled
-      : s.bridgeAvailability?.plan !== false && s.agentMode === "plan");
+    (s.bridgeAvailability?.nativePlan === true
+      ? nativePlanMode
+      : livePlan !== null
+        ? livePlan.unavailable === undefined && livePlan.enabled
+        : s.bridgeAvailability?.plan !== false && s.agentMode === "plan");
   const impl = source !== null || orphanSource !== null;
 
   // Status indicators, shared by both densities; never in the hover cluster.

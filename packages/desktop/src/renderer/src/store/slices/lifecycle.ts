@@ -68,7 +68,7 @@ import {
 import { disposeTabRuntime, forgetPlanOwner } from "./rpc-command";
 import { bulkFailureNotice, failureMessage, type BulkFailure } from "./bulk-failures";
 import { liveVoiceGeneration } from "./live-switch";
-import { findInstance, findOwner, findRecord, findWorktreeAt, focusOn, getNavigationGeneration, liveForksOf } from "./view";
+import { effectivePlanEnabled, findInstance, findOwner, findRecord, findWorktreeAt, focusOn, getNavigationGeneration, liveForksOf } from "./view";
 import type {
   BulkDeleteRow,
   DeleteConfirmation,
@@ -866,7 +866,7 @@ export function createLifecycleSlice(
       (finishGuard && !finishGuard.check()) || !m.acceptsCommands(freshId) ||
       fresh.busy || fresh.compacting !== undefined || fresh.session.isStreaming ||
       fresh.session.isCompacting || fresh.session.queuedMessageCount > 0 ||
-      fresh.plan?.enabled === true || fresh.planReview !== null ||
+      effectivePlanEnabled(get(), freshId) || fresh.planReview !== null ||
       fresh.approvalPrompt !== null || fresh.experimentProposal !== null ||
       fresh.extensionQueue.length > 0 || freshOwner?.record.pendingPlan != null ||
       freshOwner?.record.awaitingHumanAnswer === true ||
@@ -925,19 +925,29 @@ export function createLifecycleSlice(
       return spawnGitResolution(record.projectCwd, trigger, instanceId, { check: safe });
     }
     const priorPlan = get().rpc[tabId]?.plan;
-    const requiredBuildAck = priorPlan?.enabled === true || record.agentMode === "plan";
+    // A stale Build snapshot must not suppress the ack when the owning record
+    // still says Plan — the wait below requires a fresh publication.
+    const requiredBuildAck =
+      effectivePlanEnabled(get(), tabId) || priorPlan?.enabled === true || record.agentMode === "plan";
     if (requiredBuildAck) {
       // A replayed Build snapshot can disagree with the owning record. Require
       // a fresh publication after exit; never settle or defer a review gate.
+      // Native polls get_state state instead of a plan publication.
+      const native = findOwner(get().state, tabId)?.record.bridgeAvailability?.nativePlan === true;
       void get().setPlanMode(tabId, false).catch((err: unknown) => get().reportError(err));
       await m.pollUntil(tabId, (rpc) =>
         get().exited[tabId] !== undefined || !unchanged() ||
         findOwner(get().state, tabId)?.record.live !== "live" ||
-        (rpc?.plan?.enabled === false && rpc.plan !== priorPlan && !rpc.busy), 5_000);
+        (native
+          ? !effectivePlanEnabled(get(), tabId) && !rpc?.busy
+          : rpc?.plan?.enabled === false && rpc.plan !== priorPlan && !rpc.busy), 5_000);
     }
     if (!safe()) return false;
-    if (!m.acceptsCommands(tabId) || get().rpc[tabId]?.plan?.enabled === true ||
-      (requiredBuildAck && (get().rpc[tabId]?.plan?.enabled !== false || get().rpc[tabId]?.plan === priorPlan))) {
+    const stillInPlan = findOwner(get().state, tabId)?.record.bridgeAvailability?.nativePlan === true
+      ? effectivePlanEnabled(get(), tabId)
+      : get().rpc[tabId]?.plan?.enabled === true ||
+        (requiredBuildAck && (get().rpc[tabId]?.plan?.enabled !== false || get().rpc[tabId]?.plan === priorPlan));
+    if (!m.acceptsCommands(tabId) || stillInPlan) {
       get().reportError("The agent did not accept the resolution request. The merge is unchanged; try again, or resolve it manually.");
       return false;
     }

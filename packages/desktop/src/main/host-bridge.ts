@@ -57,6 +57,7 @@ import {
   fleetChoiceText,
   parseHostUrl,
   parseDayParam,
+  parseNativePlanApproval,
   parsePlanReviewTitle,
   parsePlanStatus,
   PLAN_STATUS_KEY,
@@ -528,7 +529,8 @@ export class HostBridge {
     if (control.method !== "select") return;
     const title = control.frame.title;
     if (typeof title !== "string") return;
-    const review = parsePlanReviewTitle(title);
+    const review =
+      parsePlanReviewTitle(title) ?? parseNativePlanApproval(control.frame);
     if (review === null || review.planAbsPath === null) return;
     this.planPaths.set(tabId, review.planAbsPath);
   }

@@ -21,6 +21,23 @@ const cancel = (id: string, targetId?: unknown): RpcFrame =>
     ...(targetId !== undefined ? { targetId } : {}),
   }) as RpcFrame;
 
+describe("DialogGateTracker native plan approval", () => {
+  it("excludes a native plan approval select from pendingDialogs", () => {
+    const gates = new DialogGateTracker();
+    gates.onFrame("t1", {
+      type: "extension_ui_request",
+      id: "gate-1",
+      method: "select",
+      approval: true,
+      title: 'Approve plan "Ship it" and start implementation?\nline one',
+      options: ["Approve and execute", "Refine plan"],
+      planFilePath: "/home/u/.omp/agent/sessions/proj-abc/local/my-plan.md",
+    } as RpcFrame);
+    expect(gates.hasOpen("t1")).toBe(false);
+    expect(gates.openFrames("t1")).toEqual([]);
+  });
+});
+
 describe("DialogGateTracker (issue #555)", () => {
   it("tracks blocking selects in arrival order and drops them on the answer", () => {
     const gates = new DialogGateTracker();

@@ -67,6 +67,8 @@ export interface RpcLiveEntry extends LiveEntryBase {
   councilStatus: SessionCouncilStatus;
   /** False when plan mode could not be installed for this process. */
   planBridgeLoaded: boolean;
+  /** True when omp ≥ 19.8.3 drives plan mode natively; the plan bridge is skipped. */
+  nativePlan: boolean;
   /** False when advisor accounting could not be installed for this process. */
   advisorStatsBridgeLoaded: boolean;
   /** True when this spawn minted the browser pane's bridge endpoint and armed the extension (#519). */
@@ -142,6 +144,7 @@ export function createRpcLiveEntry(
     capabilitiesBridgeLoaded: false,
     councilStatus: { status: "starting" },
     planBridgeLoaded: false,
+    nativePlan: false,
     advisorStatsBridgeLoaded: false,
     browserPaneArmed: false,
     knowledgeVaultWrite: null,

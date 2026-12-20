@@ -1447,6 +1447,7 @@ function PlansPane({ tabId }: { tabId: string }) {
   );
 
   const savedCopy = receipt?.status === "failed" ? receipt.planFilePath : undefined;
+  const nativePlan = findRecord(useStore.getState().state, tabId)?.bridgeAvailability?.nativePlan === true;
 
   // Idle, no review or preflight hold or dialog open, bridge usable, no click in flight.
   const canRepresent =
@@ -1454,7 +1455,8 @@ function PlansPane({ tabId }: { tabId: string }) {
     reviewPath === undefined &&
     !awaitingHumanAnswer &&
     !planUnavailable &&
-    !representing;
+    !representing &&
+    !nativePlan;
   const represent = (plan: ProposedPlan): void => {
     setRepresenting(true);
     void representPlan(tabId, plan.key, plan.title).finally(() => setRepresenting(false));

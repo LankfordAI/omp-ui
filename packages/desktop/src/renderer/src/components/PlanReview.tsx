@@ -175,6 +175,7 @@ export function PlanReview({
   onPlanFrameChange?: (frame: HTMLIFrameElement | null) => void;
 }) {
   const review = useStore((s) => s.rpc[tabId]?.planReview);
+  const isNativePlan = review?.request.native === true;
   const backRoot = useRef<HTMLDivElement>(null);
   useAndroidBack({ open: review != null, refs: backRoot, kind: "blocker", onBack: "block" });
   const planText = useStore((s) => s.rpc[tabId]?.planText);
@@ -607,6 +608,10 @@ export function PlanReview({
   // Default PlanReview context based on workspacePolicy when the planning
   // session is on the shared project checkout in a git repo.
   useEffect(() => {
+    if (isNativePlan) {
+      setContext("existing");
+      return;
+    }
     if (review == null || contextTouched || sourceWorktree !== null || !branch.isRepo) return;
     const shouldUseWorktree =
       workspacePolicy === "worktree" ||
@@ -617,7 +622,7 @@ export function PlanReview({
     } else {
       setContext("existing");
     }
-  }, [review, contextTouched, sourceWorktree, branch.isRepo, workspacePolicy, checkoutBusy, buildInitialWorktreeSel]);
+  }, [isNativePlan, review, contextTouched, sourceWorktree, branch.isRepo, workspacePolicy, checkoutBusy, buildInitialWorktreeSel]);
 
   useEffect(() => {
     if (suggestion === null) return;
@@ -810,6 +815,7 @@ export function PlanReview({
   // pending, failed, unavailable, or a preparation made for a DIFFERENT
   // source identity all keep execute disabled. Refine and defer stay live.
   const htmlNotReady =
+    !isNativePlan &&
     planIsHtml &&
     (planSourceKey === null ||
       prepared.sourceKey !== planSourceKey ||
@@ -845,8 +851,9 @@ export function PlanReview({
   if (swarm) activeModeLabels.push("swarm");
   if (linkedReview) activeModeLabels.push("linked review");
   if (stagedAdvisor) activeModeLabels.push("advisor");
-  const defaultContextForCustom: PlanExecutionContext =
-    sourceWorktree === null &&
+  const defaultContextForCustom: PlanExecutionContext = isNativePlan
+    ? "existing"
+    : sourceWorktree === null &&
     branch.isRepo &&
     (workspacePolicy === "worktree" || (workspacePolicy === "auto" && checkoutBusy))
       ? "worktree"
@@ -978,7 +985,7 @@ export function PlanReview({
           : null,
     };
     // Only a project-checkout destination may move the registered project's checkout.
-    if (branchApplies && !(await branch.resolve())) {
+    if (!isNativePlan && branchApplies && !(await branch.resolve())) {
       setSheetTab("setup");
       return;
     }
@@ -1139,7 +1146,7 @@ export function PlanReview({
         <fieldset className="min-w-0">
           <legend className="text-xs font-medium text-ink">Session</legend>
           <div className="mt-2 space-y-1">
-            {CONTEXTS.map((option) => {
+            {(isNativePlan ? CONTEXTS.filter((option) => option.id === "existing") : CONTEXTS).map((option) => {
               const active = context === option.id;
               return (
                 <button
@@ -1291,6 +1298,11 @@ export function PlanReview({
 
       {/* Column 2: Model, Advisor & Prompt keywords */}
       <div className={cn("min-w-0 space-y-3", !compact && "lg:border-l lg:border-line-soft lg:pl-4")}>
+        {isNativePlan && (
+          <p className="rounded-md border border-line bg-raised px-2.5 py-2 text-xs leading-snug text-ink-mid">
+            Native approval executes with this session's current parameters — staging controls other than model and thinking are unavailable.
+          </p>
+        )}
         <fieldset className="min-w-0">
           <legend className="sr-only">Model</legend>
           <div className="flex items-baseline justify-between gap-2">
@@ -1351,6 +1363,7 @@ export function PlanReview({
             </div>
             <Switch
               on={stagedAdvisor}
+              disabled={isNativePlan}
               onChange={(on) => {
                 if (!on) setLevelMenu((m) => (m === "advisor" ? null : m));
                 setStagedAdvisor(on);
@@ -1443,7 +1456,7 @@ export function PlanReview({
           <div className="mt-2 space-y-2">
             {KEYWORD_ROWS.map(({ keyword, shortHint, hint }) => {
               const blockedBySwarm = swarm && keyword !== "ultrathink";
-              const keywordDisabled = off.has(keyword) || blockedBySwarm;
+              const keywordDisabled = isNativePlan || off.has(keyword) || blockedBySwarm;
               const keywordOn =
                 keyword === "ultrathink"
                   ? ultrathink
@@ -1502,7 +1515,7 @@ export function PlanReview({
               </div>
               <Switch
                 on={goal}
-                disabled={goalOff || goalBusy}
+                disabled={isNativePlan || goalOff || goalBusy}
                 title={goalOff ? "Off in omp's goal.enabled setting — omp would refuse it." : goalBusy ? "This session already has a goal — drop it before running one." : undefined}
                 onChange={(armed) => setSwitch("goal", armed)}
                 label="Run the implementation as a goal"
@@ -1523,7 +1536,7 @@ export function PlanReview({
                 </div>
                 <Switch
                   on={precise}
-                  disabled={goalBusy}
+                  disabled={isNativePlan || goalBusy}
                   title={goalBusy ? "This session already has a goal — drop it before enabling precise mode." : undefined}
                   onChange={(armed) => setSwitch("precise", armed)}
                   label="Enable precise mode for the execution session"
@@ -1546,7 +1559,7 @@ export function PlanReview({
                   </div>
                   <Switch
                     on={swarm}
-                    disabled={swarmDisabled}
+                    disabled={isNativePlan || swarmDisabled}
                     title={
                       swarmBlockedByGoal
                         ? "This session already has an active goal — switch to Fresh session or Worktree session to run as a swarm."
@@ -1611,7 +1624,7 @@ export function PlanReview({
                 </div>
                 <Switch
                   on={linkedReview}
-                  disabled={linkedReviewDisabled}
+                  disabled={isNativePlan || linkedReviewDisabled}
                   title={linkedReviewDisabledReason ?? undefined}
                   onChange={(armed) => {
                     setLinkedReviewChoice(armed);
@@ -1642,6 +1655,7 @@ export function PlanReview({
             </div>
             <Switch
               on={addressAdvisor}
+              disabled={isNativePlan}
               onChange={setAddressAdvisor}
               label="Address advisor concerns in the implementation prompt"
             />

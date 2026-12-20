@@ -37,6 +37,7 @@ function harness(): Harness {
     inRun: () => inRun,
     canSendNow: () => true,
     planBridgeLoaded: () => true,
+    nativePlan: () => false,
     send: (_tabId, cmd) => sent.push(cmd),
     resume: async (tabId) => {
       resumes.push(tabId);
@@ -107,6 +108,7 @@ describe("ScheduledPromptRunner (issue #987)", () => {
       inRun: () => false,
       canSendNow: () => true,
       planBridgeLoaded: () => true,
+      nativePlan: () => false,
       send: () => {},
       resume: async (tabId) => {
         h.resumes.push(tabId);

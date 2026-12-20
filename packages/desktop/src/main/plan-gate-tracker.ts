@@ -1,7 +1,11 @@
 import {
   normalizeControlFrame,
+  parseExtensionDialogCancel,
+  parseNativePlanApproval,
   parsePlanReviewTitle,
   parsePlanStatus,
+  NATIVE_PLAN_APPROVE,
+  NATIVE_PLAN_REFINE,
   PLAN_DISMISS,
   PLAN_EXECUTE,
   PLAN_EXECUTE_LINKED,
@@ -18,6 +22,7 @@ import {
 } from "@omp-ui/core";
 import type { Attention } from "./desktop-notifier";
 import type { FrameObserver } from "./frame-observer";
+import type { LiveEntry } from "./live-entry";
 
 /** One session's plan-review gate state, as observed from its frames. */
 export interface PlanGate {
@@ -100,11 +105,13 @@ export class PlanGateTracker implements FrameObserver {
     return this.gates.get(tabId)?.pending != null;
   }
 
-  onFrame(tabId: string, frame: RpcFrame): void {
+  onFrame(tabId: string, frame: RpcFrame, entry: LiveEntry): void {
     // the gate is set before the renderer fan-out can read it (issue #215).
     this.seePlanFrame(tabId, frame);
     // the extension's mode is persisted here so a respawn restores it (issue #263).
     this.observePlanStatus(tabId, frame);
+    this.observeNativeState(tabId, frame, entry);
+    this.observePlanCancel(tabId, frame);
   }
 
   onSend(tabId: string, cmd: RpcFrame): void {
@@ -177,7 +184,8 @@ export class PlanGateTracker implements FrameObserver {
     const control = normalizeControlFrame(frame);
     if (control === null || control.kind !== "ext_request") return;
     const wire = control.frame;
-    const review = parsePlanReviewTitle(typeof wire.title === "string" ? wire.title : undefined);
+    let review = parsePlanReviewTitle(typeof wire.title === "string" ? wire.title : undefined);
+    if (review === null) review = parseNativePlanApproval(wire);
     if (review === null) return;
     const frameId = typeof control.id === "string" ? control.id : "";
     this.gates.set(tabId, {
@@ -191,6 +199,7 @@ export class PlanGateTracker implements FrameObserver {
         frameId,
         proposedAt: new Date().toISOString(),
         ...(review.represented === true ? { represented: true as const } : {}),
+        ...(review.native === true ? { native: true as const } : {}),
       },
       settle: null, // a fresh gate replaces the last cycle's verdict
     });
@@ -256,6 +265,46 @@ export class PlanGateTracker implements FrameObserver {
     }
   }
 
+  /**
+   * Mirrors native plan mode from `get_state` (omp ≥ 19.8.3): no frame pushes
+   * the flag, so successful `get_state` responses are the only source. Same
+   * persist path as `observePlanStatus`; writes only on change.
+   */
+  private observeNativeState(tabId: string, frame: RpcFrame, entry: LiveEntry): void {
+    if (entry.kind !== "rpc-ui" || !entry.nativePlan) return;
+    if (frame.type !== "response" || frame.success === false || frame.command !== "get_state") return;
+    const data = frame.data;
+    if (data === null || typeof data !== "object" || Array.isArray(data)) return;
+    const enabled = (data as Record<string, unknown>).planModeEnabled;
+    if (typeof enabled !== "boolean") return;
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (record === undefined) return;
+    const next: AgentMode = enabled ? "plan" : "build";
+    if (record.agentMode === next) return;
+    this.deps.registry.updateSession(tabId, { agentMode: next });
+    this.deps.onAgentModeChanged?.(tabId, next);
+    void this.deps.broadcast();
+  }
+
+  /**
+   * An incoming `cancel` for the pending gate's frame: omp already dropped
+   * the request (Stop/abort), so settle as dismissed with no reply.
+   */
+  private observePlanCancel(tabId: string, frame: RpcFrame): void {
+    const targetId = parseExtensionDialogCancel(frame);
+    if (targetId === null) return;
+    const gate = this.gates.get(tabId);
+    if (gate === undefined || gate.pending === null || gate.pending.frameId !== targetId) return;
+    const key = gate.pending.planFilePath;
+    this.gates.set(tabId, {
+      pending: null,
+      settle: { frameId: targetId, verdict: "dismissed" },
+    });
+    this.recordPlans(tabId, (plans) => settleProposedPlan(plans, key, "dismissed"));
+    this.deps.attention?.planSettled(tabId);
+    void this.deps.broadcast();
+  }
+
   /** Settles the gate when its select answer comes back from any renderer. */
   private notePlanVerdict(tabId: string, cmd: RpcFrame): void {
     const control = normalizeControlFrame(cmd);
@@ -264,7 +313,13 @@ export class PlanGateTracker implements FrameObserver {
     const gate = this.gates.get(tabId);
     if (id === null || !gate || gate.pending === null || gate.pending.frameId !== id) return;
     const key = gate.pending.planFilePath;
-    const verdict = control.value === PLAN_EXECUTE || control.value === PLAN_EXECUTE_LINKED
+    const verdict = gate.pending.native === true
+      ? control.value === NATIVE_PLAN_APPROVE
+        ? "executed"
+        : control.value === NATIVE_PLAN_REFINE
+          ? "refined"
+          : "dismissed"
+      : control.value === PLAN_EXECUTE || control.value === PLAN_EXECUTE_LINKED
       ? "executed"
       : control.value === PLAN_DISMISS
         ? "dismissed"

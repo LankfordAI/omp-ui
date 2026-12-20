@@ -82,6 +82,8 @@ import {
   isOutsideSenderKind,
   readInstalledOmpVersion,
   readInstalledOmpVersionCached,
+  supportsNativePlan,
+  nativePlanResponseFor,
   setEventFilterCommand,
   setAskDialogCommand,
   setHostUriSchemesCommand,
@@ -1230,6 +1232,10 @@ export class SessionManager {
         const entry = this.live.get(tabId);
         return entry?.kind === "rpc-ui" && entry.planBridgeLoaded;
       },
+      nativePlan: (tabId) => {
+        const entry = this.live.get(tabId);
+        return entry?.kind === "rpc-ui" && entry.nativePlan;
+      },
       send: (tabId, cmd) => this.rpcSend(tabId, cmd),
       // A scheduled run starts in Build (ADR-0081).
       resume: (tabId) => this.spawn({ origin: "resume", resumeTabId: tabId, cols: 80, rows: 24, planMode: false }),
@@ -2096,6 +2102,7 @@ export class SessionManager {
           advisorModel: req.advisorModel ?? null,
           autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
           councilEnabled: this.deps.registry.getSetting("councilEnabled"),
+          nativePlan: supportsNativePlan(await readInstalledOmpVersionCached(ompPath)),
         });
         const slot = eligible ? this.warmPool.reserve(planKey) : null;
         if (
@@ -2305,6 +2312,7 @@ export class SessionManager {
             advisorModel: record.advisorModel,
             autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
             councilEnabled: this.deps.registry.getSetting("councilEnabled"),
+            nativePlan: supportsNativePlan(await readInstalledOmpVersionCached(ompPath)),
           }),
           ompPath,
           template: sanitizeWarmTemplate(record),
@@ -2622,7 +2630,9 @@ export class SessionManager {
       initialHostTools.fleetEnabled,
       initialHostTools.projectAccess,
     );
+    const nativePlan = supportsNativePlan(await readInstalledOmpVersionCached(ompPath));
     const { paths: extensions, loaded: bridgeLoaded } = writeRpcExtensions(absLineageDir, {
+      nativePlan,
       autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
       routineDeniedBuiltins: record.routine?.deniedBuiltins,
       capabilityOverrideMcpServers: Object.entries(record.capabilityOverrides?.mcpServers ?? {})
@@ -2644,6 +2654,7 @@ export class SessionManager {
         break;
     }
     entry.planBridgeLoaded = bridgeLoaded.plan;
+    entry.nativePlan = nativePlan;
     entry.advisorStatsBridgeLoaded = bridgeLoaded.advisorStats;
     entry.capabilitiesBridgeLoaded = bridgeLoaded.capabilities;
     entry.fleetWakeBridgeLoaded = bridgeLoaded.fleetWake;
@@ -2685,6 +2696,12 @@ export class SessionManager {
         type: "prompt",
         id: `omp-ui-initial-mode-${randomUUID()}`,
         message: planMessage(planMode, this.deps.planFormatOverride ?? this.deps.registry.getSetting("planFormat")),
+      });
+    } else if (nativePlan && planMode) {
+      initialCommands.push({
+        type: "prompt",
+        id: `omp-ui-initial-mode-${randomUUID()}`,
+        message: "/plan on",
       });
     }
     if (bridgeLoaded.capabilities) {
@@ -3263,7 +3280,7 @@ export class SessionManager {
       const commands = [...initialCommands];
       const held = this.heldPrompts.initialCommand(current, entry.modelHold !== null);
       if (held !== null) commands.push(held);
-      commands.push(...this.scheduledPrompts.initialCommands(current, entry.modelHold !== null, planMode && bridgeLoaded.plan));
+      commands.push(...this.scheduledPrompts.initialCommands(current, entry.modelHold !== null, planMode && (bridgeLoaded.plan || nativePlan)));
       const queuedAfterReap = this.#pendingResumeCommands.get(record.tabId);
       if (queuedAfterReap !== undefined) {
         this.#pendingResumeCommands.delete(record.tabId);
@@ -5017,12 +5034,13 @@ export class SessionManager {
   }
   bridgeAvailability(
     tabId: string,
-  ): { plan: boolean; advisorStats: boolean } | undefined {
+  ): { plan: boolean; advisorStats: boolean; nativePlan?: boolean } | undefined {
     const entry = this.live.get(tabId);
     if (entry?.kind !== "rpc-ui") return undefined;
     return {
-      plan: entry.planBridgeLoaded,
+      plan: entry.planBridgeLoaded || entry.nativePlan,
       advisorStats: entry.advisorStatsBridgeLoaded,
+      ...(entry.nativePlan ? { nativePlan: true } : {}),
     };
   }
 
@@ -5700,9 +5718,16 @@ export class SessionManager {
     }
     if (this.deps.planReviews?.()?.preventsModeTransition(tabId) === true) {
       const msg = typeof cmd.message === "string" ? cmd.message.trim() : "";
+      // Planner lock is off-only on the native driver: `/plan off` exits, so
+      // it passes; bare/on/task enter. On the extension path `/plan` is not a
+      // native command, so the whole family stays blocked (ADR-0007).
+      const liveEntry = this.live.get(tabId);
+      const nativePlan = liveEntry?.kind === "rpc-ui" && liveEntry.nativePlan;
       const isBlockedModeCmd =
         cmd.type === "goal" ||
-        /^\/(plan|vibe|goal|swarm|omp-ui-plan\s+off|omp-ui-vibe)(\s|$)/i.test(msg);
+        (nativePlan
+          ? /^\/(?:plan(?!\s+off(?:\s|$))|vibe|goal|swarm|omp-ui-plan\s+off|omp-ui-vibe)(\s|$)/i.test(msg)
+          : /^\/(plan|vibe|goal|swarm|omp-ui-plan\s+off|omp-ui-vibe)(\s|$)/i.test(msg));
       if (isBlockedModeCmd) {
         this.refuseArtifactPrompt(
           tabId,
@@ -5733,7 +5758,7 @@ export class SessionManager {
         gate?.pending !== null &&
         gate !== undefined &&
         gate.pending.frameId === control.id &&
-        isHtmlPlanPath(gate.pending.planFilePath)
+        (isHtmlPlanPath(gate.pending.planFilePath) || gate.pending.native === true)
       ) {
         return false;
       }
@@ -5760,9 +5785,14 @@ export class SessionManager {
           this.refuseArtifactPrompt(tabId, cmd, new Error(serialized.error));
           return false;
         }
+        const isPlanToggle =
+          entry.nativePlan &&
+          typeof cmd.message === "string" &&
+          (cmd.message.trim() === "/plan on" || cmd.message.trim() === "/plan off");
         const isTurnCommand =
           MODEL_HOLD_COMMANDS.has(String(cmd.type)) &&
-          !(typeof cmd.message === "string" && cmd.message.startsWith("/omp-ui-"));
+          !(typeof cmd.message === "string" && cmd.message.startsWith("/omp-ui-")) &&
+          !isPlanToggle;
         const isSwarmWakeCommand =
           MODEL_HOLD_COMMANDS.has(String(cmd.type)) &&
           typeof cmd.message === "string" &&
@@ -5845,6 +5875,7 @@ export class SessionManager {
     }
     if (!MODEL_HOLD_COMMANDS.has(String(cmd.type))) return false;
     if (typeof cmd.message === "string" && cmd.message.startsWith("/omp-ui-")) return false;
+    if (entry.nativePlan && typeof cmd.message === "string" && (cmd.message.trim() === "/plan on" || cmd.message.trim() === "/plan off")) return false;
     const hold = entry.modelHold!;
     this.deps.send(CH.onRpcFrame, tabId, {
       type: "response",
@@ -5877,11 +5908,15 @@ export class SessionManager {
     if (pending === null || pending.frameId !== frameId) {
       return { status: "rejected", reason: "stale" };
     }
+    if (pending.native === true) {
+      this.settlePlanGateToChild(tabId, entry, frameId, nativePlanResponseFor(verdict));
+      return { status: "accepted" };
+    }
     const html = isHtmlPlanPath(pending.planFilePath);
     if (!html || (verdict !== PLAN_EXECUTE && verdict !== PLAN_EXECUTE_LINKED)) {
       // Markdown keeps un-gated semantics; refine and dismiss need the gate
       // identity but NOT unchanged disk bytes.
-      this.settlePlanGateToChild(tabId, entry, frameId, verdict);
+      this.settlePlanGateToChild(tabId, entry, frameId, { value: verdict });
       return { status: "accepted" };
     }
     if (pending.sourceHash === undefined || sourceHash !== pending.sourceHash) {
@@ -5907,7 +5942,7 @@ export class SessionManager {
         this.planPreflight.clearSnapshot(tabId);
         return { status: "rejected", reason: "source-changed" };
       }
-      this.settlePlanGateToChild(tabId, entry, frameId, verdict);
+      this.settlePlanGateToChild(tabId, entry, frameId, { value: verdict });
       return { status: "accepted" };
     } finally {
       this.planAnswerReservations.delete(tabId);
@@ -5928,9 +5963,9 @@ export class SessionManager {
     tabId: string,
     entry: LiveEntry,
     frameId: string,
-    value: PlanReviewVerdict,
+    payload: { value: string } | { cancelled: true },
   ): void {
-    const cmd: RpcFrame = { type: "extension_ui_response", id: frameId, value };
+    const cmd: RpcFrame = { type: "extension_ui_response", id: frameId, ...payload };
     const wasAwaitingHuman = this.awaitingHumanAnswer(tabId);
     const before = this.pendingAnswer(tabId);
     const gateBefore = this.planGates.pending(tabId);
