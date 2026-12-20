@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AgentPage, AgentRef, AgentSummary } from "@omp-ui/core/agents/types";
 import { cn } from "../../lib/cn";
-import { useCompactShell } from "../../lib/responsive";
+import { useCompactShell, useRemoteSurface } from "../../lib/responsive";
 import { useStore } from "../../store";
 import { agentRoutes, type AgentsViewState } from "../../store/slices/agents";
 import { useAgentAttention } from "../sidebar-agent-attention";
@@ -104,7 +104,8 @@ export function AgentsView() {
 function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: AgentPage; view: AgentsViewState; primaryRef: AgentRef | null }) {
   const open = useStore((s) => s.openAgents);
   const close = useStore((s) => s.closeAgents);
-  const compact = useCompactShell();
+  const remoteSurface = useRemoteSurface();
+  const compact = useCompactShell() || remoteSurface;
   const [createMode, setCreateMode] = useState<"scratch" | "learn" | "import">("scratch");
   const [positions] = useState(() => new Map<string, number>());
   const [filter, setFilter] = useState(allWork);
@@ -197,7 +198,7 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
       {!empty && (
         <nav aria-label="Agents workspace" className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2">
           {navDestinations.map((key) => {
-            if (key === "catalog" && !workspaceV1) return null;
+            if (key === "catalog" && (!workspaceV1 || remoteSurface)) return null;
             return (
               <button key={key} type="button" onClick={() => navigate(key)} aria-current={key === view.page ? "page" : undefined}
                 className={cn("border-b-2 px-2 py-2 font-medium hover:text-ink", view.page === key ? "border-signal text-ink" : "border-transparent text-ink-dim")}>
@@ -208,10 +209,12 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
           {!workspaceV1 && (
             <span className="ml-2 text-xs text-ink-dim">Update host for templates & workspace controls</span>
           )}
-          {workspaceV1 ? (
-            <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => { setCreateMode("scratch"); navigate("create"); }}><IconPlus />{!compact && "Add agent"}</Button>
-          ) : (
-            <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => open({ page: "team", ref: null }, page.hostId)}><IconPlus />{!compact && "Add agent"}</Button>
+          {!remoteSurface && (
+            workspaceV1 ? (
+              <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => { setCreateMode("scratch"); navigate("create"); }}><IconPlus />{!compact && "Add agent"}</Button>
+            ) : (
+              <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => open({ page: "team", ref: null }, page.hostId)}><IconPlus />{!compact && "Add agent"}</Button>
+            )
           )}
         </nav>
       )}
@@ -236,7 +239,7 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
           onImport={() => { setCreateMode("import"); navigate("create"); }}
           onSkip={close}
         />
-      ) : view.page === "create" && workspaceV1 ? (
+      ) : view.page === "create" && workspaceV1 && !remoteSurface ? (
         <AgentCreate
           key={view.proposalDraft ? `proposal:${view.proposalTabId ?? ""}:${view.proposalDraft.proposedAtMs}` : "manual"}
           page={base}
@@ -246,7 +249,7 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
           proposalTabId={view.proposalTabId ?? undefined}
           onCancel={() => navigate("team")}
         />
-      ) : view.page === "catalog" && workspaceV1 ? (
+      ) : view.page === "catalog" && workspaceV1 && !remoteSurface ? (
         <TemplateBrowser
           page={base}
           initialTemplateId={view.templateId}

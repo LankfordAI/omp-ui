@@ -24,6 +24,7 @@ import { ephemeralProjectFace, projectFaces, type ProjectFace } from "../../lib/
 import { projectKey } from "../../lib/project-key";
 import { IS_ELECTRON } from "../../lib/platform";
 import { androidViewStorage, isAndroidShell } from "../../lib/android-shell";
+import { isRemoteSurface } from "../../lib/responsive";
 import {
   BROWSER_PANE_DEFAULT_WIDTH,
   DEVICE_PANE_DEFAULT_WIDTH,
@@ -37,12 +38,20 @@ import {
 import { randomId } from "../../lib/random-id";
 import { markSharePrivacySeen } from "../../lib/share-privacy";
 import type { StoreMachinery } from "./shared";
-import type { CompactSurface, ErrorNotice, UiStore } from "../types";
+import type { CompactSurface, ErrorNotice, RemoteHostFilter, RemoteTab, UiStore } from "../types";
 import { bumpLiveVoiceGeneration, cancelLiveSwitch } from "./live-switch";
 import { TREE_COMMAND } from "@omp-ui/core/session-tree";
 import { hasAnyRoutinesHost } from "./routines";
 
-export type { CompactSurface } from "../types";
+export type { CompactSurface, RemoteHostFilter, RemoteTab } from "../types";
+
+const REMOTE_BLOCKED_COMPACT_SURFACES: Partial<Record<CompactSurface, true>> = {
+  inspector: true,
+  "browser-pane": true,
+  "device-pane": true,
+  "diff-pane": true,
+  "editor-pane": true,
+};
 
 
 export interface ViewSlice {
@@ -105,6 +114,10 @@ export interface ViewSlice {
 	projectSettings: { projectCwd: string; instanceId: string | null; section?: ProjectSettingsSectionId } | null;
   ptyRedrawRevision: Record<string, number>;
   compactSurface: CompactSurface | null;
+  remoteTab: RemoteTab;
+  remoteChatOpen: boolean;
+  remoteFocusMode: boolean;
+  remoteHostFilter: RemoteHostFilter;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   inspectorWidth: number;
@@ -177,6 +190,10 @@ export interface ViewSlice {
 	closeProjectSettings(): void;
   showCompactSurface(surface: CompactSurface): void;
   closeCompactSurface(): void;
+  setRemoteTab(tab: RemoteTab): void;
+  setRemoteChatOpen(open: boolean): void;
+  toggleRemoteFocusMode(): void;
+  setRemoteHostFilter(host: RemoteHostFilter): void;
   /** Returns the main pane to the Welcome screen without closing any tab (issue #1327). */
   goHome(): void;
   toggleSidebarCollapsed(): void;
@@ -522,6 +539,10 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
 	projectSettings: null,
   ptyRedrawRevision: {},
   compactSurface: null,
+  remoteTab: "triage",
+  remoteChatOpen: false,
+  remoteFocusMode: false,
+  remoteHostFilter: null,
   sidebarCollapsed: false,
   sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   inspectorWidth: INSPECTOR_DEFAULT_WIDTH,
@@ -697,10 +718,23 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
     set({ projectSettings: null, settingsPage: null, settingsTarget: null });
   },
   showCompactSurface(surface) {
+    if (isRemoteSurface() && REMOTE_BLOCKED_COMPACT_SURFACES[surface]) return;
     set({ compactSurface: surface });
   },
   closeCompactSurface() {
     set({ compactSurface: null });
+  },
+  setRemoteTab(tab) {
+    set({ remoteTab: tab });
+  },
+  setRemoteChatOpen(open) {
+    set({ remoteChatOpen: open });
+  },
+  toggleRemoteFocusMode() {
+    set((s) => ({ remoteFocusMode: !s.remoteFocusMode }));
+  },
+  setRemoteHostFilter(host) {
+    set({ remoteHostFilter: host });
   },
   goHome() {
     // closeLab() stops Lab's refresh timer before clearing the main pane.

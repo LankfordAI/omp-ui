@@ -887,6 +887,9 @@ export type CompactSurface =
   | "diff-pane"
   | "editor-pane";
 
+export type RemoteTab = "triage" | "sessions" | "hosts";
+export type RemoteHostFilter = string | null;
+
 export type CompactionMethodsLoad =
   | { status: "unloaded" }
   | { status: "loading" }
@@ -1523,6 +1526,10 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    */
   ptyRedrawRevision: Record<string, number>;
   compactSurface: CompactSurface | null;
+  remoteTab: RemoteTab;
+  remoteChatOpen: boolean;
+  remoteFocusMode: boolean;
+  remoteHostFilter: RemoteHostFilter;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   inspectorWidth: number;
@@ -1572,6 +1579,10 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
 	closeProjectSettings(): void;
   showCompactSurface(surface: CompactSurface): void;
   closeCompactSurface(): void;
+  setRemoteTab(tab: RemoteTab): void;
+  setRemoteChatOpen(open: boolean): void;
+  toggleRemoteFocusMode(): void;
+  setRemoteHostFilter(host: RemoteHostFilter): void;
   /** Returns the main pane to the Welcome screen without closing any tab (issue #1327). */
   goHome(): void;
   toggleSidebarCollapsed(): void;

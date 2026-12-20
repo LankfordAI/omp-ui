@@ -27,7 +27,7 @@ import { usePreparedPlanDocument } from "../lib/use-prepared-plan-document";
 import { shortModelLabel } from "../lib/format";
 import { projectKey } from "../lib/project-key";
 import { NATIVE_LIVE_MIN_OMP, supportsNativeLive } from "../lib/live-voice";
-import { useCompactShell } from "../lib/responsive";
+import { useCompactShell, useRemoteSurface } from "../lib/responsive";
 import type { ModelInfo } from "../lib/rpc-types";
 import { checkoutOccupant, effectiveWorkspacePolicy, findInstance, findOwner, findRecord, useStore } from "../store";
 import type { PlanRevisionNotes } from "../store/types";
@@ -223,7 +223,9 @@ export function PlanReview({
   const reportError = useStore((s) => s.reportError);
   /** True after "not now": the pane is dismissed but the gate is unanswered. */
   const deferred = useStore((s) => s.rpc[tabId]?.planDeferred === true);
-  const compact = useCompactShell();
+  const compactShell = useCompactShell();
+  const remoteSurface = useRemoteSurface();
+  const compact = compactShell || remoteSurface;
   const [sheetTab, setSheetTab] = useState<PlanReviewSheetTab | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const voiceTriggerRef = useRef<HTMLButtonElement>(null);

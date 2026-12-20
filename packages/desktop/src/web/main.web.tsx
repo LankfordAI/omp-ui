@@ -110,6 +110,7 @@ async function boot(): Promise<void> {
     renderConnectFailure(err instanceof Error ? err.message : String(err));
     return;
   }
+  (window as Window & { __ompRemoteWebClient?: boolean }).__ompRemoteWebClient = true;
   window.ompBackend = connection.backend;
   // Only now is it safe to pull in the renderer: this import is what calls createRoot.
   await import("../renderer/src/main");

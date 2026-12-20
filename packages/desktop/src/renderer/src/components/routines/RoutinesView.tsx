@@ -10,7 +10,7 @@ import type { CatalogModelOption } from "@omp-ui/core/types";
 import { displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/format";
-import { useCompactShell } from "../../lib/responsive";
+import { useCompactShell, useRemoteSurface } from "../../lib/responsive";
 import { findInstance, findRecord, useStore, type RoutineDraftArtifactSeed } from "../../store";
 import { Button, Chip, ConfirmDialog, Empty, IconButton, IconClose, IconPlus, Panel, Switch } from "../ui";
 import { scheduleHostId } from "../agents/ScheduleOwner";
@@ -92,7 +92,8 @@ const WEEKDAY_LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
  * to the selected joined host.
  */
 export function RoutinesView() {
-  const compact = useCompactShell();
+  const remoteSurface = useRemoteSurface();
+  const compact = useCompactShell() || remoteSurface;
   const backendState = useStore((s) => s.state);
   const instanceId = useStore((s) => s.routinesInstanceId);
   const localRoutinesState = useStore((s) => s.routinesState);
@@ -367,7 +368,7 @@ export function RoutinesView() {
   const openEditorFor = (id: string): void => {
     navGenRef.current += 1;
     setNewDraftSeed(null);
-    setSelection({ kind: "editor", id });
+    setSelection({ kind: remoteSurface ? "routine" : "editor", id });
     setDrilled(true);
   };
 
@@ -952,21 +953,23 @@ export function RoutinesView() {
             <p className="min-w-0 truncate text-xs text-ink-faint">
               {`${enabledCount} of ${totalCount} enabled`}
             </p>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canStartGuided}
-                title={guidedDisabledTitle}
-                onClick={requestGuided}
-              >
-                {startingGuided ? "Starting…" : "Guided routine"}
-              </Button>
-              <Button size="xs" variant="solid" disabled={!canCreate} onClick={requestNew}>
-                <IconPlus className="size-3.5" />
-                New routine
-              </Button>
-            </div>
+            {!remoteSurface && (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={!canStartGuided}
+                  title={guidedDisabledTitle}
+                  onClick={requestGuided}
+                >
+                  {startingGuided ? "Starting…" : "Guided routine"}
+                </Button>
+                <Button size="xs" variant="solid" disabled={!canCreate} onClick={requestNew}>
+                  <IconPlus className="size-3.5" />
+                  New routine
+                </Button>
+              </div>
+            )}
           </div>
           <div className="space-y-1.5 border-b border-line bg-sunken/40 px-3 py-2">
             <div className="flex items-center gap-1.5">
@@ -1272,19 +1275,21 @@ export function RoutinesView() {
                     )}
                     {!readOnly && (
                       <>
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          disabled={duplicatingId === routine.id}
-                          onClick={() => {
-                            setDuplicatingId(routine.id);
-                            duplicateFromHost(routine)
-                              .catch((err: unknown) => reportError(err))
-                              .finally(() => setDuplicatingId((curr) => (curr === routine.id ? null : curr)));
-                          }}
-                        >
-                          Duplicate
-                        </Button>
+                        {!remoteSurface && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={duplicatingId === routine.id}
+                            onClick={() => {
+                              setDuplicatingId(routine.id);
+                              duplicateFromHost(routine)
+                                .catch((err: unknown) => reportError(err))
+                                .finally(() => setDuplicatingId((curr) => (curr === routine.id ? null : curr)));
+                            }}
+                          >
+                            Duplicate
+                          </Button>
+                        )}
                         <Button size="xs" onClick={() => pick({ kind: "routine", id: routine.id })}>
                           Inspect
                         </Button>
@@ -1550,26 +1555,30 @@ export function RoutinesView() {
                 </select>
               </label>
               <span className="flex-1" />
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={!canStartGuided}
-                title={guidedDisabledTitle}
-                onClick={requestGuided}
-                className="shrink-0"
-              >
-                {startingGuided ? "Starting…" : "Guided routine"}
-              </Button>
-              <Button
-                size="xs"
-                variant="solid"
-                disabled={!canCreate}
-                onClick={requestNew}
-                className="shrink-0"
-              >
-                <IconPlus className="size-3.5" />
-                New routine
-              </Button>
+              {!remoteSurface && (
+                <>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={!canStartGuided}
+                    title={guidedDisabledTitle}
+                    onClick={requestGuided}
+                    className="shrink-0"
+                  >
+                    {startingGuided ? "Starting…" : "Guided routine"}
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="solid"
+                    disabled={!canCreate}
+                    onClick={requestNew}
+                    className="shrink-0"
+                  >
+                    <IconPlus className="size-3.5" />
+                    New routine
+                  </Button>
+                </>
+              )}
             </div>
           )}
 
@@ -1622,8 +1631,8 @@ export function RoutinesView() {
                   readOnly={readOnly}
                   instanceId={instanceId}
                   onClose={() => pick(null)}
-                  onEdit={() => openEditorFor(inspected.id)}
-                  onDuplicate={() => duplicateFromHost(inspected)}
+                  onEdit={remoteSurface ? undefined : () => openEditorFor(inspected.id)}
+                  onDuplicate={remoteSurface ? undefined : () => duplicateFromHost(inspected)}
                   onOpenSession={requestOpenSession}
                   onCancelRun={requestCancelRun}
                   stoppingTabIds={stoppingTabIds}
