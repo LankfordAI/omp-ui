@@ -29,7 +29,7 @@ import { deltaLabel } from "./lab/experiment-state";
 import { projectKey } from "../lib/project-key";
 import { identityWash } from "../lib/project-colors";
 import { ProjectMonogram } from "./ProjectMonogram";
-import type { ContextUsage, RuntimeAdvisorInfo, SubagentInfo, UsageLimit } from "../lib/rpc-types";
+import { effectiveAdvisorEnabled, type ContextUsage, type RuntimeAdvisorInfo, type SubagentInfo, type UsageLimit } from "../lib/rpc-types";
 import { JOB_WIDGET_TONE, backgroundWorkInFlight, freshestWidgetJob, jobWidgetFigure, runningJobCount } from "../lib/async-jobs";
 import type { AsyncJob } from "@omp-ui/core/async-jobs";
 import { canSettle, findInstance, findOwner, findRecord, forkSourceOf, isChatTab, sessionCwd, sessionProjectFace, useStore } from "../store";
@@ -2357,7 +2357,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const showAdvisor =
     runtimeAdvisorEnabled !== null
       ? runtimeAdvisorEnabled
-      : advisorStatsReady && (advisor === true || advisorStats.configured === true);
+      : advisorStatsReady && effectiveAdvisorEnabled(null, advisorStats, advisor);
   const extendedContext = session?.extendedContextEnabled === true;
   const computerActive = session?.computerActive === true;
   // The goal chip renders in both faces beside the mode chip, inside a no-drag

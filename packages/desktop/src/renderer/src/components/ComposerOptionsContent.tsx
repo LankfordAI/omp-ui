@@ -5,7 +5,7 @@ import { findPlanReviewForPlanner } from "../lib/sidebar-sessions";
 import { defaultManualEffort, thinkingDisplayLabel } from "../lib/thinking-labels";
 import { projectKey } from "../lib/project-key";
 import { selectableHostsForSession, type SelectableHost } from "../lib/repository-members";
-import { fastModeOffered } from "../lib/rpc-types";
+import { effectiveAdvisorEnabled, fastModeOffered } from "../lib/rpc-types";
 import { thinkingLevelColor } from "../lib/thinking-colors";
 import { effectivePlanEnabled, findOwner, findRecord, useStore } from "../store";
 import { AdvisorControl } from "./AdvisorControl";
@@ -142,11 +142,13 @@ export function ComposerOptionsContent({
       : planReviewLocksPlan
         ? "Linked plan review keeps this planner read-only in Plan mode while active."
         : undefined;
-  const advisorOn = useStore((s) => {
-    const runtimeEnabled = s.rpc[tabId]?.session.advisorEnabled ?? null;
-    if (runtimeEnabled !== null) return runtimeEnabled;
-    return findRecord(s.state, tabId)?.advisor ?? false;
-  });
+  const advisorOn = useStore((s) =>
+    effectiveAdvisorEnabled(
+      s.rpc[tabId]?.session.advisorEnabled,
+      undefined,
+      findRecord(s.state, tabId)?.advisor,
+    ),
+  );
   const autoTitle = `Auto — omp classifies each prompt; this turn: ${thinkingLevel ?? "—"}`;
   const levelText = thinkingLevel !== null ? thinkingDisplayLabel(thinkingLevel) : "Thinking —";
   const density = compact ? "touch" : "desktop";

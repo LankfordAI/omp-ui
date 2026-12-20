@@ -94,7 +94,7 @@ export function FastModeControl({
   // own gate, matching setAutoCompaction. Same-value tier picks send for the
   // same reason: the declined ultrafast retry re-runs `/fast ultra`.
   const click = () => {
-    if (forcedActive) return;
+    if (enableBlocked) return;
     if (unsupported && enabled) {
       void setFastMode(tabId, false);
       return;
@@ -108,15 +108,17 @@ export function FastModeControl({
   const isUltra = ultrafastCapable && recordTier === "ultrafast";
   const inlineTitle = forcedActive
     ? "Fast mode active — always on for this model"
-    : unsupported && enabled
-      ? active
-        ? "Fast mode active — click to turn off"
-        : "Fast mode not supported for this model · click to turn off"
-      : isUltra && enabled
-        ? state === "declined"
-          ? "Fast mode enabled but the provider declined it · click to retry"
-          : "Fast mode active — ultrafast serving live · click to turn off"
-        : FAST_MODE_TITLE[state];
+    : enableBlocked
+      ? "Fast mode is not supported for the active model"
+      : unsupported && enabled
+        ? active
+          ? "Fast mode active — click to turn off"
+          : "Fast mode not supported for this model · click to turn off"
+        : isUltra && enabled
+          ? state === "declined"
+            ? "Fast mode enabled but the provider declined it · click to retry"
+            : "Fast mode active — ultrafast serving live · click to turn off"
+          : FAST_MODE_TITLE[state];
 
   if (layout === "sheet") {
     if (ultrafastCapable && (!unsupported || enabled)) {
@@ -207,7 +209,7 @@ export function FastModeControl({
     >
       <button
         type="button"
-        disabled={disabled || forcedActive}
+        disabled={disabled || enableBlocked}
         onClick={click}
         aria-label={inlineTitle}
         className={cn(CAPSULE_SEGMENT, "text-xs font-mono")}

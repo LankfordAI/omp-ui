@@ -90,39 +90,61 @@ export function AdvisorRosterView({
   if (stats?.available !== true && runtimeEnabled === null) return null;
   const off = runtimeEnabled !== null ? !runtimeEnabled : !(stats?.configured === true);
   const extAdvisors = stats?.available === true ? stats.advisors : [];
-  const rows: MergedAdvisorRow[] =
-    runtimeAdvisors !== null
-      ? runtimeAdvisors.map((rt) => {
-          const slug = advisorSlug(rt.name);
-          const ext =
-            extAdvisors.find((e) => advisorSlug(e.name) === slug) ??
-            extAdvisors.find((e) => e.name === rt.name);
-          return {
-            name: rt.name,
-            status: rt.status,
-            model: formatRuntimeAdvisorModel(rt.model) ?? ext?.model ?? null,
-            accounting:
-              ext !== undefined
-                ? {
-                    contextWindow: ext.contextWindow,
-                    contextTokens: ext.contextTokens,
-                    cost: ext.cost,
-                    totalTokens: ext.totalTokens,
-                  }
-                : null,
-          };
-        })
-      : extAdvisors.map((ext) => ({
-          name: ext.name,
-          status: ext.status,
-          model: ext.model,
-          accounting: {
-            contextWindow: ext.contextWindow,
-            contextTokens: ext.contextTokens,
-            cost: ext.cost,
-            totalTokens: ext.totalTokens,
-          },
-        }));
+  const rows: MergedAdvisorRow[] = (() => {
+    if (runtimeAdvisors === null) {
+      return extAdvisors.map((ext) => ({
+        name: ext.name,
+        status: ext.status,
+        model: ext.model,
+        accounting: {
+          contextWindow: ext.contextWindow,
+          contextTokens: ext.contextTokens,
+          cost: ext.cost,
+          totalTokens: ext.totalTokens,
+        },
+      }));
+    }
+    const matched = new Set<number>();
+    const merged: MergedAdvisorRow[] = runtimeAdvisors.map((rt) => {
+      const slug = advisorSlug(rt.name);
+      let idx = extAdvisors.findIndex((e, i) => !matched.has(i) && advisorSlug(e.name) === slug);
+      if (idx === -1) idx = extAdvisors.findIndex((e, i) => !matched.has(i) && e.name === rt.name);
+      const ext = idx !== -1 ? extAdvisors[idx] : undefined;
+      if (idx !== -1) matched.add(idx);
+      return {
+        name: rt.name,
+        status: rt.status,
+        model: formatRuntimeAdvisorModel(rt.model) ?? ext?.model ?? null,
+        accounting:
+          ext !== undefined
+            ? {
+                contextWindow: ext.contextWindow,
+                contextTokens: ext.contextTokens,
+                cost: ext.cost,
+                totalTokens: ext.totalTokens,
+              }
+            : null,
+      };
+    });
+    // Retain any extension-only rows with accounting so spend/context never
+    // silently disappears when get_state.advisors is a subset or temporarily empty.
+    for (let i = 0; i < extAdvisors.length; i++) {
+      if (matched.has(i)) continue;
+      const ext = extAdvisors[i]!;
+      merged.push({
+        name: ext.name,
+        status: ext.status,
+        model: ext.model,
+        accounting: {
+          contextWindow: ext.contextWindow,
+          contextTokens: ext.contextTokens,
+          cost: ext.cost,
+          totalTokens: ext.totalTokens,
+        },
+      });
+    }
+    return merged;
+  })();
   const configWarnings = stats?.available === true ? stats.configWarnings : [];
   return (
     <div className="flex flex-col gap-2 text-xs" data-testid="advisor-roster-view">

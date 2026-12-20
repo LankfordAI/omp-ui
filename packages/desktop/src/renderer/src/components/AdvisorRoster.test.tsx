@@ -158,6 +158,29 @@ describe("AdvisorRosterView", () => {
     expect(text).toContain("10.0%");
     expect(text).toContain("$0.42");
   });
+
+  it("retains extension-only rows with accounting when get_state.advisors omits them", async () => {
+    useStore.setState({
+      rpc: {
+        t: {
+          ...rpcTabState(),
+          session: {
+            ...rpcTabState().session,
+            advisorEnabled: true,
+            advisors: [],
+          },
+          advisorStats: stats({
+            advisors: [member("legacy-reviewer", "running", "openai/gpt-5")],
+          }),
+        },
+      },
+    });
+    await mount(<AdvisorRosterView tabId="t" instanceId={null} cwd="/p" />);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("legacy-reviewer");
+    expect(text).toContain("openai/gpt-5");
+    expect(text).toContain("$0.10");
+  });
 });
 
 describe("AdvisorRosterEditor", () => {

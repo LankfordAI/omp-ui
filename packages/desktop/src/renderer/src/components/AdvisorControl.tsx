@@ -5,7 +5,7 @@ import { cn } from "../lib/cn";
 import { thinkingDisplayLabel, thinkingLevelTitle } from "../lib/thinking-labels";
 import { shortModelLabel } from "../lib/format";
 import { useDismissal } from "../lib/use-dismissal";
-import { formatRuntimeAdvisorModel, type ModelInfo } from "../lib/rpc-types";
+import { effectiveAdvisorEnabled, formatRuntimeAdvisorModel, type ModelInfo } from "../lib/rpc-types";
 import { projectKey } from "../lib/project-key";
 import { findInstance, findOwner, useStore } from "../store";
 import { Capsule, CAPSULE_SEGMENT, Label, Switch } from "./ui";
@@ -127,7 +127,7 @@ export function AdvisorControl({
   if (!recordPresent) return null;
 
   const live = recordLive;
-  const on = live && runtimeAdvisorEnabled !== null ? runtimeAdvisorEnabled : advisorOn;
+  const on = effectiveAdvisorEnabled(live ? runtimeAdvisorEnabled : null, undefined, advisorOn);
   const gated = gateAdvisor !== null;
   /** Display precedence (issue #372): the instance's gate wins over every
    *  saved choice; nothing here writes back. When unpinned and omp >= 19.8.3
