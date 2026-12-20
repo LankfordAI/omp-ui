@@ -21,6 +21,7 @@ import { formatHotkey, matchesHotkey } from "../lib/hotkeys";
 import { useKeybinding } from "../lib/keybindings";
 import { useLoad } from "../lib/load";
 import { projectKey } from "../lib/project-key";
+import { useRemoteSurface } from "../lib/responsive";
 import { checkoutOccupant, effectiveWorkspacePolicy, useStore } from "../store";
 import { Button, ChoiceCapsule, ConfirmDialog, IconButton, IconPlus, Switch } from "./ui";
 import { WorktreeBranchFields } from "./WorktreeBranchFields";
@@ -539,7 +540,8 @@ export function NewSessionDialog() {
       : hostInstance?.swarmEnabled === true;
   const hostDefaultSwarmSpendCapUsd =
     instanceId === null ? (state?.swarmDefaultSpendCapUsd ?? null) : null;
-  const swarmEligible = face === "here" && !isEphemeral && hostSwarmEnabled && !planMode;
+  const remoteSurface = useRemoteSurface();
+  const swarmEligible = face === "here" && !isEphemeral && hostSwarmEnabled && !planMode && !remoteSurface;
   const effectiveSwarm = swarmEligible && runAsSwarm;
   useEffect(() => {
     if (!hostSwarmEnabled || planMode || isEphemeral) setRunAsSwarm(false);

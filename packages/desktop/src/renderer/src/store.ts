@@ -54,6 +54,7 @@ import {
   type RoutineDraftArtifactSeed,
 } from "./store/slices/routines";
 export type { PendingRoutineNavigation, RoutineDraftArtifactSeed };
+export type { RemoteHostFilter, RemoteTab } from "./store/types";
 import {
   createCustomizationsSlice,
   type CustomizationsReloadPending,

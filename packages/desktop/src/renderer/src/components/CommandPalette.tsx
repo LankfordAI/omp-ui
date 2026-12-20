@@ -3,7 +3,7 @@ import type { SessionSummary } from "@omp-ui/core/types";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
 import { cn } from "../lib/cn";
 import { fuzzyBest, highlightRuns } from "../lib/fuzzy";
-import { useCompactShell } from "../lib/responsive";
+import { useCompactShell, useRemoteSurface } from "../lib/responsive";
 import { formatHotkey } from "../lib/hotkeys";
 import { useActionHotkeys, useKeybindingOverrides } from "../lib/keybindings";
 import { isLinkedPlanPlanner, isRoutineRun, isSwarmWorker } from "../lib/sidebar-sessions";
@@ -79,6 +79,7 @@ function rank(query: string, action: Action): { score: number; hits: number[] } 
 /* ---------------------------------------------------------------- component */
 
 export function CommandPalette() {
+  const remoteSurface = useRemoteSurface();
   const [openState, setOpenState] = useState<{ seed: string; seq: number } | null>(null);
 
   const show = useCallback((seed?: string) => {
@@ -95,7 +96,7 @@ export function CommandPalette() {
     return () => window.removeEventListener(PALETTE_EVENT, onOpen);
   }, [show]);
 
-  if (openState === null) return null;
+  if (remoteSurface || openState === null) return null;
 
   return <CommandPaletteModal key={openState.seq} initialQuery={openState.seed} onClose={close} />;
 }

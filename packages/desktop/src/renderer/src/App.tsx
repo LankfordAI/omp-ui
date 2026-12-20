@@ -25,7 +25,8 @@ import { effectiveChord, type KeybindingActionId } from "@omp-ui/core/keybinding
 import { IS_ELECTRON } from "./lib/platform";
 import { OVERLAY_INSET, TRAFFIC_LIGHT_INSET } from "./lib/window-controls";
 import { resetTranscriptScale, stepTranscriptScale } from "./lib/text-scale";
-import { useAppViewport, useCompactShell, useDockedSidebar } from "./lib/responsive";
+import { isRemoteSurface, useAppViewport, useCompactShell, useDockedSidebar, useRemoteSurface } from "./lib/responsive";
+import { RemoteShell } from "./components/remote/RemoteShell";
 import { tabTitle } from "./lib/tab-title";
 import { effectivePlanEnabled, findInstance, findOwner, findRecord, hasAnyRoutinesHost, isChatTab, isHomeView, useStore } from "./store";
 
@@ -97,6 +98,7 @@ const [ProjectQuickOpen] = lazyView(() => import("./components/ProjectQuickOpen"
 const [FinishWorktreeDialog] = lazyView(() => import("./components/FinishWorktreeDialog").then((m) => m.FinishWorktreeDialog));
 const [ProjectPicker] = lazyView(() => import("./components/ProjectPicker").then((m) => m.ProjectPicker));
 const LAZY_VIEW_LOADERS = [loadSettings, loadRpcTab, loadSessionHud, loadTerminalTab, loadCapabilitiesViewer, loadRoutinesView, loadCustomizationsView, loadArtifacts, loadLab, loadStats, loadFleet];
+const REMOTE_LAZY_VIEW_LOADERS = [loadRpcTab, loadSessionHud, loadRoutinesView];
 /** Shown in place of a lazily loaded view whose chunk or render failed. */
 function ViewFailed({ error }: { error: Error }) {
   return (
@@ -402,6 +404,7 @@ export default function App() {
   const closeCompactSurface = useStore((s) => s.closeCompactSurface);
   const compact = useCompactShell();
   const docked = useDockedSidebar();
+  const remoteSurface = useRemoteSurface();
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = useStore((s) => s.toggleSidebarCollapsed);
   useAppViewport();
@@ -612,7 +615,8 @@ export default function App() {
     if (typeof requestIdleCallback !== "function") return; // jsdom: tests stay lazy
     const handle = requestIdleCallback(
       () => {
-        for (const load of LAZY_VIEW_LOADERS) void load().catch(() => {});
+        const loaders = isRemoteSurface() ? REMOTE_LAZY_VIEW_LOADERS : LAZY_VIEW_LOADERS;
+        for (const load of loaders) void load().catch(() => {});
       },
       { timeout: 5000 },
     );
@@ -669,6 +673,66 @@ export default function App() {
           : lab !== null
             ? "Lab"
             : activeTitle ?? "Sessions";
+
+  if (remoteSurface) {
+    const rpcSessionStack = (
+      <div className="relative min-h-0 flex-1">
+        {tabs
+          .filter((t) => t.mode === "rpc-ui")
+          .map((t) => {
+            const shown = t === activeTab;
+            return (
+              <div
+                key={t.tabId}
+                ref={shown ? shownTab : null}
+                data-tab-id={t.tabId}
+                className="absolute inset-0"
+                style={{ display: shown ? "block" : "none" }}
+              >
+                <AndroidBackTab.Provider value={t.tabId}>
+                  <Deferred>
+                    <RpcTab tabId={t.tabId} active={shown} />
+                  </Deferred>
+                </AndroidBackTab.Provider>
+              </div>
+            );
+          })}
+      </div>
+    );
+
+    return (
+      <RoutineFocusProvider>
+        <div className="relative flex h-[var(--app-viewport-height,100dvh)] flex-col overflow-hidden backdrop-wash font-sans text-ink">
+          <BackdropLayer />
+          <RemoteShell
+            sessionStack={rpcSessionStack}
+            routinesOverlay={<Deferred>{routinesOpen && <RoutinesView />}</Deferred>}
+            agentsOverlay={
+              agentsOpen ? (
+                <div ref={agentsPane} tabIndex={-1} className="absolute inset-0">
+                  <Deferred><AgentsView /></Deferred>
+                </div>
+              ) : null
+            }
+          />
+          <TooltipLayer />
+          <ImageViewerHost />
+          <div className="fixed right-[max(1rem,var(--safe-right))] bottom-[max(1rem,var(--safe-bottom))] z-40 flex w-80 max-w-[calc(100vw-var(--safe-left)-var(--safe-right)-2rem)] flex-col gap-2">
+            <SettleToast />
+            <BackgroundSeedToast />
+          </div>
+          <Deferred>
+            {deleteConfirmation && (
+              <DeleteSessionDialog key={deleteConfirmation.tabId} confirmation={deleteConfirmation} />
+            )}
+            {newSessionDialog !== null && <NewSessionDialog />}
+            {projectQuickOpen !== null && <ProjectQuickOpen />}
+          </Deferred>
+          <AppFeedback />
+        </div>
+      </RoutineFocusProvider>
+    );
+  }
 
   return (
     <RoutineFocusProvider>

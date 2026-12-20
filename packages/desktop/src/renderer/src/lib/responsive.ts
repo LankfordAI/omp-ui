@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { isAndroidShell } from "./android-shell";
+import { IS_ELECTRON } from "./platform";
 
 export const COMPACT_SHELL_QUERY = "(max-width: 899px)";
 /** Compact shell with room for the sidebar beside the transcript (foldable inner screen, small tablet). Implies compact. */
 export const DOCKED_SIDEBAR_QUERY = "(min-width: 600px) and (max-width: 899px) and (min-height: 600px)";
+/** Remote surface with room for a docked rail beside the transcript (foldable inner screen, landscape or portrait, no 899px cap). */
+export const REMOTE_DOCKED_QUERY = "(min-width: 600px) and (min-height: 600px)";
 /** Book posture: a vertical hinge splits the viewport into left and right segments (Chrome 138 Viewport Segments). */
 export const BOOK_POSTURE_QUERY = "(horizontal-viewport-segments: 2)";
 
@@ -46,12 +49,31 @@ function useMediaQuery(query: string): boolean {
   return matches;
 }
 
+export function isRemoteSurface(): boolean {
+  if (isAndroidShell()) return true;
+  return !IS_ELECTRON && matchesQuery(COMPACT_SHELL_QUERY);
+}
+
+export function useRemoteSurface(): boolean {
+  const compact = useCompactShell();
+  return isAndroidShell() || (!IS_ELECTRON && compact);
+}
+
 export function useCompactShell(): boolean {
   return useMediaQuery(COMPACT_SHELL_QUERY);
 }
 
+export function useRemoteDocked(): boolean {
+  const wideEnough = useMediaQuery(REMOTE_DOCKED_QUERY);
+  const bookSplit = useBookSplitX();
+  return wideEnough || bookSplit !== null;
+}
+
 export function useDockedSidebar(): boolean {
-  return useMediaQuery(DOCKED_SIDEBAR_QUERY);
+  const remote = useRemoteSurface();
+  const remoteDocked = useRemoteDocked();
+  const desktopDocked = useMediaQuery(DOCKED_SIDEBAR_QUERY);
+  return remote ? remoteDocked : desktopDocked;
 }
 
 type SegmentedWindow = Window & { viewport?: { segments?: readonly { left: number }[] | null } };

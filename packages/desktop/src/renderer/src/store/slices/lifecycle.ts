@@ -43,6 +43,7 @@ import { startPlanSwarm } from "./plan-swarm-dispatch";
 import { gitResolutionPrompt, type GitResolutionTrigger } from "../../lib/git-resolution-prompt";
 import { worktreeMergeResolutionState } from "../../lib/worktree-merge-resolution";
 import { supportsNativeLive } from "../../lib/live-voice";
+import { isRemoteSurface } from "../../lib/responsive";
 import { planSeedInfo, planSeedText } from "../../lib/plan-seed";
 import { composeCarryoverContext } from "../../lib/carryover-context";
 import type { Annotation } from "../../lib/annotations";
@@ -1815,6 +1816,7 @@ export function createLifecycleSlice(
           t.tabId === tabId ? { ...t, hidden: false } : t,
         ),
         ...(opts.activate === false ? {} : focusOn(tabId)),
+        ...(opts.activate !== false && isRemoteSurface() ? { remoteChatOpen: true } : {}),
       }));
       return;
     }
@@ -1848,6 +1850,7 @@ export function createLifecycleSlice(
           },
         ],
         ...(opts.activate === false ? {} : focusOn(tabId)),
+        ...(opts.activate !== false && isRemoteSurface() ? { remoteChatOpen: true } : {}),
         exited: dropExited(s.exited, tabId),
         hibernated: dropHibernated(s.hibernated, tabId),
       }));
@@ -1862,6 +1865,7 @@ export function createLifecycleSlice(
         t.tabId === tabId ? { ...t, hidden: false } : t,
       ),
       ...focusOn(tabId),
+      ...(isRemoteSurface() ? { remoteChatOpen: true } : {}),
     }));
     get().surfacePendingAgentProposal(tabId);
   };

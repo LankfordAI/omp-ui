@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../lib/cn";
-import { useCompactShell } from "../lib/responsive";
+import { useCompactShell, useRemoteSurface } from "../lib/responsive";
 import { findMatches, preExchange, type RenderItem } from "../lib/transcript";
 import { findOwner, findRecord, useStore, type RpcFailure } from "../store";
 import { backend } from "../backend";
@@ -278,6 +278,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   const hibernated = useStore((s) => s.hibernated[tabId] === true);
   const resumeDead = useStore((s) => s.resumeDead);
   const compact = useCompactShell();
+  const remoteSurface = useRemoteSurface();
   const [dismissedFailure, setDismissedFailure] = useState<RpcFailure | null>(null);
   const [dictationActive, setDictationActive] = useState(false);
   /** True while TranscriptView is rendering this tab's ApprovalCard inline (#1817). */
@@ -637,7 +638,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
               </>
             ) : (
               <>
-                {swarmId !== null && (
+                {swarmId !== null && !remoteSurface && (
                   <SwarmStageHeader
                     tabId={tabId}
                     surface={swarmSurface}
@@ -650,7 +651,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     PlanReview returns null while deferred, but its staged
                     execution destination survives reopening the same gate. */}
                 {active && rpc.hasPlanReview && <PlanReview tabId={tabId} fill dictationActive={dictationActive} onPlanFrameChange={setPlanFrame} />}
-                {swarmStage ? (
+                {swarmStage && !remoteSurface ? (
                   <Suspense fallback={null}>
                     <SwarmStage
                       tabId={tabId}
@@ -661,7 +662,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     />
                   </Suspense>
                 ) : (!planReviewOpen || !active) &&
-                  (paneColumn || deviceColumn || diffColumn || editorColumn ? (
+                  (!remoteSurface && (paneColumn || deviceColumn || diffColumn || editorColumn) ? (
                     /* The subagent view above already owns the column, so this
                        is the main transcript slot: the page sits above the
                        composer, never under its glass (#527) — the column view
@@ -773,14 +774,14 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
               </>
             )}
           </div>
-          {rpc.browserOpen && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
-          {rpc.deviceOpen && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
-          {rpc.diffOpen && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
-          {rpc.editorOpen && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
-          <InspectorRail tabId={tabId} active={active} />
+          {!remoteSurface && rpc.browserOpen && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
+          {!remoteSurface && rpc.deviceOpen && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
+          {!remoteSurface && rpc.diffOpen && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
+          {!remoteSurface && rpc.editorOpen && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
+          {!remoteSurface && <InspectorRail tabId={tabId} active={active} />}
         </div>
-        <ConsoleDrawer tabId={tabId} />
-        {compact && active && (
+        {!remoteSurface && <ConsoleDrawer tabId={tabId} />}
+        {compact && !remoteSurface && active && (
           <Sheet
             open={surface === "browser-pane"}
             placement="bottom"
@@ -792,7 +793,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
             </div>
           </Sheet>
         )}
-        {compact && active && (
+        {compact && !remoteSurface && active && (
           <Sheet
             open={surface === "device-pane"}
             placement="bottom"
@@ -804,7 +805,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
             </div>
           </Sheet>
         )}
-        {compact && active && (
+        {compact && !remoteSurface && active && (
           <Sheet
             open={surface === "diff-pane"}
             placement="bottom"
@@ -816,7 +817,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
             </div>
           </Sheet>
         )}
-        {compact && active && (
+        {compact && !remoteSurface && active && (
           <Sheet
             open={surface === "editor-pane"}
             placement="bottom"

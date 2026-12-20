@@ -19,7 +19,7 @@ import { startVisibleInterval } from "../lib/visible-interval";
 import { formatDuration } from "../lib/duration";
 import { compactNum, exactNum, formatCost, sessionSpendTrustworthy } from "../lib/format";
 import { useKeybindingLabel } from "../lib/keybindings";
-import { useCompactShell } from "../lib/responsive";
+import { useCompactShell, useRemoteSurface } from "../lib/responsive";
 import { IS_ELECTRON } from "../lib/platform";
 import { remoteVsCodeRow, useRemoteVsCodeTarget } from "../lib/remote-vscode";
 import { backend } from "../backend";
@@ -2195,7 +2195,8 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     const rec = findRecord(s.state, tabId);
     return rec?.live === "live" && rec.mode === "rpc-ui";
   });
-  const compact = useCompactShell();
+  const remoteSurface = useRemoteSurface();
+  const compact = useCompactShell() || remoteSurface;
   const linkedBuilderChip = linkedBuilderTabId !== null && (
     <button
       type="button"
@@ -2512,9 +2513,9 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {approvalChip}
           <span className="min-w-0 flex-1" />
           {usage && <ContextCluster usage={usage} markerTokens={markerTokens} />}
-          <ConsoleToggle tabId={tabId} className="size-11" />
-          <BrowserPaneToggle tabId={tabId} className="size-11" />
-          <DevicePaneToggle tabId={tabId} className="size-11" />
+          {!remoteSurface && <ConsoleToggle tabId={tabId} className="size-11" />}
+          {!remoteSurface && <BrowserPaneToggle tabId={tabId} className="size-11" />}
+          {!remoteSurface && <DevicePaneToggle tabId={tabId} className="size-11" />}
           <IconButton label="Session actions" onClick={() => showCompactSurface("session-actions")} className="size-11">
             <IconKebab />
             <span className="sr-only">Session actions</span>
@@ -2582,9 +2583,9 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                   onClick={() => void anonymizeSession(tabId)}
                   className={sheetAction}
                 ><IconAnonymize />Anonymize</Button>
-                <Button onClick={() => openCapabilitiesViewer(null, undefined, "mcp", instanceId)} className={sheetAction}><IconMcp />Capabilities{mcpFailureCount > 0 && <Chip tone="rose" className="ml-auto">{`${mcpFailureCount} failed`}</Chip>}</Button>
+                {!remoteSurface && <Button onClick={() => openCapabilitiesViewer(null, undefined, "mcp", instanceId)} className={sheetAction}><IconMcp />Capabilities{mcpFailureCount > 0 && <Chip tone="rose" className="ml-auto">{`${mcpFailureCount} failed`}</Chip>}</Button>}
                 <Button title="Fork this session into a new tab — the original keeps running" onClick={() => void forkIntoNewTab(tabId)} className={sheetAction}><IconFork />Fork</Button>
-                {treeAvailable && (
+                {treeAvailable && !remoteSurface && (
                   <Button title="Show the session tree — rewind to any prompt or jump between branches" onClick={() => openSessionTreeView(tabId)} className={sheetAction}><IconSessionTree />Tree</Button>
                 )}
                 <Button disabled={!chat && projectCwd === undefined} onClick={() => { if (chat) void newChat(); else if (projectCwd !== undefined) void newSession(projectCwd, undefined, instanceId); }} className={sheetAction}><IconNew />New</Button>

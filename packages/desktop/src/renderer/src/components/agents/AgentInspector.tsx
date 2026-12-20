@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { AgentItem, AgentOutput } from "@omp-ui/core/agents/types";
 import { escapeCsvCell } from "@omp-ui/core/agents/templates";
 import { cn } from "../../lib/cn";
+import { useRemoteSurface } from "../../lib/responsive";
 import { useStore } from "../../store";
 import { Button, Chip, IconButton, IconClose } from "../ui";
 import { agentCommand, refOf } from "./actions";
@@ -530,7 +531,12 @@ export function AgentInspector({
     const remote = s.state?.remoteInstances.find((r) => r.agentFeatures?.hostId === agent.hostId);
     return remote?.agentFeatures?.workspaceVersion === 1;
   });
-  const visiblePanels = workspaceV1 ? PANELS : PANELS.filter((p) => p.id !== "files");
+  const remoteSurface = useRemoteSurface();
+  const visiblePanels = PANELS.filter((p) => {
+    if (p.id === "files" && !workspaceV1) return false;
+    if (remoteSurface && (p.id === "connections" || p.id === "settings")) return false;
+    return true;
+  });
   const suggestions = page.items.filter((i) => i.agentId === agent.agentId && i.state === "suggested");
 
   return (
@@ -586,7 +592,7 @@ export function AgentInspector({
             />
           )
         )}
-        {panel === "connections" && (
+        {panel === "connections" && !remoteSurface && (
           <div className="space-y-6">
             {workspaceV1 ? (
               <AgentConnections agent={agent} page={page} />
@@ -615,7 +621,7 @@ export function AgentInspector({
         )}
         {panel === "skills" && <HomeKnowledge key={`sk:${agent.epoch}`} skill agent={agent} page={page} />}
         {panel === "files" && <FilesPanel agent={agent} page={page} />}
-        {panel === "settings" && <HomeSettings key={agent.epoch} agent={agent} page={page} />}
+        {panel === "settings" && !remoteSurface && <HomeSettings key={agent.epoch} agent={agent} page={page} />}
       </div>
     </aside>
   );

@@ -44,7 +44,7 @@ export interface RoutineInspectorProps {
   instanceId: string | null;
   onClose(): void;
   /** Drill into the full-pane editor for this routine. */
-  onEdit(): void;
+  onEdit?(): void;
   /** Create a paused duplicate on the same host and open it. */
   onDuplicate?(): Promise<unknown>;
   /** Open a run's session tab (and let the owner close Routines). */
@@ -467,9 +467,11 @@ export function RoutineInspector({
             ▶ Run now
           </Button>
         )}
-        <Button size="xs" variant="solid" onClick={onEdit}>
-          Edit full routine →
-        </Button>
+        {onEdit !== undefined && (
+          <Button size="xs" variant="solid" onClick={onEdit}>
+            Edit full routine →
+          </Button>
+        )}
       </footer>
     </div>
   );

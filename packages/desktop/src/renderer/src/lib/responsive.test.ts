@@ -2,7 +2,19 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BOOK_POSTURE_QUERY, COMPACT_SHELL_QUERY, useAppViewport, useBookSplitX, useCompactShell } from "./responsive";
+import {
+  BOOK_POSTURE_QUERY,
+  COMPACT_SHELL_QUERY,
+  DOCKED_SIDEBAR_QUERY,
+  REMOTE_DOCKED_QUERY,
+  isRemoteSurface,
+  useAppViewport,
+  useBookSplitX,
+  useCompactShell,
+  useDockedSidebar,
+  useRemoteDocked,
+  useRemoteSurface,
+} from "./responsive";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | null = null;
@@ -149,5 +161,67 @@ describe("responsive viewport hooks", () => {
     const renders = values.length;
     act(() => window.dispatchEvent(new Event("omp-android-viewport")));
     expect(values).toHaveLength(renders);
+  });
+
+  it("routes Android Fold8 Cover, Inner Landscape, Book Hinge, and wide web correctly", () => {
+    const stubViewport = (width: number, height: number) => {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn((query: string) => ({
+          matches:
+            query === COMPACT_SHELL_QUERY
+              ? width <= 899
+              : query === DOCKED_SIDEBAR_QUERY
+                ? width >= 600 && width <= 899 && height >= 600
+                : query === REMOTE_DOCKED_QUERY
+                  ? width >= 600 && height >= 600
+                  : false,
+          media: query,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        })),
+      );
+    };
+
+    const readHooks = () => {
+      let result = { remote: false, docked: false, remoteDocked: false, compact: false };
+      function Probe() {
+        result = {
+          remote: useRemoteSurface(),
+          docked: useDockedSidebar(),
+          remoteDocked: useRemoteDocked(),
+          compact: useCompactShell(),
+        };
+        return null;
+      }
+      mount(createElement(Probe));
+      act(() => root!.unmount());
+      root = null;
+      return result;
+    };
+
+    // Android Cover (471x744)
+    window.__ompAndroidViewport = { bookSplitX: null };
+    stubViewport(471, 744);
+    expect(isRemoteSurface()).toBe(true);
+    expect(readHooks()).toEqual({ remote: true, docked: false, remoteDocked: false, compact: true });
+
+    // Android Fold8 Inner Landscape (970x732) — wider than 899px compact cap, still remote & docked
+    window.__ompAndroidViewport = { bookSplitX: null };
+    stubViewport(970, 732);
+    expect(isRemoteSurface()).toBe(true);
+    expect(readHooks()).toEqual({ remote: true, docked: true, remoteDocked: true, compact: false });
+
+    // Android Book Hinge (bookSplitX: 485)
+    window.__ompAndroidViewport = { bookSplitX: 485 };
+    stubViewport(550, 732);
+    expect(isRemoteSurface()).toBe(true);
+    expect(readHooks()).toEqual({ remote: true, docked: true, remoteDocked: true, compact: true });
+
+    // Wide web browser (1280x800, not Android)
+    delete window.__ompAndroidViewport;
+    stubViewport(1280, 800);
+    expect(isRemoteSurface()).toBe(false);
+    expect(readHooks()).toEqual({ remote: false, docked: false, remoteDocked: true, compact: false });
   });
 });
