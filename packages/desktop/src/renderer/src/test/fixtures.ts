@@ -225,6 +225,7 @@ export function rpcTabState(patch: Partial<RpcTabState> = {}): RpcTabState {
     browserPane: {
       open: false,
       fullscreen: false,
+      source: "embedded",
       agentOpened: false,
       ensure: "idle",
       unavailableReason: null,

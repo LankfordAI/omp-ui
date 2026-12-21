@@ -512,6 +512,14 @@ same live session, never a **Tab**, and not one of the **Inspector rail**'s
 panes. "Attach page to prompt" hands the composer a screenshot **Attachment**
 plus the page URL as ordinary text. Closing it only stops the stream; the page
 lives until the session hibernates, is deleted, or switches to a terminal.
+On the local desktop app, the **Browser pane** also offers a **Firefox** source
+backed by **Firefox Companion** (issue #1862): an explicitly paired Firefox MV2
+WebExtension (`firefox-companion@lankford.ai`) over authenticated loopback
+WebSocket (`127.0.0.1` only) plus an isolated `utilityProcess` native
+accessibility worker (`@crowecawcaw/xa11y`) for owner-armed toolbar add-on
+popups. Unlike the embedded Chromium page, Firefox Companion is local desktop
+only, attaches `omp-ui_firefox` only while an explicit per-session grant is
+active, and revokes immediately on Stop, takeover, or lifecycle end.
 _Avoid_: browser tab, web tab, sixth pane, webview, embedded browser
 
 **Browser clock**:

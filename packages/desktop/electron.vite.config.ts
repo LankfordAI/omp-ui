@@ -17,6 +17,7 @@ export default defineConfig({
         // electron-builder.yml excludes them all from the package.
         input: {
           index: resolve("src/main/index.ts"),
+          "firefox-native-worker": resolve("src/main/firefox/native-worker.ts"),
           "browser-pane-smoke": resolve("src/main/browser-pane-smoke.ts"),
           "knowledge-vault-smoke": resolve("src/main/knowledge-vault-smoke.ts"),
           "plan-verifier-smoke": resolve("src/main/plan-verifier-smoke.ts"),

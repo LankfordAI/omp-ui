@@ -843,6 +843,19 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     isModified: ({ state }) => state?.editorAllowOutsideProject === true,
     currentValue: ({ state }) => (state?.editorAllowOutsideProject === true ? "On" : "Off"),
   },
+  {
+    id: "firefox-companion",
+    domain: "features",
+    subTab: "experimental",
+    scope: "global",
+    source: "omp-ui",
+    title: "Firefox Companion (experimental)",
+    hint: "Pair existing Firefox profiles over local loopback to share selected tabs and containers with a session.",
+    keywords: ["firefox", "companion", "browser", "profile", "container", "extension", "addon", "experimental"],
+    localOnly: true,
+    isModified: () => false,
+    currentValue: () => "Experimental",
+  },
 
   // ---- Global: Memory & Vault ----
   {

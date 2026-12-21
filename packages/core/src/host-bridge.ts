@@ -8,6 +8,7 @@
 // malformed, and a URI scheme must match `^[a-z][a-z0-9+.-]*$`.
 
 import { deviceTool } from "./device-tool";
+import { firefoxTool } from "./firefox-tool";
 import { BROWSER_PANE_GUIDE_URI, DISPATCH_GUIDE_URI, VAULT_GUIDE_URI } from "./guides";
 import {
   ROUTINE_COST_MAX_USD,
@@ -181,6 +182,8 @@ export interface HostToolOptions {
   swarmRole?: SwarmHostToolRole;
   planReviewRole?: PlanReviewHostToolRole;
   secrets?: boolean;
+  /** Registers omp-ui_firefox (essential) only when this local desktop session holds an active Firefox Companion grant. */
+  firefox?: boolean;
 }
 /** The routine host tools (ADR-0100 amendments, extended by #1311): the full Routines surface; only create and an explicit update arm decision stay constrained. */
 export const ROUTINE_CREATE_TOOL_NAME = "omp-ui_routines_create";
@@ -236,6 +239,7 @@ export function hostToolsDefinition(
   if (projects) tools.push(...projectTools({ sessions: opts.sessions === true, routines: opts.routines }));
   if (opts.fleet) tools.push(...fleetTools({ projects }));
   if (opts.device) tools.push(deviceTool());
+  if (opts.firefox === true) tools.push(firefoxTool());
   if (opts.theme) tools.push(themeTool(), themeSetTool(), themeListTool());
   if (opts.issues) tools.push(issueDraftTool(), issueFileTool());
   if (opts.artifacts && opts.artifactCapture === true) tools.push(artifactCaptureTool());

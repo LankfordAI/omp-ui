@@ -283,6 +283,7 @@ describe("bootRpcTab carry-over (#528)", () => {
     expect(pane()).toEqual({
       open: true,
       fullscreen: true,
+      source: "embedded",
       agentOpened: true,
       ensure: "idle",
       unavailableReason: null,

@@ -47,7 +47,7 @@ function isMediaMessage(value: unknown): value is DesktopMediaMessage {
 function isDelivery(value: unknown): value is DesktopFrameDelivery {
   return typeof value === "object" && value !== null &&
     "type" in value && value.type === "frame" &&
-    "channel" in value && (value.channel === "browser-pane:frame" || value.channel === "device-pane:frame") &&
+    "channel" in value && (value.channel === "browser-pane:frame" || value.channel === "device-pane:frame" || value.channel === "firefox:frame") &&
     "id" in value && typeof value.id === "number" && Number.isSafeInteger(value.id) && value.id > 0 &&
     "tabId" in value && typeof value.tabId === "string" &&
     "frame" in value && value.frame instanceof Uint8Array;

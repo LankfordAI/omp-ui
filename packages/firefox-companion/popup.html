@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>omp-ui Firefox Companion</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="popup">
+  <main>
+    <header class="row">
+      <h1>omp-ui Companion</h1>
+      <span id="status-badge" class="badge">Disconnected</span>
+    </header>
+    <p id="profile-label" class="muted"></p>
+    <div id="shared-summary" class="card"></div>
+    <div class="actions">
+      <button id="share-btn" type="button">Share this tab</button>
+      <button id="arm-native-btn" type="button">Arm extension mode</button>
+      <button id="stop-btn" type="button" class="danger">Stop all sharing</button>
+    </div>
+    <footer class="row">
+      <button id="options-btn" type="button" class="link">Pairing &amp; Settings</button>
+    </footer>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

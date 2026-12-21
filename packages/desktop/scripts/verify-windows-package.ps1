@@ -44,4 +44,11 @@ foreach ($required in @("conpty.node", "conpty_console_list.node", "conpty.dll")
   Assert-True (($files | Where-Object Name -eq $required).Count -gt 0) "Missing ConPTY support file: $required"
 }
 
-Write-Host "Verified $($unpacked[0].FullName): omp-ui.exe and $($x64Modules.Count) x64 node-pty module(s) with ConPTY support"
+$xa11yRoot = Join-Path $unpacked[0].FullName "resources\app.asar.unpacked\node_modules\@crowecawcaw"
+Assert-True (Test-Path -LiteralPath $xa11yRoot -PathType Container) "Unpacked @crowecawcaw/xa11y directory is missing: $xa11yRoot"
+$xa11yNodes = @(Get-ChildItem -LiteralPath $xa11yRoot -Recurse -File -Filter "*.node")
+Assert-True ($xa11yNodes.Count -gt 0) "No unpacked xa11y native modules found"
+$xa11yX64 = @($xa11yNodes | Where-Object { Test-X64Pe $_ })
+Assert-True ($xa11yX64.Count -gt 0) "No x64 PE xa11y native module found"
+
+Write-Host "Verified $($unpacked[0].FullName): omp-ui.exe, $($x64Modules.Count) x64 node-pty module(s), and $($xa11yX64.Count) x64 xa11y module(s)"
