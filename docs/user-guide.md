@@ -93,7 +93,7 @@ Right-click an owned project session with a saved transcript and choose **Contin
 
 A worktree session carries its transcript, session settings, branch commits, uncommitted tracked edits, and untracked non-ignored files (up to 64 MiB in total) to a new worktree on the target host. Ignored files stay on the source host, submodules are not carried (run `git submodule update --init` in the new worktree if needed), Git LFS files arrive as pointers, and dirty submodule changes are refused. A checkout session carries only its transcript and session settings; commits and uncommitted edits stay on the source host. Chats are host-local and never offer the action, and **Migrate…** remains the same-host transcript copy.
 
-The source row becomes read-only and says **Moved to <host>**; clicking it, or choosing **Open on <host>** from its menu, jumps to the target row, which says **Moved from <host>**. The source copy keeps its transcript, artifacts, and worktree on disk and refuses to resume. Both hosts must run the desktop app with omp 18.10.0 or later; Host Lite and older hosts refuse the move at call time.
+The source row becomes read-only and says **Moved to &lt;host&gt;**; clicking it, or choosing **Open on &lt;host&gt;** from its menu, jumps to the target row, which says **Moved from &lt;host&gt;**. The source copy keeps its transcript, artifacts, and worktree on disk and refuses to resume. Both hosts must run the desktop app with omp 18.10.0 or later; Host Lite and older hosts refuse the move at call time.
 
 ## Native transcript workflow
 

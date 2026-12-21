@@ -42,7 +42,7 @@ checkout's dirty state is not attributable to one session.
   prompts; the source keeps its transcript, artifacts, and worktree on disk.
   `prepareResumeRecord` refuses a moved source; automatic worktree reclaim skips
   it. The renderer follows the moved chain on click, and the menu offers only
-  Open on <label>.
+  Open on &lt;label&gt;.
 - **Host Lite and version skew refuse at call time.** Host Lite omits the new
   channels; a remote rejection containing `unknown channel` maps to the older
   omp-ui message. Local source/target handlers require omp 18.10.0.
