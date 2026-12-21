@@ -71,7 +71,7 @@ export interface FirefoxSessionGrant {
   lastUsedAtMs: number;
   nativeArmed: boolean;
   nativeExpiresAtMs: number;
-  nativeApprovedExtension: { handle: string; buttonId: string; name: string } | null;
+  nativeApprovedExtensions: Map<string, { buttonId: string; name: string }>;
 }
 
 export interface FirefoxHostCallbacks {
@@ -430,7 +430,7 @@ export class FirefoxCompanionHost {
       lastUsedAtMs: now,
       nativeArmed: false,
       nativeExpiresAtMs: 0,
-      nativeApprovedExtension: null,
+      nativeApprovedExtensions: new Map(),
     };
 
     try {
@@ -507,6 +507,18 @@ export class FirefoxCompanionHost {
     const res = await this.#native.call("arm_window", { marker: "omp-ui Firefox Companion" });
     if (!res.ok) {
       return { ok: false, error: String(res.body.message ?? "Could not arm Firefox window.") };
+    }
+    g.nativeApprovedExtensions.clear();
+    const rawButtons = Array.isArray(res.body.buttons)
+      ? (res.body.buttons as Array<{ id?: unknown; name?: unknown }>)
+      : [];
+    for (const b of rawButtons) {
+      if (typeof b.id === "string" && b.id.length > 0) {
+        g.nativeApprovedExtensions.set(b.id, {
+          buttonId: b.id,
+          name: typeof b.name === "string" ? b.name : b.id,
+        });
+      }
     }
     g.nativeArmed = true;
     g.nativeExpiresAtMs = Date.now() + FIREFOX_LIMITS.nativeGrantTtlMs;
@@ -628,6 +640,10 @@ export class FirefoxCompanionHost {
           createContext: g.createContext?.contextHandle ?? null,
           sharedTabCount: g.tabs.size,
           nativeArmed: g.nativeArmed,
+          nativeExtensions: Array.from(g.nativeApprovedExtensions.entries()).map(([handle, info]) => ({
+            extension: handle,
+            name: info.name,
+          })),
         },
         nextActions: ["tabs", "snapshot", "pause"],
       });
@@ -688,7 +704,15 @@ export class FirefoxCompanionHost {
       }
       this.#inFlightNative = true;
       try {
-        const res = await this.#native.call(action.op, action as Record<string, unknown>);
+        let workerParams: Record<string, unknown> = action as Record<string, unknown>;
+        if (action.op === "extension_open") {
+          const mapped = g.nativeApprovedExtensions.get(action.extension);
+          if (!mapped) {
+            return this.#errorResult("not_shared", "Extension handle is not in the armed allow-list.");
+          }
+          workerParams = { buttonId: mapped.buttonId };
+        }
+        const res = await this.#native.call(action.op, workerParams);
         if (!res.ok) {
           const code = (res.body.error as FirefoxErrorCode | undefined) ?? "unsupported";
           return this.#errorResult(code, String(res.body.message ?? "Native operation failed."));

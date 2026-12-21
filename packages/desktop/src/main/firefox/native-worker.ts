@@ -92,7 +92,7 @@ function collectNodes(
   return out;
 }
 
-function handleRequest(req: WorkerReq): { ok: boolean; body: Record<string, unknown> } {
+async function handleRequest(req: WorkerReq): Promise<{ ok: boolean; body: Record<string, unknown> }> {
   if (req.op === "reset") {
     resetState();
     return { ok: true, body: {} };
@@ -145,7 +145,8 @@ function handleRequest(req: WorkerReq): { ok: boolean; body: Record<string, unkn
       }
       if (role === "pushbutton" || role === "button") {
         const label = String(el.name ?? "").trim();
-        if (label && !label.includes(req.marker)) {
+        const desc = String(el.description ?? "").trim();
+        if (label.includes(req.marker) || desc.includes(req.marker)) {
           approvedButtons.set(`ext_${approvedButtons.size + 1}`, el);
         }
       }
@@ -194,7 +195,13 @@ function handleRequest(req: WorkerReq): { ok: boolean; body: Record<string, unkn
       const kids = typeof el.children === "function" ? el.children() : [];
       for (const kid of kids) findPanel(kid, depth + 1);
     };
-    if (armedWindow) findPanel(armedWindow, 0);
+    const deadline = Date.now() + 500;
+    while (!foundPanel && Date.now() < deadline) {
+      if (armedWindow) findPanel(armedWindow, 0);
+      if (!foundPanel) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
     activePanel = foundPanel ?? btn;
     return { ok: true, body: { opened: true, panelLocated: foundPanel !== null } };
   }
@@ -239,7 +246,8 @@ if (parentPort) {
   parentPort.on("message", (event) => {
     const req = event.data as WorkerReq;
     if (!req || typeof req.id !== "string") return;
-    const res = handleRequest(req);
-    parentPort.postMessage({ id: req.id, ...res });
+    void handleRequest(req).then((res) => {
+      parentPort.postMessage({ id: req.id, ...res });
+    });
   });
 }

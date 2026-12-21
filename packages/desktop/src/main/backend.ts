@@ -3833,6 +3833,10 @@ export class MainBackend {
       case "sessionState":
         return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
       case "grant": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
         const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
         if (!owner) {
           return { ok: false, error: "Session is not eligible for Firefox Companion." };
@@ -3850,24 +3854,40 @@ export class MainBackend {
         return { ok: true, generation: res.generation };
       }
       case "watch": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
         this.firefoxHost.renewViewLease(cmd.tabId);
         void this.firefoxHost.requestPreviewFrame(cmd.tabId);
         return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
       }
       case "pause":
       case "handoff": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
         const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
         if (!owner) return { ok: false, error: "Session not found." };
         await this.firefoxHost.pause(owner, cmd.reason ?? (cmd.kind === "handoff" ? "User takeover" : "Paused"));
         return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
       }
       case "resume": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
         const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
         if (!owner) return { ok: false, error: "Session not found." };
         await this.firefoxHost.resume(owner);
         return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
       }
       case "armNative": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
         const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
         if (!owner) return { ok: false, error: "Session not found." };
         const res = await this.firefoxHost.armNative(owner);
@@ -3876,6 +3896,10 @@ export class MainBackend {
           : { ok: false, error: res.error ?? "Failed to arm native add-on mode." };
       }
       case "stop": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
         this.desktopFirefoxStream.subscribe(cmd.tabId, "desktop", false);
         const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
         await this.firefoxHost.revoke(owner ?? { tabId: cmd.tabId, runtimeKey: "" }, "user_stop");
