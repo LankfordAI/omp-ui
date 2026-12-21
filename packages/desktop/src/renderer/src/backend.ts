@@ -10,21 +10,23 @@ const suppliedBackend = window.ompBackend;
 const desktopReceiver = "onBrowserPaneFrame" in suppliedBackend ? null : createDesktopPaneFrameReceiver();
 export const desktopPaneMedia: DesktopPaneMedia | null = desktopReceiver;
 export const firefoxBridge: FirefoxBridge | null = window.ompFirefox ?? null;
-let activeFirefoxFrameListener: ((tabId: string, frame: Uint8Array) => void | Promise<void>) | null = null;
+const firefoxFrameListeners = new Set<(tabId: string, frame: Uint8Array) => void | Promise<void>>();
 let firefoxFrameWired = false;
 
 export function onFirefoxFrame(
   cb: (tabId: string, frame: Uint8Array) => void | Promise<void>,
 ): () => void {
-  activeFirefoxFrameListener = cb;
+  firefoxFrameListeners.add(cb);
   if (!firefoxFrameWired && desktopReceiver) {
     firefoxFrameWired = true;
-    desktopReceiver.onFrame("firefox:frame", (tabId, frame) => activeFirefoxFrameListener?.(tabId, frame));
+    desktopReceiver.onFrame("firefox:frame", async (tabId, frame) => {
+      for (const listener of firefoxFrameListeners) {
+        await listener(tabId, frame);
+      }
+    });
   }
   return () => {
-    if (activeFirefoxFrameListener === cb) {
-      activeFirefoxFrameListener = null;
-    }
+    firefoxFrameListeners.delete(cb);
   };
 }
 if (desktopReceiver !== null) {
