@@ -529,6 +529,13 @@ export class FirefoxCompanionHost {
         });
       }
     }
+    for (const other of this.#grantsByTab.values()) {
+      if (other !== g && other.nativeArmed) {
+        other.nativeArmed = false;
+        other.nativeApprovedExtensions.clear();
+        if (other.phase === "native") other.phase = "watching";
+      }
+    }
     g.nativeArmed = true;
     g.nativeExpiresAtMs = Date.now() + FIREFOX_LIMITS.nativeGrantTtlMs;
     g.phase = "native";

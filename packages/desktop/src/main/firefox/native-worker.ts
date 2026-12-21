@@ -246,8 +246,19 @@ if (parentPort) {
   parentPort.on("message", (event) => {
     const req = event.data as WorkerReq;
     if (!req || typeof req.id !== "string") return;
-    void handleRequest(req).then((res) => {
-      parentPort.postMessage({ id: req.id, ...res });
-    });
+    void handleRequest(req)
+      .then((res) => {
+        parentPort.postMessage({ id: req.id, ...res });
+      })
+      .catch((err) => {
+        parentPort.postMessage({
+          id: req.id,
+          ok: false,
+          body: {
+            error: "unsupported",
+            message: err instanceof Error ? err.message : "Native accessibility call failed.",
+          },
+        });
+      });
   });
 }
