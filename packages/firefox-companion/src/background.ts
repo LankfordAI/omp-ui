@@ -167,7 +167,21 @@ async function handleEnvelope(env: FirefoxEnvelope): Promise<void> {
   }
 
   if (env.kind === "revoke") {
-    clearAllGrants("Revoked by omp-ui.");
+    if (env.grant) {
+      for (const [tabId, g] of Array.from(sharedByTabId.entries())) {
+        if (g.grantId !== env.grant) continue;
+        try {
+          g.docPort?.disconnect();
+        } catch {
+          // ignore
+        }
+        sharedByTabId.delete(tabId);
+        sharedByHandle.delete(g.tabHandle);
+      }
+      updateBadge();
+    } else {
+      clearAllGrants("Revoked by omp-ui.");
+    }
     return;
   }
 
@@ -189,7 +203,16 @@ async function handleEnvelope(env: FirefoxEnvelope): Promise<void> {
     const items = Array.isArray(env.body.tabs)
       ? (env.body.tabs as Array<{ tabId: number; tabHandle: string; origin: string }>)
       : [];
-    clearAllGrants("Replaced by new grant.");
+    for (const [tabId, g] of Array.from(sharedByTabId.entries())) {
+      if (g.grantId !== grantId) continue;
+      try {
+        g.docPort?.disconnect();
+      } catch {
+        // ignore
+      }
+      sharedByTabId.delete(tabId);
+      sharedByHandle.delete(g.tabHandle);
+    }
     for (const item of items) {
       const grant: SharedTabGrant = {
         grantId,

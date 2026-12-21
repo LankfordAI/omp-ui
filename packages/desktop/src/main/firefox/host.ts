@@ -826,8 +826,9 @@ export class FirefoxCompanionHost {
   }
 
   #onPeerEnvelope(pairingId: string, connectionId: string, env: FirefoxEnvelope): void {
-    for (const g of this.#grantsByTab.values()) {
+    for (const g of Array.from(this.#grantsByTab.values())) {
       if (g.pairingId !== pairingId || g.connectionId !== connectionId) continue;
+      if (env.grant && g.grantId !== env.grant) continue;
       if (env.kind === "pause") {
         void this.pause(g.owner, String(env.body.reason ?? "Paused by user activity in Firefox."));
       } else if (env.kind === "revoke") {

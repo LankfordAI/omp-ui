@@ -179,8 +179,24 @@ function handleRequest(req: WorkerReq): { ok: boolean; body: Record<string, unkn
       return { ok: false, body: { error: "stale", message: "Approved extension button unavailable." } };
     }
     btn.press();
-    activePanel = btn;
-    return { ok: true, body: { opened: true } };
+    // Locate the opened extension popup/panel in the armed Firefox window's accessibility tree.
+    let foundPanel: Xa11yElement | null = null;
+    const findPanel = (el: Xa11yElement, depth: number) => {
+      if (foundPanel || depth > 6) return;
+      const role = String(el.role ?? "").toLowerCase();
+      if (role === "panel" || role === "dialog" || role === "popup" || role === "popover") {
+        const kids = typeof el.children === "function" ? el.children() : [];
+        if (kids.length > 0) {
+          foundPanel = el;
+          return;
+        }
+      }
+      const kids = typeof el.children === "function" ? el.children() : [];
+      for (const kid of kids) findPanel(kid, depth + 1);
+    };
+    if (armedWindow) findPanel(armedWindow, 0);
+    activePanel = foundPanel ?? btn;
+    return { ok: true, body: { opened: true, panelLocated: foundPanel !== null } };
   }
 
   if (req.op === "extension_snapshot") {

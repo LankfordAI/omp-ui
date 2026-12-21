@@ -835,6 +835,12 @@ export class MainBackend {
           this.desktopFirefoxStream.offer(tabId, frame);
         },
         onSyncToolRoster: (owner, enabled) => this.sessions.setFirefoxHostTool(owner, enabled),
+        blockedPorts: () => {
+          const ports = new Set<number>([9222]);
+          const relayPort = this.firefoxHost?.relayPort;
+          if (typeof relayPort === "number") ports.add(relayPort);
+          return ports;
+        },
       },
     );
     this.sessions =

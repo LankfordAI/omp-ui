@@ -1,5 +1,6 @@
 import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { stdout } from "node:process";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
@@ -38,4 +39,4 @@ for (const file of ["manifest.json", "popup.html", "options.html", "styles.css"]
 }
 cpSync(resolve(root, "icons"), resolve(dist, "icons"), { recursive: true });
 
-console.log(`Built @omp-ui/firefox-companion into ${dist}`);
+stdout.write(`Built @omp-ui/firefox-companion into ${dist}\n`);

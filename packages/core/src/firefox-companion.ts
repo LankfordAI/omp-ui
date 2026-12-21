@@ -289,12 +289,20 @@ export function validateFirefoxWebUrl(
     return { ok: false, reason: "URLs with embedded credentials are not allowed." };
   }
   const hostname = parsed.hostname.toLowerCase();
+  const bareHost = hostname.startsWith("[") && hostname.endsWith("]")
+    ? hostname.slice(1, -1)
+    : hostname;
   const isLoopback =
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    hostname === "[::1]" ||
-    hostname.startsWith("127.");
+    bareHost === "localhost" ||
+    bareHost.endsWith(".localhost") ||
+    bareHost === "0.0.0.0" ||
+    bareHost === "::" ||
+    bareHost === "::1" ||
+    bareHost.startsWith("127.") ||
+    bareHost.startsWith("::ffff:127.") ||
+    bareHost.startsWith("::ffff:7f") ||
+    bareHost === "::ffff:0.0.0.0" ||
+    bareHost === "::ffff:0:0";
   const port = parsed.port
     ? Number.parseInt(parsed.port, 10)
     : parsed.protocol === "https:"

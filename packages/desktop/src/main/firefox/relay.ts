@@ -246,14 +246,16 @@ export class FirefoxRelayServer {
       pending.reject(new Error("Relay stopped"));
       this.#pendingReplies.delete(id);
     }
-    for (const peer of this.#peers.values()) {
+    const disconnected = Array.from(this.#peers.values());
+    this.#peers.clear();
+    for (const peer of disconnected) {
       try {
         peer.ws.close();
       } catch {
         // ignore
       }
+      this.#events.onPeerDisconnected(peer.pairingId, peer.connectionId);
     }
-    this.#peers.clear();
     const wss = this.#wss;
     const server = this.#server;
     this.#wss = null;

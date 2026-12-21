@@ -169,6 +169,9 @@ describe("firefox-companion contract", () => {
       expect(validateFirefoxWebUrl("moz-extension://1234/popup.html").ok).toBe(false);
       expect(validateFirefoxWebUrl("file:///etc/passwd").ok).toBe(false);
       expect(validateFirefoxWebUrl("http://127.0.0.1:3000/").ok).toBe(false);
+      expect(validateFirefoxWebUrl("http://0.0.0.0:9222/").ok).toBe(false);
+      expect(validateFirefoxWebUrl("http://[::]:9222/").ok).toBe(false);
+      expect(validateFirefoxWebUrl("http://[::ffff:127.0.0.1]:9222/").ok).toBe(false);
 
       const allowed = new Set(["http://127.0.0.1:3000"]);
       const blocked = new Set([9222]);
