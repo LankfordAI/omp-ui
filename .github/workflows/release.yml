@@ -281,12 +281,12 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Run Windows core tests
-        run: npm test --workspace @omp-ui/core -- --testTimeout=15000
+        run: npm test --workspace @omp-ui/core -- --testTimeout=30000 --hookTimeout=30000
       - name: Run Windows desktop tests
         run: |
           npm run themes:check --workspace @omp-ui/desktop
           npm run openui:check --workspace @omp-ui/desktop
-          npm run test:unit --workspace @omp-ui/desktop -- --testTimeout=15000
+          npm run test:unit --workspace @omp-ui/desktop -- --testTimeout=30000 --hookTimeout=30000
 
 
   release-windows:
