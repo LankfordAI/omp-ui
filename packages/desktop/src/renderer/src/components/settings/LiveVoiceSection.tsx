@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
 import {
+  LIVE_IDLE_STOP_MINUTES_KEY,
   LIVE_PROVIDER_SETTING_KEY,
   LIVE_VOICE_SETTING_GROUP,
 } from "@omp-ui/core/omp-settings-keys";
@@ -62,6 +63,7 @@ export function LiveVoiceSection({
   echoCancellationEntry,
   noiseSuppressionEntry,
   autoGainEntry,
+  idleStopMinutesEntry,
   pendingKey,
   commit,
 }: {
@@ -87,6 +89,8 @@ export function LiveVoiceSection({
   noiseSuppressionEntry?: OmpSettingEntry;
   /** The live.autoGain snapshot entry (omp 19.7.0, issue #1765). */
   autoGainEntry?: OmpSettingEntry;
+  /** The live.idleStopMinutes snapshot entry (omp 19.8.6, issue #1853). */
+  idleStopMinutesEntry?: OmpSettingEntry;
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
 }) {
@@ -114,7 +118,8 @@ export function LiveVoiceSection({
     outputDeviceEntry === undefined &&
     echoCancellationEntry === undefined &&
     noiseSuppressionEntry === undefined &&
-    autoGainEntry === undefined
+    autoGainEntry === undefined &&
+    idleStopMinutesEntry === undefined
   ) {
     return null;
   }
@@ -212,6 +217,20 @@ export function LiveVoiceSection({
               />
             </Row>
           ),
+        )}
+        {idleStopMinutesEntry !== undefined && (
+          <Row
+            settingId={`omp:${LIVE_IDLE_STOP_MINUTES_KEY}`}
+            title={idleStopMinutesEntry.key}
+            hint={ROW_HINTS[idleStopMinutesEntry.key] ?? idleStopMinutesEntry.description}
+            badge={layerBadge(idleStopMinutesEntry.layer)}
+          >
+            <SettingControl
+              entry={idleStopMinutesEntry}
+              pendingKey={pendingKey}
+              commit={commit}
+            />
+          </Row>
         )}
         {samples.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 py-2.5">

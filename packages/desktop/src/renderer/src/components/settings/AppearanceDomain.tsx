@@ -9,6 +9,7 @@ import {
   DISPLAY_USAGE_ITEMS_KEY,
   LIVE_AUTO_GAIN_KEY,
   LIVE_ECHO_CANCELLATION_KEY,
+  LIVE_IDLE_STOP_MINUTES_KEY,
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
@@ -188,6 +189,7 @@ function NotificationsVoiceTab({ ctx }: { ctx: DomainViewContext }) {
             echoCancellationEntry={byKey.get(LIVE_ECHO_CANCELLATION_KEY)}
             noiseSuppressionEntry={byKey.get(LIVE_NOISE_SUPPRESSION_KEY)}
             autoGainEntry={byKey.get(LIVE_AUTO_GAIN_KEY)}
+            idleStopMinutesEntry={byKey.get(LIVE_IDLE_STOP_MINUTES_KEY)}
             pendingKey={ctx.pendingKey}
             commit={ctx.commit}
           />

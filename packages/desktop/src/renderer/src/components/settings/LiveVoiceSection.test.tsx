@@ -7,6 +7,7 @@ import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
 import {
   LIVE_AUTO_GAIN_KEY,
   LIVE_ECHO_CANCELLATION_KEY,
+  LIVE_IDLE_STOP_MINUTES_KEY,
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
@@ -129,6 +130,7 @@ function mountWith(
     echoCancellationEntry?: OmpSettingEntry;
     noiseSuppressionEntry?: OmpSettingEntry;
     autoGainEntry?: OmpSettingEntry;
+    idleStopMinutesEntry?: OmpSettingEntry;
   },
   commit = vi.fn(),
 ): void {
@@ -146,6 +148,7 @@ function mountWith(
         echoCancellationEntry={props.echoCancellationEntry}
         noiseSuppressionEntry={props.noiseSuppressionEntry}
         autoGainEntry={props.autoGainEntry}
+        idleStopMinutesEntry={props.idleStopMinutesEntry}
         pendingKey={null}
         commit={commit}
       />,
@@ -341,5 +344,37 @@ describe("LiveVoiceSection speed clamp (issue #1198)", () => {
     await typeInto(field, "1.1");
     await pressEnter(field);
     expect(commit).toHaveBeenLastCalledWith(SPEECH_SPEED_SETTING_KEY, 1.1);
+  });
+});
+
+describe("LiveVoiceSection idleStopMinutes (omp 19.8.6, issue #1853)", () => {
+  it("renders as a numeric field, commits 15 and 0, and shows its hint", async () => {
+    const commit = vi.fn();
+    mountWith(
+      {
+        idleStopMinutesEntry: {
+          key: LIVE_IDLE_STOP_MINUTES_KEY,
+          type: "number",
+          description: "fallback description",
+          value: 10,
+          globalValue: 10,
+          options: null,
+          layer: "global",
+        },
+      },
+      commit,
+    );
+    const field = document.body.querySelector<HTMLInputElement>(
+      `input[aria-label="${LIVE_IDLE_STOP_MINUTES_KEY}"]`,
+    );
+    expect(field).not.toBeNull();
+    expect(document.body.textContent).toContain("auto-stops");
+    expect(document.body.textContent).toContain("0 keeps calls open");
+    await typeInto(field!, "15");
+    await pressEnter(field!);
+    expect(commit).toHaveBeenCalledWith(LIVE_IDLE_STOP_MINUTES_KEY, 15);
+    await typeInto(field!, "0");
+    await pressEnter(field!);
+    expect(commit).toHaveBeenLastCalledWith(LIVE_IDLE_STOP_MINUTES_KEY, 0);
   });
 });

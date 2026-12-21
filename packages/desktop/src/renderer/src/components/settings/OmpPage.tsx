@@ -21,6 +21,7 @@ import {
   INPUT_CONTINUE_SHORTCUTS_KEY,
   LIVE_AUTO_GAIN_KEY,
   LIVE_ECHO_CANCELLATION_KEY,
+  LIVE_IDLE_STOP_MINUTES_KEY,
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
@@ -200,6 +201,18 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp 19.8.2 (issue #1827): MCP server namespacing threshold.
   "mcp.namespaceThreshold":
     "MCP servers exposing more tools than this threshold (default 12) present as one mcp-<server> Bash command with subcommands and an eval namespace instead of one command per tool. Changes apply to sessions started afterwards.",
+  // omp 19.8.4 (issue #1843)
+  "paste.autoFileThreshold":
+    "Line count above which pastes save straight to a local:// file instead of opening omp's large-paste menu (default 2000; 0 disables auto-filing). Affects terminal tabs and standalone CLI runs; the native composer keeps pasted text in its draft editor. Changes apply to sessions started afterwards.",
+  // omp 19.8.6 (issue #1853, upstream #23409)
+  "live.idleStopMinutes":
+    "Minutes without speech or agent work before a /live voice call auto-stops (default 10; 0 keeps calls open). Changes apply to sessions started afterwards.",
+  // omp 19.8.6 (issue #1853)
+  "task.promptCacheFanout":
+    "When on (default off), subagents started together on OpenAI GPT-5.6+ write their shared system prompt to the prompt cache once and read it from there instead of each paying to write it. Changes apply to sessions started afterwards.",
+  // omp 19.8.6 (issue #1853)
+  "display.requestStatusDelaySeconds":
+    "Seconds to wait before showing the stalled-reply request status line (waiting for a response, retrying, no data). Default is 60 seconds (up from 20). Affects PTY/terminal tabs and standalone CLI runs. Changes apply to sessions started afterwards.",
 };
 
 export function OmpPage({
@@ -395,6 +408,7 @@ export function OmpPage({
         echoCancellationEntry={byKey.get(LIVE_ECHO_CANCELLATION_KEY)}
         noiseSuppressionEntry={byKey.get(LIVE_NOISE_SUPPRESSION_KEY)}
         autoGainEntry={byKey.get(LIVE_AUTO_GAIN_KEY)}
+        idleStopMinutesEntry={byKey.get(LIVE_IDLE_STOP_MINUTES_KEY)}
         pendingKey={pendingKey}
         commit={commit}
       />
