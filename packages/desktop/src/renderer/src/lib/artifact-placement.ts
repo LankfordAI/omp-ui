@@ -3,7 +3,7 @@ import type { RenderItem, ToolItem } from "./transcript";
 
 /** A mid-run tool hop: omp's bridge spelling plus the provider spellings
  *  (the suppressWithCard keys of STOP_REASON_PARTS in TranscriptView). */
-const TOOL_HOP_STOP_REASONS: ReadonlySet<string> = new Set(["toolUse", "tool_use", "tool_calls"]);
+export const TOOL_HOP_STOP_REASONS: ReadonlySet<string> = new Set(["toolUse", "tool_use", "tool_calls"]);
 const NO_DEFERRED: ReadonlySet<string> = new Set();
 
 export interface ArtifactPresentation {

@@ -4,6 +4,7 @@ import { isReplyWrite } from "@omp-ui/core/out-replies";
 import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
 import { REQUEST_SLOW_TTFT_NOTE_MS, type ProviderRetryEntry } from "@omp-ui/core/request-telemetry";
 import { lookupStepSummary, type StepSummariesSnapshot } from "@omp-ui/core/step-summaries";
+import { TOOL_HOP_STOP_REASONS } from "./artifact-placement";
 import type { ExchangeChanges } from "./exchange-changes";
 import { strField } from "./fields";
 import { argSummary, formatToolGroupSummary } from "./tool-groups";
@@ -12,15 +13,22 @@ import { EMPTY_COUNCIL_WAVES, type CouncilWaveIndex } from "./council-waves";
 import type { AssistantItem, RenderItem, ToolItem } from "./transcript";
 
 /**
- * Pure exchange partitioning for Clean native transcript mode (issue #1487).
+ * Pure exchange partitioning for Clean native transcript mode (issues #1487, #1874).
  *
- * Groups visible transcript runs into user-bounded exchanges, separates the
- * final prose reply and always-visible pinned signals (asks, artifacts,
- * out:// replies, plans, commands, shells, advisories, error/warn notices) from
- * collapsible intermediate work, and computes full-history step counts,
+ * Groups visible transcript runs into user-bounded exchanges, keeps every
+ * completed non-tool-calling assistant reply and always-visible pinned signal
+ * (asks, artifacts, out:// replies, plans, commands, shells, advisories,
+ * error/warn notices) visible in chronological order, folds intermediate work
+ * into per-phase disclosures, and computes full-history step counts,
  * wall-clock durations, and summed exchange receipts so tail-window slicing
  * (ADR-0057) never corrupts summary counts.
  */
+
+const NON_ANSWER_STOP_REASONS: ReadonlySet<string> = new Set([
+  ...TOOL_HOP_STOP_REASONS,
+  "aborted",
+  "error",
+]);
 
 /** `count` > 1 only for a collapsed run of identical markers. */
 export interface TranscriptRowEntry {
@@ -143,25 +151,27 @@ export interface CleanExchangeWork {
   interrupted?: boolean;
 }
 
+export interface CleanSurfaceReply {
+  item: AssistantItem;
+  toolCallFollows: boolean;
+  /** True when this reply's own thinking was folded into the preceding work disclosure. */
+  thinkingFolded: boolean;
+  /** True for the last visible surface reply in the exchange (receives the exchange receipt). */
+  isLastReply: boolean;
+}
+
+export type CleanExchangeBlock =
+  | { kind: "work"; key: string; work: CleanExchangeWork; isWorking: boolean }
+  | { kind: "pinned"; key: string; row: TranscriptRowEntry }
+  | { kind: "surfaceReplies"; key: string; entry: CleanToolRepliesEntry }
+  | { kind: "reply"; key: string; reply: CleanSurfaceReply };
+
 export interface CleanExchange {
   key: string;
   /** Opening user run, or null for leading preamble items before the first user prompt. */
   userRun: TranscriptRun | null;
-  /** Collapsed intermediate work; null when the exchange has no thinking, tools, or intermediate turns. */
-  work: CleanExchangeWork | null;
-  /** Final prose-bearing assistant item, if present. */
-  finalReply: {
-    item: AssistantItem;
-    toolCallFollows: boolean;
-    /** True when the reply's own thinking was moved into `work`. */
-    thinkingFolded: boolean;
-  } | null;
-  /** Always-visible surface items appearing before or without `finalReply`. */
-  pinnedRows: readonly TranscriptRowEntry[];
-  /** Always-visible surface items appearing after `finalReply` (e.g. deferred HTML artifacts). */
-  postReplyPinnedRows: readonly TranscriptRowEntry[];
-  /** Bash `> out://` reply prose hoisted to the visible surface while the bash tool card stays in `work`. */
-  surfaceReplies: readonly CleanToolRepliesEntry[];
+  /** Chronological sequence of work disclosures, pinned signals, hoisted replies, and completed assistant replies. */
+  blocks: readonly CleanExchangeBlock[];
   /** Aggregated exchange telemetry for the quiet footer receipt toggle. */
   receipt: CleanExchangeReceipt;
   /** End-of-exchange diff rollup (from `summarizeExchanges`), if any. */
@@ -224,14 +234,12 @@ function isPinnedTool(
   return false;
 }
 
-export function isPinnedRow(
-  row: TranscriptRowEntry,
+function isPinnedItem(
+  item: RenderItem,
   replyWrites: boolean,
   councilWaves: CouncilWaveIndex = EMPTY_COUNCIL_WAVES,
   pinnedToolItemId: string | null = null,
 ): boolean {
-  if (row.group !== undefined) return false;
-  const { item } = row;
   switch (item.kind) {
     case "tool":
       return isPinnedTool(item, replyWrites, councilWaves, pinnedToolItemId);
@@ -262,8 +270,28 @@ export function isPinnedRow(
   }
 }
 
+export function isPinnedRow(
+  row: TranscriptRowEntry,
+  replyWrites: boolean,
+  councilWaves: CouncilWaveIndex = EMPTY_COUNCIL_WAVES,
+  pinnedToolItemId: string | null = null,
+): boolean {
+  if (row.group !== undefined) return false;
+  return isPinnedItem(row.item, replyWrites, councilWaves, pinnedToolItemId);
+}
+
 function hasVisibleProse(item: AssistantItem, narrationEnabled: boolean): boolean {
   return item.text !== "" || (narrationEnabled && item.narration !== "");
+}
+
+function isCompletedSurfaceReply(item: AssistantItem, narrationEnabled: boolean): boolean {
+  return (
+    !item.streaming &&
+    item.interrupted !== true &&
+    hasVisibleProse(item, narrationEnabled) &&
+    item.stopReason !== undefined &&
+    !NON_ANSWER_STOP_REASONS.has(item.stopReason)
+  );
 }
 
 function shownThinkingFor(item: AssistantItem, narrationEnabled: boolean): string {
@@ -519,36 +547,10 @@ function finalizeTurn({
   };
 }
 
-interface FullExchangeMetrics {
-  toolCount: number;
-  errorCount: number;
-  hasThinking: boolean;
-  startedAtMs?: number;
-  elapsedMs?: number;
-  thinkingMs?: number;
-  liveStatus?: string;
-  receipt: CleanExchangeReceipt;
-}
-
-function computeFullExchangeMetrics(
+function computeExchangeReceipt(
   bucket: readonly RenderItem[],
-  nestedChildIds: ReadonlyMap<string, string>,
-  replyWrites: boolean,
-  narrationEnabled: boolean,
-  isWorking: boolean,
   councilWaves: CouncilWaveIndex,
-): FullExchangeMetrics {
-  let toolCount = 0;
-  let errorCount = 0;
-  let hasThinking = false;
-  let firstTs: number | undefined;
-  let lastNonUserTs: number | undefined;
-  let sumDurationMs = 0;
-  let hasDurationMs = false;
-  let thinkingMs = 0;
-  let hasThinkingMs = false;
-  let activeTool: ToolItem | undefined;
-
+): CleanExchangeReceipt {
   let model: string | undefined;
   let provider: string | undefined;
   let upstreamProvider: string | undefined;
@@ -559,6 +561,8 @@ function computeFullExchangeMetrics(
   let maxSlowTtftMs: number | undefined;
   const providerRetries: ProviderRetryEntry[] = [];
   let longestSilenceMs: number | undefined;
+  let sumDurationMs = 0;
+  let hasDurationMs = false;
   let hasUsage = false;
   let usageInput = 0;
   let usageOutput = 0;
@@ -571,89 +575,64 @@ function computeFullExchangeMetrics(
     if (item.kind === "councilLaunch" || councilWaves.mergedTrialIds.has(item.id)) {
       continue;
     }
+    if (item.kind !== "assistant") continue;
     const ts = itemTimestamp(item);
-    if (ts !== undefined) {
-      if (firstTs === undefined || ts < firstTs) firstTs = ts;
-      if (item.kind !== "user" && (lastNonUserTs === undefined || ts > lastNonUserTs)) {
-        lastNonUserTs = ts;
-      }
-    }
-
-    if (item.kind === "tool") {
-      if (item.status === "running") activeTool = item;
-      if (!nestedChildIds.has(item.id) && !isPinnedTool(item, replyWrites, councilWaves)) {
-        toolCount += 1;
-        if (item.status === "error") errorCount += 1;
-      }
-    } else if (item.kind === "assistant") {
-      if (shownThinkingFor(item, narrationEnabled) !== "") {
-        hasThinking = true;
-      }
-      if (item.model !== undefined) model = item.model;
-      if (item.provider !== undefined) provider = item.provider;
-      if (item.upstreamProvider !== undefined) upstreamProvider = item.upstreamProvider;
-      if (item.responseId !== undefined) responseId = item.responseId;
-      if (item.requestId !== undefined) requestId = item.requestId;
-      if (item.ttftMs !== undefined && Number.isFinite(item.ttftMs) && item.ttftMs > 0) {
-        lastTtftMs = item.ttftMs;
-        if (item.ttftMs >= REQUEST_SLOW_TTFT_NOTE_MS && (maxSlowTtftMs === undefined || item.ttftMs > maxSlowTtftMs)) {
-          maxSlowTtftMs = item.ttftMs;
-        }
-      }
-      if (item.providerRetries !== undefined && item.providerRetries.length > 0) {
-        providerRetries.push(...item.providerRetries);
-      }
+    if (item.model !== undefined) model = item.model;
+    if (item.provider !== undefined) provider = item.provider;
+    if (item.upstreamProvider !== undefined) upstreamProvider = item.upstreamProvider;
+    if (item.responseId !== undefined) responseId = item.responseId;
+    if (item.requestId !== undefined) requestId = item.requestId;
+    if (item.ttftMs !== undefined && Number.isFinite(item.ttftMs) && item.ttftMs > 0) {
+      lastTtftMs = item.ttftMs;
       if (
-        item.longestSilenceMs !== undefined &&
-        Number.isFinite(item.longestSilenceMs) &&
-        item.longestSilenceMs > 0 &&
-        (longestSilenceMs === undefined || item.longestSilenceMs > longestSilenceMs)
+        item.ttftMs >= REQUEST_SLOW_TTFT_NOTE_MS &&
+        (maxSlowTtftMs === undefined || item.ttftMs > maxSlowTtftMs)
       ) {
-        longestSilenceMs = item.longestSilenceMs;
+        maxSlowTtftMs = item.ttftMs;
       }
-      if (ts !== undefined) receiptTimestamp = ts;
-      if (item.durationMs !== undefined && Number.isFinite(item.durationMs) && item.durationMs > 0) {
-        sumDurationMs += item.durationMs;
-        hasDurationMs = true;
-      }
-      if (item.thinkingMs !== undefined && Number.isFinite(item.thinkingMs) && item.thinkingMs > 0) {
-        thinkingMs += item.thinkingMs;
-        hasThinkingMs = true;
-      }
-      if (item.usage !== undefined) {
-        hasUsage = true;
-        usageInput += item.usage.input;
-        usageOutput += item.usage.output;
-        usageCacheRead += item.usage.cacheRead;
-        usageCacheWrite += item.usage.cacheWrite;
-        usageTotal += item.usage.total;
-        usageCost += item.usage.cost;
-      }
+    }
+    if (item.providerRetries !== undefined && item.providerRetries.length > 0) {
+      providerRetries.push(...item.providerRetries);
+    }
+    if (
+      item.longestSilenceMs !== undefined &&
+      Number.isFinite(item.longestSilenceMs) &&
+      item.longestSilenceMs > 0 &&
+      (longestSilenceMs === undefined || item.longestSilenceMs > longestSilenceMs)
+    ) {
+      longestSilenceMs = item.longestSilenceMs;
+    }
+    if (ts !== undefined) receiptTimestamp = ts;
+    if (item.durationMs !== undefined && Number.isFinite(item.durationMs) && item.durationMs > 0) {
+      sumDurationMs += item.durationMs;
+      hasDurationMs = true;
+    }
+    if (item.usage !== undefined) {
+      hasUsage = true;
+      usageInput += item.usage.input;
+      usageOutput += item.usage.output;
+      usageCacheRead += item.usage.cacheRead;
+      usageCacheWrite += item.usage.cacheWrite;
+      usageTotal += item.usage.total;
+      usageCost += item.usage.cost;
     }
   }
 
-  let elapsedMs: number | undefined;
-  if (!isWorking) {
-    if (firstTs !== undefined && lastNonUserTs !== undefined && lastNonUserTs > firstTs) {
-      elapsedMs = lastNonUserTs - firstTs;
-    } else if (hasDurationMs) {
-      elapsedMs = sumDurationMs;
-    }
-  }
-
-  const receipt: CleanExchangeReceipt = {
+  return {
     ...(model !== undefined ? { model } : {}),
     ...(provider !== undefined ? { provider } : {}),
     ...(upstreamProvider !== undefined ? { upstreamProvider } : {}),
     ...(responseId !== undefined ? { responseId } : {}),
     ...(hasDurationMs ? { durationMs: sumDurationMs } : {}),
     ...(requestId !== undefined ? { requestId } : {}),
-    ...((maxSlowTtftMs !== undefined && (lastTtftMs === undefined || lastTtftMs < REQUEST_SLOW_TTFT_NOTE_MS)
+    ...((maxSlowTtftMs !== undefined &&
+    (lastTtftMs === undefined || lastTtftMs < REQUEST_SLOW_TTFT_NOTE_MS)
       ? maxSlowTtftMs
       : lastTtftMs) !== undefined
       ? {
           ttftMs:
-            maxSlowTtftMs !== undefined && (lastTtftMs === undefined || lastTtftMs < REQUEST_SLOW_TTFT_NOTE_MS)
+            maxSlowTtftMs !== undefined &&
+            (lastTtftMs === undefined || lastTtftMs < REQUEST_SLOW_TTFT_NOTE_MS)
               ? maxSlowTtftMs
               : lastTtftMs,
         }
@@ -674,8 +653,154 @@ function computeFullExchangeMetrics(
         }
       : {}),
   };
+}
 
-  const liveStatus = isWorking
+interface FullPhaseBucket {
+  anchorTs?: number;
+  items: RenderItem[];
+  foldedReply?: AssistantItem;
+}
+
+interface PhaseMetrics {
+  toolCount: number;
+  errorCount: number;
+  hasThinking: boolean;
+  startedAtMs?: number;
+  elapsedMs?: number;
+  thinkingMs?: number;
+  liveStatus?: string;
+}
+
+/**
+ * Partition the full unwindowed exchange bucket into chronological work phases
+ * delimited by surface replies and pinned items, indexing every contained item
+ * id to its phase so tail-window slicing (ADR-0057) preserves exact per-phase
+ * step counts and durations.
+ */
+function partitionFullBucketPhases(
+  fullBucket: readonly RenderItem[],
+  surfaceReplyIds: ReadonlySet<string>,
+  replyWrites: boolean,
+  narrationEnabled: boolean,
+  councilWaves: CouncilWaveIndex,
+  pinnedToolItemId: string | null,
+): Map<string, FullPhaseBucket> {
+  const byItemId = new Map<string, FullPhaseBucket>();
+  let anchorTs: number | undefined;
+  let current: FullPhaseBucket = { items: [] };
+
+  const startNextPhase = (boundaryTs: number | undefined) => {
+    anchorTs = boundaryTs;
+    current = { ...(anchorTs !== undefined ? { anchorTs } : {}), items: [] };
+  };
+
+  for (const item of fullBucket) {
+    if (item.kind === "councilLaunch" || councilWaves.mergedTrialIds.has(item.id)) {
+      continue;
+    }
+    if (item.kind === "user") {
+      const ts = itemTimestamp(item);
+      if (ts !== undefined && (anchorTs === undefined || ts < anchorTs)) {
+        anchorTs = ts;
+        current.anchorTs = anchorTs;
+      }
+      continue;
+    }
+    if (
+      item.kind === "assistant" &&
+      (surfaceReplyIds.has(item.id) || isCompletedSurfaceReply(item, narrationEnabled))
+    ) {
+      current.foldedReply = item;
+      byItemId.set(item.id, current);
+      startNextPhase(itemTimestamp(item));
+      continue;
+    }
+    if (isPinnedItem(item, replyWrites, councilWaves, pinnedToolItemId)) {
+      startNextPhase(itemTimestamp(item));
+      continue;
+    }
+    current.items.push(item);
+    byItemId.set(item.id, current);
+  }
+  return byItemId;
+}
+
+function computePhaseMetrics(
+  phaseBucket: FullPhaseBucket | undefined,
+  nestedChildIds: ReadonlyMap<string, string>,
+  replyWrites: boolean,
+  narrationEnabled: boolean,
+  phaseIsWorking: boolean,
+  councilWaves: CouncilWaveIndex,
+  pinnedToolItemId: string | null,
+  fallbackStartedAtMs?: number,
+): PhaseMetrics {
+  let toolCount = 0;
+  let errorCount = 0;
+  let hasThinking = false;
+  let firstItemTs: number | undefined;
+  let lastPhaseTs: number | undefined;
+  let sumDurationMs = 0;
+  let hasDurationMs = false;
+  let thinkingMs = 0;
+  let hasThinkingMs = false;
+  let activeTool: ToolItem | undefined;
+
+  const recordAssistant = (item: AssistantItem) => {
+    const ts = itemTimestamp(item);
+    if (ts !== undefined) {
+      if (firstItemTs === undefined || ts < firstItemTs) firstItemTs = ts;
+      if (lastPhaseTs === undefined || ts > lastPhaseTs) lastPhaseTs = ts;
+    }
+    if (shownThinkingFor(item, narrationEnabled) !== "") {
+      hasThinking = true;
+    }
+    if (item.durationMs !== undefined && Number.isFinite(item.durationMs) && item.durationMs > 0) {
+      sumDurationMs += item.durationMs;
+      hasDurationMs = true;
+    }
+    if (item.thinkingMs !== undefined && Number.isFinite(item.thinkingMs) && item.thinkingMs > 0) {
+      thinkingMs += item.thinkingMs;
+      hasThinkingMs = true;
+    }
+  };
+
+  if (phaseBucket !== undefined) {
+    for (const item of phaseBucket.items) {
+      const ts = itemTimestamp(item);
+      if (ts !== undefined) {
+        if (firstItemTs === undefined || ts < firstItemTs) firstItemTs = ts;
+        if (lastPhaseTs === undefined || ts > lastPhaseTs) lastPhaseTs = ts;
+      }
+      if (item.kind === "tool") {
+        if (item.status === "running") activeTool = item;
+        if (
+          !nestedChildIds.has(item.id) &&
+          !isPinnedTool(item, replyWrites, councilWaves, pinnedToolItemId)
+        ) {
+          toolCount += 1;
+          if (item.status === "error") errorCount += 1;
+        }
+      } else if (item.kind === "assistant") {
+        recordAssistant(item);
+      }
+    }
+    if (phaseBucket.foldedReply !== undefined) {
+      recordAssistant(phaseBucket.foldedReply);
+    }
+  }
+
+  const startedAtMs = phaseBucket?.anchorTs ?? firstItemTs ?? fallbackStartedAtMs;
+  let elapsedMs: number | undefined;
+  if (!phaseIsWorking) {
+    if (startedAtMs !== undefined && lastPhaseTs !== undefined && lastPhaseTs > startedAtMs) {
+      elapsedMs = lastPhaseTs - startedAtMs;
+    } else if (hasDurationMs) {
+      elapsedMs = sumDurationMs;
+    }
+  }
+
+  const liveStatus = phaseIsWorking
     ? activeTool !== undefined
       ? activeToolLabel(activeTool)
       : "Thinking…"
@@ -685,11 +810,10 @@ function computeFullExchangeMetrics(
     toolCount,
     errorCount,
     hasThinking,
-    ...(firstTs !== undefined ? { startedAtMs: firstTs } : {}),
+    ...(startedAtMs !== undefined ? { startedAtMs } : {}),
     ...(elapsedMs !== undefined ? { elapsedMs } : {}),
     ...(hasThinkingMs ? { thinkingMs } : {}),
     ...(liveStatus !== undefined ? { liveStatus } : {}),
-    receipt,
   };
 }
 
@@ -764,20 +888,15 @@ export function buildCleanExchanges({
       userRun?.rows[0]?.item.id ??
       nonUserRows[0]?.item.id;
     const fullBucket = probeId !== undefined ? (fullBucketByItemId.get(probeId) ?? []) : [];
-    const metrics = computeFullExchangeMetrics(
-      fullBucket,
-      resolvedParentIdByChildId,
-      replyWrites,
-      narrationEnabled,
-      isWorking,
-      councilWaves,
-    );
+    const receipt = computeExchangeReceipt(fullBucket, councilWaves);
 
-    // 1. Identify `finalReply`: walk non-user rows backward.
-    //    When working, a prose assistant item is `finalReply` only if no running
-    //    tool or non-pinned tool work follows it. When settled, the last
-    //    prose-bearing assistant item is `finalReply`.
-    let finalReplyIndex = -1;
+    // 1. Identify every visible surface reply:
+    //    - Every completed, non-tool-calling, prose-bearing assistant reply stays
+    //      visible even when the session continues without a user message (e.g.
+    //      plan-mode reminder + ask, async wake, plan-review wake; issue #1874).
+    //    - Trailing fallback scan preserves streaming final replies and legacy /
+    //      synthetic assistant items that omit `stopReason`.
+    let fallbackReplyIndex = -1;
     let sawPostReplyWorkTool = false;
     for (let i = nonUserRows.length - 1; i >= 0; i -= 1) {
       const row = nonUserRows[i]!;
@@ -798,42 +917,61 @@ export function buildCleanExchanges({
       }
       if (item.kind === "assistant") {
         // An interrupted assistant reply did not answer (issue #1512): never
-        // select it as `finalReply`, and stop scanning so an earlier pre-tool
-        // assistant message is not falsely promoted either.
+        // select it as a fallback reply, and stop scanning so an earlier
+        // pre-tool assistant message is not falsely promoted either.
         if (item.interrupted === true) {
           break;
         }
         if (hasVisibleProse(item, narrationEnabled)) {
-          if (!isWorking || !sawPostReplyWorkTool) {
-            finalReplyIndex = i;
+          if (
+            (!isWorking || !sawPostReplyWorkTool) &&
+            (item.stopReason === undefined || !NON_ANSWER_STOP_REASONS.has(item.stopReason))
+          ) {
+            fallbackReplyIndex = i;
           }
           break;
         }
       }
     }
 
-    let exchangeInterrupted = false;
-    if (!isWorking && finalReplyIndex === -1) {
-      for (let i = nonUserRows.length - 1; i >= 0; i -= 1) {
-        const row = nonUserRows[i]!;
-        if (row.group === undefined && row.item.kind === "assistant") {
-          exchangeInterrupted = row.item.interrupted === true;
-          break;
-        }
+    const surfaceReplyIndices = new Set<number>();
+    const surfaceReplyIds = new Set<string>();
+    let lastSurfaceReplyIndex = -1;
+    for (let i = 0; i < nonUserRows.length; i += 1) {
+      const row = nonUserRows[i]!;
+      if (row.group !== undefined || row.item.kind !== "assistant") continue;
+      if (i === fallbackReplyIndex || isCompletedSurfaceReply(row.item, narrationEnabled)) {
+        surfaceReplyIndices.add(i);
+        surfaceReplyIds.add(row.item.id);
+        lastSurfaceReplyIndex = i;
       }
     }
 
-    const entries: CleanWorkEntry[] = [];
-    const pinnedRows: TranscriptRowEntry[] = [];
-    const postReplyPinnedRows: TranscriptRowEntry[] = [];
-    const surfaceReplies: CleanToolRepliesEntry[] = [];
-    const containedIds = new Set<string>();
+    const fullPhaseByItemId = partitionFullBucketPhases(
+      fullBucket,
+      surfaceReplyIds,
+      replyWrites,
+      narrationEnabled,
+      councilWaves,
+      pinnedToolItemId,
+    );
+
+    const exchangeKey = userRun?.key ?? nonUserRows[0]?.item.id ?? `exchange-${segIndex}`;
+    const blocks: CleanExchangeBlock[] = [];
+
+    let pendingEntries: CleanWorkEntry[] = [];
+    let pendingContainedIds = new Set<string>();
+    let pendingSurfaceReplies: CleanToolRepliesEntry[] = [];
     let hasSubstantiveWorkRow = false;
+    let phaseLastAssistantInterrupted = false;
+    let phaseAnchorKey = exchangeKey;
+    let phaseStartedAtFallbackMs: number | undefined =
+      userRun?.rows[0] !== undefined ? itemTimestamp(userRun.rows[0].item) : undefined;
     let currentTurn: { assistant?: AssistantItem; toolRows: TranscriptRowEntry[] } | null = null;
 
     const pushTurn = (turn: CleanWorkTurn) => {
-      entries.push(turn);
-      for (const id of turn.containedIds) containedIds.add(id);
+      pendingEntries.push(turn);
+      for (const id of turn.containedIds) pendingContainedIds.add(id);
     };
 
     const flushCurrentTurn = () => {
@@ -850,29 +988,78 @@ export function buildCleanExchanges({
       currentTurn = null;
     };
 
-    let finalReply: CleanExchange["finalReply"] = null;
-    if (finalReplyIndex !== -1) {
-      const finalItem = nonUserRows[finalReplyIndex]!.item as AssistantItem;
-      const thinking = shownThinkingFor(finalItem, narrationEnabled);
-      const thinkingFolded = thinking !== "";
-      finalReply = {
-        item: finalItem,
-        toolCallFollows: toolCardFollows.has(finalItem.id),
-        thinkingFolded,
-      };
-    }
+    const flushPhase = (phaseIsWorking: boolean, closedByReply: boolean) => {
+      flushCurrentTurn();
+      let phaseBucket: FullPhaseBucket | undefined;
+      for (const id of pendingContainedIds) {
+        const found = fullPhaseByItemId.get(id);
+        if (found !== undefined) {
+          phaseBucket = found;
+          break;
+        }
+      }
+      const metrics = computePhaseMetrics(
+        phaseBucket,
+        resolvedParentIdByChildId,
+        replyWrites,
+        narrationEnabled,
+        phaseIsWorking,
+        councilWaves,
+        pinnedToolItemId,
+        phaseStartedAtFallbackMs,
+      );
+      const phaseInterrupted = !phaseIsWorking && !closedByReply && phaseLastAssistantInterrupted;
+      const shouldEmitWork =
+        phaseIsWorking ||
+        phaseInterrupted ||
+        metrics.toolCount > 0 ||
+        metrics.hasThinking ||
+        hasSubstantiveWorkRow;
 
-    // 2. Classify every non-user row in original transcript order and partition
-    //    collapsed work into turns + ambient meta entries.
+      if (shouldEmitWork) {
+        blocks.push({
+          kind: "work",
+          key: phaseAnchorKey,
+          work: {
+            key: phaseAnchorKey,
+            entries: pendingEntries,
+            containedIds: pendingContainedIds,
+            toolCount: metrics.toolCount,
+            errorCount: metrics.errorCount,
+            hasThinking: metrics.hasThinking,
+            ...(metrics.startedAtMs !== undefined ? { startedAtMs: metrics.startedAtMs } : {}),
+            ...(metrics.elapsedMs !== undefined ? { elapsedMs: metrics.elapsedMs } : {}),
+            ...(metrics.thinkingMs !== undefined ? { thinkingMs: metrics.thinkingMs } : {}),
+            ...(metrics.liveStatus !== undefined ? { liveStatus: metrics.liveStatus } : {}),
+            ...(phaseInterrupted ? { interrupted: true } : {}),
+          },
+          isWorking: phaseIsWorking,
+        });
+      }
+      for (const entry of pendingSurfaceReplies) {
+        blocks.push({ kind: "surfaceReplies", key: `${entry.itemId}:replies`, entry });
+      }
+      pendingEntries = [];
+      pendingContainedIds = new Set<string>();
+      pendingSurfaceReplies = [];
+      hasSubstantiveWorkRow = false;
+      phaseLastAssistantInterrupted = false;
+    };
+
+    // 2. Classify every non-user row in original transcript order and emit
+    //    chronological blocks, flushing work phases at every surface reply or
+    //    pinned signal.
     for (let i = 0; i < nonUserRows.length; i += 1) {
       const row = nonUserRows[i]!;
-      if (i === finalReplyIndex) {
+      if (surfaceReplyIndices.has(i)) {
         flushCurrentTurn();
-        if (finalReply !== null && finalReply.thinkingFolded) {
-          const thinking = shownThinkingFor(finalReply.item, narrationEnabled);
+        const replyItem = row.item as AssistantItem;
+        const thinking = shownThinkingFor(replyItem, narrationEnabled);
+        const thinkingFolded = thinking !== "";
+        if (thinkingFolded) {
           pushTurn(
             finalizeTurn({
-              foldedThinking: { item: finalReply.item, text: thinking },
+              foldedThinking: { item: replyItem, text: thinking },
               toolRows: [],
               nestedItems,
               narrationEnabled,
@@ -880,6 +1067,19 @@ export function buildCleanExchanges({
           );
           hasSubstantiveWorkRow = true;
         }
+        flushPhase(false, true);
+        blocks.push({
+          kind: "reply",
+          key: replyItem.id,
+          reply: {
+            item: replyItem,
+            toolCallFollows: toolCardFollows.has(replyItem.id),
+            thinkingFolded,
+            isLastReply: i === lastSurfaceReplyIndex,
+          },
+        });
+        phaseAnchorKey = `${replyItem.id}:work`;
+        phaseStartedAtFallbackMs = itemTimestamp(replyItem);
         continue;
       }
 
@@ -891,11 +1091,10 @@ export function buildCleanExchanges({
       }
 
       if (isPinnedRow(row, replyWrites, councilWaves, pinnedToolItemId)) {
-        if (finalReplyIndex !== -1 && i > finalReplyIndex) {
-          postReplyPinnedRows.push(row);
-        } else {
-          pinnedRows.push(row);
-        }
+        flushPhase(false, false);
+        blocks.push({ kind: "pinned", key: row.item.id, row });
+        phaseAnchorKey = `${row.item.id}:work`;
+        phaseStartedAtFallbackMs = itemTimestamp(row.item);
         continue;
       }
 
@@ -904,13 +1103,13 @@ export function buildCleanExchanges({
           flushCurrentTurn();
         }
         const metaIds = new Set<string>([row.item.id]);
-        entries.push({
+        pendingEntries.push({
           kind: "meta",
           key: row.item.id,
           row,
           containedIds: metaIds,
         });
-        containedIds.add(row.item.id);
+        pendingContainedIds.add(row.item.id);
         if (row.item.kind === "notice") hasSubstantiveWorkRow = true;
         continue;
       }
@@ -919,6 +1118,7 @@ export function buildCleanExchanges({
         flushCurrentTurn();
         currentTurn = { assistant: row.item, toolRows: [] };
         hasSubstantiveWorkRow = true;
+        phaseLastAssistantInterrupted = row.item.interrupted === true;
         continue;
       }
 
@@ -931,7 +1131,7 @@ export function buildCleanExchanges({
         row.item.replies !== undefined &&
         row.item.replies.length > 0
       ) {
-        surfaceReplies.push({ itemId: row.item.id, replies: row.item.replies });
+        pendingSurfaceReplies.push({ itemId: row.item.id, replies: row.item.replies });
       }
 
       if (currentTurn === null) {
@@ -940,31 +1140,20 @@ export function buildCleanExchanges({
       currentTurn.toolRows.push(row);
       hasSubstantiveWorkRow = true;
     }
-    flushCurrentTurn();
 
-    const exchangeKey = userRun?.key ?? nonUserRows[0]?.item.id ?? `exchange-${segIndex}`;
-    const shouldShowWork =
-      isWorking ||
-      exchangeInterrupted ||
-      metrics.toolCount > 0 ||
-      metrics.hasThinking ||
-      hasSubstantiveWorkRow;
-
-    const work: CleanExchangeWork | null = shouldShowWork
-      ? {
-          key: exchangeKey,
-          entries,
-          containedIds,
-          toolCount: metrics.toolCount,
-          errorCount: metrics.errorCount,
-          hasThinking: metrics.hasThinking,
-          ...(metrics.startedAtMs !== undefined ? { startedAtMs: metrics.startedAtMs } : {}),
-          ...(metrics.elapsedMs !== undefined ? { elapsedMs: metrics.elapsedMs } : {}),
-          ...(metrics.thinkingMs !== undefined ? { thinkingMs: metrics.thinkingMs } : {}),
-          ...(metrics.liveStatus !== undefined ? { liveStatus: metrics.liveStatus } : {}),
-          ...(exchangeInterrupted ? { interrupted: true } : {}),
-        }
-      : null;
+    // Flush any trailing work phase (or emit an empty live work disclosure when
+    // the exchange is actively working and not already ending on a running
+    // pinned card or actively streaming surface reply).
+    const lastBlock = blocks.at(-1);
+    const endsOnRunningPinnedTool =
+      lastBlock?.kind === "pinned" &&
+      lastBlock.row.item.kind === "tool" &&
+      lastBlock.row.item.status === "running";
+    const endsOnStreamingReply =
+      lastBlock?.kind === "reply" && lastBlock.reply.item.streaming === true;
+    const trailingPhaseWorking =
+      isWorking && !endsOnRunningPinnedTool && !endsOnStreamingReply;
+    flushPhase(trailingPhaseWorking, false);
 
     // 3. Attach the matching ExchangeChanges rollup.
     let changes: ExchangeChanges | undefined;
@@ -980,12 +1169,8 @@ export function buildCleanExchanges({
     return {
       key: exchangeKey,
       userRun,
-      work,
-      finalReply,
-      pinnedRows,
-      postReplyPinnedRows,
-      surfaceReplies,
-      receipt: metrics.receipt,
+      blocks,
+      receipt,
       ...(changes !== undefined ? { changes } : {}),
       isWorking,
     };
@@ -1135,10 +1320,69 @@ function sameWork(a: CleanExchangeWork, b: CleanExchangeWork): boolean {
   return sameReadonlySet(a.containedIds, b.containedIds);
 }
 
+function sameSurfaceRepliesEntry(a: CleanToolRepliesEntry, b: CleanToolRepliesEntry): boolean {
+  if (a === b) return true;
+  if (a.itemId !== b.itemId || a.replies.length !== b.replies.length) return false;
+  for (let i = 0; i < a.replies.length; i += 1) {
+    if (a.replies[i] !== b.replies[i]) return false;
+  }
+  return true;
+}
+
+function sameBlock(a: CleanExchangeBlock, b: CleanExchangeBlock): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.key !== b.key) return false;
+  switch (a.kind) {
+    case "work":
+      return b.kind === "work" && a.isWorking === b.isWorking && sameWork(a.work, b.work);
+    case "pinned":
+      return b.kind === "pinned" && sameTranscriptRowEntry(a.row, b.row);
+    case "surfaceReplies":
+      return b.kind === "surfaceReplies" && sameSurfaceRepliesEntry(a.entry, b.entry);
+    case "reply":
+      return (
+        b.kind === "reply" &&
+        a.reply.item === b.reply.item &&
+        a.reply.toolCallFollows === b.reply.toolCallFollows &&
+        a.reply.thinkingFolded === b.reply.thinkingFolded &&
+        a.reply.isLastReply === b.reply.isLastReply
+      );
+  }
+}
+
+function reconcileBlocks(
+  prevBlocks: readonly CleanExchangeBlock[],
+  nextBlocks: readonly CleanExchangeBlock[],
+): readonly CleanExchangeBlock[] {
+  if (prevBlocks.length === nextBlocks.length) {
+    let allSame = true;
+    for (let i = 0; i < nextBlocks.length; i += 1) {
+      if (!sameBlock(prevBlocks[i]!, nextBlocks[i]!)) {
+        allSame = false;
+        break;
+      }
+    }
+    if (allSame) return prevBlocks;
+  }
+  const prevByKey = new Map<string, CleanExchangeBlock>();
+  for (const block of prevBlocks) prevByKey.set(`${block.kind}:${block.key}`, block);
+  let reused = false;
+  const merged = nextBlocks.map((block) => {
+    const prevBlock = prevByKey.get(`${block.kind}:${block.key}`);
+    if (prevBlock !== undefined && sameBlock(prevBlock, block)) {
+      reused = true;
+      return prevBlock;
+    }
+    return block;
+  });
+  return reused ? merged : nextBlocks;
+}
+
 /**
- * Preserves prior `work` and `receipt` object references on settled exchanges
- * whose derived outputs did not change, so `React.memo` on historical
- * `ExchangeWorkDisclosure` and `TranscriptRow` holds across streaming ticks.
+ * Preserves prior `blocks` (including `work` disclosures) and `receipt` object
+ * references on settled exchanges whose derived outputs did not change, so
+ * `React.memo` on historical `ExchangeWorkDisclosure` and `TranscriptRow`
+ * holds across streaming ticks.
  */
 export function reconcileCleanExchanges(
   prev: readonly CleanExchange[] | null,
@@ -1155,13 +1399,10 @@ export function reconcileCleanExchanges(
     if (prevEx === undefined || prevEx.isWorking) continue;
 
     const receipt = sameReceipt(prevEx.receipt, nextEx.receipt) ? prevEx.receipt : nextEx.receipt;
-    const work =
-      prevEx.work !== null && nextEx.work !== null && sameWork(prevEx.work, nextEx.work)
-        ? prevEx.work
-        : nextEx.work;
+    const blocks = reconcileBlocks(prevEx.blocks, nextEx.blocks);
 
-    if (receipt !== nextEx.receipt || work !== nextEx.work) {
-      next[i] = { ...nextEx, receipt, work };
+    if (receipt !== nextEx.receipt || blocks !== nextEx.blocks) {
+      next[i] = { ...nextEx, receipt, blocks };
     }
   }
   return next;

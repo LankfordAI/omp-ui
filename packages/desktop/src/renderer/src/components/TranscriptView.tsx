@@ -3680,61 +3680,60 @@ export function TranscriptView({
                     )}
                   </div>
                 )}
-                {exchange.work !== null && (
-                  <ExchangeWorkDisclosure
-                    work={exchange.work}
-                    isWorking={exchange.isWorking}
-                    liveRetry={exchange.isWorking ? liveRetry : undefined}
-                    streamStallMs={exchange.isWorking ? streamStallMs : undefined}
-                    requestStartedAt={exchange.isWorking ? requestStartedAt : undefined}
-                    findActiveId={find?.activeId}
-                    findNonce={find?.nonce}
-                    revealId={reveal?.id}
-                    revealSeq={reveal?.seq}
-                    hostByChildId={nesting.hostByChildId}
-                    findClassById={findClassById}
-                    renderTurnBody={renderCleanWorkTurn}
-                    renderMetaRow={renderCleanMetaRow}
-                  />
-                )}
-                {exchange.pinnedRows.length > 0 && (
-                  <div className="flex flex-col gap-1.5">
-                    {exchange.pinnedRows.map((row, i) => renderCleanRow(row, i))}
-                  </div>
-                )}
-                {exchange.surfaceReplies.length > 0 && (
-                  <div className="flex flex-col gap-1.5">
-                    {exchange.surfaceReplies.map((entry) => (
-                      <ToolReplies key={`${entry.itemId}:replies`} replies={entry.replies} />
-                    ))}
-                  </div>
-                )}
-                {exchange.finalReply !== null && (
-                  <div
-                    data-item-id={exchange.finalReply.item.id}
-                    className={findClassById?.get(exchange.finalReply.item.id)}
-                  >
-                    <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
-                      <TranscriptRow
-                        item={exchange.finalReply.item}
-                        count={1}
-                        first={true}
-                        tabId={tabId}
-                        replyWrites={replyWrites}
-                        toolCallFollows={exchange.finalReply.toolCallFollows}
-                        artifactDeferred={false}
-                        clean={true}
-                        suppressThinking={exchange.finalReply.thinkingFolded}
-                        exchangeReceipt={exchange.receipt}
-                      />
-                    </ErrorBoundary>
-                  </div>
-                )}
-                {exchange.postReplyPinnedRows.length > 0 && (
-                  <div className="mt-1 flex flex-col gap-2">
-                    {exchange.postReplyPinnedRows.map((row, i) => renderCleanRow(row, i))}
-                  </div>
-                )}
+                {exchange.blocks.map((block) => {
+                  switch (block.kind) {
+                    case "work":
+                      return (
+                        <ExchangeWorkDisclosure
+                          key={block.key}
+                          work={block.work}
+                          isWorking={block.isWorking}
+                          liveRetry={block.isWorking ? liveRetry : undefined}
+                          streamStallMs={block.isWorking ? streamStallMs : undefined}
+                          requestStartedAt={block.isWorking ? requestStartedAt : undefined}
+                          findActiveId={find?.activeId}
+                          findNonce={find?.nonce}
+                          revealId={reveal?.id}
+                          revealSeq={reveal?.seq}
+                          hostByChildId={nesting.hostByChildId}
+                          findClassById={findClassById}
+                          renderTurnBody={renderCleanWorkTurn}
+                          renderMetaRow={renderCleanMetaRow}
+                        />
+                      );
+                    case "pinned":
+                      return renderCleanRow(block.row, 0);
+                    case "surfaceReplies":
+                      return (
+                        <div key={block.key} className="flex flex-col gap-1.5">
+                          <ToolReplies replies={block.entry.replies} />
+                        </div>
+                      );
+                    case "reply":
+                      return (
+                        <div
+                          key={block.key}
+                          data-item-id={block.reply.item.id}
+                          className={findClassById?.get(block.reply.item.id)}
+                        >
+                          <ErrorBoundary fallback={(error) => <BrokenRow error={error} />}>
+                            <TranscriptRow
+                              item={block.reply.item}
+                              count={1}
+                              first={true}
+                              tabId={tabId}
+                              replyWrites={replyWrites}
+                              toolCallFollows={block.reply.toolCallFollows}
+                              artifactDeferred={false}
+                              clean={true}
+                              suppressThinking={block.reply.thinkingFolded}
+                              exchangeReceipt={block.reply.isLastReply ? exchange.receipt : undefined}
+                            />
+                          </ErrorBoundary>
+                        </div>
+                      );
+                  }
+                })}
                 {exchange.changes !== undefined && (
                   <div data-item-id={`${exchange.changes.anchorId}:receipt`}>
                     <ExchangeChangesCard

@@ -4338,6 +4338,118 @@ describe("TranscriptView request telemetry & live retry/stall (issue #1625)", ()
     act(() => root.unmount());
     el.remove();
   });
+
+  it("keeps a completed assistant reply visible in DOM order when plan mode continues into a running ask call (#1874)", () => {
+    applyTranscriptStyle("clean");
+    useStore.setState({
+      state: backendState({ transcriptStyle: "clean" }),
+      rpc: { "tab-qwen4": rpcTabState({ status: "running", busy: true }) },
+    });
+    const phase1Items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "What configs do we have for Qwen4?", timestamp: 1_000 },
+      {
+        kind: "assistant",
+        id: "a-tc1",
+        text: "",
+        thinking: "Checking models directory.",
+        narration: "",
+        streaming: false,
+        stopReason: "toolUse",
+        timestamp: 2_000,
+      },
+      tool("t1", "bash", { command: "ls models/" }, { timestamp: 3_000 }),
+      tool("t2", "bash", { command: "cat models/qwen4.yml" }, { timestamp: 5_000 }),
+      {
+        kind: "assistant",
+        id: "a-answer",
+        text: "Three Qwen4 configs exist.",
+        thinking: "Summarize the configs.",
+        narration: "",
+        streaming: false,
+        stopReason: "stop",
+        timestamp: 10_000,
+        model: "deepseek-v4.1",
+        usage: { input: 100, output: 40, cacheRead: 0, cacheWrite: 0, total: 140, cost: 0.01 },
+      },
+      {
+        kind: "assistant",
+        id: "a-tc2",
+        text: "",
+        thinking: "Plan mode requires ask or propose.",
+        narration: "",
+        streaming: false,
+        stopReason: "toolUse",
+        timestamp: 14_000,
+        thinkingMs: 5_000,
+      },
+      tool("t-ask", "ask", { i: "Clarifying whether Qwen4 configs need a change", html: "<form/>" }, { status: "running", timestamp: 14_500 }),
+    ];
+
+    const { el, root } = render(phase1Items, "tab-qwen4");
+
+    // Completed answer is directly visible on the surface, never collapsed into work.
+    expect(el.textContent).toContain("Three Qwen4 configs exist.");
+    const exchangeEl = el.querySelector<HTMLElement>('[data-clean-exchange="u1"]')!;
+    const children = [...exchangeEl.children];
+    const work0 = el.querySelector<HTMLElement>('[data-exchange-work="u1"]')!;
+    const answerEl = el.querySelector<HTMLElement>('[data-item-id="a-answer"]')!;
+    const work1 = el.querySelector<HTMLElement>('[data-exchange-work="a-answer:work"]')!;
+    const askEl = el.querySelector<HTMLElement>('[data-item-id="t-ask"]')!;
+
+    expect(work0).not.toBeNull();
+    expect(answerEl).not.toBeNull();
+    expect(work1).not.toBeNull();
+    expect(askEl).not.toBeNull();
+    // Phase 0 settled as Worked (not Working) with 2 steps, collapsed.
+    const work0Btn = work0.querySelector<HTMLButtonElement>(":scope > button")!;
+    expect(work0Btn.getAttribute("aria-expanded")).toBe("false");
+    expect(work0Btn.textContent).toContain("Worked for 9s");
+    expect(work0Btn.textContent).toContain("2 steps");
+    expect(work0Btn.textContent).not.toContain("Working");
+
+    // Chronological DOM order: user -> work0 -> answer -> work1 -> ask.
+    expect(children.indexOf(work0)).toBeLessThan(children.indexOf(answerEl));
+    expect(children.indexOf(answerEl)).toBeLessThan(children.indexOf(work1));
+    expect(children.indexOf(work1)).toBeLessThan(children.indexOf(askEl));
+    // No spurious trailing Working block after the running ask card.
+    expect(el.querySelectorAll("[data-exchange-work]")).toHaveLength(2);
+
+    // After ask settles and a second completed reply lands, both replies remain visible
+    // and only the last reply receives the aggregated exchange receipt.
+    useStore.setState({
+      state: backendState({ transcriptStyle: "clean" }),
+      rpc: { "tab-qwen4": rpcTabState({ status: "ready", busy: false }) },
+    });
+    const phase2Items: RenderItem[] = [
+      ...phase1Items.slice(0, -1),
+      tool("t-ask", "ask", { i: "Clarifying whether Qwen4 configs need a change", html: "<form/>" }, { status: "done", timestamp: 14_500 }),
+      {
+        kind: "assistant",
+        id: "a-answer-2",
+        text: "Nothing further, then.",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        stopReason: "stop",
+        timestamp: 20_000,
+        model: "deepseek-v4.1",
+        usage: { input: 200, output: 20, cacheRead: 0, cacheWrite: 0, total: 220, cost: 0.02 },
+      },
+    ];
+    act(() => {
+      root.render(<TranscriptView items={phase2Items} tabId="tab-qwen4" />);
+    });
+
+    expect(el.textContent).toContain("Three Qwen4 configs exist.");
+    expect(el.textContent).toContain("Nothing further, then.");
+    const answer1Toggle = el.querySelector<HTMLButtonElement>('[data-item-id="a-answer"] [data-clean-receipt-toggle]')!;
+    const answer2Toggle = el.querySelector<HTMLButtonElement>('[data-item-id="a-answer-2"] [data-clean-receipt-toggle]')!;
+    click(answer1Toggle);
+    expect(el.querySelector('[data-item-id="a-answer"] [data-usage-receipt]')?.textContent).toContain("$0.01");
+    click(answer2Toggle);
+    expect(el.querySelector('[data-item-id="a-answer-2"] [data-usage-receipt]')?.textContent).toContain("$0.03");
+    act(() => root.unmount());
+  });
 });
 
 describe("TranscriptView step summaries (#1689)", () => {
