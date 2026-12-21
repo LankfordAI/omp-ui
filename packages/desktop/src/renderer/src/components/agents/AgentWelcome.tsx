@@ -4,7 +4,7 @@ import { parseLocalChecklist } from "@omp-ui/core/agents/templates";
 import { shortModelLabel } from "../../lib/format";
 import { thinkingDisplayLabel } from "../../lib/thinking-labels";
 import { useStore } from "../../store";
-import { Button } from "../ui";
+import { Button, Chip, Label } from "../ui";
 import { agentCommand, refOf } from "./actions";
 import { AgentMark } from "./AgentMark";
 import {
@@ -13,7 +13,7 @@ import {
   useAgentHostCatalog,
   useAgentHostFavorites,
 } from "./AgentModelControl";
-import { localZone } from "./HomeControls";
+import { field, localZone, sectionCard, subCard } from "./HomeControls";
 
 const STARTER_NOTES = `Send revised timeline to Sam by Friday
 Done: book dentist appointment
@@ -176,43 +176,43 @@ export function AgentWelcome({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
-      <div className="mx-auto max-w-2xl space-y-6">
-        <header className="flex flex-wrap items-center gap-4">
+    <div className="stage-surface min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+      <div className="mx-auto max-w-2xl space-y-5">
+        <header className={`${sectionCard} edge-lit flex flex-wrap items-center gap-4`}>
           <AgentMark profile={{ mark: "apex", accent: "signal", imageDigest: null }} size={64} busy={false} decorative />
           <div className="min-w-0 flex-1 space-y-1">
             <h2 className="font-display text-2xl font-semibold text-ink">Meet {name.trim() || "Atlas"}</h2>
-            <p className="text-sm text-ink-mid">
+            <p className="text-sm leading-relaxed text-ink-mid">
               Start with a useful result without a project, schedule, or connected account. Nothing is saved or sent until you confirm below.
             </p>
           </div>
         </header>
 
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Quick starting points">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Quick starting points">
           <Button
-            size="sm"
-            variant={selectedPrompt === "promises" ? "solid" : "ghost"}
+            size="xs"
+            selected={selectedPrompt === "promises"}
             onClick={() => setSelectedPrompt("promises")}
           >
             Find things I promised to do
           </Button>
           <Button
-            size="sm"
-            variant={selectedPrompt === "takeon" ? "solid" : "ghost"}
+            size="xs"
+            selected={selectedPrompt === "takeon"}
             onClick={() => { setSelectedPrompt("takeon"); onBrowseTemplates(); }}
           >
             Show me what you can take on
           </Button>
           <Button
-            size="sm"
-            variant={selectedPrompt === "morning" ? "solid" : "ghost"}
+            size="xs"
+            selected={selectedPrompt === "morning"}
             onClick={() => setSelectedPrompt("morning")}
           >
             Show me a morning with you
           </Button>
           <Button
-            size="sm"
-            variant={selectedPrompt === "custom" ? "solid" : "ghost"}
+            size="xs"
+            selected={selectedPrompt === "custom"}
             onClick={() => setSelectedPrompt("custom")}
           >
             Ask in your own words
@@ -220,8 +220,8 @@ export function AgentWelcome({
         </div>
 
         {selectedPrompt === "promises" && (
-          <section className="space-y-3 rounded-lg border border-line bg-surface p-4">
-            <div className="flex items-center justify-between gap-2">
+          <section className={`${sectionCard} space-y-3`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-ink">Local checklist preview (free, no model call)</h3>
               <span className="text-xs text-ink-dim">One item per line · Done: and [x] ignored</span>
             </div>
@@ -230,7 +230,7 @@ export function AgentWelcome({
               rows={5}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-md border border-line bg-void p-2.5 font-mono text-xs text-ink"
+              className={`${field} mt-0 font-mono text-xs`}
             />
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-ink-mid">
@@ -244,7 +244,7 @@ export function AgentWelcome({
                     const checked = !deselected.has(item.id);
                     return (
                       <li key={item.id}>
-                        <label className="flex min-h-9 cursor-pointer items-center gap-2 rounded px-1.5 text-sm hover:bg-hover">
+                        <label className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-sm hover:bg-hover">
                           <input type="checkbox" checked={checked} onChange={() => toggleItem(item.id)} />
                           <span className={checked ? "text-ink" : "text-ink-dim line-through"}>{item.text}</span>
                         </label>
@@ -258,42 +258,56 @@ export function AgentWelcome({
         )}
 
         {selectedPrompt === "morning" && (
-          <section className="space-y-2 rounded-lg border border-line bg-surface p-4 text-sm text-ink-mid">
-            <h3 className="font-semibold text-ink">Example morning briefing (static preview)</h3>
-            <p>Once created, a morning briefing aggregates waiting decisions, deadlines, and any sources you explicitly attach — never private sessions.</p>
-            <ul className="list-disc pl-5 text-xs space-y-1">
-              <li>Needs you: 1 pending approval before a scheduled check runs</li>
-              <li>Today’s focus: 2 follow-ups due before 16:00</li>
-              <li>Quiet watches: All checked sources unchanged</li>
-            </ul>
+          <section className={`${sectionCard} space-y-3 text-sm text-ink-mid`}>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-semibold text-ink">Example morning briefing</h3>
+              <Chip>Static preview</Chip>
+            </div>
+            <p className="text-xs leading-relaxed">
+              Once created, a morning briefing aggregates waiting decisions, deadlines, and any sources you explicitly attach — never private sessions.
+            </p>
+            <div className="grid gap-2 sm:grid-cols-3 text-xs">
+              <div className={subCard}>
+                <Label>Needs you</Label>
+                <p className="mt-1 text-ink">1 pending approval before a scheduled check runs</p>
+              </div>
+              <div className={subCard}>
+                <Label>Today’s focus</Label>
+                <p className="mt-1 text-ink">2 follow-ups due before 16:00</p>
+              </div>
+              <div className={subCard}>
+                <Label>Quiet watches</Label>
+                <p className="mt-1 text-ink">All checked sources unchanged</p>
+              </div>
+            </div>
           </section>
         )}
 
         {selectedPrompt === "custom" && (
-          <section className="space-y-2 rounded-lg border border-line bg-surface p-4">
-            <label className="grid gap-1 text-sm text-ink">
+          <section className={`${sectionCard} space-y-2`}>
+            <label className="grid gap-1 text-xs font-medium text-ink-mid">
               First message (runs one paid model turn after creation if a model is selected)
               <textarea
                 rows={3}
                 value={customText}
                 onChange={(e) => setCustomText(e.target.value)}
                 placeholder="Help me organize my week around three priorities…"
-                className="w-full rounded-md border border-line bg-void p-2 text-sm text-ink"
+                className={field}
               />
             </label>
           </section>
         )}
 
-        <section className="space-y-3 rounded-lg border border-line-strong bg-raised p-4 text-sm">
+        <section className="edge-lit space-y-3 rounded-xl border border-line-strong bg-raised p-4 text-sm">
           <h3 className="font-semibold text-ink">Review before creating</h3>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="grid gap-1 text-xs text-ink-mid">
+            <label className="grid gap-1 text-xs font-medium text-ink-mid">
               Assistant name
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 maxLength={80}
-                className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
+                className={field}
               />
             </label>
             <div className="grid gap-1 text-xs text-ink-mid">

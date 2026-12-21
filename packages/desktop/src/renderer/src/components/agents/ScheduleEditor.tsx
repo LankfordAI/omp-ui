@@ -1,9 +1,11 @@
 import { useId, useState } from "react";
 import type { AgentIntent, AgentSchedule, Receipt } from "@omp-ui/core/agents/types";
 import type { RoutineRecord } from "@omp-ui/core/routine";
+import { Markdown } from "../Markdown";
 import { describeSchedule, formatWhenInZone, isLiveRunOutcome } from "../routines/routine-format";
 import { FIELD } from "../settings/rows";
 import { Button, Modal } from "../ui";
+import { subCard } from "./HomeControls";
 import { ScheduleFields } from "./ScheduleFields";
 import { ScheduleHistory } from "./ScheduleHistory";
 import { useOwnerRoutines, useWorkCommand, WorkLimits, type ItemProps, type ScheduleOwner } from "./ScheduleOwner";
@@ -48,10 +50,10 @@ function TransferReview({ owner, page, busy, submit }: {
       </label>
       {problem && <p role="status" className="text-copper">{problem}</p>}
       {source && !problem && (receipt?.reason && /^[a-f0-9]{64}$/.test(receipt.id) ? (
-        <section className="space-y-2">
-          <h3 className="font-medium text-ink">Policy changes for {source.name}</h3>
-          <p className="whitespace-pre-wrap border-l-2 border-copper pl-3 text-sm leading-relaxed">{receipt.reason}</p>
-          <Button variant="solid" disabled={busy} onClick={() => {
+        <section className="space-y-2.5 rounded-lg border border-copper-dim/60 bg-copper-wash/30 p-3">
+          <h3 className="font-semibold text-ink">Policy changes for {source.name}</h3>
+          <p className="whitespace-pre-wrap text-xs leading-relaxed text-ink-mid">{receipt.reason}</p>
+          <Button size="xs" variant="solid" disabled={busy} onClick={() => {
             setReview(null);
             void submit({ action: "associate", routineId: id, digest: receipt.id });
           }}>Confirm transfer</Button>
@@ -101,14 +103,23 @@ export function ScheduleEditor({ item, agent, page, current, history, onClose }:
         <p className="line-clamp-2 [overflow-wrap:anywhere]">{item.summary}</p>
       </header>
       <div className="min-h-0 space-y-3 overflow-y-auto p-4 [overflow-wrap:anywhere]">
-        {current && <div className="space-y-1">
-          <p className="font-medium text-ink">{cadence(current)}</p>
-          <p>{!current.enabled ? "Paused" : current.nextAt === null ? "No next run" : `Next: ${formatWhenInZone(current.nextAt, current.timeZone)}`}
-            {current.locked && " · Operator locked"}{linked && " · Original Routine retained and disabled"}</p>
-        </div>}
+        {current && (
+          <div className={`${subCard} space-y-1 text-xs`}>
+            <p className="font-semibold text-ink">{cadence(current)}</p>
+            <p className="text-ink-dim">
+              {!current.enabled ? "Paused" : current.nextAt === null ? "No next run" : `Next: ${formatWhenInZone(current.nextAt, current.timeZone)}`}
+              {current.locked && " · Operator locked"}
+              {linked && " · Original Routine retained and disabled"}
+            </p>
+          </div>
+        )}
         <WorkLimits agent={agent} page={page} />
-        {blocked && <p className="text-copper">{blocked}</p>}
-        {item.result && <p>{item.result}</p>}
+        {blocked && <p className="text-xs text-copper">{blocked}</p>}
+        {item.result && (
+          <div className={`${subCard} text-xs text-ink`}>
+            <Markdown text={item.result} compact allowHtmlPlan={false} />
+          </div>
+        )}
         {stale && !busy && panel !== "history" ? (
           <p role="alert">This work changed. Close and reopen to review the latest version.</p>
         ) : panel === "history" ? (
@@ -125,18 +136,26 @@ export function ScheduleEditor({ item, agent, page, current, history, onClose }:
           </div>
         ) : (
           <>
-            {panel === "overview" && current && <div className="flex flex-wrap gap-2">
-              <Button disabled={!canEdit} onClick={() => current.enabled ? void submit({ action: "run" }) : show("run")}>Run now</Button>
-              <Button disabled={!canEdit} onClick={async () => setStatus((await submit({ action: "dryRun" }))?.reason ?? null)}>Dry run</Button>
-              <Button disabled={!canEdit} onClick={() => show("edit")}>Edit schedule</Button>
-              {current.enabled ? <Button disabled={!canStop} onClick={() => void submit({ action: "pause" })}>Pause</Button>
-                : <Button disabled={!canEdit} onClick={() => void submit({ action: "upsert", value: {
-                  schedule: current.schedule, timeZone: current.timeZone, enabled: true, locked: current.locked,
-                } })}>Resume schedule</Button>}
-              <Button disabled={!canStop} onClick={() => void submit({ action: "stop" })}>Stop</Button>
-              {linked ? <Button disabled={!canStop || !!owner.blocked} onClick={() => show("unlink")}>Unlink Routine</Button>
-                : <Button tone="rose" disabled={!canStop} onClick={() => show("delete")}>Delete</Button>}
-            </div>}
+            {panel === "overview" && current && (
+              <div className="flex flex-wrap gap-2">
+                <Button size="xs" variant="solid" disabled={!canEdit} onClick={() => current.enabled ? void submit({ action: "run" }) : show("run")}>Run now</Button>
+                <Button size="xs" variant="outline" disabled={!canEdit} onClick={async () => setStatus((await submit({ action: "dryRun" }))?.reason ?? null)}>Dry run</Button>
+                <Button size="xs" variant="outline" disabled={!canEdit} onClick={() => show("edit")}>Edit schedule</Button>
+                {current.enabled ? (
+                  <Button size="xs" variant="ghost" disabled={!canStop} onClick={() => void submit({ action: "pause" })}>Pause</Button>
+                ) : (
+                  <Button size="xs" variant="outline" disabled={!canEdit} onClick={() => void submit({ action: "upsert", value: {
+                    schedule: current.schedule, timeZone: current.timeZone, enabled: true, locked: current.locked,
+                  } })}>Resume schedule</Button>
+                )}
+                <Button size="xs" variant="ghost" disabled={!canStop} onClick={() => void submit({ action: "stop" })}>Stop</Button>
+                {linked ? (
+                  <Button size="xs" variant="ghost" disabled={!canStop || !!owner.blocked} onClick={() => show("unlink")}>Unlink Routine</Button>
+                ) : (
+                  <Button size="xs" variant="ghost" tone="rose" disabled={!canStop} onClick={() => show("delete")}>Delete</Button>
+                )}
+              </div>
+            )}
             {!blocked && panel === "edit" && <ScheduleFields current={current} defaultZone={agent.timeZone} busy={busy}
               onSubmit={async (action, value) => (await submit({ action, value }))?.reason ?? null} />}
             {!blocked && panel === "transfer" && <TransferReview page={page} owner={owner} busy={busy} submit={submit} />}

@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { AgentExchange } from "@omp-ui/core/agents/types";
 import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
 import { useStore } from "../../store";
+import { Markdown } from "../Markdown";
 import { Button, Chip, ConfirmDialog } from "../ui";
 import { agentCommand } from "./actions";
 import { AgentMark } from "./AgentMark";
@@ -91,8 +92,8 @@ export function AgentExchangeRow({
       <p className="mt-1.5 text-xs text-ink-dim">Question: {exchange.question}</p>
 
       {exchange.reply && (
-        <div className="mt-2 whitespace-pre-wrap break-words rounded-md bg-void/70 p-2.5 text-sm text-ink">
-          {exchange.reply}
+        <div className="mt-2 rounded-md border border-line-soft bg-surface/90 p-3 text-sm text-ink">
+          <Markdown text={exchange.reply} compact allowHtmlPlan={false} />
         </div>
       )}
 

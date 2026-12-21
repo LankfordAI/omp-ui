@@ -11,9 +11,11 @@ import {
 import { cn } from "../../lib/cn";
 import { useCompactShell } from "../../lib/responsive";
 import { useStore } from "../../store";
-import { Button, Chip } from "../ui";
+import { Markdown } from "../Markdown";
+import { Button, Chip, IconSearch, Label } from "../ui";
 import { agentCommand, refOf } from "./actions";
 import { AgentMark } from "./AgentMark";
+import { compactField, field, sectionCard, subCard } from "./HomeControls";
 import { JobSetup } from "./JobSetup";
 
 type FilterKey = "all" | "ready" | "no-connections" | "popular" | "mine" | "community";
@@ -258,15 +260,18 @@ export function TemplateBrowser({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2">
-        <input
-          type="search"
-          aria-label="Search templates"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search jobs & templates…"
-          className="min-w-44 flex-1 rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
-        />
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-sunken/50 px-4 py-2">
+        <div className="relative min-w-44 flex-1">
+          <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
+          <input
+            type="search"
+            aria-label="Search templates"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search jobs & templates…"
+            className={cn(compactField, "w-full pl-7")}
+          />
+        </div>
         <div className="flex flex-wrap gap-1" role="group" aria-label="Template filters">
           {([
             ["all", "Recommended"],
@@ -276,34 +281,32 @@ export function TemplateBrowser({
             ["mine", "My templates"],
             ["community", "Community"],
           ] as Array<[FilterKey, string]>).map(([k, label]) => (
-            <button
+            <Button
               key={k}
-              type="button"
-              aria-pressed={filter === k}
+              size="xs"
+              selected={filter === k}
               onClick={() => setFilter(k)}
-              className={cn(
-                "min-h-9 rounded-md px-2.5 text-xs font-medium",
-                filter === k ? "bg-raised text-ink ring-1 ring-line-strong" : "text-ink-dim hover:bg-hover hover:text-ink",
-              )}
             >
               {label}
-            </button>
+            </Button>
           ))}
         </div>
-        <Button size="xs" variant="ghost" onClick={() => setDescribing(!describing)}>Describe a job</Button>
-        <Button size="xs" variant="ghost" onClick={() => setImporting(!importing)}>Import JSON</Button>
-        <Button size="xs" variant="ghost" onClick={onSelectBlank}>Blank agent</Button>
+        <div className="flex flex-wrap items-center gap-1">
+          <Button size="xs" variant="ghost" onClick={() => setDescribing(!describing)}>Describe a job</Button>
+          <Button size="xs" variant="ghost" onClick={() => setImporting(!importing)}>Import JSON</Button>
+          <Button size="xs" variant="outline" onClick={onSelectBlank}>Blank agent</Button>
+        </div>
       </div>
 
       {describing && (
-        <div className="shrink-0 space-y-2 border-b border-line bg-sunken px-4 py-3 text-xs">
+        <div className="shrink-0 space-y-2 border-b border-line bg-sunken/80 px-4 py-3 text-xs">
           <p className="font-medium text-ink">Describe a job (explicitly confirmed read-only template draft)</p>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <input
               value={goalText}
               onChange={(e) => setGoalText(e.target.value)}
               placeholder="Example: Every Monday morning summarize open bug issues in my selected project…"
-              className="flex-1 rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
+              className={`${field} mt-0 min-w-52 flex-1`}
             />
             <Button size="xs" variant="solid" onClick={() => void submitDescribeGoal()}>Draft</Button>
             <Button size="xs" variant="ghost" onClick={() => setDescribing(false)}>Cancel</Button>
@@ -312,17 +315,17 @@ export function TemplateBrowser({
       )}
 
       {importing && (
-        <div className="shrink-0 space-y-2 border-b border-line bg-sunken px-4 py-3 text-xs">
+        <div className="shrink-0 space-y-2 border-b border-line bg-sunken/80 px-4 py-3 text-xs">
           <p className="font-medium text-ink">Import versioned JSON template (validated, no credentials or executable code)</p>
           <textarea
             rows={4}
             value={importJson}
             onChange={(e) => setImportJson(e.target.value)}
             placeholder='{"schema":1,"id":"my-job","version":1,...}'
-            className="w-full rounded-md border border-line bg-void p-2 font-mono text-xs text-ink"
+            className={`${field} mt-0 font-mono text-xs`}
           />
           <div className="flex gap-2">
-            <Button size="xs" variant="solid" onClick={() => void importTemplate()}>Validate & import</Button>
+            <Button size="xs" variant="solid" onClick={() => void importTemplate()}>Validate &amp; import</Button>
             <Button size="xs" variant="ghost" onClick={() => setImporting(false)}>Cancel</Button>
           </div>
         </div>
@@ -489,19 +492,19 @@ export function TemplateBrowser({
         )}
 
         {(!compact || narrowDetail) && selected && (
-          <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="stage-surface min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
             <div className="mx-auto max-w-2xl space-y-5">
               {compact && (
                 <Button size="xs" variant="ghost" onClick={() => setNarrowDetail(false)}>Back to catalog</Button>
               )}
-              <header className="flex items-start gap-3">
+              <header className={`${sectionCard} edge-lit flex items-start gap-3.5`}>
                 <AgentMark
                   profile={{ mark: selected.template.mark, accent: selected.template.accent, imageDigest: null }}
                   size={36}
                   busy={false}
                   decorative
                 />
-                <div className="min-w-0 flex-1 space-y-1">
+                <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="font-display text-xl font-semibold text-ink">{selected.template.name}</h2>
                     <Chip tone={READINESS_LABEL[selected.readiness].tone}>
@@ -509,36 +512,40 @@ export function TemplateBrowser({
                     </Chip>
                     {selected.origin !== "bundled" && <Chip>{selected.origin === "community" ? "Unverified community" : "My template"}</Chip>}
                   </div>
-                  <p className="text-sm text-ink-mid">{selected.template.purpose}</p>
+                  <p className="text-sm leading-relaxed text-ink-mid">{selected.template.purpose}</p>
                 </div>
               </header>
 
               {selected.template.jobs.map((job) => (
-                <section key={job.key} className="space-y-3 rounded-lg border border-line bg-surface p-4 text-xs">
-                  <h3 className="text-sm font-semibold text-ink">{job.title}</h3>
-                  <p className="text-ink-mid"><strong>First question:</strong> {job.firstQuestion}</p>
-                  <div className="rounded-md border border-line-soft bg-void p-3">
-                    <div className="mb-1 text-[11px] font-medium uppercase tracking-wide text-ink-dim">Example result (illustrative)</div>
-                    <pre className="whitespace-pre-wrap break-words font-mono text-xs text-ink">{job.examples[0]}</pre>
+                <section key={job.key} className={`${sectionCard} space-y-3.5 text-xs`}>
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-ink">{job.title}</h3>
+                    <p className="text-ink-mid"><strong className="text-ink">First question:</strong> {job.firstQuestion}</p>
                   </div>
-                  <dl className="grid gap-2 sm:grid-cols-2">
+                  <div className={`${subCard} space-y-1.5`}>
+                    <Label>Example result (illustrative)</Label>
+                    <div className="text-xs text-ink">
+                      <Markdown text={job.examples[0] ?? ""} compact allowHtmlPlan={false} />
+                    </div>
+                  </div>
+                  <dl className="grid gap-3 border-t border-line-soft pt-3 sm:grid-cols-2">
                     <div>
-                      <dt className="text-ink-dim">Trigger (starts off)</dt>
-                      <dd className="font-medium text-ink">
+                      <dt className="text-[11px] text-ink-faint">Trigger (starts off)</dt>
+                      <dd className="mt-0.5 font-medium text-ink">
                         {job.trigger === "clock" ? `Scheduled (${job.cron})` : job.trigger === "beforeEvent" ? `${job.leadMinutes}m before event` : job.trigger}
                       </dd>
                     </div>
                     <div>
-                      <dt className="text-ink-dim">Output & reporting</dt>
-                      <dd className="font-medium text-ink">Private Home ({job.output})</dd>
+                      <dt className="text-[11px] text-ink-faint">Output &amp; reporting</dt>
+                      <dd className="mt-0.5 font-medium text-ink">Private Home ({job.output})</dd>
                     </div>
                     <div>
-                      <dt className="text-ink-dim">Required connections</dt>
-                      <dd className="font-medium text-ink">{job.needs.length > 0 ? job.needs.join(", ") : "None"}</dd>
+                      <dt className="text-[11px] text-ink-faint">Required connections</dt>
+                      <dd className="mt-0.5 font-medium text-ink">{job.needs.length > 0 ? job.needs.join(", ") : "None"}</dd>
                     </div>
                     <div>
-                      <dt className="text-ink-dim">Approval boundary</dt>
-                      <dd className="text-ink-mid">{job.limits}</dd>
+                      <dt className="text-[11px] text-ink-faint">Approval boundary</dt>
+                      <dd className="mt-0.5 text-ink-mid">{job.limits}</dd>
                     </div>
                   </dl>
                 </section>
@@ -546,7 +553,7 @@ export function TemplateBrowser({
 
               <div className="flex flex-wrap items-center gap-2">
                 <Button variant="solid" disabled={selected.readiness === "unsupported"} onClick={() => setSettingUp(true)}>
-                  Set up & try once
+                  Set up &amp; try once
                 </Button>
                 <Button variant="ghost" onClick={exportSelected}>Export JSON</Button>
               </div>

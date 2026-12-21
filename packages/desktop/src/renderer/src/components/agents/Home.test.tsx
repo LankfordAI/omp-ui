@@ -229,4 +229,51 @@ describe("Selected agent", () => {
     expect(useStore.getState().agentsView?.threadId).toBeNull();
     expect(button("Home")).toBeTruthy();
   });
+
+  it("renders agent replies as Markdown instead of literal syntax", () => {
+    page.messages.push({
+      id: crypto.randomUUID(),
+      seq: 1,
+      threadId: agent.homeId,
+      role: "agent",
+      text: "### Source Gaps\n\n- **IRE / BoomTown**: No `TECH` source granted.",
+      at: Date.now(),
+      sources: [],
+      originSessionId: null,
+      epoch: agent.epoch,
+    });
+    render();
+    expect(el.querySelector("h3")?.textContent).toBe("Source Gaps");
+    expect(el.querySelector("strong")?.textContent).toBe("IRE / BoomTown");
+    expect(el.querySelector("code")?.textContent).toBe("TECH");
+    expect(el.textContent).not.toContain("### Source Gaps");
+    expect(el.textContent).not.toContain("**IRE / BoomTown**");
+  });
+
+  it("starts with the inspector drawer closed while keeping the icon strip interactive, and keeps Connections deduplicated from Settings", async () => {
+    render();
+    // Permanent icon strip is always mounted, drawer starts closed
+    expect(el.querySelector('[role="tablist"]')).not.toBeNull();
+    expect(el.querySelector('button[aria-label="Close inspector"]')).toBeNull();
+
+    // Open Connections: Android alerts connect form stays tucked behind progressive disclosure
+    await click("Connections");
+    expect(el.querySelector('button[aria-label="Close inspector"]')).not.toBeNull();
+    expect(el.textContent).toContain("Resource access");
+    expect(el.textContent).toContain("Channels & alerts");
+    expect(el.textContent).not.toContain("Device label");
+    const addChannel = Array.from(el.querySelectorAll("button")).find(b => b.textContent?.includes("Add channel or alert"))!;
+    await act(async () => addChannel.click());
+    expect(el.textContent).toContain("Device label");
+
+    // Open Settings: no duplicate Resource access / Channels & alerts / Workers & peers sections
+    await click("Settings");
+    expect(el.textContent).toContain("Identity & instructions");
+    expect(el.textContent).not.toContain("Channels & alerts");
+    expect(el.textContent).toContain("Open Connections");
+
+    // Re-clicking active strip tab collapses the drawer
+    await click("Settings");
+    expect(el.querySelector('button[aria-label="Close inspector"]')).toBeNull();
+  });
 });

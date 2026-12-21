@@ -4,7 +4,8 @@ import type { AgentProposalDraft } from "@omp-ui/core/agents/agent-tool-args";
 import { SPECIALIST_PRESETS } from "@omp-ui/core/agents/template-catalog";
 import { isValidTimeZone } from "@omp-ui/core/scheduled-prompt";
 import { useStore } from "../../store";
-import { Button } from "../ui";
+import { Markdown } from "../Markdown";
+import { Button, ChoiceCapsule, Label } from "../ui";
 import { agentCommand } from "./actions";
 import { AgentImport } from "./AgentImport";
 import { AgentMark, AgentMarkPicker } from "./AgentMark";
@@ -14,7 +15,7 @@ import {
   useAgentHostCatalog,
   useAgentHostFavorites,
 } from "./AgentModelControl";
-import { field, localZone } from "./HomeControls";
+import { field, localZone, sectionCard, subCard } from "./HomeControls";
 
 const INTEREST_OPTIONS = ["Work & projects", "Operations & monitoring", "Learning & reading", "Personal & household", "Other"] as const;
 
@@ -144,6 +145,7 @@ export function AgentCreate({
           purpose.trim(),
           interests.length > 0 ? `Focus areas: ${interests.join(", ")}.` : "",
           frustration.trim() ? `Avoid: ${frustration.trim()}.` : "",
+          mode === "learn" && quietNote.trim() ? `Quiet hours preference: ${quietNote.trim()}.` : "",
         ].filter(Boolean).join(" ");
         const receipt = await submitAgent(
           agentCommand(
@@ -293,9 +295,11 @@ export function AgentCreate({
           </label>
           <p className="text-xs text-ink-dim">Select up to 12 excerpts. The new agent starts paused with no grants or model; the original session stays unchanged.</p>
           {promoteEntries.map((entry) => (
-            <label key={entry.id} className="grid gap-1 border-l-2 border-line pl-3 text-xs">
-              <span className="text-ink-dim">{entry.role === "user" ? "You" : "Assistant"}</span>
-              <span className="whitespace-pre-wrap break-words text-ink">{entry.text}</span>
+            <label key={entry.id} className={`${sectionCard} grid gap-2 text-xs`}>
+              <span className="font-medium text-ink-dim">{entry.role === "user" ? "You" : "Assistant"}</span>
+              <div className={`${subCard} max-h-40 overflow-auto text-xs text-ink`}>
+                <Markdown text={entry.text} compact allowHtmlPlan={false} />
+              </div>
               <select className={field} value={promoteSel[entry.id] ?? ""} onChange={(e) => setPromoteSel((prev) => ({ ...prev, [entry.id]: e.target.value as "message" | "fact" | "skill" | "" }))}>
                 <option value="">Skip</option>
                 <option value="message">Home excerpt</option>
@@ -318,96 +322,97 @@ export function AgentCreate({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+    <div className="stage-surface min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
       <div className="mx-auto max-w-2xl space-y-5">
         {proposalDraft != null && (
           <p
             role="note"
-            className="rounded-md border border-signal bg-signal-wash px-3 py-2 text-xs text-ink"
+            className="rounded-lg border border-signal-dim bg-signal-wash/40 px-3.5 py-2.5 text-xs text-ink"
           >
             Proposed by this session's model — review every field before creating.
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="font-display text-xl font-semibold text-ink mr-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display text-xl font-semibold text-ink">
             {mode === "learn" ? "Get to know me" : "Create an agent"}
           </h2>
-          <Button size="xs" variant={mode === "learn" ? "solid" : "ghost"} onClick={() => { setMode("learn"); setStep(0); }}>
-            Guided interview
-          </Button>
-          <Button size="xs" variant={mode === "scratch" ? "solid" : "ghost"} onClick={() => setMode("scratch")}>
-            Custom / specialist
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => setMode("promote")}>
-            From session
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => setMode("import")}>
-            Import
-          </Button>
-          <Button size="xs" variant="ghost" onClick={cancel}>Cancel</Button>
+          <ChoiceCapsule
+            label="Creation mode"
+            value={mode}
+            onChange={(next) => {
+              if (next === "learn") setStep(0);
+              setMode(next);
+            }}
+            options={[
+              { value: "scratch", label: "Custom / specialist" },
+              { value: "learn", label: "Guided interview" },
+              { value: "promote", label: "From session" },
+              { value: "import", label: "Import" },
+            ]}
+          />
         </div>
 
         {mode === "learn" && step < 4 ? (
-          <section className="space-y-4 rounded-lg border border-line bg-surface p-5">
+          <section className={`${sectionCard} edge-lit space-y-4`}>
             <p className="text-xs text-ink-dim">Step {step + 1} of 4 · Every question is optional and skippable</p>
             {step === 0 && (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <h3 className="font-semibold text-ink">What areas would you like help with?</h3>
                 <div className="flex flex-wrap gap-2">
                   {INTEREST_OPTIONS.map((opt) => {
                     const on = interests.includes(opt);
                     return (
-                      <button
+                      <Button
                         key={opt}
-                        type="button"
-                        aria-pressed={on}
+                        size="sm"
+                        tone="signal"
+                        selected={on}
                         onClick={() => setInterests(on ? interests.filter((i) => i !== opt) : [...interests, opt])}
-                        className={`min-h-10 rounded-md border px-3 text-sm ${on ? "border-signal bg-signal-wash text-ink" : "border-line bg-void text-ink-mid hover:bg-hover"}`}
                       >
                         {opt}
-                      </button>
+                      </Button>
                     );
                   })}
                 </div>
               </div>
             )}
             {step === 1 && (
-              <label className="grid gap-1.5 text-sm text-ink">
+              <label className="grid gap-1.5 text-sm font-medium text-ink">
                 What recurring friction or dropped ball bothers you most?
                 <textarea
                   rows={3}
                   value={frustration}
                   onChange={(e) => setFrustration(e.target.value)}
                   placeholder="Forgetting small follow-ups after meetings or losing track of open PRs"
-                  className="rounded-md border border-line bg-void p-2.5 text-sm text-ink"
+                  className={field}
                 />
               </label>
             )}
             {step === 2 && (
-              <fieldset className="space-y-2">
+              <fieldset className="space-y-2.5">
                 <legend className="text-sm font-medium text-ink">How should replies be written?</legend>
                 <div className="flex flex-wrap gap-2">
                   {(["concise", "balanced", "detailed"] as const).map((s) => (
-                    <button
+                    <Button
                       key={s}
-                      type="button"
-                      aria-pressed={desiredOutput === s}
+                      size="sm"
+                      tone="signal"
+                      selected={desiredOutput === s}
                       onClick={() => setDesiredOutput(s)}
-                      className={`min-h-10 rounded-md border px-3 text-sm capitalize ${desiredOutput === s ? "border-signal bg-signal-wash text-ink" : "border-line bg-void text-ink-mid"}`}
                     >
-                      {s}
-                    </button>
+                      {s[0]!.toUpperCase() + s.slice(1)}
+                    </Button>
                   ))}
                 </div>
               </fieldset>
             )}
             {step === 3 && (
-              <label className="grid gap-1.5 text-sm text-ink">
+              <label className="grid gap-1.5 text-sm font-medium text-ink">
                 When should non-urgent notices stay quiet?
                 <input
                   value={quietNote}
                   onChange={(e) => setQuietNote(e.target.value)}
-                  className="rounded-md border border-line bg-void px-3 py-2 text-sm text-ink"
+                  className={field}
                 />
               </label>
             )}
@@ -423,14 +428,14 @@ export function AgentCreate({
           <div className="space-y-5">
             {mode === "scratch" && (
               <section className="space-y-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-dim">Specialist starting points (no extra permissions)</h3>
+                <Label>Specialist starting points (no extra permissions)</Label>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {SPECIALIST_PRESETS.map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => applyPreset(p.id)}
-                      className="flex items-center gap-2.5 rounded-md border border-line bg-surface p-2.5 text-left hover:bg-hover"
+                      className="flex items-center gap-2.5 rounded-lg border border-line bg-surface p-2.5 text-left transition-colors hover:border-line-strong hover:bg-hover"
                     >
                       <AgentMark profile={{ mark: p.mark, accent: p.accent, imageDigest: null }} size={28} busy={false} decorative />
                       <span className="min-w-0 flex-1">
@@ -443,17 +448,17 @@ export function AgentCreate({
               </section>
             )}
 
-            <section className="space-y-4 rounded-lg border border-line bg-surface p-4">
+            <section className={`${sectionCard} edge-lit space-y-4`}>
               <div className="flex items-center gap-3">
                 <AgentMark profile={{ mark, accent, imageDigest: null }} size={36} busy={false} decorative />
                 <div className="min-w-0 flex-1">
-                  <label className="grid gap-1 text-xs text-ink-mid">
+                  <label className="grid gap-1 text-xs font-medium text-ink-mid">
                     Name
                     <input
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       maxLength={80}
-                      className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
+                      className={field}
                     />
                   </label>
                 </div>
@@ -461,58 +466,58 @@ export function AgentCreate({
 
               <AgentMarkPicker mark={mark} accent={accent} onChange={({ mark: m, accent: a }) => { setMark(m); setAccent(a); }} />
 
-              <label className="grid gap-1 text-xs text-ink-mid">
+              <label className="grid gap-1 text-xs font-medium text-ink-mid">
                 Purpose
                 <textarea
                   rows={2}
                   value={purpose}
                   onChange={(e) => setPurpose(e.target.value)}
-                  className="rounded-md border border-line bg-void p-2 text-sm text-ink"
+                  className={field}
                 />
               </label>
 
-              <label className="grid gap-1 text-xs text-ink-mid">
+              <label className="grid gap-1 text-xs font-medium text-ink-mid">
                 Standing instructions
                 <textarea
                   rows={4}
                   value={instructions}
                   onChange={(e) => setInstructions(e.target.value)}
                   placeholder="Optional standing instructions for the agent"
-                  className="rounded-md border border-line bg-void p-2 text-sm text-ink"
+                  className={field}
                 />
               </label>
 
               {proposalDraft != null && (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="grid gap-1 text-xs text-ink-mid">
+                  <label className="grid gap-1 text-xs font-medium text-ink-mid">
                     Avatar
                     <input
                       value={avatar}
                       onChange={(e) => setAvatar(e.target.value)}
                       maxLength={16}
                       placeholder="Optional emoji or initials"
-                      className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
+                      className={field}
                     />
                   </label>
-                  <label className="grid gap-1 text-xs text-ink-mid">
+                  <label className="grid gap-1 text-xs font-medium text-ink-mid">
                     Time zone
                     <input
                       value={timeZone}
                       onChange={(e) => setTimeZone(e.target.value)}
                       placeholder={localZone}
-                      className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
+                      className={field}
                     />
                   </label>
                 </div>
               )}
 
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="grid gap-1 text-xs text-ink-mid">
+                <label className="grid gap-1 text-xs font-medium text-ink-mid">
                   Communication style
                   <select
                     value={desiredOutput}
                     onChange={(e) => setDesiredOutput(e.target.value as AgentStyle)}
-                    className="rounded-md border border-line bg-void px-2.5 py-1.5 text-sm text-ink"
+                    className={field}
                   >
                     <option value="concise">Concise</option>
                     <option value="balanced">Balanced</option>

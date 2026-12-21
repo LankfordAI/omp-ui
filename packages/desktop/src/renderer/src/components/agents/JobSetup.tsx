@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { AgentInstall, AgentPage, AgentScheduleInput, AgentSummary, JobReview } from "@omp-ui/core/agents/types";
 import type { AgentTemplate } from "@omp-ui/core/agents/templates";
+import { isValidTimeZone } from "@omp-ui/core/scheduled-prompt";
+import { cn } from "../../lib/cn";
 import { thinkingDisplayLabel } from "../../lib/thinking-labels";
 import { useStore } from "../../store";
+import { Markdown } from "../Markdown";
+import { availableTimeZones, buildSchedule, scheduleDraftOf, weekdayName, type Repeat } from "../routines/routine-format";
 import { Button, Chip } from "../ui";
 import { agentCommand, refOf } from "./actions";
 import { AgentMark } from "./AgentMark";
@@ -12,7 +16,7 @@ import {
   useAgentHostCatalog,
   useAgentHostFavorites,
 } from "./AgentModelControl";
-import { BudgetSummary, field, heading, hint, localZone, row, when } from "./HomeControls";
+import { BudgetSummary, field, heading, hint, localZone, row, subCard, when } from "./HomeControls";
 
 /**
  * Guided "Try once, then decide" job setup flow:
@@ -76,9 +80,12 @@ export function JobSetup({
   const [resourceIds, setResourceIds] = useState<string[]>(() => resumeInstall?.resourceIds ?? []);
   const [skillIds, setSkillIds] = useState<string[]>(() => resumeInstall?.skillIds ?? template.skills.map((s) => s.id));
   const [enableRepeat, setEnableRepeat] = useState(() => resumeInstall?.schedule?.enabled ?? false);
-  const [cronExpr, setCronExpr] = useState(() =>
-    resumeInstall?.schedule?.schedule.kind === "cron" ? resumeInstall.schedule.schedule.expr : (job.cron ?? "0 9 * * 1-5"),
+  const [schedDraft, setSchedDraft] = useState(() =>
+    scheduleDraftOf(resumeInstall?.schedule?.schedule.kind === "cron" ? resumeInstall.schedule.schedule.expr : (job.cron ?? "0 9 * * 1-5")),
   );
+  const [schedZone, setSchedZone] = useState(() => resumeInstall?.schedule?.timeZone ?? localZone);
+  const zonesId = useId();
+  const zones = useMemo(() => availableTimeZones([schedZone]), [schedZone]);
 
   const [installId, setInstallId] = useState<string | null>(resumeInstall?.id ?? null);
   const [installRev, setInstallRev] = useState(resumeInstall?.revision ?? 0);
@@ -169,15 +176,25 @@ export function JobSetup({
     setError(null);
     setStatusMsg(null);
     try {
-      const schedule: AgentScheduleInput | undefined =
-        enableRepeat && job.trigger === "clock"
-          ? {
-              schedule: { kind: "cron", expr: cronExpr },
-              timeZone: resumeInstall?.schedule?.timeZone ?? localZone,
-              enabled: true,
-              locked: resumeInstall?.schedule?.locked ?? false,
-            }
-          : undefined;
+      let schedule: AgentScheduleInput | undefined;
+      if (enableRepeat && job.trigger === "clock") {
+        const built = buildSchedule(schedDraft);
+        const zone = schedZone.trim() || localZone;
+        if (!built) {
+          setError("Enter a valid schedule time or five-field cron expression.");
+          return;
+        }
+        if (!isValidTimeZone(zone)) {
+          setError("Enter a valid IANA time zone such as America/Chicago or UTC.");
+          return;
+        }
+        schedule = {
+          schedule: built,
+          timeZone: zone,
+          enabled: true,
+          locked: resumeInstall?.schedule?.locked ?? false,
+        };
+      }
 
       const isNewSpecialist = targetMode === "specialist" && !boundAgentId;
       const targetAgent = isNewSpecialist ? null : activeAgents.find((a) => a.agentId === (boundAgentId ?? selectedAgentId));
@@ -281,8 +298,15 @@ export function JobSetup({
     }
   }
 
+  const steps = [
+    { id: "configure", label: "1. Configure" },
+    { id: "review", label: "2. Review scope" },
+    { id: "tried", label: "3. Try once" },
+  ] as const;
+  const activeStepIdx = steps.findIndex((s) => s.id === stage);
+
   return (
-    <div className="space-y-5 rounded-lg border border-line-strong bg-surface p-5">
+    <div className="edge-lit space-y-5 rounded-xl border border-line bg-surface p-5">
       <header className="flex items-start gap-3">
         <AgentMark profile={{ mark: template.mark, accent: template.accent, imageDigest: null }} size={36} busy={false} decorative />
         <div className="min-w-0 flex-1">
@@ -291,6 +315,24 @@ export function JobSetup({
         </div>
         <Button size="xs" variant="ghost" onClick={onCancel}>Back</Button>
       </header>
+
+      <ol className="grid grid-cols-3 gap-1.5 text-xs" aria-label="Setup steps">
+        {steps.map((s, idx) => (
+          <li
+            key={s.id}
+            className={cn(
+              "rounded-md border px-2.5 py-1.5 text-center font-medium",
+              idx === activeStepIdx
+                ? "border-signal-dim bg-signal-wash/35 text-ink"
+                : idx < activeStepIdx
+                  ? "border-line-soft bg-sunken/70 text-signal"
+                  : "border-line-soft bg-sunken/40 text-ink-faint",
+            )}
+          >
+            {s.label}
+          </li>
+        ))}
+      </ol>
 
       {stage === "configure" && (
         <div className="space-y-4 text-sm">
@@ -441,17 +483,74 @@ export function JobSetup({
           )}
 
           {job.trigger === "clock" && (
-            <div className="space-y-2 rounded-md border border-line bg-sunken p-3 text-xs">
-              <label className="flex min-h-9 cursor-pointer items-center gap-2 font-medium text-ink">
+            <div className={`${subCard} space-y-2.5 text-xs`}>
+              <label className="flex min-h-8 cursor-pointer items-center gap-2 font-medium text-ink">
                 <input type="checkbox" checked={enableRepeat} onChange={(e) => setEnableRepeat(e.target.checked)} />
                 Plan to repeat on a schedule (starts off until final confirmation)
               </label>
               {enableRepeat && (
                 <>
-                  <label className="grid gap-1 text-ink-mid">
-                    Cron schedule ({localZone})
-                    <input className={field} value={cronExpr} onChange={(e) => setCronExpr(e.target.value)} />
-                  </label>
+                  <div className="grid gap-2.5 sm:grid-cols-3">
+                    <label className="grid gap-1 text-ink-mid">
+                      Repeat
+                      <select
+                        className={field}
+                        value={schedDraft.repeat}
+                        onChange={(e) => setSchedDraft({ ...schedDraft, repeat: e.target.value as Repeat })}
+                      >
+                        <option value="daily">Daily</option>
+                        <option value="weekdays">Weekdays</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="cron">Cron</option>
+                      </select>
+                    </label>
+                    {schedDraft.repeat === "cron" ? (
+                      <label className="grid gap-1 text-ink-mid sm:col-span-2">
+                        Cron expression
+                        <input
+                          className={`${field} font-mono`}
+                          value={schedDraft.expr}
+                          onChange={(e) => setSchedDraft({ ...schedDraft, expr: e.target.value })}
+                        />
+                      </label>
+                    ) : (
+                      <>
+                        {schedDraft.repeat === "weekly" && (
+                          <label className="grid gap-1 text-ink-mid">
+                            Day
+                            <select
+                              className={field}
+                              value={schedDraft.weekday}
+                              onChange={(e) => setSchedDraft({ ...schedDraft, weekday: Number(e.target.value) })}
+                            >
+                              {[0, 1, 2, 3, 4, 5, 6].map((day) => (
+                                <option key={day} value={day}>{weekdayName(day)}</option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        <label className="grid gap-1 text-ink-mid">
+                          Time
+                          <input
+                            className={field}
+                            type="time"
+                            value={schedDraft.time}
+                            onChange={(e) => setSchedDraft({ ...schedDraft, time: e.target.value })}
+                          />
+                        </label>
+                      </>
+                    )}
+                    <label className="grid gap-1 text-ink-mid sm:col-span-3">
+                      Time zone
+                      <input
+                        className={field}
+                        list={zonesId}
+                        value={schedZone}
+                        onChange={(e) => setSchedZone(e.target.value)}
+                      />
+                      <datalist id={zonesId}>{zones.map((z) => <option key={z} value={z} />)}</datalist>
+                    </label>
+                  </div>
                   {!routinesEnabled && (
                     <p className="text-copper">Routines are currently off. You can still run a one-time trial now, or enable Routines in Settings before activating recurrence.</p>
                   )}
@@ -553,9 +652,9 @@ export function JobSetup({
             {trialState === "done" ? "Trial finished." : trialState === "failed" ? "Trial did not complete." : statusMsg}
           </p>
           {trialResult && (
-            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-void p-2.5 text-xs text-ink">
-              {trialResult}
-            </pre>
+            <div className="max-h-60 overflow-auto rounded-md border border-line bg-surface p-3 text-xs text-ink">
+              <Markdown text={trialResult} compact allowHtmlPlan={false} />
+            </div>
           )}
           <p className="text-ink-mid">No reusable grant or schedule was created. Decide whether to keep this as an active job or leave it as a one-time run.</p>
           {error && <p role="alert" className="text-rose">{error}</p>}

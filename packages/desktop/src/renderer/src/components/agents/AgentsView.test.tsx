@@ -352,4 +352,29 @@ describe("Agents workspace", () => {
     act(() => keysBtn!.click());
     expect(openSettings).toHaveBeenCalledWith("providers");
   });
+
+  it("auto-collapses the Team roster rail with 1 agent, toggles open on demand, and auto-expands with 2+ agents", () => {
+    const one = snapshot();
+    mount(one);
+    act(() => button("Team").click());
+    expect(container.querySelector('[aria-label="Agent roster"]')).toBeNull();
+    act(() => button("Show team roster").click());
+    expect(container.querySelector('[aria-label="Agent roster"]')).not.toBeNull();
+    act(() => button("Hide team roster").click());
+    expect(container.querySelector('[aria-label="Agent roster"]')).toBeNull();
+
+    const two = snapshot();
+    two.agents.push({
+      ...two.agents[0]!,
+      agentId: crypto.randomUUID(),
+      homeId: crypto.randomUUID(),
+      name: "Second Agent",
+    });
+    act(() => { root.unmount(); });
+    root = createRoot(container);
+    mount(two);
+    act(() => button("Team").click());
+    expect(container.querySelector('[aria-label="Agent roster"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Agent roster"]')?.textContent).toContain("Second Agent");
+  });
 });

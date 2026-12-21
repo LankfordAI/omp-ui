@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { isReadableTextSource, type AgentCondition, type AgentGrant, type AgentIntent, type AgentItem, type ItemInput } from "@omp-ui/core/agents/types";
 import { fromDateTimeLocal, toDateTimeLocal } from "../../lib/snooze-until";
 import { useStore } from "../../store";
+import { Markdown } from "../Markdown";
 import { FIELD } from "../settings/rows";
 import { Button, Chip } from "../ui";
+import { formatStatusLabel, sectionCard, subCard } from "./HomeControls";
 import { cadence, ScheduleEditor } from "./ScheduleEditor";
 import { localZone } from "./ScheduleFields";
 import { useScheduleOwner, useWorkCommand, WorkLimits, type ItemProps, type WorkProps } from "./ScheduleOwner";
@@ -121,47 +123,86 @@ export function ResponsibilityItem({ agent, item, page }: ItemProps) {
   const current = page.schedules.find(s => s.itemId === item.id && s.agentId === agent.agentId);
   const closed = state === "dismissed" || state === "resolved";
   const writable = !owner.blocked && agent.state !== "archived";
-  const act = (action: ItemAction, label: string, disabled = false) => (
-    <Button size="xs" disabled={busy || disabled} onClick={() => void send({ kind: "manageItem", action, itemId: item.id }, item.revision)}>{label}</Button>
+  const act = (action: ItemAction, label: string, disabled = false, variant: "solid" | "outline" | "ghost" = "ghost") => (
+    <Button size="xs" variant={variant} disabled={busy || disabled} onClick={() => void send({ kind: "manageItem", action, itemId: item.id }, item.revision)}>
+      {label}
+    </Button>
   );
   return (
-    <article ref={row} data-agent-item={item.id} className={`space-y-2 py-3 text-sm text-ink-mid [overflow-wrap:anywhere] ${selected ? "border-l-2 border-signal pl-3" : ""}`}>
+    <article
+      ref={row}
+      data-agent-item={item.id}
+      className={`${sectionCard} space-y-2.5 text-sm text-ink-mid [overflow-wrap:anywhere] ${selected ? "border-signal ring-1 ring-signal/35" : ""}`}
+    >
       <div className="flex flex-wrap items-start gap-2">
-        <h3 className="min-w-0 flex-1 font-medium text-ink">{item.summary}</h3>
+        <h3 className="min-w-0 flex-1 text-sm font-semibold text-ink">{item.summary}</h3>
         {item.urgent && <Chip tone="rose">Urgent</Chip>}
-        <Chip tone={state === "active" ? "signal" : state === "blocked" || state === "unknown" ? "copper" : "neutral"}>{state}</Chip>
+        <Chip tone={state === "active" ? "signal" : state === "blocked" || state === "unknown" ? "copper" : "neutral"}>
+          {formatStatusLabel(state)}
+        </Chip>
       </div>
-      {item.quote && <blockquote className="max-h-36 overflow-auto whitespace-pre-wrap border-l-2 border-line-strong pl-3">{item.quote}</blockquote>}
-      {condition && <p className={unavailable ? "text-copper" : ""}>{source || "Source unavailable; condition not established"} · {operators[condition.op]} {condition.value}</p>}
-      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      {item.quote && (
+        <blockquote className="max-h-36 overflow-auto whitespace-pre-wrap border-l-2 border-line-strong pl-2.5 text-xs text-ink-dim">
+          {item.quote}
+        </blockquote>
+      )}
+      {condition && (
+        <p className={`text-xs ${unavailable ? "text-copper" : "text-ink-dim"}`}>
+          {source || "Source unavailable; condition not established"} · {operators[condition.op]} {condition.value}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums text-ink-dim">
         {item.dueAt !== null && <span>Due: {new Date(item.dueAt).toLocaleString()}</span>}
         {!current && item.nextCheck !== null && <span>Next check: {new Date(item.nextCheck).toLocaleString()}</span>}
-        {current && <span>{cadence(current)} · {!current.enabled ? "Paused" : !owner.enabled ? "Blocked: Routines off" : current.nextAt === null ? "No next run" : `Next: ${new Date(current.nextAt).toLocaleString()}`}</span>}
+        {current && (
+          <span>
+            {cadence(current)} · {!current.enabled ? "Paused" : !owner.enabled ? "Blocked: Routines off" : current.nextAt === null ? "No next run" : `Next: ${new Date(current.nextAt).toLocaleString()}`}
+          </span>
+        )}
       </div>
-      {item.result && <p>{item.result}</p>}
+      {item.result && (
+        <div className={`${subCard} text-xs text-ink`}>
+          <Markdown text={item.result} compact allowHtmlPlan={false} />
+        </div>
+      )}
       {state === "suggested" && !editing && <WorkLimits agent={agent} page={page} />}
-      {state === "unknown" && <p className="text-copper">Check the outcome before resolving. This work won’t retry automatically.</p>}
-      {!!item.evidence.length && <details className="text-xs"><summary className="cursor-pointer">Last evidence</summary>
-        <ul className="mt-1 space-y-1">{item.evidence.map((text, index) => <li key={index}>{text}</li>)}</ul>
-      </details>}
-      {editing && writable ? <AssignmentForm agent={agent} page={page} item={item} onDone={() => setEditing(false)} /> : (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {writable && !closed && <>
-            {state === "suggested" && act("accept", "Accept", unavailable)}
-            {state !== "unknown" && <Button size="xs" disabled={busy} onClick={() => setEditing(true)}>Edit</Button>}
-            {state === "suggested" && act("dismiss", "Dismiss")}
-            {(state === "active" || state === "waiting") && act("pause", "Pause item")}
-            {state === "paused" && act("resume", "Resume item", unavailable)}
-            {state === "blocked" && act("retry", "Retry", unavailable)}
-            {state !== "suggested" && act("resolve", "Resolve")}
-            {state === "active" && item.kind === "assignment" && act("undo", "Undo")}
-          </>}
-          {(current || state === "active") && <Button size="xs" disabled={busy || (!current && (!writable || !owner.enabled || unavailable))}
-            onClick={() => setDialog("schedule")}>{current ? "Manage schedule" : "Add schedule"}</Button>}
+      {state === "unknown" && <p className="text-xs text-copper">Check the outcome before resolving. This work won’t retry automatically.</p>}
+      {!!item.evidence.length && (
+        <details className="rounded-md border border-line-soft bg-sunken/60 px-2.5 py-1.5 text-xs">
+          <summary className="cursor-pointer font-medium text-ink-mid hover:text-ink">Last evidence ({item.evidence.length})</summary>
+          <ul className="mt-1.5 space-y-1 text-ink-dim">{item.evidence.map((text, index) => <li key={index}>{text}</li>)}</ul>
+        </details>
+      )}
+      {editing && writable ? (
+        <AssignmentForm agent={agent} page={page} item={item} onDone={() => setEditing(false)} />
+      ) : (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-line-soft pt-2">
+          {writable && !closed && (
+            <>
+              {state === "suggested" && act("accept", "Accept", unavailable, "solid")}
+              {state !== "suggested" && act("resolve", "Resolve", false, "solid")}
+              {state !== "unknown" && <Button size="xs" variant="outline" disabled={busy} onClick={() => setEditing(true)}>Edit</Button>}
+              {state === "blocked" && act("retry", "Retry", unavailable, "outline")}
+              {(state === "active" || state === "waiting") && act("pause", "Pause item", false, "ghost")}
+              {state === "paused" && act("resume", "Resume item", unavailable, "outline")}
+              {state === "suggested" && act("dismiss", "Dismiss", false, "ghost")}
+              {state === "active" && item.kind === "assignment" && act("undo", "Undo", false, "ghost")}
+            </>
+          )}
+          {(current || state === "active") && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={busy || (!current && (!writable || !owner.enabled || unavailable))}
+              onClick={() => setDialog("schedule")}
+            >
+              {current ? "Manage schedule" : "Add schedule"}
+            </Button>
+          )}
           {!current && state !== "suggested" && <Button size="xs" variant="ghost" onClick={() => setDialog("history")}>History</Button>}
         </div>
       )}
-      {error && <p role="alert" className="text-rose">{error}</p>}
+      {error && <p role="alert" className="text-xs text-rose">{error}</p>}
       {dialog && <ScheduleEditor agent={agent} page={page} item={item} current={current} history={dialog === "history"} onClose={() => setDialog(null)} />}
     </article>
   );
@@ -190,9 +231,13 @@ function ResponsibilitiesList({ agent, page, initialAssigning, disabled, routine
         setAcknowledged(!!saved);
       }} /> : <Button variant="solid" onClick={() => { setAssigning(true); setAcknowledged(false); }}>Assign work</Button>)}
       {acknowledged && <p role="status" className="text-signal">Assigned to {agent.name}.</p>}
-      <div className="divide-y divide-line-soft" aria-live="polite">
+      <div className="space-y-2.5" aria-live="polite">
         {items.map(item => <ResponsibilityItem key={`${agent.hostId}:${item.id}`} agent={agent} page={page} item={item} />)}
-        {!items.length && !assigning && <p>No responsibilities assigned.</p>}
+        {!items.length && !assigning && (
+          <div className="rounded-lg border border-dashed border-line px-3 py-6 text-center text-xs text-ink-dim">
+            No responsibilities assigned.
+          </div>
+        )}
       </div>
     </section>
   );

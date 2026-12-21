@@ -37,11 +37,15 @@ export function ScheduleHistory({ agent, page, item, owner, current }: Props) {
   return (
     <section className="space-y-2">
       <h3 className="font-medium text-ink">Check history</h3>
-      <ol className="divide-y divide-line-soft text-xs">
-        {history.map(e => <li key={e.seq} className="flex flex-wrap justify-between gap-2 py-1.5">
-          <span>{e.event.replace("manageSchedule:", "Schedule: ").replace("manageItem:", "Item: ")}</span>
-          <time>{new Date(e.at).toLocaleString()}</time>
-        </li>)}
+      <ol className="divide-y divide-line-soft rounded-md border border-line-soft bg-sunken/60 px-2.5 text-xs">
+        {history.map(e => (
+          <li key={e.seq} className="flex flex-wrap items-baseline justify-between gap-2 py-2">
+            <span className="font-mono text-[11px] text-ink-mid">
+              {e.event.replace("manageSchedule:", "Schedule: ").replace("manageItem:", "Item: ")}
+            </span>
+            <time className="text-[11px] tabular-nums text-ink-faint">{new Date(e.at).toLocaleString()}</time>
+          </li>
+        ))}
       </ol>
       {error ? <p role="alert" className="text-rose">{error}</p> : loading ? <p role="status">Loading history…</p>
         : next !== null ? <Button onClick={() => setCursor(next)}>Older events</Button> : !history.length && <p>No checks recorded.</p>}

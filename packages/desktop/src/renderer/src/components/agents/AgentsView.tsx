@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AgentPage, AgentRef, AgentSummary } from "@omp-ui/core/agents/types";
+import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
 import { cn } from "../../lib/cn";
 import { useCompactShell, useRemoteSurface } from "../../lib/responsive";
 import { useStore } from "../../store";
 import { agentRoutes, type AgentsViewState } from "../../store/slices/agents";
 import { useAgentAttention } from "../sidebar-agent-attention";
-import { Button, ConfirmDialog, Empty, IconButton, IconClose, IconPlus } from "../ui";
+import { Button, Chip, ConfirmDialog, Dot, Empty, ICON_STROKE, IconButton, IconClose, IconPlus, Label } from "../ui";
 import { agentCommand, refOf } from "./actions";
-import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
 import { AgentCatalogProvider } from "./AgentModelControl";
 import { AgentCreate } from "./AgentCreate";
 import { AgentHome } from "./AgentHome";
@@ -15,11 +15,21 @@ import { AgentOnboarding } from "./AgentOnboarding";
 import { AgentMark } from "./AgentMark";
 import { AgentWelcome } from "./AgentWelcome";
 import { BriefingView } from "./BriefingView";
+import { compactField, formatStatusLabel } from "./HomeControls";
 import { TemplateBrowser } from "./TemplateBrowser";
 import { allWork, ScrollPane, workFor, WorkQueue } from "./WorkQueue";
 
 const destinations = { briefing: "Briefing", queue: "Work queue", team: "Team", catalog: "Templates", create: "Create" } as const;
 const navDestinations: Array<"briefing" | "queue" | "team" | "catalog"> = ["briefing", "queue", "team", "catalog"];
+
+function IconPanelLeft() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className="size-3.5" {...ICON_STROKE}>
+      <rect x="2" y="2.5" width="12" height="11" rx="1.5" />
+      <path d="M6 2.5v11" />
+    </svg>
+  );
+}
 
 export function AgentsView() {
   const view = useStore((s) => s.agentsView);
@@ -35,6 +45,9 @@ export function AgentsView() {
   const open = useStore((s) => s.openAgents);
   const close = useStore((s) => s.closeAgents);
   const attention = useAgentAttention();
+  const remoteSurface = useRemoteSurface();
+  const compact = useCompactShell() || remoteSurface;
+  const [navSignal, setNavSignal] = useState<{ destination: AgentsViewState["page"]; nonce: number } | null>(null);
   if (!view || !local || !hostId || !state?.persistentAgentsEnabled) return null;
 
   const routes = agentRoutes(state);
@@ -63,37 +76,120 @@ export function AgentsView() {
   const base = byHost[hostId];
   const other = attention.find((entry) => entry.hostId !== hostId && routes.has(entry.hostId));
   const ready = routes.has(hostId) && page?.hostId === hostId && base?.hostId === hostId;
+  const hostFeatures = state.agentFeatures?.hostId === hostId
+    ? state.agentFeatures
+    : state.remoteInstances.find((r) => r.agentFeatures?.hostId === hostId)?.agentFeatures;
+  const workspaceV1 = hostFeatures?.workspaceVersion === 1;
+  const empty = !ready || !base.agents.length;
+  const queueAttentionCount = ready ? workFor(base).filter((r) => !r.closed && (r.pending || r.urgent)).length : 0;
+
   return (
-    <section aria-label="Agents" className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-void text-sm text-ink">
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2">
-        <h1 className="font-display text-lg font-semibold">Agents</h1>
-        <select aria-label="Agent host" value={hostId} className="max-w-48 min-w-0 flex-1 rounded-md border border-line-strong bg-sunken px-2 py-1.5 pointer-coarse:min-h-11"
+    <section aria-label="Agents" className="studio-stage flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden text-sm text-ink">
+      <header className="flex shrink-0 flex-wrap items-center gap-2.5 border-b border-line chrome-void px-4 py-2">
+        <h1 className="font-display text-base font-semibold tracking-tight text-ink">Agents</h1>
+        {!empty && (
+          <nav
+            aria-label="Agents workspace"
+            className="inline-flex min-w-0 items-center gap-0.5 rounded-[7px] border border-line bg-sunken p-0.5"
+          >
+            {navDestinations.map((key) => {
+              if (key === "catalog" && (!workspaceV1 || remoteSurface)) return null;
+              const active = view.page === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setNavSignal((prev) => ({ destination: key, nonce: (prev?.nonce ?? 0) + 1 }))}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "tap-target tab-label inline-flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 transition-[background-color,color,box-shadow] duration-150",
+                    active
+                      ? "bg-overlay text-ink shadow-xs ring-1 ring-line"
+                      : "text-ink-dim hover:text-ink",
+                  )}
+                >
+                  {destinations[key]}
+                  {key === "queue" && queueAttentionCount > 0 && (
+                    <Dot tone="copper" title={`${queueAttentionCount} waiting`} />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+        <select
+          aria-label="Agent host"
+          value={hostId}
+          className={cn(
+            compactField,
+            "max-w-44 min-w-0 pointer-coarse:min-h-11",
+            hosts.size <= 1 && "border-line-soft bg-sunken/70 text-ink-dim",
+          )}
           onChange={(e) => {
             const id = e.target.value;
             open({ page: view.page === "briefing" && primary?.hostId !== id ? "queue" : view.page }, id);
-          }}>
-          {[...hosts.values()].map(({ id, name, instance }) => <option key={id} value={id}>{name}{instance === undefined && " (offline)"}</option>)}
+          }}
+        >
+          {[...hosts.values()].map(({ id, name, instance }) => (
+            <option key={id} value={id}>{name}{instance === undefined && " (offline)"}</option>
+          ))}
         </select>
+        {!empty && !workspaceV1 && (
+          <span className="text-xs text-ink-dim">Update host for templates &amp; workspace controls</span>
+        )}
         {loading && <span role="status" className="sr-only">Refreshing agents…</span>}
-        <StopAll key={local.hostId} hosts={hosts} unidentified={unidentified} />
-        <IconButton label="Close Agents" onClick={close}><IconClose /></IconButton>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          {!empty && !remoteSurface && (
+            workspaceV1 ? (
+              <Button
+                size="xs"
+                variant="solid"
+                aria-label="Add agent"
+                onClick={() => setNavSignal((prev) => ({ destination: "create", nonce: (prev?.nonce ?? 0) + 1 }))}
+              >
+                <IconPlus />
+                {!compact && "Add agent"}
+              </Button>
+            ) : (
+              <Button
+                size="xs"
+                variant="solid"
+                aria-label="Add agent"
+                onClick={() => open({ page: "team", ref: null }, hostId)}
+              >
+                <IconPlus />
+                {!compact && "Add agent"}
+              </Button>
+            )
+          )}
+          <StopAll key={local.hostId} hosts={hosts} unidentified={unidentified} />
+          <IconButton label="Close Agents" onClick={close}><IconClose /></IconButton>
+        </div>
       </header>
       {other && (
-        <button type="button" className="shrink-0 truncate border-b border-line px-4 py-2 text-left text-copper hover:underline"
-          onClick={() => open({ page: "queue", itemId: "decision" in other ? other.decision.itemId : other.failure.id }, other.hostId)}>
-          {"decision" in other ? "Decision needed" : "Urgent failure"} on {hosts.get(other.hostId)?.name}
+        <button
+          type="button"
+          className="flex shrink-0 items-center gap-2 truncate border-b border-copper-dim/40 bg-copper-wash/30 px-4 py-1.5 text-left text-xs font-medium text-copper hover:underline"
+          onClick={() => open({ page: "queue", itemId: "decision" in other ? other.decision.itemId : other.failure.id }, other.hostId)}
+        >
+          <Dot tone="copper" />
+          <span className="truncate">
+            {"decision" in other ? "Decision needed" : "Urgent failure"} on {hosts.get(other.hostId)?.name}
+          </span>
         </button>
       )}
       {ready ? (
         <AgentCatalogProvider key={hostId} hostId={hostId} ompModelCount={base.ompModelCount}>
-          <Workspace view={view} page={page} base={base} primaryRef={primary} />
+          <Workspace view={view} page={page} base={base} primaryRef={primary} navSignal={navSignal} />
         </AgentCatalogProvider>
       ) : (
         <div className="grid min-h-0 flex-1 place-items-center overflow-auto" role="status">
-          {loading && !error ? <p>Loading agents…</p> : (
-            <Empty title={error ?? "Host offline"}
+          {loading && !error ? <p className="text-ink-dim">Loading agents…</p> : (
+            <Empty
+              title={error ?? "Host offline"}
               hint={lastSeen ? `Last connected ${new Date(lastSeen).toLocaleString()}. Reconnect to view work.` : "Connect to this host to view work."}
-              action={<Button onClick={() => void refresh(hostId)} disabled={loading}>Refresh</Button>} />
+              action={<Button onClick={() => void refresh(hostId)} disabled={loading}>Refresh</Button>}
+            />
           )}
         </div>
       )}
@@ -101,7 +197,19 @@ export function AgentsView() {
   );
 }
 
-function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: AgentPage; view: AgentsViewState; primaryRef: AgentRef | null }) {
+function Workspace({
+  page,
+  base,
+  view,
+  primaryRef,
+  navSignal,
+}: {
+  page: AgentPage;
+  base: AgentPage;
+  view: AgentsViewState;
+  primaryRef: AgentRef | null;
+  navSignal: { destination: AgentsViewState["page"]; nonce: number } | null;
+}) {
   const open = useStore((s) => s.openAgents);
   const close = useStore((s) => s.closeAgents);
   const remoteSurface = useRemoteSurface();
@@ -112,6 +220,7 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
   const [trail, setTrail] = useState<AgentsViewState[]>([]);
   const [lastItem, setLastItem] = useState<string | null>(null);
   const [lastAgent, setLastAgent] = useState<AgentRef | null>(null);
+  const [rosterPinned, setRosterPinned] = useState<boolean | null>(null);
   const [now, tick] = useState(Date.now);
   // Team details are scoped to one agent; notices and the roster must still
   // cover the whole host and keep their order as the selection changes.
@@ -138,21 +247,34 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
   const detail = view.page === "team" ? !!view.ref : view.page === "queue" && !!view.itemId;
   const previous = trail.at(-1);
   const needsBack = !welcome && (previous || (compact && detail));
-  const shown = view.page === "briefing" && primary ? rows[0]?.pending?.itemId : view.itemId;
+  const shown =
+    view.page === "briefing" && primary
+      ? rows[0]?.pending?.itemId
+      : view.page === "queue"
+        ? (view.itemId ?? (!compact ? rows[0]?.id : null))
+        : view.itemId;
   const notice = rows.find((row) => row.id !== shown && row.urgent && (row.item?.state === "blocked" || row.item?.state === "unknown"))
     ?? rows.find((row) => row.id !== shown && (row.pending || row.urgent));
   const showNotice = notice && !welcome;
+  const rosterOpen = rosterPinned ?? base.agents.length > 1;
+  const [handledNonce, setHandledNonce] = useState(navSignal?.nonce ?? 0);
 
-  function navigate(destination: AgentsViewState["page"]) {
+  function navigate(destination: AgentsViewState["page"], nextCreateMode?: "scratch" | "learn" | "import") {
     setTrail([]);
     if (destination === "briefing") open({ page: destination }, primaryRef?.hostId ?? page.hostId);
     else if (destination === "team") {
       const ref = lastAgent ?? (!compact && base.agents[0] ? refOf(base.agents[0]) : null);
       open({ page: destination, ref }, page.hostId);
     } else if (destination === "catalog" || destination === "create") {
+      if (destination === "create") setCreateMode(nextCreateMode ?? "scratch");
       open({ page: destination }, page.hostId);
     } else open({ page: destination, itemId: lastItem }, page.hostId);
   }
+  useEffect(() => {
+    if (!navSignal || navSignal.nonce === handledNonce) return;
+    setHandledNonce(navSignal.nonce);
+    navigate(navSignal.destination);
+  }, [navSignal, handledNonce]);
   function back() {
     if (previous) setTrail(trail.slice(0, -1));
     open(previous ?? { page: view.page }, page.hostId);
@@ -165,65 +287,95 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
     if (view.page !== "queue") setTrail([...trail, view]);
     open({ page: "queue", itemId }, page.hostId);
   }
+  function agentStatusFor(a: AgentSummary): "working" | "waiting" | "paused" | "idle" {
+    if (a.state === "paused") return "paused";
+    const pending = rows.some((r) => r.owner?.agentId === a.agentId && !r.closed && (r.pending || r.item?.state === "blocked"));
+    if (pending) return "waiting";
+    const active = rows.some((r) => r.owner?.agentId === a.agentId && !r.closed && r.item?.state === "active");
+    return active ? "working" : "idle";
+  }
   function roster(rail: boolean) {
     return (
-      <ScrollPane positions={positions} name={rail ? "rail" : "roster"} label="Agent roster"
-        className={cn("bg-sunken p-2", compact ? "flex-1" : rail ? "w-1/4 max-w-64 border-l border-line" : "w-[30%] max-w-xs border-r border-line")}>
-        {rail && <h3 className="px-2 py-3 font-display text-base font-semibold">Team</h3>}
-        {base.agents.map((a) => {
-          const prof = base.profiles?.find((p) => p.agentId === a.agentId);
-          const fallback = defaultMarkForAgent(a.agentId, a.name);
-          const markProfile = prof ?? { mark: fallback.mark, accent: fallback.accent, imageDigest: null };
-          return (
-            <button type="button" key={a.agentId} onClick={() => openAgent(a)} aria-current={a.agentId === agent?.agentId ? "true" : undefined}
-              className={cn("flex w-full items-start gap-2 rounded-md p-2 text-left hover:bg-hover", a.agentId === agent?.agentId && "bg-raised")}>
-              <AgentMark profile={markProfile} size={28} busy={false} decorative hostId={a.hostId} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-semibold text-ink">{a.name}</span>
-                <span className="block text-xs text-ink-dim">
-                  {primary === a && <span className="mr-2 text-signal">Primary</span>}
-                  {a.state}{a.vacation && ", Vacation"}
+      <ScrollPane
+        positions={positions}
+        name={rail ? "rail" : "roster"}
+        label="Agent roster"
+        className={cn(
+          "ambient chrome-sunken p-2",
+          compact
+            ? "flex-1"
+            : rail
+              ? "w-56 shrink-0 border-l border-line"
+              : "w-56 shrink-0 border-r border-line",
+        )}
+      >
+        <div className="mb-1.5 flex items-center justify-between px-1.5 pt-0.5">
+          <Label>Team ({base.agents.length})</Label>
+          {!rail && !compact && (
+            <IconButton label="Hide team roster" onClick={() => setRosterPinned(false)}>
+              <IconPanelLeft />
+            </IconButton>
+          )}
+        </div>
+        <div className="space-y-1">
+          {base.agents.map((a) => {
+            const prof = base.profiles?.find((p) => p.agentId === a.agentId);
+            const fallback = defaultMarkForAgent(a.agentId, a.name);
+            const markProfile = prof ?? { mark: fallback.mark, accent: fallback.accent, imageDigest: null };
+            const isSelected = a.agentId === agent?.agentId;
+            const status = agentStatusFor(a);
+            return (
+              <button
+                type="button"
+                key={a.agentId}
+                onClick={() => openAgent(a)}
+                aria-current={isSelected ? "true" : undefined}
+                className={cn(
+                  "flex w-full items-start gap-2.5 rounded-md border px-2 py-2 text-left transition-colors",
+                  isSelected
+                    ? "edge-lit border-line bg-raised text-ink"
+                    : "border-transparent text-ink-mid hover:bg-hover hover:text-ink",
+                )}
+              >
+                <AgentMark profile={markProfile} size={28} busy={status === "working"} decorative hostId={a.hostId} status={status} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5">
+                    <span className="truncate text-xs font-semibold text-ink">{a.name}</span>
+                    {primary === a && <Chip tone="signal">Primary</Chip>}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-ink-dim">
+                    {formatStatusLabel(a.state)}{a.vacation ? " · Vacation" : ""}
+                  </span>
+                  {!rail && a.purpose && (
+                    <span className="mt-1 line-clamp-2 text-[11px] leading-snug text-ink-dim [overflow-wrap:anywhere]">
+                      {a.purpose}
+                    </span>
+                  )}
                 </span>
-                {!rail && <span className="mt-1 line-clamp-2 text-xs text-ink-mid [overflow-wrap:anywhere]">{a.purpose}</span>}
-              </span>
-            </button>
-          );
-        })}
+              </button>
+            );
+          })}
+        </div>
       </ScrollPane>
     );
   }
 
   return (
     <>
-      {!empty && (
-        <nav aria-label="Agents workspace" className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-2">
-          {navDestinations.map((key) => {
-            if (key === "catalog" && (!workspaceV1 || remoteSurface)) return null;
-            return (
-              <button key={key} type="button" onClick={() => navigate(key)} aria-current={key === view.page ? "page" : undefined}
-                className={cn("border-b-2 px-2 py-2 font-medium hover:text-ink", view.page === key ? "border-signal text-ink" : "border-transparent text-ink-dim")}>
-                {destinations[key]}
-              </button>
-            );
-          })}
-          {!workspaceV1 && (
-            <span className="ml-2 text-xs text-ink-dim">Update host for templates & workspace controls</span>
-          )}
-          {!remoteSurface && (
-            workspaceV1 ? (
-              <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => { setCreateMode("scratch"); navigate("create"); }}><IconPlus />{!compact && "Add agent"}</Button>
-            ) : (
-              <Button className="ml-auto" variant="ghost" aria-label="Add agent" onClick={() => open({ page: "team", ref: null }, page.hostId)}><IconPlus />{!compact && "Add agent"}</Button>
-            )
-          )}
-        </nav>
-      )}
       {(needsBack || showNotice) && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line px-2 py-1">
-          {needsBack && <Button variant="ghost" onClick={back}>Back to {destinations[previous?.page ?? view.page]}</Button>}
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-sunken/60 px-4 py-1.5 text-xs">
+          {needsBack && <Button size="xs" variant="ghost" onClick={back}>Back to {destinations[previous?.page ?? view.page]}</Button>}
           {showNotice && (
-            <button type="button" onClick={() => openItem(notice.id)} className={cn("min-w-0 flex-1 truncate px-2 py-1 text-left hover:underline", notice.pending ? "text-copper" : "text-rose")}>
-              {notice.pending ? "Decision needed" : "Urgent"}: {notice.summary}
+            <button
+              type="button"
+              onClick={() => openItem(notice.id)}
+              className={cn(
+                "flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 py-0.5 text-left font-medium hover:underline",
+                notice.pending ? "text-copper" : "text-rose",
+              )}
+            >
+              <Dot tone={notice.pending ? "copper" : "rose"} />
+              <span className="truncate">{notice.pending ? "Decision needed" : "Urgent"}: {notice.summary}</span>
             </button>
           )}
         </div>
@@ -233,10 +385,10 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
       ) : welcome ? (
         <AgentWelcome
           page={base}
-          onStartScratch={() => { setCreateMode("scratch"); navigate("create"); }}
-          onLearnAboutMe={() => { setCreateMode("learn"); navigate("create"); }}
+          onStartScratch={() => navigate("create", "scratch")}
+          onLearnAboutMe={() => navigate("create", "learn")}
           onBrowseTemplates={() => navigate("catalog")}
-          onImport={() => { setCreateMode("import"); navigate("create"); }}
+          onImport={() => navigate("create", "import")}
           onSkip={close}
         />
       ) : view.page === "create" && workspaceV1 && !remoteSurface ? (
@@ -259,25 +411,46 @@ function Workspace({ page, base, view, primaryRef }: { page: AgentPage; base: Ag
             agent ??
             primary
           }
-          onSelectBlank={() => { setCreateMode("scratch"); navigate("create"); }}
+          onSelectBlank={() => navigate("create", "scratch")}
           onFinished={(agentId) => open({ page: "team", ref: { hostId: base.hostId, agentId } }, base.hostId)}
         />
       ) : view.page === "briefing" ? (
         primary ? (
           <BriefingView page={base} primary={primary} rows={rows} positions={positions} rail={!compact && roster(true)} openAgent={openAgent} openItem={openItem} />
         ) : (
-          <Empty title={primaryRef ? "Primary agent unavailable" : "Choose a primary agent for briefings"}
+          <Empty
+            title={primaryRef ? "Primary agent unavailable" : "Choose a primary agent for briefings"}
             hint="Open an agent in Team to set your primary. Work and decisions are always available in the queue."
-            action={<Button onClick={() => navigate("team")}>Open Team</Button>} />
+            action={<Button variant="solid" onClick={() => navigate("team")}>Open Team</Button>}
+          />
         )
       ) : view.page === "queue" ? (
-        <WorkQueue page={page} rows={rows} filter={filter} changeFilter={setFilter} itemId={view.itemId}
-          pick={(itemId) => open({ page: "queue", itemId }, page.hostId)} openAgent={openAgent} compact={compact} positions={positions} />
+        <WorkQueue
+          page={page}
+          rows={rows}
+          filter={filter}
+          changeFilter={setFilter}
+          itemId={view.itemId}
+          pick={(itemId) => open({ page: "queue", itemId }, page.hostId)}
+          openAgent={openAgent}
+          compact={compact}
+          positions={positions}
+        />
       ) : (
-        <div className="flex min-h-0 min-w-0 flex-1">
-          {(!compact || !view.ref) && roster(false)}
-          {agent ? <AgentHome key={agent.agentId} agent={agent} page={page} />
-            : (!compact || view.ref) && <Empty title={view.ref ? "Agent unavailable" : "Select an agent"} />}
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {(compact ? !view.ref : rosterOpen) && roster(false)}
+          {agent ? (
+            <AgentHome
+              key={agent.agentId}
+              agent={agent}
+              page={page}
+              rosterToggle={!compact ? {
+                open: rosterOpen,
+                count: base.agents.length,
+                onToggle: () => setRosterPinned(!rosterOpen),
+              } : undefined}
+            />
+          ) : (!compact || view.ref) && <Empty title={view.ref ? "Agent unavailable" : "Select an agent"} />}
         </div>
       )}
     </>
@@ -339,22 +512,42 @@ function StopAll({ hosts, unidentified }: { hosts: Map<string, StopHost>; uniden
   if (missing) report.set("unidentified", missing);
   return (
     <>
-      <Button className="ml-auto" tone="rose" variant="ghost" onClick={() => setConfirm([...hosts.values()])}>Stop all</Button>
-      {report.size > 0 && <div role="status" className="order-last max-h-24 min-w-0 basis-full overflow-y-auto text-xs text-copper [overflow-wrap:anywhere]">
-        {[...report].map(([id, text]) => <p key={id}>{text}</p>)}
-      </div>}
+      <Button size="xs" tone="rose" variant="ghost" onClick={() => setConfirm([...hosts.values()])}>Stop all</Button>
+      {report.size > 0 && (
+        <div role="status" className="order-last max-h-24 min-w-0 basis-full overflow-y-auto rounded-md border border-copper-dim/40 bg-copper-wash/25 px-2.5 py-1.5 text-xs text-copper [overflow-wrap:anywhere]">
+          {[...report].map(([id, text]) => <p key={id}>{text}</p>)}
+        </div>
+      )}
       {confirm && (
-        <ConfirmDialog kicker="Agents workspace" title="Stop all agents across hosts?" tone="rose" onClose={() => setConfirm(null)}
-          actions={<>
-            <Button onClick={() => setConfirm(null)}>Cancel</Button>
-            <Button tone="rose" variant="solid" disabled={!confirm.some(h => h.instance !== undefined && hosts.get(h.id)?.instance === h.instance)}
-              onClick={() => stop(confirm)}>Stop agents</Button>
-          </>}>
+        <ConfirmDialog
+          kicker="Agents workspace"
+          title="Stop all agents across hosts?"
+          tone="rose"
+          onClose={() => setConfirm(null)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(null)}>Cancel</Button>
+              <Button
+                tone="rose"
+                variant="solid"
+                disabled={!confirm.some(h => h.instance !== undefined && hosts.get(h.id)?.instance === h.instance)}
+                onClick={() => stop(confirm)}
+              >
+                Stop agents
+              </Button>
+            </>
+          }
+        >
           This pauses agents and requests a stop for their workers on each connected host. Independent sessions and routines continue.
-          <ul className="mt-3 text-sm [overflow-wrap:anywhere]">
-            {confirm.map(({ id, name, instance }) => <li key={id}>{name}
-              {(instance === undefined || hosts.get(id)?.instance !== instance) && <span className="text-copper"> — Offline, cannot stop</span>}
-            </li>)}
+          <ul className="mt-3 space-y-1 text-sm [overflow-wrap:anywhere]">
+            {confirm.map(({ id, name, instance }) => (
+              <li key={id}>
+                {name}
+                {(instance === undefined || hosts.get(id)?.instance !== instance) && (
+                  <span className="text-copper"> — Offline, cannot stop</span>
+                )}
+              </li>
+            ))}
             {missing && <li className="text-copper">{missing}</li>}
           </ul>
         </ConfirmDialog>

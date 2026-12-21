@@ -1,10 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentDecision as Decision, AgentItem, AgentPage, AgentSummary } from "@omp-ui/core/agents/types";
+import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/format";
-import { Button, Empty } from "../ui";
+import { Markdown } from "../Markdown";
+import { Button, Chip, Empty, IconSearch, Label } from "../ui";
 import { AgentDecision } from "./AgentDecision";
-import { useHomeAction } from "./HomeControls";
+import { AgentMark } from "./AgentMark";
+import { compactField, formatStatusLabel, sectionCard, subCard, useHomeAction } from "./HomeControls";
 
 export interface Work {
   id: string;
@@ -56,7 +59,7 @@ export function workFor(page: AgentPage): Work[] {
 
 export function Freshness({ at }: { at: number }) {
   const iso = new Date(at).toISOString();
-  return <time dateTime={iso} title={new Date(at).toLocaleString()}>Updated {relativeTime(iso)}</time>;
+  return <time className="tabular-nums" dateTime={iso} title={new Date(at).toLocaleString()}>Updated {relativeTime(iso)}</time>;
 }
 
 /** Positions live only for the mounted host. Read before the old DOM is
@@ -95,8 +98,6 @@ function matches(row: Work, filter: QueueFilter, query: string) {
   }
 }
 
-const field = "min-h-9 min-w-0 rounded-md border border-line-strong bg-void px-2 py-1 text-sm text-ink pointer-coarse:min-h-11";
-
 export function WorkQueue({ page, rows, filter, changeFilter, itemId, pick, openAgent, compact, positions }: {
   page: AgentPage;
   rows: Work[];
@@ -115,6 +116,11 @@ export function WorkQueue({ page, rows, filter, changeFilter, itemId, pick, open
   const [preview, setPreview] = useState<string | undefined>(visible[0]?.id);
   const selected = itemId ? rows.find((row) => row.id === itemId)
     : compact ? undefined : rows.find((row) => row.id === preview) ?? visible[0];
+
+  const decisionCount = rows.filter((r) => !!r.pending).length;
+  const urgentCount = rows.filter((r) => r.urgent).length;
+  const openCount = rows.filter((r) => !r.closed).length;
+
   function update(patch: Partial<QueueFilter>) {
     const next = { ...filter, ...patch };
     const term = next.query.trim().toLowerCase();
@@ -123,95 +129,243 @@ export function WorkQueue({ page, rows, filter, changeFilter, itemId, pick, open
     positions.delete("queue");
     if (itemId) pick(null);
   }
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
       {(!compact || !itemId) && (
-        <section aria-label="Work queue" className={cn("flex min-h-0 min-w-0 flex-col bg-sunken", compact ? "flex-1" : "w-2/5 max-w-md border-r border-line")}>
-          <div className="grid grid-cols-2 gap-2 border-b border-line p-3">
-            <input className={cn(field, "col-span-2")} type="search" placeholder="Search work" aria-label="Search work"
-              value={filter.query} onChange={(e) => update({ query: e.target.value })} />
-            <select className={field} aria-label="Filter work" value={filter.group}
-              onChange={(e) => update({ group: e.target.value as QueueFilter["group"] })}>
-              {filters.map((group) => <option key={group}>{group}</option>)}
-            </select>
-            <select className={field} aria-label="Filter by agent" value={filter.agentId}
-              onChange={(e) => update({ agentId: e.target.value })}>
-              <option value="">All agents</option>
-              {page.agents.map((agent) => <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>)}
-            </select>
+        <section
+          aria-label="Work queue"
+          className={cn(
+            "ambient flex min-h-0 min-w-0 flex-col chrome-sunken",
+            compact ? "flex-1" : "w-[38%] min-w-72 max-w-md border-r border-line",
+          )}
+        >
+          <div className="space-y-2 border-b border-line p-3">
+            <div className="relative">
+              <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
+              <input
+                className={cn(compactField, "w-full pl-7 pointer-coarse:min-h-11")}
+                type="search"
+                placeholder="Search work…"
+                aria-label="Search work"
+                value={filter.query}
+                onChange={(e) => update({ query: e.target.value })}
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1">
+              {([
+                ["All work", rows.length, "neutral"],
+                ["Decisions", decisionCount, "copper"],
+                ["Urgent", urgentCount, "rose"],
+                ["Open", openCount, "signal"],
+              ] as const).map(([group, count, tone]) => (
+                <Button
+                  key={group}
+                  size="xs"
+                  tone={filter.group === group ? tone : "neutral"}
+                  selected={filter.group === group}
+                  onClick={() => update({ group })}
+                >
+                  <span>{group}</span>
+                  <span className="font-mono text-[11px] tabular-nums opacity-75">{count}</span>
+                </Button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                className={cn(compactField, "w-full pointer-coarse:min-h-11")}
+                aria-label="Filter work"
+                value={filter.group}
+                onChange={(e) => update({ group: e.target.value as QueueFilter["group"] })}
+              >
+                {filters.map((group) => <option key={group}>{group}</option>)}
+              </select>
+              <select
+                className={cn(compactField, "w-full pointer-coarse:min-h-11")}
+                aria-label="Filter by agent"
+                value={filter.agentId}
+                onChange={(e) => update({ agentId: e.target.value })}
+              >
+                <option value="">All agents</option>
+                {page.agents.map((agent) => <option key={agent.agentId} value={agent.agentId}>{agent.name}</option>)}
+              </select>
+            </div>
           </div>
-          <ScrollPane positions={positions} name="queue" label="Work items" className="flex-1 divide-y divide-line">
-            {visible.map((row) => (
-              <button key={row.id} type="button" aria-current={selected === row ? "true" : undefined}
-                onClick={() => pick(row.id)}
-                className={cn("block w-full border-l-2 px-4 py-3 text-left hover:bg-hover",
-                  selected === row ? "border-l-signal bg-raised" : "border-l-transparent")}>
-                <span className="flex items-baseline justify-between gap-2 text-xs text-ink-dim">
-                  <bdi className="truncate">{row.owner?.name ?? "Agent"}</bdi>
-                  <span className={cn("shrink-0", row.pending ? "text-copper" : row.urgent && "text-rose")}>
-                    {row.pending ? "Decision needed" : row.urgent ? "Urgent" : row.item?.state ?? "Closed"}
+
+          <ScrollPane positions={positions} name="queue" label="Work items" className="flex-1 space-y-1 p-2">
+            {visible.map((row) => {
+              const ownerProf = row.owner ? page.profiles?.find((p) => p.agentId === row.owner!.agentId) : undefined;
+              const ownerFallback = row.owner ? defaultMarkForAgent(row.owner.agentId, row.owner.name) : null;
+              const isSelected = selected === row;
+              const tone: "copper" | "rose" | "signal" | "neutral" = row.pending
+                ? "copper"
+                : row.urgent
+                  ? "rose"
+                  : row.item?.state === "active"
+                    ? "signal"
+                    : "neutral";
+              return (
+                <button
+                  key={row.id}
+                  type="button"
+                  aria-current={isSelected ? "true" : undefined}
+                  onClick={() => pick(row.id)}
+                  className={cn(
+                    "block w-full rounded-md border border-l-2 px-3 py-2.5 text-left transition-colors",
+                    isSelected
+                      ? "edge-lit border-line bg-raised"
+                      : "border-transparent bg-surface/50 hover:border-line-soft hover:bg-hover",
+                    row.pending
+                      ? "border-l-copper"
+                      : row.urgent
+                        ? "border-l-rose"
+                        : isSelected
+                          ? "border-l-signal"
+                          : "border-l-transparent",
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex min-w-0 items-center gap-1.5 text-ink-dim">
+                      {row.owner && ownerFallback && (
+                        <AgentMark
+                          profile={ownerProf ?? { mark: ownerFallback.mark, accent: ownerFallback.accent, imageDigest: null }}
+                          size={16}
+                          busy={false}
+                          decorative
+                          hostId={row.owner.hostId}
+                        />
+                      )}
+                      <bdi className="truncate font-medium text-ink-mid">{row.owner?.name ?? "Agent"}</bdi>
+                    </span>
+                    <Chip tone={tone}>
+                      {row.pending ? "Decision needed" : row.urgent ? "Urgent" : formatStatusLabel(row.item?.state ?? "closed")}
+                    </Chip>
                   </span>
-                </span>
-                <span dir="auto" className="mt-1 line-clamp-2 font-medium text-ink [overflow-wrap:anywhere]">{row.summary}</span>
-                {row.item && <span className="text-xs text-ink-dim"><Freshness at={row.item.updatedAt} /></span>}
-              </button>
-            ))}
-            {!visible.length && (rows.length ? (
-              <Empty title="No matching work" action={<Button onClick={() => update(allWork)}>Clear filters</Button>} />
-            ) : <Empty title="No work yet" hint="Open an agent in Team to assign work." />)}
+                  <span dir="auto" className="mt-1.5 block line-clamp-2 text-sm font-medium text-ink [overflow-wrap:anywhere]">
+                    {row.summary}
+                  </span>
+                  {row.item && (
+                    <span className="mt-1 block text-[11px] text-ink-faint">
+                      <Freshness at={row.item.updatedAt} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {!visible.length && (
+              rows.length ? (
+                <Empty title="No matching work" action={<Button size="xs" onClick={() => update(allWork)}>Clear filters</Button>} />
+              ) : (
+                <Empty title="No work yet" hint="Open an agent in Team to assign work." />
+              )
+            )}
           </ScrollPane>
         </section>
       )}
       {selected ? (
-        <ScrollPane key={selected.id} positions={positions} name={`detail:${selected.id}`} label="Work details" className="flex-1">
+        <ScrollPane key={selected.id} positions={positions} name={`detail:${selected.id}`} label="Work details" className="stage-surface flex-1">
           <Detail row={selected} page={page} openAgent={openAgent} />
         </ScrollPane>
-      ) : itemId && <Empty title="This item is unavailable" action={<Button onClick={() => pick(null)}>Show all work</Button>} />}
+      ) : itemId && (
+        <div className="grid flex-1 place-items-center">
+          <Empty title="This item is unavailable" action={<Button onClick={() => pick(null)}>Show all work</Button>} />
+        </div>
+      )}
     </div>
   );
 }
 
 function Detail({ row, page, openAgent }: { row: Work; page: AgentPage; openAgent: (agent: AgentSummary) => void }) {
   const { owner, item } = row;
+  const ownerProf = owner ? page.profiles?.find((p) => p.agentId === owner.agentId) : undefined;
+  const ownerFallback = owner ? defaultMarkForAgent(owner.agentId, owner.name) : null;
+  const conditionGrant = item?.condition ? page.grants.find((g) => g.id === item.condition!.grantId) : undefined;
+  const conditionResource = conditionGrant ? page.resources.find((r) => r.id === conditionGrant.resourceId) : undefined;
+
   return (
     <article className="mx-auto max-w-2xl space-y-5 p-4 select-text [overflow-wrap:anywhere] sm:p-6">
-      <header className="space-y-2">
-        {owner && <button className="block text-left text-signal hover:underline" onClick={() => openAgent(owner)}>Open {owner.name}</button>}
+      <header className={`${sectionCard} edge-lit space-y-3`}>
+        {owner && ownerFallback && (
+          <div className="flex items-center gap-2">
+            <AgentMark
+              profile={ownerProf ?? { mark: ownerFallback.mark, accent: ownerFallback.accent, imageDigest: null }}
+              size={20}
+              busy={false}
+              decorative
+              hostId={owner.hostId}
+            />
+            <button type="button" className="text-left text-xs font-medium text-iris hover:underline" onClick={() => openAgent(owner)}>
+              Open {owner.name}
+            </button>
+          </div>
+        )}
         <h2 className="font-display text-xl leading-snug font-semibold text-ink" dir="auto">{row.summary}</h2>
         {item && (
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-dim">
-            <span className={row.urgent ? "text-rose" : "text-ink-mid"}>{item.kind}: {item.state}</span>
+          <div className="flex flex-wrap items-center gap-2 border-t border-line-soft pt-2.5 text-xs text-ink-dim">
+            <Chip tone={row.urgent ? "rose" : item.state === "active" ? "signal" : item.state === "blocked" ? "copper" : "neutral"}>
+              {formatStatusLabel(item.state)}
+            </Chip>
+            <Chip>{formatStatusLabel(item.kind)}</Chip>
             <Freshness at={item.updatedAt} />
-            {item.dueAt !== null && <span>Due {new Date(item.dueAt).toLocaleString()}</span>}
-            {row.next !== null && <span>Next check {new Date(row.next).toLocaleString()}</span>}
+            {item.dueAt !== null && <span className="tabular-nums">· Due {new Date(item.dueAt).toLocaleString()}</span>}
+            {row.next !== null && <span className="tabular-nums">· Next check {new Date(row.next).toLocaleString()}</span>}
           </div>
         )}
       </header>
+
       {row.decisions.map((decision) => <AgentDecision key={decision.id} hostId={page.hostId} decision={decision} />)}
-      {item?.result && <p dir="auto" className="whitespace-pre-wrap text-ink">{item.result}</p>}
+
+      {item?.result && (
+        <section className={`${sectionCard} space-y-2`}>
+          <Label>Result</Label>
+          <div dir="auto" className="text-sm leading-relaxed text-ink">
+            <Markdown text={item.result} compact allowHtmlPlan={false} />
+          </div>
+        </section>
+      )}
+
       {item?.quote && !row.decisions.length && (
-        <div>
-          <h3 className="mb-2 font-semibold text-ink">Source</h3>
-          <blockquote dir="auto" className="border-l-2 border-line-strong pl-3 whitespace-pre-wrap text-ink-mid">{item.quote}</blockquote>
-        </div>
+        <section className={`${sectionCard} space-y-2`}>
+          <Label>Source</Label>
+          <blockquote dir="auto" className="border-l-2 border-line-strong pl-3 text-sm whitespace-pre-wrap text-ink-mid">
+            {item.quote}
+          </blockquote>
+        </section>
       )}
+
       {item?.condition && (
-        <div>
-          <h3 className="mb-2 font-semibold text-ink">Condition</h3>
-          <p className="text-ink-mid">{item.condition.op}: <bdi>{item.condition.value}</bdi></p>
-          <p className="text-xs text-ink-dim">Grant: {item.condition.grantId}</p>
-        </div>
+        <section className={`${sectionCard} space-y-1.5`}>
+          <Label>Condition</Label>
+          <p className="text-sm text-ink-mid">
+            <span className="font-medium text-ink">{formatStatusLabel(item.condition.op)}:</span>{" "}
+            <bdi>{item.condition.value}</bdi>
+          </p>
+          <p className="text-xs text-ink-dim">
+            {conditionResource ? `Source: ${conditionResource.label} · ` : ""}
+            <span className="font-mono text-[11px] text-ink-faint">Grant {item.condition.grantId}</span>
+          </p>
+        </section>
       )}
+
       {item && (
-        <div>
-          <h3 className="mb-2 font-semibold text-ink">Evidence</h3>
+        <section className={`${sectionCard} space-y-2`}>
+          <Label>Evidence</Label>
           {item.evidence.length ? (
-            <ul className="list-disc space-y-2 pl-4 text-ink-mid">
-              {item.evidence.map((entry, i) => <li key={i} dir="auto" className="whitespace-pre-wrap">{entry}</li>)}
+            <ul className="space-y-2">
+              {item.evidence.map((entry, i) => (
+                <li key={i} dir="auto" className={`${subCard} text-xs text-ink-mid`}>
+                  <Markdown text={entry} compact allowHtmlPlan={false} />
+                </li>
+              ))}
             </ul>
-          ) : <p className="text-ink-dim">No evidence recorded.</p>}
-        </div>
+          ) : (
+            <p className="text-xs text-ink-dim">No evidence recorded.</p>
+          )}
+        </section>
       )}
+
       {item && owner && owner.state !== "archived" && !row.pending && !row.closed && (
         <ItemActions key={item.revision} owner={owner} item={item} />
       )}
@@ -234,12 +388,25 @@ function ItemActions({ owner, item }: { owner: AgentSummary; item: AgentItem }) 
     actions.push("resolve");
   }
   return (
-    <div className="flex flex-wrap gap-2 border-t border-line pt-4">
-      {actions.map((action) => (
-        <Button key={action} disabled={disabled} onClick={() => void run({ kind: "manageItem", action, itemId: item.id }, item.revision)}>
-          {actionLabels[action]}
-        </Button>
-      ))}
+    <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
+      {actions.map((action) => {
+        const variant = action === "accept" || action === "resolve"
+          ? "solid"
+          : action === "dismiss" || action === "undo"
+            ? "ghost"
+            : "outline";
+        return (
+          <Button
+            key={action}
+            size="xs"
+            variant={variant}
+            disabled={disabled}
+            onClick={() => void run({ kind: "manageItem", action, itemId: item.id }, item.revision)}
+          >
+            {actionLabels[action]}
+          </Button>
+        );
+      })}
       {feedback}
     </div>
   );

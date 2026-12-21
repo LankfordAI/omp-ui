@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { backendFor } from "../../backend";
 import { cn } from "../../lib/cn";
 import { useStore } from "../../store";
+import { Markdown } from "../Markdown";
 import { Button, IconButton, IconClose } from "../ui";
 import { currentAgent, type AgentAddress } from "./AgentRecipientScope";
 
@@ -44,29 +45,53 @@ export function AgentSidecar({ address, seq, compact, onDismiss }: {
 
   const visible = result?.seq === seq ? result : null;
   return (
-    <section aria-label={`Reply from ${address.name}`} className="border-b border-line px-2 pb-1.5 text-sm"
+    <section
+      aria-label={`Reply from ${address.name}`}
+      className="rounded-t-md border-b border-iris-dim/40 bg-iris-wash/15 px-3 py-2 text-sm"
       onKeyDown={event => {
         if (event.key !== "Escape") return;
         event.preventDefault(); event.stopPropagation(); onDismiss();
-      }}>
-      <div className="flex items-center gap-1.5 pt-1">
-        <span className="min-w-0 max-w-[35%] truncate font-medium text-iris"><bdi>{address.name}</bdi></span>
+      }}
+    >
+      <div className="flex items-center gap-1.5">
+        <span className="min-w-0 max-w-[35%] truncate font-semibold text-iris"><bdi>{address.name}</bdi></span>
         <span className="min-w-0 flex-1 truncate text-xs text-ink-dim">{address.detail}</span>
-        <Button variant="ghost" tone="iris" className={compact ? "min-h-11" : undefined}
+        <Button
+          size="xs"
+          variant="ghost"
+          tone="iris"
+          className={compact ? "min-h-11" : undefined}
           onClick={() => {
             const state = useStore.getState();
             if (currentAgent(state, address)) state.openAgents({ page: "team", ref, threadId: homeId, itemId: null }, ref.hostId);
-          }}>Open topic</Button>
+          }}
+        >
+          Open topic
+        </Button>
         <IconButton label="Dismiss agent reply" className={compact ? "size-11" : undefined} onClick={onDismiss}><IconClose /></IconButton>
       </div>
-      <div role="status" aria-atomic="true" data-selectable
-        className={cn("whitespace-pre-wrap break-words px-0.5", visible?.text ? "text-ink" : "text-xs text-ink-dim")}>
+      <div
+        role="status"
+        aria-atomic="true"
+        data-selectable
+        className={cn("mt-1.5 break-words", visible?.text ? "text-ink" : "text-xs text-ink-dim")}
+      >
         <span className="sr-only">{address.name}: </span>
-        {visible?.failed ? "Could not load the reply." : visible?.text ?? "Sent. Waiting for a reply…"}
+        {visible?.failed ? (
+          "Could not load the reply."
+        ) : visible?.text ? (
+          <Markdown text={visible.text} compact allowHtmlPlan={false} />
+        ) : (
+          "Sent. Waiting for a reply…"
+        )}
       </div>
-      {visible?.failed && <Button className={compact ? "min-h-11" : undefined} onClick={() => {
-        setResult(null); setRetry(value => value + 1);
-      }}>Retry</Button>}
+      {visible?.failed && (
+        <Button size="xs" className={compact ? "mt-2 min-h-11" : "mt-2"} onClick={() => {
+          setResult(null); setRetry(value => value + 1);
+        }}>
+          Retry
+        </Button>
+      )}
     </section>
   );
 }

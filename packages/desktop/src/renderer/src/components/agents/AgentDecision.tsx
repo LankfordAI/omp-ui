@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { AgentDecision as Decision } from "@omp-ui/core/agents/types";
 import { cn } from "../../lib/cn";
 import { useStore } from "../../store";
-import { Button } from "../ui";
+import { Markdown } from "../Markdown";
+import { Button, Chip, Dot } from "../ui";
 import { agentCommand } from "./actions";
 
 type Props = { decision: Decision; hostId: string; compact?: boolean };
@@ -77,45 +78,82 @@ function Request({ decision, hostId, compact, owner, host, quote }: Props & { ow
       aria-label="Decision"
       data-agent-decision={decision.id}
       className={cn(
-        "space-y-2 rounded-md border-l-2 text-sm [overflow-wrap:anywhere]",
-        verdict ? "border-line-strong bg-surface" : "border-copper bg-copper-wash",
-        compact ? "p-2" : "p-4",
+        "space-y-2.5 rounded-lg border text-sm [overflow-wrap:anywhere]",
+        verdict
+          ? "border-line bg-surface"
+          : "edge-lit border-copper-dim/70 bg-copper-wash/40",
+        compact ? "p-2.5" : "p-4",
       )}
     >
-      <p className="text-xs text-ink-mid"><bdi>{owner}</bdi> on <bdi>{host}</bdi></p>
-      <p className="select-text whitespace-pre-wrap font-semibold text-ink" dir="auto">{decision.effect}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-ink-mid">
+          {!verdict && <Dot tone="copper" />}
+          <span className="truncate">
+            <bdi className="font-medium text-ink">{owner}</bdi> on <bdi>{host}</bdi>
+          </span>
+        </div>
+        {verdict ? (
+          <Chip tone={verdict === "approve" ? "signal" : verdict === "decline" ? "neutral" : "copper"}>
+            <span role="status">{outcomes[verdict]}</span>
+          </Chip>
+        ) : (
+          <Chip tone="copper">Decision needed</Chip>
+        )}
+      </div>
+
+      <div className="select-text font-medium text-ink" dir="auto">
+        <Markdown text={decision.effect} compact allowHtmlPlan={false} />
+      </div>
+
       {quote && (
-        <details>
-          <summary className="cursor-pointer text-ink-mid">Source quote</summary>
-          <blockquote className="mt-1 border-l-2 border-line-strong pl-2 select-text whitespace-pre-wrap text-ink-mid" dir="auto">{quote}</blockquote>
+        <details className="rounded-md border border-line-soft bg-sunken/60 px-2.5 py-1.5 text-xs">
+          <summary className="cursor-pointer font-medium text-ink-mid hover:text-ink">Source quote</summary>
+          <blockquote className="mt-1.5 border-l-2 border-line-strong pl-2.5 select-text whitespace-pre-wrap text-ink-mid" dir="auto">
+            {quote}
+          </blockquote>
         </details>
       )}
+
       {decision.evidence.length > 0 && (
-        <ul aria-label="Decision evidence" className="list-disc space-y-1 pl-4 select-text text-ink-mid">
-          {decision.evidence.map((text, index) => <li key={index} dir="auto" className="whitespace-pre-wrap">{text}</li>)}
+        <ul aria-label="Decision evidence" className="list-disc space-y-1 pl-4 select-text text-xs text-ink-mid">
+          {decision.evidence.map((text, index) => (
+            <li key={index} dir="auto">
+              <Markdown text={text} compact allowHtmlPlan={false} />
+            </li>
+          ))}
         </ul>
       )}
+
       <details className="text-xs text-ink-dim">
-        <summary className="cursor-pointer py-1">Request details</summary>
-        <div className="space-y-1 select-text">
-          <p>Host: {hostId}</p>
-          <p>Request: {decision.id}</p>
-          <p>Effect digest: {decision.digest}</p>
-          <p>Policy epoch: {decision.epoch}. Revision: {decision.revision}.</p>
-        </div>
+        <summary className="cursor-pointer py-0.5 hover:text-ink">Request details</summary>
+        <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-md border border-line-soft bg-sunken/70 p-2 font-mono text-[11px] select-text">
+          <dt className="text-ink-faint">Host</dt>
+          <dd className="truncate text-ink-mid">{hostId}</dd>
+          <dt className="text-ink-faint">Request</dt>
+          <dd className="truncate text-ink-mid">{decision.id}</dd>
+          <dt className="text-ink-faint">Digest</dt>
+          <dd className="truncate text-ink-mid">{decision.digest}</dd>
+          <dt className="text-ink-faint">Epoch</dt>
+          <dd className="text-ink-mid">{decision.epoch} · rev {decision.revision}</dd>
+        </dl>
       </details>
-      {verdict ? (
-        <p role="status" className="font-semibold text-ink">{outcomes[verdict]}</p>
-      ) : (
-        <>
-          <p className="text-xs text-ink-mid">One action only. Expires {new Date(decision.expiresAt).toLocaleString()}.</p>
+
+      {!verdict && (
+        <div className="space-y-2 border-t border-copper-dim/30 pt-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={pending} onClick={() => void answer("decline")}>Decline</Button>
-            <Button disabled={pending} variant="solid" onClick={() => void answer("approve")}>Approve</Button>
-            {pending && <span role="status">Confirming…</span>}
+            <Button size="xs" variant="solid" tone="copper" disabled={pending} onClick={() => void answer("approve")}>
+              Approve
+            </Button>
+            <Button size="xs" variant="ghost" disabled={pending} onClick={() => void answer("decline")}>
+              Decline
+            </Button>
+            <span className="ml-auto text-xs tabular-nums text-ink-dim">
+              One action only · Expires {new Date(decision.expiresAt).toLocaleString()}
+            </span>
           </div>
-          {error && <p role="alert" className="text-rose">{error}</p>}
-        </>
+          {pending && <p role="status" className="text-xs text-ink-mid">Confirming…</p>}
+          {error && <p role="alert" className="text-xs text-rose">{error}</p>}
+        </div>
       )}
     </section>
   );

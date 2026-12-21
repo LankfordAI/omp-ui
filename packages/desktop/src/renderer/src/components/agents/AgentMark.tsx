@@ -4,13 +4,13 @@ import { ACCENTS, MARKS } from "@omp-ui/core/agents/templates";
 import { cn } from "../../lib/cn";
 import { useStore } from "../../store";
 
-const ACCENT_STYLES: Record<Accent, { fg: string; wash: string; ring: string }> = {
-  signal: { fg: "text-signal", wash: "bg-signal-wash", ring: "ring-signal/35" },
-  copper: { fg: "text-copper", wash: "bg-copper-wash", ring: "ring-copper/35" },
-  iris: { fg: "text-iris", wash: "bg-iris-wash", ring: "ring-iris/35" },
-  rose: { fg: "text-rose", wash: "bg-rose-wash", ring: "ring-rose/35" },
-  cool: { fg: "text-think-cool", wash: "bg-think-cool/15", ring: "ring-think-cool/35" },
-  ink: { fg: "text-ink-mid", wash: "bg-raised", ring: "ring-line-strong" },
+const ACCENT_STYLES: Record<Accent, { fg: string; wash: string; ring: string; label: string }> = {
+  signal: { fg: "text-signal", wash: "bg-signal-wash", ring: "ring-signal/35", label: "Emerald" },
+  copper: { fg: "text-copper", wash: "bg-copper-wash", ring: "ring-copper/35", label: "Amber" },
+  iris: { fg: "text-iris", wash: "bg-iris-wash", ring: "ring-iris/35", label: "Violet" },
+  rose: { fg: "text-rose", wash: "bg-rose-wash", ring: "ring-rose/35", label: "Rose" },
+  cool: { fg: "text-think-cool", wash: "bg-think-cool/15", ring: "ring-think-cool/35", label: "Slate" },
+  ink: { fg: "text-ink-mid", wash: "bg-raised", ring: "ring-line-strong", label: "Neutral" },
 };
 
 const SIZE_CLASSES: Record<16 | 20 | 28 | 36 | 64 | 88, { box: string; svg: string }> = {
@@ -238,7 +238,7 @@ export function AgentMarkPicker({
                 aria-label={m}
                 onClick={() => onChange({ mark: m, accent })}
                 className={cn(
-                  "flex min-h-11 items-center justify-center rounded-md border transition-colors",
+                  "flex min-h-9 items-center justify-center rounded-md border transition-colors pointer-coarse:min-h-11",
                   selected
                     ? "border-signal bg-raised ring-1 ring-signal"
                     : "border-line bg-sunken hover:bg-hover",
@@ -262,16 +262,17 @@ export function AgentMarkPicker({
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                aria-label={a}
                 onClick={() => onChange({ mark, accent: a })}
                 className={cn(
-                  "flex min-h-11 items-center gap-1.5 rounded-md border px-2.5 text-xs capitalize",
+                  "flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs pointer-coarse:min-h-11",
                   selected
                     ? "border-signal bg-raised font-medium text-ink"
                     : "border-line bg-sunken text-ink-mid hover:bg-hover",
                 )}
               >
                 <span aria-hidden className={cn("size-3 rounded-full", style.wash, "ring-1", style.ring)} />
-                {a}
+                {style.label}
               </button>
             );
           })}

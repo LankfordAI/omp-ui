@@ -1,14 +1,22 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { AgentPage, AgentSummary } from "@omp-ui/core/agents/types";
+import type { AgentItem, AgentPage, AgentSummary } from "@omp-ui/core/agents/types";
 import { defaultMarkForAgent } from "@omp-ui/core/agents/templates";
+import { cn } from "../../lib/cn";
 import { useStore } from "../../store";
 import { agentRoutes } from "../../store/slices/agents";
-import { Button } from "../ui";
+import { Markdown } from "../Markdown";
+import { Button, Chip, Kbd, Label, PerimeterSweep } from "../ui";
 import { agentCommand } from "./actions";
-import { AgentMark } from "./AgentMark";
-import { byteLength, useHomeAction } from "./HomeControls";
 import { AgentDecision } from "./AgentDecision";
+import { AgentMark } from "./AgentMark";
+import { useAgentHostCatalog } from "./AgentModelControl";
+import { byteLength, formatStatusLabel, sectionCard, useHomeAction } from "./HomeControls";
 import { Freshness, ScrollPane, type Work } from "./WorkQueue";
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 export function BriefingView({ page, primary, rows, rail, positions, openAgent, openItem }: {
   page: AgentPage;
@@ -53,6 +61,7 @@ export function BriefingView({ page, primary, rows, rail, positions, openAgent, 
   const offlineRemotes = (state?.remoteInstances ?? []).filter(
     (r) => r.persistentAgentsEnabled && (!r.agentFeatures?.hostId || !routes.has(r.agentFeatures.hostId)),
   );
+  const isQuiet = primaryProf?.quietUntil != null && primaryProf.quietUntil > Date.now();
 
   async function toggleLanding(checked: boolean) {
     if (savingLanding) return;
@@ -67,25 +76,62 @@ export function BriefingView({ page, primary, rows, rail, positions, openAgent, 
     }
   }
 
+  async function suppressSuggestion(item: AgentItem, decision: "snoozed" | "not_interested") {
+    const normalizedSummary = item.summary.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+    const topicHash = await sha256Hex(normalizedSummary);
+    const evidenceKey = item.evidence[0] ?? item.condition?.grantId ?? item.id;
+    const evidenceDigest = await sha256Hex(JSON.stringify(item.evidence));
+    await submitAgent(
+      agentCommand(
+        { hostId: page.hostId, agentId: item.agentId },
+        { kind: "suppressSuggestion", sourceId: evidenceKey, digest: evidenceDigest, topicHash, decision },
+        item.revision,
+      ),
+      page.hostId,
+    );
+    if (decision === "not_interested") {
+      await submitAgent(
+        agentCommand(
+          { hostId: page.hostId, agentId: item.agentId },
+          { kind: "manageItem", action: "dismiss", itemId: item.id },
+          item.revision,
+        ),
+        page.hostId,
+      );
+    }
+  }
+
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
-      <ScrollPane positions={positions} name="briefing" label="Briefing" className="flex-1">
-        <div className="mx-auto max-w-2xl space-y-6 px-4 py-5 [overflow-wrap:anywhere] sm:px-7 sm:py-8">
-          <header className="space-y-2">
-            <div className="flex flex-wrap items-center gap-3">
+    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <ScrollPane positions={positions} name="briefing" label="Briefing" className="stage-surface flex-1">
+        <div className="mx-auto max-w-2xl space-y-6 px-4 py-6 [overflow-wrap:anywhere] sm:px-7">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
               <AgentMark profile={primaryMark} size={36} busy={false} decorative hostId={primary.hostId} />
-              <button type="button" className="text-left font-medium text-signal hover:underline" onClick={() => openAgent(primary)}>
-                Open {primary.name}
-              </button>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="truncate font-display text-base font-semibold text-ink">{primary.name}</span>
+                  <Chip tone="signal">Primary</Chip>
+                  {primary.state === "paused" && <Chip tone="copper">Paused</Chip>}
+                </div>
+                <button
+                  type="button"
+                  className="text-left text-xs text-iris hover:underline"
+                  onClick={() => openAgent(primary)}
+                >
+                  Open {primary.name}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="xs"
-                variant="ghost"
+                variant="outline"
                 disabled={savingQuiet}
                 onClick={async () => {
                   setSavingQuiet(true);
                   try {
-                    const isQuiet = primaryProf?.quietUntil != null && primaryProf.quietUntil > Date.now();
-                    // Quiet until tomorrow 08:00 local time (non-urgent notifications & discovery deferred; decisions/urgent unaffected).
                     const tomorrow8 = new Date();
                     tomorrow8.setDate(tomorrow8.getDate() + 1);
                     tomorrow8.setHours(8, 0, 0, 0);
@@ -102,9 +148,9 @@ export function BriefingView({ page, primary, rows, rail, positions, openAgent, 
                   }
                 }}
               >
-                {primaryProf?.quietUntil != null && primaryProf.quietUntil > Date.now() ? "Resume notices" : "Quiet until tomorrow"}
+                {isQuiet ? "Resume notices" : "Quiet until tomorrow"}
               </Button>
-              <label className="ml-auto flex min-h-9 cursor-pointer items-center gap-2 text-xs text-ink-mid">
+              <label className="flex min-h-7 cursor-pointer items-center gap-2 rounded-md border border-line bg-surface px-2.5 text-xs text-ink-mid hover:border-line-strong">
                 <input
                   type="checkbox"
                   disabled={savingLanding}
@@ -114,134 +160,176 @@ export function BriefingView({ page, primary, rows, rail, positions, openAgent, 
                 Open my briefing on launch
               </label>
             </div>
-            {offlineRemotes.length > 0 && (
-              <p role="status" className="rounded-md border border-copper/40 bg-copper-wash/20 px-3 py-1.5 text-xs text-copper">
-                Unavailable hosts (not counted as zero): {offlineRemotes.map((r) => r.nickname || r.id).join(", ")}
-              </p>
-            )}
-            <h2 className="font-display text-2xl leading-tight font-semibold text-ink">
-              {decisions ? (decisions === 1 ? "One decision needs you" : `${decisions} decisions need you`)
-                : urgent ? "Urgent work needs attention" : "No decisions waiting"}
-            </h2>
-            <p className="text-base leading-relaxed text-ink-mid">
-              {lead?.item && (
-                <span className="mb-1 block">
-                  <bdi>{lead.owner?.name ?? "An agent"}</bdi>{lead.pending ? " is waiting for your decision on " : lead.item.state === "blocked" ? " is blocked on " : " has an update on "}
-                  <button type="button" className="inline text-left text-signal hover:underline" onClick={() => openItem(lead.id)}><bdi>{lead.summary}</bdi></button>.
-                </span>
-              )}
-              {open.length === 0 ? "No open work on this host. Open a conversation to start a task."
-                : `${open.length} open ${open.length === 1 ? "item" : "items"} on this host${urgent ? `, ${urgent} urgent` : ""}.`}
-              {primary.state === "paused" && " Automatic work is paused. You can still send a message."}
-              {primary.vacation && " Vacation defers routine notices, not decisions or urgent work."}
+          </div>
+
+          {offlineRemotes.length > 0 && (
+            <p role="status" className="rounded-lg border border-copper-dim/50 bg-copper-wash/30 px-3.5 py-2 text-xs text-copper">
+              Unavailable hosts (not counted as zero): {offlineRemotes.map((r) => r.nickname || r.id).join(", ")}
             </p>
+          )}
+
+          <header className="edge-lit space-y-4 rounded-xl border border-line bg-surface p-5">
+            <div className="space-y-1.5">
+              <h2 className="font-display text-2xl leading-tight font-semibold text-ink">
+                {decisions
+                  ? (decisions === 1 ? "One decision needs you" : `${decisions} decisions need you`)
+                  : urgent
+                    ? "Urgent work needs attention"
+                    : "No decisions waiting"}
+              </h2>
+              <p className="text-sm leading-relaxed text-ink-mid">
+                {lead?.item && (
+                  <span className="mb-1 block">
+                    <bdi className="font-medium text-ink">{lead.owner?.name ?? "An agent"}</bdi>
+                    {lead.pending ? " is waiting for your decision on " : lead.item.state === "blocked" ? " is blocked on " : " has an update on "}
+                    <button type="button" className="inline text-left font-medium text-iris hover:underline" onClick={() => openItem(lead.id)}>
+                      <bdi>{lead.summary}</bdi>
+                    </button>.
+                  </span>
+                )}
+                {open.length === 0
+                  ? "No open work on this host. Send a message below or open a conversation to start a task."
+                  : `${open.length} open ${open.length === 1 ? "item" : "items"} on this host${urgent ? `, ${urgent} urgent` : ""}.`}
+                {primary.state === "paused" && " Automatic work is paused. You can still send a message."}
+                {primary.vacation && " Vacation defers routine notices, not decisions or urgent work."}
+              </p>
+            </div>
+
+            <dl className="grid grid-cols-3 gap-2.5 border-t border-line-soft pt-3.5 tabular-nums">
+              <div className="rounded-md bg-sunken/70 px-3 py-2">
+                <dt className="text-[11px] text-ink-faint">Decisions</dt>
+                <dd className={cn("mt-0.5 font-display text-lg font-semibold", decisions > 0 ? "text-copper" : "text-ink")}>
+                  {decisions}
+                </dd>
+              </div>
+              <div className="rounded-md bg-sunken/70 px-3 py-2">
+                <dt className="text-[11px] text-ink-faint">Open work</dt>
+                <dd className="mt-0.5 font-display text-lg font-semibold text-ink">{open.length}</dd>
+              </div>
+              <div className="rounded-md bg-sunken/70 px-3 py-2">
+                <dt className="text-[11px] text-ink-faint">Urgent</dt>
+                <dd className={cn("mt-0.5 font-display text-lg font-semibold", urgent > 0 ? "text-rose" : "text-ink")}>
+                  {urgent}
+                </dd>
+              </div>
+            </dl>
           </header>
+
           {result && (
-            <button type="button" className="block w-full text-left text-ink-mid hover:underline" onClick={() => openItem(result.itemId)}>
-              <span role="status">{result.verdict === "approve" ? "Approved" : result.verdict === "decline" ? "Declined" : "Expired"}: {result.effect}</span>
+            <button
+              type="button"
+              className="block w-full rounded-lg border border-line bg-surface px-3.5 py-2.5 text-left text-xs text-ink-mid hover:border-line-strong hover:text-ink"
+              onClick={() => openItem(result.itemId)}
+            >
+              <span role="status">
+                {result.verdict === "approve" ? "Approved" : result.verdict === "decline" ? "Declined" : "Expired"}: {result.effect}
+              </span>
             </button>
           )}
+
           {first?.pending && (
             <div className="space-y-2">
               <AgentDecision decision={first.pending} hostId={page.hostId} />
-              <button type="button" className="text-left text-sm text-signal hover:underline" onClick={() => openItem(first.id)}>
+              <button
+                type="button"
+                className="text-left text-xs text-iris hover:underline"
+                onClick={() => openItem(first.id)}
+              >
                 Review source and evidence{first.item && <> · <Freshness at={first.item.updatedAt} /></>}
               </button>
             </div>
           )}
+
           <PrimaryMessage key={`${primary.agentId}:${primary.epoch}`} primary={primary} page={page} openAgent={openAgent} />
+
           {changes.length > 0 && (
-            <section>
-              <h3 className="font-display text-lg font-semibold text-ink">What changed</h3>
-              {changes.map(({ id, owner, item, urgent }) => (
-                <button type="button" key={id} className="group block w-full space-y-1 border-b border-line py-3 text-left" onClick={() => openItem(id)}>
-                  <span className="flex flex-wrap justify-between gap-x-3 text-xs text-ink-dim">
-                    <span className={urgent ? "text-rose" : "text-ink-mid"}>{owner?.name ?? "Agent"}: {item!.state}</span>
-                    <Freshness at={item!.updatedAt} />
-                  </span>
-                  <span dir="auto" className="line-clamp-2 font-medium text-ink group-hover:underline">{item!.summary}</span>
-                  {item!.result && <span dir="auto" className="line-clamp-3 text-ink-mid">{item!.result}</span>}
-                  <span className="block truncate text-xs text-signal">{item!.evidence[0] ?? (item!.quote || "Review item")}</span>
-                </button>
-              ))}
+            <section className="space-y-2.5">
+              <Label>What changed</Label>
+              <div className="space-y-2">
+                {changes.map(({ id, owner, item, urgent }) => (
+                  <button
+                    type="button"
+                    key={id}
+                    className={`${sectionCard} group block w-full space-y-1.5 text-left transition-colors hover:border-line-strong hover:bg-raised/60`}
+                    onClick={() => openItem(id)}
+                  >
+                    <span className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-dim">
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-medium text-ink-mid">{owner?.name ?? "Agent"}</span>
+                        <Chip tone={urgent ? "rose" : item!.state === "active" ? "signal" : "neutral"}>
+                          {formatStatusLabel(item!.state)}
+                        </Chip>
+                      </span>
+                      <Freshness at={item!.updatedAt} />
+                    </span>
+                    <span dir="auto" className="block line-clamp-2 font-medium text-ink group-hover:underline">
+                      {item!.summary}
+                    </span>
+                    {item!.result && (
+                      <div dir="auto" className="line-clamp-3 text-xs text-ink-mid">
+                        <Markdown text={item!.result} compact allowHtmlPlan={false} />
+                      </div>
+                    )}
+                    <span className="block truncate text-xs text-iris">
+                      {item!.evidence[0] ?? (item!.quote || "Review item")}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </section>
           )}
-          <section>
-            <h3 className="font-display text-lg font-semibold text-ink">Upcoming work</h3>
-            {!upcoming.length && <p className="mt-2 text-ink-dim">No checks scheduled.</p>}
-            {upcoming.map((row) => (
-              <button key={row.id} type="button" className="block w-full border-b border-line py-3 text-left hover:underline" onClick={() => openItem(row.id)}>
-                <span className="block text-xs text-ink-dim">{new Date(row.next!).toLocaleString()} · {row.owner?.name}</span>
-                <span className="line-clamp-2 text-ink" dir="auto">{row.summary}</span>
-              </button>
-            ))}
-          </section>
-          {suggestions.length > 0 && (
-            <section>
-              <h3 className="font-display text-lg font-semibold text-ink">Suggestions ({suggestions.length})</h3>
-              {suggestions.slice(0, 5).map((item) => (
-                <div key={item.id} className="space-y-1.5 border-b border-line py-2.5">
-                  <button type="button" className="block w-full text-left hover:underline" onClick={() => openItem(item.id)}>
-                    <span className="block text-xs text-ink-dim">{page.agents.find((a) => a.agentId === item.agentId)?.name ?? "Agent"} · Needs your review</span>
-                    <span className="line-clamp-2 text-ink" dir="auto">{item.summary}</span>
+
+          <section className="space-y-2.5">
+            <Label>Upcoming work</Label>
+            {!upcoming.length ? (
+              <div className="rounded-lg border border-dashed border-line px-4 py-5 text-center text-xs text-ink-dim">
+                No checks scheduled.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {upcoming.map((row) => (
+                  <button
+                    key={row.id}
+                    type="button"
+                    className="flex w-full items-center justify-between gap-3 rounded-lg border border-line bg-surface px-3.5 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-raised/60"
+                    onClick={() => openItem(row.id)}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block line-clamp-2 text-sm font-medium text-ink" dir="auto">{row.summary}</span>
+                      <span className="mt-0.5 block text-xs text-ink-dim">{row.owner?.name}</span>
+                    </span>
+                    <span className="shrink-0 text-xs tabular-nums text-ink-dim">
+                      {new Date(row.next!).toLocaleString()}
+                    </span>
                   </button>
-                  <div className="flex flex-wrap gap-2 text-xs">
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={async () => {
-                        const normalizedSummary = item.summary.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-                        const topicHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalizedSummary))))
-                          .map((b) => b.toString(16).padStart(2, "0")).join("");
-                        const evidenceKey = item.evidence[0] ?? item.condition?.grantId ?? item.id;
-                        const evidenceDigest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(item.evidence)))))
-                          .map((b) => b.toString(16).padStart(2, "0")).join("");
-                        // Snooze ("Not now") suppresses for 7 days and leaves the suggestion resurfaceable (do NOT permanently dismiss).
-                        await submitAgent(
-                          agentCommand(
-                            { hostId: page.hostId, agentId: item.agentId },
-                            { kind: "suppressSuggestion", sourceId: evidenceKey, digest: evidenceDigest, topicHash, decision: "snoozed" },
-                            item.revision,
-                          ),
-                          page.hostId,
-                        );
-                      }}
-                    >
-                      Not now (7d)
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      onClick={async () => {
-                        const normalizedSummary = item.summary.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-                        const topicHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalizedSummary))))
-                          .map((b) => b.toString(16).padStart(2, "0")).join("");
-                        const evidenceKey = item.evidence[0] ?? item.condition?.grantId ?? item.id;
-                        const evidenceDigest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(item.evidence)))))
-                          .map((b) => b.toString(16).padStart(2, "0")).join("");
-                        await submitAgent(
-                          agentCommand(
-                            { hostId: page.hostId, agentId: item.agentId },
-                            { kind: "suppressSuggestion", sourceId: evidenceKey, digest: evidenceDigest, topicHash, decision: "not_interested" },
-                            item.revision,
-                          ),
-                          page.hostId,
-                        );
-                        await submitAgent(
-                          agentCommand(
-                            { hostId: page.hostId, agentId: item.agentId },
-                            { kind: "manageItem", action: "dismiss", itemId: item.id },
-                            item.revision,
-                          ),
-                          page.hostId,
-                        );
-                      }}
-                    >
-                      Not interested
-                    </Button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {suggestions.length > 0 && (
+            <section className="space-y-2.5">
+              <Label>Suggestions ({suggestions.length})</Label>
+              <div className="space-y-2">
+                {suggestions.slice(0, 5).map((item) => (
+                  <div key={item.id} className={`${sectionCard} space-y-2.5`}>
+                    <button type="button" className="block w-full text-left hover:underline" onClick={() => openItem(item.id)}>
+                      <span className="block text-xs text-ink-dim">
+                        {page.agents.find((a) => a.agentId === item.agentId)?.name ?? "Agent"} · Needs your review
+                      </span>
+                      <span className="mt-0.5 block line-clamp-2 font-medium text-ink" dir="auto">{item.summary}</span>
+                    </button>
+                    <div className="flex flex-wrap gap-1.5 text-xs">
+                      <Button size="xs" variant="ghost" onClick={() => void suppressSuggestion(item, "snoozed")}>
+                        Not now (7d)
+                      </Button>
+                      <Button size="xs" variant="ghost" onClick={() => void suppressSuggestion(item, "not_interested")}>
+                        Not interested
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </section>
           )}
         </div>
@@ -254,12 +342,18 @@ export function BriefingView({ page, primary, rows, rail, positions, openAgent, 
 function PrimaryMessage({ primary, page, openAgent }: { primary: AgentSummary; page: AgentPage; openAgent: (agent: AgentSummary) => void }) {
   const features = useStore((s) => s.state?.agentFeatures?.hostId === primary.hostId ? s.state.agentFeatures
     : s.state?.remoteInstances.find((r) => r.agentFeatures?.hostId === primary.hostId)?.agentFeatures);
+  const { models: catalogModels } = useAgentHostCatalog(primary.hostId, page.models);
+  const hasModel = primary.modelId !== null && (
+    page.models.some((m) => m.id === primary.modelId) ||
+    catalogModels.some((m) => `${m.provider}/${m.id}` === primary.modelId || m.id === primary.modelId)
+  );
   const blocked = features?.isolation !== "verified" ? features?.reason || "The host hasn’t verified agent isolation."
-    : !page.models.some((m) => m.id === primary.modelId) ? "Choose an available model in the agent’s settings to send messages." : null;
+    : !hasModel ? "Choose an available model in the agent’s settings to send messages." : null;
   const { run, busy: pending, feedback } = useHomeAction(primary);
   const [text, setText] = useState("");
   const [sent, setSent] = useState(false);
   const tooLong = byteLength(text) > 64 * 1024;
+
   async function send() {
     if (!text.trim() || tooLong || pending || blocked) return;
     setSent(false);
@@ -268,25 +362,44 @@ function PrimaryMessage({ primary, page, openAgent }: { primary: AgentSummary; p
       setSent(true);
     }
   }
+
   return (
-    <form onSubmit={(e) => { e.preventDefault(); void send(); }} className="space-y-2 rounded-lg border border-line-strong bg-surface p-3">
-      {blocked && <p role="status" className="text-copper">{blocked}</p>}
-      <textarea rows={2} disabled={!!blocked} readOnly={pending} value={text} placeholder={`Message ${primary.name}`} aria-label={`Message ${primary.name}`}
-        className="block max-h-64 w-full resize-y rounded bg-transparent p-1 text-ink placeholder:text-ink-dim"
+    <form
+      onSubmit={(e) => { e.preventDefault(); void send(); }}
+      className="ambient glass-composer shadow-float relative rounded-lg border border-line transition-colors focus-within:border-ink-mid focus-within:ring-1 focus-within:ring-iris-dim/35"
+    >
+      {pending && typeof ResizeObserver !== "undefined" && <PerimeterSweep tone="signal" />}
+      {blocked && (
+        <p role="status" className="border-b border-copper-dim/40 bg-copper-wash/30 px-3.5 py-2 text-xs text-copper">
+          {blocked}
+        </p>
+      )}
+      <textarea
+        rows={2}
+        disabled={!!blocked}
+        readOnly={pending}
+        value={text}
+        placeholder={`Message ${primary.name}…`}
+        aria-label={`Message ${primary.name}`}
+        className="block max-h-56 w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-sm leading-relaxed text-ink placeholder:text-ink-faint focus:outline-none disabled:opacity-50"
         onChange={(e) => { setSent(false); setText(e.target.value); }}
         onKeyDown={(e) => {
           if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void send();
           }
-        }} />
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {sent && <span role="status" className="mr-auto text-signal">Message sent</span>}
-        <Button variant="ghost" onClick={() => openAgent(primary)}>Open conversation</Button>
-        <Button type="submit" variant="solid" disabled={!!blocked || pending || tooLong || !text.trim()}>{pending ? "Sending…" : "Send"}</Button>
+        }}
+      />
+      {tooLong && <p role="alert" className="px-3.5 pb-1 text-xs text-rose">Shorten your message to 64 KiB or less.</p>}
+      {!pending && feedback && <div className="px-3.5 pb-1 text-xs">{feedback}</div>}
+      <div className="flex flex-wrap items-center gap-2 border-t border-line-soft/70 px-2.5 py-1.5 text-xs">
+        <Button size="xs" variant="ghost" onClick={() => openAgent(primary)}>Open conversation</Button>
+        {sent && <span role="status" className="text-signal">Message sent</span>}
+        <span className="ml-auto hidden sm:inline"><Kbd>Ctrl+Enter</Kbd></span>
+        <Button size="xs" type="submit" variant="solid" disabled={!!blocked || pending || tooLong || !text.trim()}>
+          {pending ? "Sending…" : "Send"}
+        </Button>
       </div>
-      {tooLong && <p role="alert" className="text-rose">Shorten your message to 64 KiB or less.</p>}
-      {!pending && feedback}
     </form>
   );
 }

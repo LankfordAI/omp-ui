@@ -817,7 +817,7 @@ export default function App() {
             <Deferred>{artifacts !== null && artifactLibraryEnabled && <Artifacts />}</Deferred>
             <Deferred>{routinesOpen && <RoutinesView />}</Deferred>
             {agentsOpen && (
-              <div ref={agentsPane} tabIndex={-1} className="absolute inset-0">
+              <div ref={agentsPane} tabIndex={-1} className="absolute inset-0 !outline-none">
                 <Deferred><AgentsView /></Deferred>
               </div>
             )}

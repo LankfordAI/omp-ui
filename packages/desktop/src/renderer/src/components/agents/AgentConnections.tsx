@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { AgentConnection } from "@omp-ui/core/agents/types";
 import { useStore } from "../../store";
-import { Button, Chip } from "../ui";
+import { Button, Chip, Disclosure } from "../ui";
 import { agentCommand } from "./actions";
-import { field, heading, hint, row, type HomeProps } from "./HomeControls";
+import { field, formatStatusLabel, heading, hint, row, sectionCard, subCard, type HomeProps } from "./HomeControls";
 
 const STATUS_TONE: Record<NonNullable<AgentConnection["status"]>, "signal" | "copper" | "neutral" | "rose"> = {
   connected: "signal",
@@ -33,7 +33,7 @@ export function AgentConnections({ agent, page }: HomeProps) {
   const [connections, setConnections] = useState<AgentConnection[]>([]);
   const [loading, setLoading] = useState(true);
   const [adding, setAdding] = useState(false);
-  const [kind, setKind] = useState<(typeof PRESETS)[number]["id"]>("model");
+  const [kind, setKind] = useState<(typeof PRESETS)[number]["id"]>("workspace");
   const [label, setLabel] = useState("");
   const [account, setAccount] = useState("");
   const [modelName, setModelName] = useState("");
@@ -199,87 +199,86 @@ export function AgentConnections({ agent, page }: HomeProps) {
     }
   }
 
+  const brokerModels = page.models.filter((m) => m.source !== "omp");
+  const ompCount = page.ompModelCount ?? 0;
+  const totalCount = ompCount + brokerModels.length;
+
   return (
-    <section className="space-y-3" aria-label="Owner connections">
+    <section className={`${sectionCard} space-y-3`} aria-label="Owner connections">
       <div className={row}>
-        <h3 className={`${heading} mr-auto`}>Connections & accounts</h3>
-        <Button size="xs" variant="ghost" onClick={() => setAdding(!adding)}>
+        <h3 className={`${heading} mr-auto`}>Connections &amp; accounts</h3>
+        <Button size="xs" variant={adding ? "ghost" : "outline"} onClick={() => setAdding(!adding)}>
           {adding ? "Cancel" : "Add connection"}
         </Button>
       </div>
       <p className={hint}>
-        Connections bind accounts and read-only selectors on the owning host. Credentials stay sealed in the owner’s key store. A connection never grants agent access on its own.
+        Host-level accounts and read-only selectors. Credentials stay sealed in the owner’s key store; a connection never grants access on its own.
       </p>
 
-      {(() => {
-        const brokerModels = page.models.filter((m) => m.source !== "omp");
-        const ompCount = page.ompModelCount ?? 0;
-        const totalCount = ompCount + brokerModels.length;
-        return (
-          <div className="rounded-md border border-line bg-surface p-2.5 text-xs space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-medium text-ink">Available models on this host ({totalCount})</div>
-              {isLocalHost && (
-                <button
-                  type="button"
-                  onClick={() => openSettings("providers")}
-                  className="text-signal underline decoration-dotted hover:text-ink"
-                >
-                  Settings → Providers
-                </button>
-              )}
-            </div>
-            <p className="text-ink-dim">
-              {ompCount > 0
-                ? `${ompCount} standard omp ${ompCount === 1 ? "model" : "models"} available from this host’s configured providers.`
-                : "No standard omp models configured on this host yet."}
-            </p>
-            {brokerModels.length > 0 && (
-              <div className="space-y-1 border-t border-line pt-2">
-                <div className="font-medium text-ink-mid">Optional isolated broker accounts ({brokerModels.length})</div>
-                <ul className="space-y-1 text-ink-mid">
-                  {brokerModels.map((m) => (
-                    <li key={m.id} className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium text-ink">{m.account} · {m.model}</span>
-                      <span className="shrink-0 text-[11px] text-ink-dim">
-                        {m.inputMicroUsdPerMillion !== null ? "Priced" : "Price unknown"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </div>
-        );
-      })()}
+      <div className={`${subCard} space-y-2 text-xs`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-medium text-ink">Available models ({totalCount})</span>
+          {isLocalHost && (
+            <button
+              type="button"
+              onClick={() => openSettings("providers")}
+              className="text-xs text-iris hover:underline"
+            >
+              Settings → Providers
+            </button>
+          )}
+        </div>
+        <p className="text-ink-dim">
+          {ompCount > 0
+            ? `${ompCount} standard omp ${ompCount === 1 ? "model" : "models"} available from this host’s configured providers.`
+            : "No standard omp models configured on this host yet."}
+        </p>
+        {brokerModels.length > 0 && (
+          <Disclosure
+            className="border-t border-line-soft pt-2"
+            summary={<span className="text-xs font-medium text-ink-mid">Isolated broker accounts ({brokerModels.length})</span>}
+          >
+            <ul className="mt-1.5 space-y-1 text-ink-mid">
+              {brokerModels.map((m) => (
+                <li key={m.id} className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-ink">{m.account} · {m.model}</span>
+                  <span className="shrink-0 text-[11px] text-ink-dim">
+                    {m.inputMicroUsdPerMillion !== null ? "Priced" : "Price unknown"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Disclosure>
+        )}
+      </div>
 
       {adding && (
-        <form onSubmit={(e) => void saveConnection(e)} className="space-y-2.5 rounded-md border border-line-strong bg-surface p-3 text-xs">
-          <label className="grid gap-1">
+        <form onSubmit={(e) => void saveConnection(e)} className={`${subCard} space-y-2.5 text-xs`}>
+          <label className="grid gap-1 font-medium text-ink-mid">
             Connection family
             <select className={field} value={kind} onChange={(e) => setKind(e.target.value as (typeof PRESETS)[number]["id"])}>
               {PRESETS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           </label>
-          <label className="grid gap-1">
+          <label className="grid gap-1 font-medium text-ink-mid">
             Label
             <input className={field} required value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Work OpenAI or Project activity" />
           </label>
           {kind === "model" && (
             <>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Account name
                 <input className={field} required value={account} onChange={(e) => setAccount(e.target.value)} placeholder="OpenAI" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Exact model ID
                 <input className={field} required value={modelName} onChange={(e) => setModelName(e.target.value)} placeholder="gpt-4.1-mini" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Chat completions URL (HTTPS or 127.0.0.1)
                 <input className={field} required value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="https://api.openai.com/v1/chat/completions" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Provider key reference (env alias in owner key store, never raw secret)
                 <input className={field} required value={credRef} onChange={(e) => setCredRef(e.target.value)} placeholder="OPENAI_API_KEY" />
               </label>
@@ -287,7 +286,7 @@ export function AgentConnections({ agent, page }: HomeProps) {
           )}
           {kind === "workspace" && (
             <>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Projection kind
                 <select className={field} value={wsKind} onChange={(e) => setWsKind(e.target.value as "activity" | "routine" | "fleet" | "session" | "artifact")}>
                   <option value="activity">Project activity (max 7-day lookback)</option>
@@ -298,7 +297,7 @@ export function AgentConnections({ agent, page }: HomeProps) {
                 </select>
               </label>
               {wsKind === "activity" && (
-                <label className="grid gap-1">
+                <label className="grid gap-1 font-medium text-ink-mid">
                   Registered project
                   <select className={field} value={projectCwd} onChange={(e) => setProjectCwd(e.target.value)}>
                     <option value="">Choose a project</option>
@@ -307,8 +306,8 @@ export function AgentConnections({ agent, page }: HomeProps) {
                 </label>
               )}
               {wsKind === "session" && (
-                <label className="grid gap-1">
-                  Non-private session ID(s) (comma-separated or pick)
+                <label className="grid gap-1 font-medium text-ink-mid">
+                  Non-private session
                   <select className={field} value={recordIdsText} onChange={(e) => setRecordIdsText(e.target.value)}>
                     <option value="">Choose a session</option>
                     {nonPrivateSessions.map((s) => (
@@ -318,7 +317,7 @@ export function AgentConnections({ agent, page }: HomeProps) {
                 </label>
               )}
               {wsKind === "artifact" && (
-                <label className="grid gap-1">
+                <label className="grid gap-1 font-medium text-ink-mid">
                   Artifact ID
                   <input className={field} required value={recordIdsText} onChange={(e) => setRecordIdsText(e.target.value)} placeholder="Artifact UUID" />
                 </label>
@@ -327,7 +326,7 @@ export function AgentConnections({ agent, page }: HomeProps) {
           )}
           {kind === "mcp" && (
             <>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Named capability
                 <select className={field} value={mcpCapability} onChange={(e) => setMcpCapability(e.target.value)}>
                   <option value="mcp.feed">Price / Release feeds (mcp.feed)</option>
@@ -341,27 +340,27 @@ export function AgentConnections({ agent, page }: HomeProps) {
                   <option value="mcp.cloud">Cloud costs / Billing (mcp.cloud)</option>
                 </select>
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Streamable HTTP MCP endpoint
                 <input className={field} required value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="https://mcp.example.com" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Account ID
                 <input className={field} required value={account} onChange={(e) => setAccount(e.target.value)} placeholder="work-account" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Credential reference (owner key store alias: OMP_UI_AGENT_MCP_*)
                 <input className={field} required value={credRef} onChange={(e) => setCredRef(e.target.value)} placeholder="OMP_UI_AGENT_MCP_GITHUB" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Verified read-only operation name
                 <input className={field} required value={mcpOperation} onChange={(e) => setMcpOperation(e.target.value)} placeholder="list_issues" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Pinned schema SHA-256 digest
                 <input className={field} required value={mcpSchemaDigest} onChange={(e) => setMcpSchemaDigest(e.target.value)} placeholder="64-character hex digest" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Fixed read-only JSON arguments
                 <input className={field} value={mcpArgsText} onChange={(e) => setMcpArgsText(e.target.value)} placeholder='{"limit":10}' />
               </label>
@@ -369,7 +368,7 @@ export function AgentConnections({ agent, page }: HomeProps) {
           )}
           {kind === "event" && (
             <>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Event source preset
                 <select className={field} value={eventPreset} onChange={(e) => setEventPreset(e.target.value as "slack" | "email" | "webhook")}>
                   <option value="webhook">Signed webhook</option>
@@ -377,15 +376,15 @@ export function AgentConnections({ agent, page }: HomeProps) {
                   <option value="email">Email inbound event</option>
                 </select>
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Account ID
                 <input className={field} required value={account} onChange={(e) => setAccount(e.target.value)} placeholder="inbound-slack" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Verified sender
                 <input className={field} required value={eventSender} onChange={(e) => setEventSender(e.target.value)} placeholder="alerts@example.com" />
               </label>
-              <label className="grid gap-1">
+              <label className="grid gap-1 font-medium text-ink-mid">
                 Channel or mailbox
                 <input className={field} required value={eventChannel} onChange={(e) => setEventChannel(e.target.value)} placeholder="#ops or inbox" />
               </label>
@@ -399,20 +398,20 @@ export function AgentConnections({ agent, page }: HomeProps) {
 
       {loading && <p className={hint}>Loading connections…</p>}
       {!loading && connections.length > 0 && (
-        <ul className="divide-y divide-line">
+        <ul className="space-y-2">
           {connections.map((c) => {
             const status = c.status ?? (c.disabledAt ? "unavailable" : "connected");
             return (
-              <li key={c.id} className="space-y-1.5 py-2">
+              <li key={c.id} className={`${subCard} space-y-2`}>
                 <div className={row}>
-                  <span className="mr-auto min-w-0 truncate font-medium text-ink">{c.label}</span>
-                  <Chip tone={STATUS_TONE[status]}>{status}</Chip>
+                  <span className="mr-auto min-w-0 truncate text-xs font-semibold text-ink">{c.label}</span>
+                  <Chip tone={STATUS_TONE[status]}>{formatStatusLabel(status)}</Chip>
                 </div>
-                <p className="text-xs text-ink-dim">
-                  {c.kind} · ref: <code className="font-mono">{c.accountRef}</code>
+                <p className="text-[11px] text-ink-dim">
+                  {formatStatusLabel(c.kind)} · <code className="font-mono text-ink-faint">{c.accountRef}</code>
                 </p>
                 {c.disabledAt === null && (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-1.5">
                     <Button size="xs" variant="ghost" disabled={busyId === c.id} onClick={() => void testConnection(c)}>
                       Test
                     </Button>
