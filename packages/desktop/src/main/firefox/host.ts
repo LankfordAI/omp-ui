@@ -718,6 +718,12 @@ export class FirefoxCompanionHost {
       action.op === "extension_press" ||
       action.op === "extension_fill"
     ) {
+      if (action.op !== "extension_snapshot" && g.access !== "interact") {
+        return this.#errorResult(
+          "permission_required",
+          "Grant is View-only; native extension mutations require Interact access.",
+        );
+      }
       if (!g.nativeArmed || Date.now() > g.nativeExpiresAtMs) {
         g.nativeArmed = false;
         return this.#errorResult(

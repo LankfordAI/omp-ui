@@ -185,6 +185,7 @@ async function handleRequest(req: WorkerReq): Promise<{ ok: boolean; body: Recor
     const findPanel = (el: Xa11yElement, depth: number) => {
       if (foundPanel || depth > 6) return;
       const role = String(el.role ?? "").toLowerCase();
+      if (role === "document" || role === "webarea") return;
       if (role === "panel" || role === "dialog" || role === "popup" || role === "popover") {
         const kids = typeof el.children === "function" ? el.children() : [];
         if (kids.length > 0) {
