@@ -93,6 +93,7 @@ const [SessionTreeViewer] = lazyView(() => import("./components/SessionTreeViewe
 const [NewExperimentDialog] = lazyView(() => import("./components/NewExperimentDialog").then((m) => m.NewExperimentDialog));
 const [NewSessionDialog] = lazyView(() => import("./components/NewSessionDialog").then((m) => m.NewSessionDialog));
 const [MigrateSessionDialog] = lazyView(() => import("./components/MigrateSessionDialog").then((m) => m.MigrateSessionDialog));
+const [ContinueOnHostDialog] = lazyView(() => import("./components/ContinueOnHostDialog").then((m) => m.ContinueOnHostDialog));
 const [CopyProjectDialog] = lazyView(() => import("./components/fleet/CopyProjectDialog").then((m) => m.CopyProjectDialog));
 const [ProjectQuickOpen] = lazyView(() => import("./components/ProjectQuickOpen").then((m) => m.ProjectQuickOpen));
 const [FinishWorktreeDialog] = lazyView(() => import("./components/FinishWorktreeDialog").then((m) => m.FinishWorktreeDialog));
@@ -351,6 +352,7 @@ export default function App() {
   const newSessionDialog = useStore((s) => s.newSessionDialog);
   const projectQuickOpen = useStore((s) => s.projectQuickOpen);
   const migrateDialog = useStore((s) => s.migrateDialog);
+  const handoffDialog = useStore((s) => s.handoffDialog);
   const copyProjectDialog = useStore((s) => s.copyProjectDialog);
   const openProjectQuickOpen = useStore((s) => s.openProjectQuickOpen);
   const finishWorktreeTab = useStore((s) => s.finishWorktreeTab);
@@ -875,6 +877,9 @@ export default function App() {
       {projectQuickOpen !== null && <ProjectQuickOpen />}
       {migrateDialog !== null && (
         <MigrateSessionDialog key={migrateDialog.tabId} tabId={migrateDialog.tabId} />
+      )}
+      {handoffDialog !== null && (
+        <ContinueOnHostDialog key={handoffDialog.tabId} tabId={handoffDialog.tabId} />
       )}
       {copyProjectDialog !== null && (
         <CopyProjectDialog

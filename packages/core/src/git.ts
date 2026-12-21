@@ -22,6 +22,8 @@ export interface GitOptions {
   allowExit?: number[];
   /** Optional UTF-8 stdin payload (used by `git commit-tree` for verbatim messages). */
   input?: string;
+  /** Override captured stdout bytes (defaults 32 MiB; callers bound larger payloads explicitly). */
+  maxBuffer?: number;
 }
 
 interface GitFailure extends Error {
@@ -44,7 +46,7 @@ export async function git(
       // credential helper runs with this env.
       env: addChildEnv(withoutProviderKeys(withoutAppImageRuntime()), options.env),
       timeout: options.timeoutMs,
-      maxBuffer: 32 * 1024 * 1024,
+      maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
       encoding: "utf8" as const,
     };
     if (options.input === undefined) {

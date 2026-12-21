@@ -345,6 +345,8 @@ export const SessionRow = memo(function SessionRow({
   const missing = s.live === "missing";
   // A record omp never wrote a transcript for: nothing to erase beyond the row.
   const noFiles = missing || s.sessionId === null;
+  const movedSource = s.movedTo ?? null;
+  const movedTarget = s.movedFrom ?? null;
   const selected = s.tabId === activeTabId;
   // A settled dead tab waiting to be resurfaced (issue #926).
   const strandedSettle = missing && exited !== undefined && tabMounted;
@@ -655,6 +657,15 @@ export const SessionRow = memo(function SessionRow({
   const hiddenDetail = hiddenParts.length > 0 ? hiddenParts.join(" · ") : null;
   // Timed snooze (#979) names its deadline: "snoozed until Tue 09:00". These
   // labels are fixed non-configurable meta items and always end the line.
+  // Handoff provenance (#1858): fixed meta labels, before snooze/schedule
+  // labels, without a new row-layout chip id.
+  const movedLabel =
+    movedSource !== null
+      ? `Moved to ${movedSource.label}`
+      : movedTarget !== null
+        ? `Moved from ${movedTarget.label}`
+        : null;
+  if (movedLabel !== null) meta.push(movedLabel);
   const snoozedLabel =
     s.snoozed !== true
       ? null
@@ -738,7 +749,19 @@ export const SessionRow = memo(function SessionRow({
         title={
           missing && !strandedSettle
             ? "Session files are gone from disk — delete the record"
-            : [s.title, implementsNote, forkNote, hiddenDetail].filter((x) => x !== null).join(" — ")
+            : [
+                s.title,
+                implementsNote,
+                forkNote,
+                movedSource !== null
+                  ? `Read-only copy — moved to ${movedSource.label}`
+                  : movedTarget !== null
+                    ? `Moved from ${movedTarget.label}`
+                    : null,
+                hiddenDetail,
+              ]
+                .filter((x) => x !== null)
+                .join(" — ")
         }
         // Shift+click extends the selection: keep the browser from also
         // selecting the text between the anchor and this row (issue #988).
@@ -809,7 +832,9 @@ export const SessionRow = memo(function SessionRow({
               // and the row's tooltip carries it), so Working tiles and the
               // Settled list share a rhythm instead of wrap-vs-ellipsis.
               "truncate",
-              missing || slim ? "text-ink-mid group-hover/row:text-ink" : "text-ink",
+              missing || slim || movedSource !== null
+                ? "text-ink-mid group-hover/row:text-ink"
+                : "text-ink",
             )}
           >
             {withTitleCard(s.title)}

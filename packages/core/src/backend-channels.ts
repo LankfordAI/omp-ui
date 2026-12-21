@@ -222,6 +222,25 @@ import type {
   FleetPullBranchResult,
 } from "./fleet-git-sync";
 import type {
+  ContinueOnHostOutcome,
+  ContinueOnHostRequest,
+  SessionHandoffFinishOutcome,
+  SessionHandoffFinishRequest,
+  SessionHandoffGitCleanupRequest,
+  SessionHandoffGitOpenOutcome,
+  SessionHandoffGitOpenRequest,
+  SessionHandoffInfoOutcome,
+  SessionHandoffInfoRequest,
+  SessionHandoffMarkMovedOutcome,
+  SessionHandoffMarkMovedRequest,
+  SessionHandoffPreflightOutcome,
+  SessionHandoffPreflightRequest,
+  SessionHandoffPreviewRequest,
+  SessionHandoffProgress,
+  SessionHandoffStopOutcome,
+  SessionHandoffStopRequest,
+} from "./session-handoff";
+import type {
   ArtifactAcceptRevisionRequest, ArtifactApplyCaptureRequest, ArtifactDeleteRequest,
   ArtifactDescribeRequest, ArtifactDescription, ArtifactKeepRequest, ArtifactLibraryChanged,
   ArtifactListRequest, ArtifactListResult, ArtifactPartResult, ArtifactPinRequest, ArtifactPrepareRefreshRequest,
@@ -334,6 +353,15 @@ import {
   fleetGitBundlePullStartRequestCodec,
   fleetGitBundlePullChunkRequestCodec,
   fleetGitBundlePullAbortRequestCodec,
+  sessionHandoffPreviewRequestCodec,
+  continueOnHostRequestCodec,
+  sessionHandoffInfoRequestCodec,
+  sessionHandoffStopRequestCodec,
+  sessionHandoffGitOpenRequestCodec,
+  sessionHandoffPreflightRequestCodec,
+  sessionHandoffGitCleanupRequestCodec,
+  sessionHandoffFinishRequestCodec,
+  sessionHandoffMarkMovedRequestCodec,
   fleetPullBranchOptionsCodec,
   machineKeyCodec,
   placementPreferenceCodec,
@@ -3202,6 +3230,68 @@ export const BACKEND_CHANNELS = {
   ingestFinish: {
     channel: "session:ingest-finish",
     ...request<[transferId: string, projectCwd: string], IngestFinishResult>([str(), str()]),
+  },
+  /** Local main: preview a source host's handoff info through the acting main. */
+  handoffPreview: {
+    channel: "session:handoffPreview",
+    ...request<[req: SessionHandoffPreviewRequest], SessionHandoffInfoOutcome>([
+      sessionHandoffPreviewRequestCodec,
+    ]),
+  },
+  /** Local main: move a session to another joined fleet host. */
+  continueOnHost: {
+    channel: "session:continueOnHost",
+    ...request<[req: ContinueOnHostRequest], ContinueOnHostOutcome>([continueOnHostRequestCodec]),
+  },
+  /** Main → renderer handoff progress for one source tab. */
+  onHandoffProgress: { channel: "session:handoffProgress", ...event<[progress: SessionHandoffProgress]>() },
+  /** Source host: read handoff metadata and carry fields for one session. Proxied. */
+  handoffInfo: {
+    channel: "session:handoff-info",
+    ...request<[req: SessionHandoffInfoRequest], SessionHandoffInfoOutcome>([sessionHandoffInfoRequestCodec]),
+  },
+  /** Source host: stop a live eligible session before handoff. Proxied. */
+  handoffStop: {
+    channel: "session:handoff-stop",
+    ...request<[req: SessionHandoffStopRequest], SessionHandoffStopOutcome>([sessionHandoffStopRequestCodec]),
+  },
+  /** Source host: open a git-bundle pull for a handoff session or base commit. Proxied. */
+  handoffGitOpen: {
+    channel: "session:handoff-git-open",
+    ...request<[req: SessionHandoffGitOpenRequest], SessionHandoffGitOpenOutcome>([
+      sessionHandoffGitOpenRequestCodec,
+    ]),
+  },
+  /** Target host: preflight a target checkout and worktree branch. Proxied. */
+  handoffPreflight: {
+    channel: "session:handoff-preflight",
+    ...request<[req: SessionHandoffPreflightRequest], SessionHandoffPreflightOutcome>([
+      sessionHandoffPreflightRequestCodec,
+    ]),
+  },
+  /** Target host: best-effort cleanup of handoff sync refs. Proxied. */
+  handoffGitCleanup: {
+    channel: "session:handoff-git-cleanup",
+    ...request<[req: SessionHandoffGitCleanupRequest], void>([sessionHandoffGitCleanupRequestCodec]),
+  },
+  /** Target host: materialize the worktree and register the target session row. Proxied. */
+  handoffFinish: {
+    channel: "session:handoff-finish",
+    ...request<[req: SessionHandoffFinishRequest], SessionHandoffFinishOutcome>([
+      sessionHandoffFinishRequestCodec,
+    ]),
+  },
+  /** Source host: mark a source session row read-only with its move target. Proxied. */
+  handoffMarkMoved: {
+    channel: "session:handoff-mark-moved",
+    ...request<[req: SessionHandoffMarkMovedRequest], SessionHandoffMarkMovedOutcome>([
+      sessionHandoffMarkMovedRequestCodec,
+    ]),
+  },
+  /** Abandon an ingest transfer and shred its staged bundle. Proxied. */
+  ingestAbort: {
+    channel: "session:ingest-abort",
+    ...request<[transferId: string], void>([str()]),
   },
   /** Mark a migrated-away source copy stale via `omp session moved --to`, so
    * its next resume forks instead of continuing a diverged transcript. Local

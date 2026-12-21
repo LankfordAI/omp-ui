@@ -3200,3 +3200,151 @@ describe("Sidebar view controls (#1807)", () => {
     expect(document.body.querySelector('[role="toolbar"][aria-label="2 selected sessions"]')).not.toBeNull();
   });
 });
+
+describe("Sidebar Continue on host and moved rows (issue #1858)", () => {
+  const originalOpenHandoff = useStore.getState().openHandoffDialog;
+  const openHandoffDialog = vi.fn();
+  const movedTo = { instanceId: "inst-a", tabId: "remote-1", label: "box-a", movedAtMs: 1_700_000_000_000 };
+  const movedFrom = { instanceId: null, tabId: "tab-1", label: "This computer", movedAtMs: 1_700_000_000_000 };
+
+  const localBase = state.projects[0]!.sessions[0]!;
+  const localRow = (patch: Partial<SessionSummary> = {}, remotes: RemoteInstanceSummary[] = []): BackendState =>
+    backendState({
+      projects: [
+        {
+          ...state.projects[0]!,
+          project: { ...state.projects[0]!.project, repositoryKey: "acme/app" },
+          sessions: [{ ...localBase, ...patch }],
+        },
+      ],
+      remoteInstances: remotes,
+    });
+
+  const joinedRemote = (projects: RemoteInstanceSummary["projects"] = []): RemoteInstanceSummary =>
+    remoteInstance({ id: "inst-a", nickname: "box-a", status: "joined", projects });
+
+  const rowByText = (text: string): HTMLButtonElement => {
+    const found = [...document.body.querySelectorAll<HTMLButtonElement>("button[title]")].find((b) =>
+      b.textContent?.includes(text),
+    );
+    if (found === undefined) throw new Error(`row not found: ${text}`);
+    return found;
+  };
+
+  beforeEach(() => {
+    openHandoffDialog.mockClear();
+    act(() => setSettledOpen(true));
+    useStore.setState({
+      ompUpdate: { ...idleOmpUpdate, installedVersion: "99.0.0" },
+      openHandoffDialog,
+    });
+  });
+  afterEach(() => {
+    useStore.setState({ openHandoffDialog: originalOpenHandoff });
+  });
+
+  it("offers Continue on host on a dormant local row only when another host is joined", () => {
+    useStore.setState({ state: localRow({ live: "dormant", settledAtMs: 1_000 }, [joinedRemote()]) });
+    renderSidebar();
+    openContextMenu(rowByText("Owned session"));
+    expect(openMenuItems().map((b) => b.textContent)).toEqual([
+      "Continue on host…",
+      "Ask about this session",
+      "Migrate…",
+      "Snooze›",
+    ]);
+    act(() => openMenuItems()[0]!.click());
+    expect(openHandoffDialog).toHaveBeenCalledWith("tab-1");
+
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    useStore.setState({ state: localRow({ live: "dormant", settledAtMs: 1_000 }, []) });
+    renderSidebar();
+    openContextMenu(rowByText("Owned session"));
+    expect(openMenuItems().map((b) => b.textContent)).toEqual([
+      "Ask about this session",
+      "Migrate…",
+      "Snooze›",
+    ]);
+  });
+
+  it("offers Continue on host on an idle live row and hides it mid-turn or for chats", () => {
+    useStore.setState({ state: localRow({ live: "live", turnRunning: false }, [joinedRemote()]) });
+    renderSidebar();
+    openContextMenu(rowByText("Owned session"));
+    expect(openMenuItems().map((b) => b.textContent)).toEqual([
+      "Settle",
+      "Continue on host…",
+      "Ask about this session",
+      "Pin",
+      "Snooze›",
+    ]);
+
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    useStore.setState({ state: localRow({ live: "live", turnRunning: true }, [joinedRemote()]) });
+    renderSidebar();
+    openContextMenu(rowByText("Owned session"));
+    expect(openMenuItems().map((b) => b.textContent)).toEqual([
+      "Settle",
+      "Ask about this session",
+      "Pin",
+      "Snooze›",
+    ]);
+
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    useStore.setState({
+      state: {
+        ...localRow({ live: "live" }, [joinedRemote()]),
+        chats: [{ ...localBase, tabId: "chat-1", chat: true, title: "Chat row", cachedTitle: "Chat row", live: "dormant", settledAtMs: 1_000 }],
+      },
+    });
+    renderSidebar();
+    openContextMenu(rowByText("Chat row"));
+    expect(openMenuItems().some((b) => b.textContent?.startsWith("Continue on host"))).toBe(false);
+  });
+
+  it("offers Continue on host on a remote source row even with no other remote joined", () => {
+    const remoteProjects: RemoteInstanceSummary["projects"] = [
+      {
+        ...state.projects[0]!,
+        project: { ...state.projects[0]!.project, path: "/remote/p", repositoryKey: "acme/app" },
+        sessions: [{ ...localBase, tabId: "remote-1", projectCwd: "/remote/p", live: "dormant", settledAtMs: 1_000 }],
+      },
+    ];
+    useStore.setState({
+      state: backendState({ projects: [], remoteInstances: [joinedRemote(remoteProjects)] }),
+    });
+    renderSidebar();
+    openContextMenu(rowByText("Owned session"));
+    expect(openMenuItems().map((b) => b.textContent)).toEqual([
+      "Continue on host…",
+      "Migrate…",
+      "Snooze›",
+    ]);
+  });
+
+  it("shows moved labels and tooltips, and a moved source row offers only Open on target", () => {
+    useStore.setState({ state: localRow({ live: "live", cachedTitle: "Source row", title: "Source row", movedTo }) });
+    renderSidebar();
+    const source = rowByText("Source row");
+    expect(source.textContent).toContain("Moved to box-a");
+    expect(source.title).toContain("Read-only copy — moved to box-a");
+    openContextMenu(source);
+    expect(openMenuItems().map((b) => b.textContent)).toEqual(["Open on box-a"]);
+    act(() => openMenuItems()[0]!.click());
+    expect(openSession).toHaveBeenCalledWith("tab-1");
+
+    act(() => root?.unmount());
+    document.body.replaceChildren();
+    openSession.mockClear();
+    useStore.setState({ state: localRow({ live: "live", cachedTitle: "Target row", title: "Target row", movedFrom }) });
+    renderSidebar();
+    const target = rowByText("Target row");
+    expect(target.textContent).toContain("Moved from This computer");
+    expect(target.title).toContain("Moved from This computer");
+    openContextMenu(target);
+    expect(openMenuItems().some((b) => b.textContent === "Open on box-a")).toBe(false);
+  });
+});

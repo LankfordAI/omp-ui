@@ -99,6 +99,25 @@ describe("remote instances wiring (issue #416)", () => {
     expect(second.instanceId).toBe(first.instanceId);
   });
 
+  it("registers every session handoff and ingest-abort channel in MainBackend", async () => {
+    boot();
+    for (const channel of [
+      CH.handoffPreview,
+      CH.continueOnHost,
+      CH.handoffInfo,
+      CH.handoffStop,
+      CH.handoffGitOpen,
+      CH.handoffPreflight,
+      CH.handoffGitCleanup,
+      CH.handoffFinish,
+      CH.handoffMarkMoved,
+      CH.ingestFinish,
+      CH.ingestAbort,
+    ]) {
+      expect(handlers.has(channel), channel).toBe(true);
+    }
+  });
+
   it("refuses the renderer proxy for an unknown instance", async () => {
     boot();
     await expect(invoke(CH.remoteInstanceRequest, "nope", CH.getState, [])).rejects.toThrow(

@@ -5462,7 +5462,7 @@ export class SessionManager {
         // whose linked pull requests are all merged (issue #1408). Skipped when
         // fleetFinish settles before running its own landedFinish reflog inspection
         // and branch cleanup.
-        if (opts.reclaimWorktree !== false && rec.worktree !== null) {
+        if (opts.reclaimWorktree !== false && rec.worktree !== null && rec.movedTo == null) {
           if (await this.tryReclaimWorktreeOnSettle(tabId, rec)) {
             changed = true;
           }
@@ -5488,7 +5488,7 @@ export class SessionManager {
     return this.enqueueOp(tabId, "settle", async () => {
       if (this.live.has(tabId)) return false;
       const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
-      if (rec === undefined || rec.snoozed || rec.worktree === null) {
+      if (rec === undefined || rec.snoozed || rec.worktree === null || rec.movedTo != null) {
         return false;
       }
       const reclaimed = await this.tryReclaimWorktreeOnSettle(tabId, rec);
@@ -5499,7 +5499,7 @@ export class SessionManager {
 
   private async tryReclaimWorktreeOnSettle(tabId: string, rec: OwnedSessionRecord): Promise<boolean> {
     const wt = rec.worktree;
-    if (wt === null) return false;
+    if (wt === null || rec.movedTo != null) return false;
     // The per-tab op queue serializes this tab's ops only; a *different* tab
     // sharing this checkout can Resume on its own queue mid-reclaim. The
     // checkout-scoped mutex holds for the whole operation, and references and
@@ -5509,7 +5509,7 @@ export class SessionManager {
       const current = this.deps.registry.sessions.find((s) => s.tabId === tabId);
       if (current === undefined) return false;
       const wtNow = current.worktree;
-      if (wtNow === null || wtNow.path !== wt.path) return false;
+      if (wtNow === null || wtNow.path !== wt.path || current.movedTo != null) return false;
       // Every record referencing this checkout is a sharer; the reclaim is
       // licensed only when none of them is live, and all are excluded from the
       // survivor check so the removal can proceed for the shared checkout.

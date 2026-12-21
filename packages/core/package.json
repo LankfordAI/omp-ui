@@ -86,6 +86,7 @@
     "./experiment-types": "./src/experiment-types.ts",
     "./update-types": "./src/update-types.ts",
     "./semver": "./src/semver.ts",
+    "./session-handoff": "./src/session-handoff.ts",
     "./harness-floor": "./src/harness-floor.ts",
     "./out-replies": "./src/out-replies.ts",
     "./tool-commands": "./src/tool-commands.ts",

@@ -153,6 +153,7 @@ import type {
 } from "@omp-ui/core/live-voice";
 import type { LiveReplayState, LiveReplayTarget } from "./slices/live-audio";
 import type { UnreadSlice } from "./slices/unread";
+import type { ContinueOnHostRequest, SessionHandoffProgress } from "@omp-ui/core/session-handoff";
 import type { RailTab } from "../lib/panel-layout";
 import type { AutoresearchSnapshot, ExperimentProposal } from "@omp-ui/core/autoresearch";
 import type { ApprovalChoice, ApprovalPrompt } from "@omp-ui/core/approval";
@@ -1442,6 +1443,15 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    *  machine) at `targetCwd`, then marks the source moved. Chunk-forwarding
    *  lives here so neither side ever holds the full bundle. */
   migrateSession(tabId: string, targetInstanceId: string | null, targetCwd: string): Promise<void>;
+  /** The row whose Continue on host dialog is open (issue #1858); null = closed. */
+  handoffDialog: { tabId: string } | null;
+  openHandoffDialog(tabId: string): void;
+  closeHandoffDialog(): void;
+  /** Per-source-tab handoff progress (issue #1858), renderer-local. */
+  handoffProgress: Record<string, SessionHandoffProgress>;
+  applyHandoffProgress(progress: SessionHandoffProgress): void;
+  /** Moves one session to another joined fleet host (issue #1858). */
+  continueOnHost(req: ContinueOnHostRequest): Promise<void>;
   /** Per-tab live-share state (issue #686); absent = off. */
   collab: Record<string, CollabTabView>;
   /** The tab whose Share-live dialog is open (issue #686); null = closed. */

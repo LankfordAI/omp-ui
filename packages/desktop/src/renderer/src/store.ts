@@ -70,6 +70,7 @@ import {
 } from "./store/slices/live-audio";
 import { createLifecycleSlice } from "./store/slices/lifecycle";
 import { createMigrateSlice } from "./store/slices/migrate";
+import { createHandoffSlice } from "./store/slices/handoff";
 import { createPlanExecutionSlice } from "./store/slices/plan-execution";
 import { createRpcCommandSlice } from "./store/slices/rpc-command";
 import { playNotificationCue } from "./lib/notification-cues";
@@ -254,6 +255,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
   const collab = createCollabSlice(set, get);
   const sideQuestions = createSideQuestionsSlice(set, get, m);
   const migrate = createMigrateSlice(set, get);
+  const handoff = createHandoffSlice(set, get);
   const subagentControl = createSubagentControlSlice(get, m);
   const hostControls = createHostControlsSlice(get, m);
   const asyncJobs = createAsyncJobsSlice(get, m);
@@ -637,6 +639,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...collab,
     ...sideQuestions,
     ...migrate,
+    ...handoff,
     ...settle,
     ...gpu,
     ...sessionBulk,
@@ -685,6 +688,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
         }
         applyAuthoritativeState(next);
       });
+      backend.onHandoffProgress?.((progress) => get().applyHandoffProgress(progress));
       backend.onArtifactLibraryChanged((event) => {
         if (event.kind === "disabled") {
           clearTimeout(artifactSummaryTimer);

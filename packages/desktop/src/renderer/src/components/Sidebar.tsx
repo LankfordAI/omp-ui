@@ -50,10 +50,10 @@ import { useSidebarRowFlip } from "../lib/sidebar-flip";
 import type { UnreadMark } from "../store/slices/unread";
 import { setSettledOpen, useSettledOpen } from "../lib/sidebar-settled";
 import { setSidebarSectionOpen, useSidebarSectionOpen } from "../lib/sidebar-section-open";
-import { supportsSessionMigrate } from "../lib/session-migrate";
+import { hasOtherHostFor, sessionRowMenuFlags, type SessionRowMenuFlags } from "../lib/session-row-menu";
 import { formatSnoozeUntil, fromDateTimeLocal, snoozeDaysFromNow, snoozePresets, toDateTimeLocal, type SnoozePreset } from "../lib/snooze-until";
 import { useShallow } from "zustand/react/shallow";
-import { canSettle, deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, isHomeView, supportsBulkAction, useStore, type SidebarSessionState } from "../store";
+import { deriveSidebarSessionState, findRecord, hasAnyRoutinesHost, isHomeView, supportsBulkAction, useStore, type SidebarSessionState } from "../store";
 import { AttentionStack } from "./AttentionStack";
 import { useAgentAttention } from "./sidebar-agent-attention";
 import { AgentSection } from "./agents/AgentSection";
@@ -104,19 +104,11 @@ function SkeletonRows() {
 type OpenSessionMenu = (
   tabId: string,
   event: ReactMouseEvent<HTMLElement>,
-  items: { migrate: boolean; ask: boolean; snooze: boolean; canSnooze: boolean; snoozed: boolean; pin: boolean; pinned: boolean; settle: boolean },
+  items: SessionRowMenuFlags,
 ) => void;
 
-interface SessionMenuRequest {
+interface SessionMenuRequest extends SessionRowMenuFlags {
   tabId: string;
-  migrate: boolean;
-  ask: boolean;
-  snooze: boolean;
-  canSnooze: boolean;
-  snoozed: boolean;
-  pin: boolean;
-  pinned: boolean;
-  settle: boolean;
   x: number;
   y: number;
   trigger: HTMLElement;
@@ -330,6 +322,7 @@ function Row({
   slim,
   scope,
   selection,
+  hasJoinedRemote,
 }: {
   entry: SidebarEntry;
   onActivate: () => void;
@@ -337,11 +330,11 @@ function Row({
   slim: boolean;
   scope: SelectionScope;
   selection: RowSelection;
+  hasJoinedRemote: boolean;
 }) {
   // Issue #888: gate the row context menu on the local binary's floor.
   const ompInstalledVersion = useStore((st) => st.ompUpdate.installedVersion);
-  // Settle (#980): the same eligibility as the row's hover action.
-  const settle = canSettle(entry.session);
+  const hasOtherHost = entry.instanceId !== null || hasJoinedRemote;
   return (
     <div data-sidebar-row-key={sidebarRowKey(entry)} className={cn(!entry.reachable && "opacity-60")}>
       <SessionRow
@@ -356,32 +349,22 @@ function Row({
         onModifierClick={(event) => selection.onModifierClick(entry, scope, event)}
         onContextMenu={(event) => {
           // A row opens the menu only with an item it can accept; it never
-          // opens an empty one (issue #888). Migrate: omp refuses to pack a
-          // transcript another process writes, and a row with no transcript
-          // yet has nothing to carry. The version floor is knowable only for
-          // this host's binary; a remote source answers version skew verbatim
-          // at pack time (ADR-0028). Chats never migrate. Ask (#895): only
-          // local rows with a saved transcript.
+          // opens an empty one (issue #888). Moved rows offer only Open on
+          // <label> (#1858).
           if (!entry.reachable) return;
-          const s = entry.session;
-          const chat = entry.project === null;
-          const migrate =
-            !chat &&
-            s.sessionId !== null &&
-            s.live !== "live" &&
-            (entry.instanceId !== null || supportsSessionMigrate(ompInstalledVersion));
-          const ask = entry.instanceId === null && s.sessionId !== null && s.live !== "missing";
-          // Snooze (#935, #1323): always available on resumable rows; already-snoozed
-          // archived/missing rows can still Unsnooze.
-          const snoozed = s.snoozed === true;
-          const canSnooze = s.live !== "archived" && s.live !== "missing";
-          const snooze = snoozed || canSnooze;
-          // Pin (#981, #1137): any unsettled row can pin; any pinned row can
-          // unpin, even a settled one that keeps its pin until resume.
-          const pinned = typeof s.pinnedAtMs === "number";
-          const pin = pinned || !isSessionSettled(s);
-          if (!migrate && !ask && !snooze && !pin && !settle) return;
-          openSessionMenu(s.tabId, event, { migrate, ask, snooze, canSnooze, snoozed, pin, pinned, settle });
+          const flags = sessionRowMenuFlags(entry, ompInstalledVersion, hasOtherHost);
+          if (
+            !flags.migrate &&
+            !flags.continueOnHost &&
+            !flags.ask &&
+            !flags.snooze &&
+            !flags.pin &&
+            !flags.settle &&
+            !flags.openMoved
+          ) {
+            return;
+          }
+          openSessionMenu(entry.session.tabId, event, flags);
         }}
       />
     </div>
@@ -435,6 +418,7 @@ function SidebarGroupList({
   openSessionMenu,
   slim,
   selection,
+  hasJoinedRemote,
 }: {
   section: "active" | "working" | "settled";
   groups: readonly SidebarGroup[];
@@ -445,6 +429,7 @@ function SidebarGroupList({
   openSessionMenu: OpenSessionMenu;
   slim: boolean;
   selection: RowSelection;
+  hasJoinedRemote: boolean;
 }) {
   const rowGap = slim ? "space-y-px" : "space-y-1";
   const flatScope = section === "active" ? "main" : section;
@@ -461,6 +446,7 @@ function SidebarGroupList({
               slim={slim}
               scope={flatScope}
               selection={selection}
+              hasJoinedRemote={hasJoinedRemote}
             />
           ));
         }
@@ -511,6 +497,7 @@ function SidebarGroupList({
                     slim={slim}
                     scope={groupScope}
                     selection={selection}
+                    hasJoinedRemote={hasJoinedRemote}
                   />
                 ))}
               </div>
@@ -545,6 +532,7 @@ function SidebarSection({
   slim,
   section,
   selection,
+  hasJoinedRemote,
 }: {
   heading: string;
   entries?: SidebarEntry[];
@@ -563,6 +551,7 @@ function SidebarSection({
   slim: boolean;
   section: "snoozed" | "working" | "settled";
   selection: RowSelection;
+  hasJoinedRemote: boolean;
 }) {
   const open = shown && totalCount > 0;
   return (
@@ -597,6 +586,7 @@ function SidebarSection({
               openSessionMenu={openSessionMenu}
               slim={slim}
               selection={selection}
+              hasJoinedRemote={hasJoinedRemote}
             />
           ) : (
             (entries ?? []).map((entry) => (
@@ -608,6 +598,7 @@ function SidebarSection({
                 slim={slim}
                 scope={section}
                 selection={selection}
+                hasJoinedRemote={hasJoinedRemote}
               />
             ))
           )}
@@ -735,11 +726,14 @@ const EMPTY_TAB_IDS: ReadonlySet<string> = new Set();
 
 export function Sidebar() {
   const state = useStore((st) => st.state);
+  const hasJoinedRemote = hasOtherHostFor(state, null);
   const openProjectQuickOpen = useStore((st) => st.openProjectQuickOpen);
   const openSettings = useStore((st) => st.openSettings);
   const newSessionKeys = useKeybindingLabel("newSession");
   const settingsKeys = useKeybindingLabel("openSettings");
   const openMigrateDialog = useStore((st) => st.openMigrateDialog);
+  const openHandoffDialog = useStore((st) => st.openHandoffDialog);
+  const openSession = useStore((st) => st.openSession);
   const askAboutSession = useStore((st) => st.askAboutSession);
   const setSessionSnoozed = useStore((st) => st.setSessionSnoozed);
   const setSessionPinned = useStore((st) => st.setSessionPinned);
@@ -862,11 +856,7 @@ export function Sidebar() {
   const sortGroupToken = `${sort}:${groupBy}`;
 
   // Issue #888/#895/#1323: the per-row Migrate/Ask/Snooze/Pin/Settle menu.
-  const openSessionMenu: OpenSessionMenu = (
-    tabId,
-    event,
-    { migrate, ask, snooze, canSnooze, snoozed, pin, pinned, settle },
-  ) => {
+  const openSessionMenu: OpenSessionMenu = (tabId, event, flags) => {
     event.preventDefault();
     const currentTarget = event.currentTarget;
     if (!(currentTarget instanceof HTMLElement)) return;
@@ -874,15 +864,8 @@ export function Sidebar() {
     const rect = currentTarget.getBoundingClientRect();
     setSnoozeSubmenu("closed");
     setSessionMenu({
+      ...flags,
       tabId,
-      migrate,
-      ask,
-      snooze,
-      canSnooze,
-      snoozed,
-      pin,
-      pinned,
-      settle,
       x: keyboardPosition ? rect.left : event.clientX,
       y: keyboardPosition ? rect.bottom : event.clientY,
       trigger: currentTarget,
@@ -1493,28 +1476,23 @@ export function Sidebar() {
                   onActivate={closeCompactSurface}
                   onReminderContextMenu={(entry, event) => {
                     if (!entry.reachable) return;
-                    const s = entry.session;
-                    const chat = entry.project === null;
-                    const migrate =
-                      !chat &&
-                      s.sessionId !== null &&
-                      s.live !== "live" &&
-                      (entry.instanceId !== null || supportsSessionMigrate(ompInstalledVersion));
-                    const ask = entry.instanceId === null && s.sessionId !== null && s.live !== "missing";
-                    const canSnooze = s.live !== "archived" && s.live !== "missing";
-                    const pinned = typeof s.pinnedAtMs === "number";
-                    const pin = pinned || !isSessionSettled(s);
-                    const settle = canSettle(s);
-                    openSessionMenu(s.tabId, event, {
-                      migrate,
-                      ask,
-                      snooze: canSnooze,
-                      canSnooze,
-                      snoozed: false,
-                      pin,
-                      pinned,
-                      settle,
-                    });
+                    const flags = sessionRowMenuFlags(
+                      entry,
+                      ompInstalledVersion,
+                      hasOtherHostFor(state, entry.instanceId),
+                    );
+                    if (
+                      !flags.migrate &&
+                      !flags.continueOnHost &&
+                      !flags.ask &&
+                      !flags.snooze &&
+                      !flags.pin &&
+                      !flags.settle &&
+                      !flags.openMoved
+                    ) {
+                      return;
+                    }
+                    openSessionMenu(entry.session.tabId, event, flags);
                   }}
                 />
 
@@ -1540,6 +1518,7 @@ export function Sidebar() {
                         slim={false}
                         scope={pinnedScope}
                         selection={rowSelection}
+                        hasJoinedRemote={hasJoinedRemote}
                       />
                     ))}
                   </div>
@@ -1558,6 +1537,7 @@ export function Sidebar() {
                       openSessionMenu={openSessionMenu}
                       slim={false}
                       selection={rowSelection}
+                      hasJoinedRemote={hasJoinedRemote}
                     />
                   </div>
                 )}
@@ -1604,6 +1584,7 @@ export function Sidebar() {
                 slim={false}
                 section="snoozed"
                 selection={rowSelection}
+                hasJoinedRemote={hasJoinedRemote}
               />
             )}
             <SidebarSection
@@ -1622,6 +1603,7 @@ export function Sidebar() {
               slim={false}
               section="working"
               selection={rowSelection}
+              hasJoinedRemote={hasJoinedRemote}
             />
             {lists.counts.settled > 0 && (
               <SidebarSection
@@ -1640,6 +1622,7 @@ export function Sidebar() {
                 slim
                 section="settled"
                 selection={rowSelection}
+                hasJoinedRemote={hasJoinedRemote}
               />
             )}
             {state?.persistentAgentsEnabled && (
@@ -1670,6 +1653,18 @@ export function Sidebar() {
                 sessionMenu.x > window.innerWidth / 2 && "-translate-x-full",
               )}
             >
+              {sessionMenu.openMoved && (
+                <MenuItem
+                  onSelect={() => {
+                    const { tabId } = sessionMenu;
+                    setSessionMenu(null);
+                    void openSession(tabId);
+                    closeCompactSurface();
+                  }}
+                >
+                  Open on {findRecord(state, sessionMenu.tabId)?.movedTo?.label ?? "target host"}
+                </MenuItem>
+              )}
               {sessionMenu.settle && (
                 <MenuItem
                   onSelect={() => {
@@ -1679,6 +1674,17 @@ export function Sidebar() {
                   }}
                 >
                   Settle
+                </MenuItem>
+              )}
+              {sessionMenu.continueOnHost && (
+                <MenuItem
+                  onSelect={() => {
+                    const { tabId } = sessionMenu;
+                    setSessionMenu(null);
+                    openHandoffDialog(tabId);
+                  }}
+                >
+                  Continue on host…
                 </MenuItem>
               )}
               {sessionMenu.ask && (

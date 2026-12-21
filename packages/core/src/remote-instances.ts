@@ -375,6 +375,17 @@ export const REMOTE_PROXY_CHANNELS: ReadonlySet<string> = new Set<string>([
   "session:ingest-start",
   "session:ingest-push",
   "session:ingest-finish",
+  "session:ingest-abort",
+  // Session handoff (issue #1858): source/target host legs are proxied;
+  // session:continueOnHost, session:handoffPreview, and session:handoffProgress
+  // stay acting-app-local.
+  "session:handoff-info",
+  "session:handoff-stop",
+  "session:handoff-git-open",
+  "session:handoff-preflight",
+  "session:handoff-git-cleanup",
+  "session:handoff-finish",
+  "session:handoff-mark-moved",
   "auth:export-bundle",
   "auth:import-bundle",
   // Human operator requests only. Enablement is local; machine work has its

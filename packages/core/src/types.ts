@@ -129,6 +129,7 @@ export type {
   UpdateTrain,
 } from "./update-types";
 export type { SkillOrigin } from "./omp-capability-keys";
+import type { SessionMoveRef } from "./session-handoff";
 export type { ProjectRequestPrompt } from "./project-request";
 export type { HeldSecretSummary, SecretRequestPrompt, SecretRequestDecision } from "./secret-request";
 export type SessionStatus =
@@ -760,6 +761,10 @@ export interface OwnedSessionRecord {
   capabilityOverrides: SessionCapabilityOverrides | null;
   cachedTitle: string | null;
   cachedModified: string | null;
+  /** Handoff target set only on the source host's read-only copy; null otherwise. */
+  movedTo?: SessionMoveRef | null;
+  /** Handoff source set only on the target host's row; null otherwise. */
+  movedFrom?: SessionMoveRef | null;
 }
 
 /**

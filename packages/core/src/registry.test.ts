@@ -56,6 +56,8 @@ function sessionRecord(patch: Partial<OwnedSessionRecord> = {}): OwnedSessionRec
     askSource: null,
     fleet: null,
     ephemeralWorkspace: null,
+    movedTo: null,
+    movedFrom: null,
     cachedTitle: null,
     cachedModified: null,
     agentMode: "build",
@@ -2653,6 +2655,43 @@ describe("Ask chat source (issue #895)", () => {
     const file = tmpFile();
     Registry.load(file).addSession(sessionRecord({ chat: true, askSource }));
     expect(Registry.load(file).sessions[0]!.askSource).toEqual(askSource);
+  });
+});
+
+describe("Moved session provenance (issue #1858)", () => {
+  const ref = { instanceId: "inst-target", tabId: "tab-target", label: "studio", movedAtMs: 1_700_000_000_000 };
+
+  it("loads a legacy record without movedTo/movedFrom as null", () => {
+    const file = tmpFile();
+    const legacy: Record<string, unknown> = { ...sessionRecord() };
+    delete legacy.movedTo;
+    delete legacy.movedFrom;
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, projects: [], sessions: [legacy] }));
+    expect(Registry.load(file).sessions).toEqual([{ ...sessionRecord(), movedTo: null, movedFrom: null }]);
+  });
+
+  it("normalizes malformed move provenance to null without dropping the record", () => {
+    const file = tmpFile();
+    const record = {
+      ...sessionRecord({ tabId: "moved" }),
+      movedTo: { ...ref, label: "bad\u0001label" },
+      movedFrom: { ...ref, tabId: "" },
+    };
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, projects: [], sessions: [record] }));
+    expect(Registry.load(file).sessions.map((s) => [s.tabId, s.movedTo, s.movedFrom])).toEqual([
+      ["moved", null, null],
+    ]);
+  });
+
+  it("round-trips both move references across a reload", () => {
+    const file = tmpFile();
+    Registry.load(file).addSession(
+      sessionRecord({ tabId: "moved", movedTo: ref, movedFrom: null }),
+    );
+    expect(Registry.load(file).sessions[0]!.movedTo).toEqual(ref);
+    Registry.load(file).updateSession("moved", { movedTo: null, movedFrom: ref });
+    expect(Registry.load(file).sessions[0]!.movedTo).toBeNull();
+    expect(Registry.load(file).sessions[0]!.movedFrom).toEqual(ref);
   });
 });
 

@@ -91,6 +91,10 @@ export type FleetGitBundlePullStartOutcome =
       branch: string;
       dirtyCount: number;
       hasSubmodules: boolean;
+      /** Resolved source branch HEAD before any WIP snapshot. */
+      branchSha?: string;
+      /** Commit used as the bundle exclude; null = full bundle. */
+      baseSha?: string | null;
     }
   | { status: "refused"; reason: string };
 
