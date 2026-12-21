@@ -742,9 +742,7 @@ function renderHtmlTool(artifacts: boolean, renderUi: boolean): RpcHostToolDefin
         },
         height: {
           type: "integer",
-          minimum: HTML_ARTIFACT_MIN_HEIGHT,
-          maximum: HTML_ARTIFACT_MAX_HEIGHT,
-          description: `Initial frame height in CSS pixels while the document measures itself (default ${HTML_ARTIFACT_DEFAULT_HEIGHT}); after the first measurement the artifact sizes to its own content.`,
+          description: `Initial frame height in CSS pixels while the document measures itself (default ${HTML_ARTIFACT_DEFAULT_HEIGHT}, range ${HTML_ARTIFACT_MIN_HEIGHT}..${HTML_ARTIFACT_MAX_HEIGHT}); after the first measurement the artifact sizes to its own content.`,
         },
         ...(artifacts ? { artifact: managedArtifactSchema() } : {}),
       },
@@ -781,8 +779,7 @@ function renderUiTool(artifacts: boolean): RpcHostToolDefinition {
       properties: {
         title: {
           type: "string",
-          maxLength: OPENUI_TITLE_MAX,
-          description: "Short accessible title shown on expand and fallback.",
+          description: `Short accessible title shown on expand and fallback (at most ${OPENUI_TITLE_MAX} characters).`,
         },
         ui: {
           type: "string",
@@ -797,22 +794,26 @@ function renderUiTool(artifacts: boolean): RpcHostToolDefinition {
 
 function managedArtifactSchema(): Record<string, unknown> {
   return { type: "object", additionalProperties: false, required: ["protocolVersion", "stateSchema", "initialState", "datasets"], properties: {
-    protocolVersion: { const: 1 }, stateSchema: { type: "string", maxLength: 200 }, initialState: { type: "object" },
-    datasets: { type: "array", maxItems: 32, items: artifactDatasetSchema(true) },
-    basedOn: { type: "object", additionalProperties: false, required: ["referenceId"], properties: { referenceId: { type: "string", format: "uuid" } } },
+    protocolVersion: { type: "integer" },
+    stateSchema: { type: "string" },
+    initialState: { type: "object" },
+    datasets: { type: "array", items: artifactDatasetSchema(true) },
+    basedOn: { type: "object", additionalProperties: false, required: ["referenceId"], properties: { referenceId: { type: "string" } } },
   } };
 }
 
 function artifactDatasetSchema(allowValueFile = false): Record<string, unknown> {
   return { type: "object", additionalProperties: false, required: ["id", "title", "schema", "provenance", ...(allowValueFile ? [] : ["value"])],
-    ...(allowValueFile ? { oneOf: [{ required: ["value"] }, { required: ["valueFile"] }] } : {}),
     properties: {
-    id: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_-]{0,63}$" }, title: { type: "string", maxLength: 200 }, schema: { type: "string", maxLength: 200 }, value: {},
-    ...(allowValueFile ? { valueFile: { type: "string", description: "Render-only reference to a session-local UTF-8 JSON file using local://; mutually exclusive with value." } } : {}),
+    id: { type: "string" },
+    title: { type: "string" },
+    schema: { type: "string" },
+    value: {},
+    ...(allowValueFile ? { valueFile: { type: "string", description: "Render-only local:// JSON file; mutually exclusive with value." } } : {}),
     provenance: { type: "object", additionalProperties: false, required: ["source", "method", "refresh"], properties: {
       source: { type: "object", additionalProperties: false, required: ["kind", "label"], properties: { kind: { enum: ["file", "url", "database", "manual", "derived"] }, label: { type: "string" }, locator: { type: "string" } } },
       method: { type: "object", additionalProperties: false, required: ["kind", "description"], properties: { kind: { enum: ["import", "query", "extract", "manual", "derive"] }, description: { type: "string" }, parameters: { type: "object" } } },
-      capturedAt: { type: "string", format: "date-time" },
+      capturedAt: { type: "string" },
       refresh: { type: "object", additionalProperties: false, required: ["kind", "requiredSources"], properties: { kind: { enum: ["session", "manual", "none"] }, instructions: { type: "string" }, requiredSources: { type: "array", items: { type: "string" } } } },
     } },
   } };
@@ -827,7 +828,7 @@ function artifactCaptureTool(): RpcHostToolDefinition {
       "Status captured requires the complete selected datasets (inline value only; valueFile is not supported) and must omit message; status failed requires a short credential-free message and must omit datasets. " +
       "Omit inapplicable fields rather than passing null. Both are stage-only: the user alone chooses Apply, and failure preserves the last good data. " +
       `Supply unchanged dataset schemas and exact credential-free provenance; no code, Keep, acceptance, deletion, or manual state mutation is available. Read ${ARTIFACTS_SPEC_URI} for dataset provenance and limit rules.`,
-    parameters: { type: "object", additionalProperties: false, required: ["refreshRequestId", "status"], properties: { refreshRequestId: { type: "string", format: "uuid" }, status: { type: "string", enum: ["captured", "failed"] }, datasets: { type: "array", maxItems: 32, items: artifactDatasetSchema() }, message: { type: "string", maxLength: 2048 } } },
+    parameters: { type: "object", additionalProperties: false, required: ["refreshRequestId", "status"], properties: { refreshRequestId: { type: "string", description: "UUID of the human-prepared refresh request." }, status: { type: "string", enum: ["captured", "failed"] }, datasets: { type: "array", items: artifactDatasetSchema(), description: "Up to 32 captured datasets." }, message: { type: "string", description: "Short credential-free failure message (max 2048 chars)." } } },
   };
 }
 
@@ -848,7 +849,7 @@ function vaultTools(): RpcHostToolDefinition[] {
         properties: {
           query: { type: "string" },
           vault,
-          limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
+          limit: { type: "integer", default: 10, description: "Max results (1-50, default 10)." },
         },
         required: ["query"],
       },
@@ -997,8 +998,6 @@ function vaultTools(): RpcHostToolDefinition[] {
           baseHash: { type: "string", description: "required only when into is an existing note" },
           sources: {
             type: "array",
-            minItems: 1,
-            maxItems: 20,
             items: {
               type: "object",
               additionalProperties: false,
@@ -1060,9 +1059,7 @@ function sessionTools(opts: { projects: boolean; fleet: boolean }): RpcHostToolD
           },
           count: {
             type: "integer",
-            minimum: 1,
-            maximum: FLEET_BATCH_MAX,
-            description: "Copies, one per machine; more than 1 always places automatically. Default 1.",
+            description: `Copies, one per machine (1-${FLEET_BATCH_MAX}); more than 1 always places automatically. Default 1.`,
           },
           workspace: {
             type: "string",
@@ -1086,9 +1083,8 @@ function sessionTools(opts: { projects: boolean; fleet: boolean }): RpcHostToolD
           requires: {
             type: "array",
             items: { type: "string" },
-            maxItems: FLEET_REQUIRES_MAX,
             description:
-              'Optional capability requirements every target machine must satisfy: platform (linux, macos, windows), arch (x64, arm64), GPU (gpu, gpu:nvidia, gpu:apple, gpu:amd), detected toolchains (docker, podman, cuda, rocm, xcode, android-sdk, rust, go, python, node, bun), or machine tags (tag:<name> or bare tag).',
+              `Optional capability requirements (up to ${FLEET_REQUIRES_MAX}) every target machine must satisfy: platform (linux, macos, windows), arch (x64, arm64), GPU (gpu, gpu:nvidia, gpu:apple, gpu:amd), detected toolchains (docker, podman, cuda, rocm, xcode, android-sdk, rust, go, python, node, bun), or machine tags (tag:<name> or bare tag).`,
           },
           syncBase: {
             type: "string",
@@ -1400,13 +1396,11 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
         },
         handle: {
           type: "string",
-          pattern: "^@?[a-z][a-z0-9-]{0,31}$",
-          description: "Member handle slug (add_member, set_model, remove_member).",
+          description: "Member handle slug matching ^@?[a-z][a-z0-9-]{0,31}$ (add_member, set_model, remove_member).",
         },
         group: {
           type: "string",
-          pattern: "^[a-z][a-z0-9-]{0,31}$",
-          description: "Optional group slug for add_member (e.g. fix).",
+          description: "Optional group slug matching ^[a-z][a-z0-9-]{0,31}$ for add_member (e.g. fix).",
         },
         role: {
           type: "string",
@@ -1439,9 +1433,8 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
         requires: {
           type: "array",
           items: { type: "string" },
-          maxItems: FLEET_REQUIRES_MAX,
           description:
-            'Optional capability requirements the target machine must satisfy for add_member (platform, arch, gpu, gpu:<vendor>, toolchain, or machine tag).',
+            `Optional capability requirements (up to ${FLEET_REQUIRES_MAX}) the target machine must satisfy for add_member (platform, arch, gpu, gpu:<vendor>, toolchain, or machine tag).`,
         },
         landedOn: {
           type: "string",
@@ -1458,8 +1451,6 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
         },
         waitMs: {
           type: "integer",
-          minimum: 0,
-          maximum: 45000,
           description:
             "Optional long-poll wait in milliseconds for action: status (0-45000). Returns early on any board post, member state change, pause, or close.",
         },
@@ -1477,8 +1468,6 @@ function swarmCoordinatorTool(): RpcHostToolDefinition {
         },
         limit: {
           type: "integer",
-          minimum: 1,
-          maximum: 40,
           description: "Optional maximum number of candidate models to return for action: models (1-40).",
         },
         title: {
@@ -1505,10 +1494,8 @@ function swarmPostTool(): RpcHostToolDefinition {
       properties: {
         to: {
           type: "array",
-          minItems: 1,
-          maxItems: 16,
           items: { type: "string" },
-          description: 'Recipient targets: member handles, "group:<name>", or "all".',
+          description: 'Recipient targets (1-16): member handles, "group:<name>", or "all".',
         },
         body: {
           type: "string",
@@ -1516,8 +1503,7 @@ function swarmPostTool(): RpcHostToolDefinition {
         },
         postId: {
           type: "string",
-          maxLength: 128,
-          description: "Optional idempotency key to prevent duplicate posts on retries.",
+          description: "Optional idempotency key (max 128 chars) to prevent duplicate posts on retries.",
         },
       },
     },
@@ -1537,8 +1523,7 @@ function swarmReadTool(): RpcHostToolDefinition {
       properties: {
         sinceSeq: {
           type: "integer",
-          minimum: 0,
-          description: "Return posts strictly newer than this sequence number.",
+          description: "Return posts strictly newer than this non-negative sequence number.",
         },
         from: {
           type: "string",
@@ -1550,8 +1535,6 @@ function swarmReadTool(): RpcHostToolDefinition {
         },
         limit: {
           type: "integer",
-          minimum: 1,
-          maximum: SWARM_LIMITS.maxReadLimit,
           description: `Maximum posts to return (1..${SWARM_LIMITS.maxReadLimit}).`,
         },
       },
@@ -1573,14 +1556,11 @@ function planAskPlannerTool(): RpcHostToolDefinition {
       properties: {
         question: {
           type: "string",
-          minLength: 1,
-          maxLength: 4000,
-          description: "The specific clarifying question for the planner.",
+          description: "The specific clarifying question for the planner (1-4000 chars).",
         },
         context: {
           type: "string",
-          maxLength: 4000,
-          description: "Optional relevant file paths, snippets, or findings.",
+          description: "Optional relevant file paths, snippets, or findings (max 4000 chars).",
         },
       },
     },
@@ -1601,9 +1581,7 @@ function planSendBuilderTool(): RpcHostToolDefinition {
       properties: {
         message: {
           type: "string",
-          minLength: 1,
-          maxLength: 8000,
-          description: "Clear answer or specific required revisions for the builder.",
+          description: "Clear answer or specific required revisions for the builder (1-8000 chars).",
         },
       },
     },
@@ -1629,9 +1607,7 @@ function planReviewCompleteTool(): RpcHostToolDefinition {
         },
         summary: {
           type: "string",
-          minLength: 1,
-          maxLength: 4000,
-          description: "Concise summary of verification findings or remaining issues.",
+          description: "Concise summary of verification findings or remaining issues (1-4000 chars).",
         },
       },
     },
@@ -1665,20 +1641,16 @@ function secretExecTool(): RpcHostToolDefinition {
       properties: {
         name: {
           type: "string",
-          pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
-          description: "Short non-sensitive label for this secret within the current session (e.g. prod-deploy-token, sudo-password).",
+          description: "Short non-sensitive label matching ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$ for this secret within the current session (e.g. prod-deploy-token, sudo-password).",
         },
         reason: {
           type: "string",
-          maxLength: SECRET_REASON_MAX_CHARS,
-          description: "Brief explanation shown to the user on the confirmation card.",
+          description: `Brief explanation shown to the user on the confirmation card (max ${SECRET_REASON_MAX_CHARS} chars).`,
         },
         argv: {
           type: "array",
-          minItems: 1,
-          maxItems: SECRET_EXEC_MAX_ARGV,
           items: { type: "string" },
-          description: "Exact executable and argument vector executed directly with shell: false (never a shell string).",
+          description: `Exact executable and argument vector (1-${SECRET_EXEC_MAX_ARGV} tokens) executed directly with shell: false (never a shell string).`,
         },
         cwd: {
           type: "string",
@@ -1687,32 +1659,10 @@ function secretExecTool(): RpcHostToolDefinition {
         deliver: {
           description:
             'Where to inject the secret: "stdin" (default newline appended), { stdin: true, appendNewline?: boolean }, or { env: "ENV_VAR_NAME" }.',
-          oneOf: [
-            { type: "string", enum: ["stdin"] },
-            {
-              type: "object",
-              additionalProperties: false,
-              required: ["stdin"],
-              properties: {
-                stdin: { type: "boolean" },
-                appendNewline: { type: "boolean" },
-              },
-            },
-            {
-              type: "object",
-              additionalProperties: false,
-              required: ["env"],
-              properties: {
-                env: { type: "string", pattern: "^[A-Z_][A-Z0-9_]{0,127}$" },
-              },
-            },
-          ],
         },
         timeoutMs: {
           type: "integer",
-          minimum: 100,
-          maximum: SECRET_EXEC_MAX_TIMEOUT_MS,
-          description: `Execution timeout in milliseconds (default 30000, max ${SECRET_EXEC_MAX_TIMEOUT_MS}).`,
+          description: `Execution timeout in milliseconds (100..${SECRET_EXEC_MAX_TIMEOUT_MS}, default 30000).`,
         },
       },
     },
@@ -1735,13 +1685,11 @@ function secretHttpTool(): RpcHostToolDefinition {
       properties: {
         name: {
           type: "string",
-          pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$",
-          description: "Short non-sensitive label for this secret within the current session; pinned to the target origin once held.",
+          description: "Short non-sensitive label matching ^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$ for this secret within the current session; pinned to the target origin once held.",
         },
         reason: {
           type: "string",
-          maxLength: SECRET_REASON_MAX_CHARS,
-          description: "Brief explanation shown to the user on the confirmation card.",
+          description: `Brief explanation shown to the user on the confirmation card (max ${SECRET_REASON_MAX_CHARS} chars).`,
         },
         method: {
           type: "string",
@@ -1768,8 +1716,7 @@ function secretHttpTool(): RpcHostToolDefinition {
             },
             prefix: {
               type: "string",
-              maxLength: SECRET_INJECT_PREFIX_MAX_CHARS,
-              description: 'Optional prefix prepended before the secret value (e.g. "Bearer ").',
+              description: `Optional prefix prepended before the secret value (e.g. "Bearer ", max ${SECRET_INJECT_PREFIX_MAX_CHARS} chars).`,
             },
           },
         },
@@ -1779,9 +1726,7 @@ function secretHttpTool(): RpcHostToolDefinition {
         },
         timeoutMs: {
           type: "integer",
-          minimum: 100,
-          maximum: SECRET_HTTP_MAX_TIMEOUT_MS,
-          description: `Request timeout in milliseconds (default 30000, max ${SECRET_HTTP_MAX_TIMEOUT_MS}).`,
+          description: `Request timeout in milliseconds (100..${SECRET_HTTP_MAX_TIMEOUT_MS}, default 30000).`,
         },
       },
     },

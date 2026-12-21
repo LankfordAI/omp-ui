@@ -12,10 +12,8 @@ import {
   ProviderKeys,
   Registry,
   RpcClient,
-  readInstalledOmpVersionCached,
   resolveOmpBinary,
   setHostToolsCommand,
-  supportsNativePlan,
   type CouncilDocument,
   type RpcChildProcess,
   type RpcFrame,
@@ -379,7 +377,7 @@ function councilManager(baseUrl: string): {
         advisorModel: null,
         autoresearchEnabled: false,
         councilEnabled: true,
-        nativePlan: supportsNativePlan(await readInstalledOmpVersionCached(ompPath)),
+        nativePlan: false,
       });
       const slot = await waitFor(() => runtime.warmPool.reserve(key) ?? undefined, 90_000, "a ready real Council warm slot");
       track(slot.client);

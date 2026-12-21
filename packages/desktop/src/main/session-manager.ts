@@ -82,7 +82,6 @@ import {
   isOutsideSenderKind,
   readInstalledOmpVersion,
   readInstalledOmpVersionCached,
-  supportsNativePlan,
   nativePlanResponseFor,
   setEventFilterCommand,
   setAskDialogCommand,
@@ -2136,7 +2135,7 @@ export class SessionManager {
           advisorModel: req.advisorModel ?? null,
           autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
           councilEnabled: this.deps.registry.getSetting("councilEnabled"),
-          nativePlan: supportsNativePlan(await readInstalledOmpVersionCached(ompPath)),
+          nativePlan: false,
         });
         const slot = eligible ? this.warmPool.reserve(planKey) : null;
         if (
@@ -2346,7 +2345,7 @@ export class SessionManager {
             advisorModel: record.advisorModel,
             autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
             councilEnabled: this.deps.registry.getSetting("councilEnabled"),
-            nativePlan: supportsNativePlan(await readInstalledOmpVersionCached(ompPath)),
+            nativePlan: false,
           }),
           ompPath,
           template: sanitizeWarmTemplate(record),
@@ -2664,7 +2663,11 @@ export class SessionManager {
       initialHostTools.fleetEnabled,
       initialHostTools.projectAccess,
     );
-    const nativePlan = supportsNativePlan(await readInstalledOmpVersionCached(ompPath));
+    // Keep the omp-ui-plan extension driver across all omp versions: upstream
+    // native RPC plan approval self-executes in-place and cannot drive
+    // Worktree/Fresh/Compacted contexts, branch checkout, HTML plans, or
+    // Launch setup staging (ADR-0111 amendment).
+    const nativePlan = false;
     const { paths: extensions, loaded: bridgeLoaded } = writeRpcExtensions(absLineageDir, {
       nativePlan,
       autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),

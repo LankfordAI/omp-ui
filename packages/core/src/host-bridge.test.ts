@@ -24,13 +24,11 @@ import { ARTIFACTS_SPEC_URI, HTML_ARTIFACT_TOOL_NAME } from "./html-artifact";
 import {
   OPENUI_SPEC_SECTIONS,
   OPENUI_SPEC_URI,
-  OPENUI_TITLE_MAX,
   OPENUI_TOOL_NAME,
   openUiSpecSectionUri,
 } from "./openui-contract";
 import { BROWSER_PANE_GUIDE_URI, DISPATCH_GUIDE_URI, VAULT_GUIDE_URI } from "./guides";
 import { ISSUE_DRAFT_TOOL_NAME, ISSUE_FILE_TOOL_NAME } from "./issue-tool";
-import { FLEET_REQUIRES_MAX } from "./fleet";
 import { THEME_LIST_TOOL_NAME, THEME_SET_TOOL_NAME, THEME_TOOL_NAME } from "./theme-tool";
 
 describe("host registration definitions", () => {
@@ -84,7 +82,7 @@ describe("host registration definitions", () => {
         additionalProperties: false,
         required: ["ui"],
         properties: {
-          title: { type: "string", maxLength: OPENUI_TITLE_MAX },
+          title: { type: "string" },
           ui: { type: "string" },
         },
       },
@@ -106,6 +104,73 @@ describe("host registration definitions", () => {
         expect(Object.hasOwn(tool.parameters, keyword), `${tool.name}.${keyword}`).toBe(false);
       }
     }
+  });
+
+  it("omits Gemini state-exploding JSON Schema keywords across every essential host tool", () => {
+    const FORBIDDEN: Record<string, true> = {
+      format: true,
+      pattern: true,
+      minLength: true,
+      maxLength: true,
+      minItems: true,
+      maxItems: true,
+      minimum: true,
+      maximum: true,
+      const: true,
+      oneOf: true,
+      allOf: true,
+      anyOf: true,
+    };
+    const toolSets = [
+      hostToolsDefinition({
+        vault: true,
+        sessions: true,
+        projects: true,
+        fleet: true,
+        device: true,
+        firefox: true,
+        theme: true,
+        issues: true,
+        artifacts: true,
+        artifactCapture: true,
+        routines: true,
+        agents: true,
+        secrets: true,
+        swarmRole: "coordinator",
+        planReviewRole: "planner",
+      }),
+      hostToolsDefinition({
+        vault: false,
+        fleet: false,
+        device: false,
+        theme: false,
+        issues: false,
+        artifacts: false,
+        routines: false,
+        planReviewRole: "builder",
+      }),
+    ];
+    const essential = toolSets.flat().filter((tool) => tool.loadMode === "essential");
+    expect(essential.length).toBeGreaterThan(0);
+
+    const violations: string[] = [];
+    const walk = (node: unknown, path: string): void => {
+      if (node === null || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        node.forEach((item, index) => walk(item, `${path}[${index}]`));
+        return;
+      }
+      for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+        if (Object.hasOwn(FORBIDDEN, key)) {
+          violations.push(`${path}.${key}`);
+        }
+        walk(value, `${path}.${key}`);
+      }
+    };
+    for (const tool of essential) {
+      walk(tool.parameters, tool.name);
+    }
+    expect(violations).toEqual([]);
   });
 
   it("keeps legacy HTML schema unchanged off, omits artifact_capture until active, and gates capture on both artifacts and artifactCapture", () => {
@@ -133,7 +198,7 @@ describe("host registration definitions", () => {
     expect(dataset.type).toBe("object");
     expect(dataset.additionalProperties).toBe(false);
     expect(dataset.required).toEqual(["id", "title", "schema", "provenance"]);
-    expect(dataset.oneOf).toEqual([{ required: ["value"] }, { required: ["valueFile"] }]);
+    expect(dataset.oneOf).toBeUndefined();
     const datasetProperties = dataset.properties as Record<string, unknown>;
     expect(Object.keys(datasetProperties).sort()).toEqual(["id", "provenance", "schema", "title", "value", "valueFile"]);
     expect(datasetProperties.value).toEqual({});
@@ -437,7 +502,7 @@ describe("host registration definitions", () => {
         properties: {
           query: { type: "string" },
           vault: { type: "string" },
-          limit: { type: "integer", minimum: 1, maximum: 50, default: 10 },
+          limit: { type: "integer", default: 10 },
         },
       },
       {
@@ -510,8 +575,6 @@ describe("host registration definitions", () => {
           baseHash: { type: "string" },
           sources: {
             type: "array",
-            minItems: 1,
-            maxItems: 20,
             items: {
               type: "object",
               additionalProperties: false,
@@ -926,23 +989,18 @@ describe("swarm tool schemas (ADR-0103)", () => {
     });
     expect(props.waitMs).toMatchObject({
       type: "integer",
-      minimum: 0,
-      maximum: 45000,
     });
     expect(props.provider).toMatchObject({ type: "string" });
     expect(props.excludeProvider).toMatchObject({ type: "string" });
     expect(props.query).toMatchObject({ type: "string" });
     expect(props.limit).toMatchObject({
       type: "integer",
-      minimum: 1,
-      maximum: 40,
     });
     expect(props.title).toMatchObject({ type: "string" });
     expect(props.machine).toMatchObject({ type: "string" });
     expect(props.requires).toMatchObject({
       type: "array",
       items: { type: "string" },
-      maxItems: FLEET_REQUIRES_MAX,
     });
   });
 

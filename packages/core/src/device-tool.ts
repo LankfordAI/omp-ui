@@ -22,7 +22,11 @@ export function deviceTool(): RpcHostToolDefinition {
       type: "object",
       additionalProperties: false,
       properties: {
-        args: { type: "array", items: { type: "string", maxLength: 4096 }, minItems: 1, maxItems: 64 },
+        args: {
+          type: "array",
+          items: { type: "string" },
+          description: "1 to 64 command tokens (each at most 4096 chars).",
+        },
       },
       required: ["args"],
     },

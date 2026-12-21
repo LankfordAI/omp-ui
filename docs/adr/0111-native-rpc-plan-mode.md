@@ -1,6 +1,6 @@
 # ADR-0111: Native RPC plan mode on omp ≥ 19.8.3
 
-Status: Accepted (issue #1837)
+Status: Superseded (default reverted to extension driver)
 
 ## Context
 
@@ -50,3 +50,14 @@ with the exact option pair `["Approve and execute", "Refine plan"]`; upstream
 returns `value` verbatim with no option validation, so only the exact approve
 label approves — every other answer, dismissal, or cancellation keeps plan mode
 on and ends the turn.
+
+## Amendment
+
+Default spawn routing in `session-manager.ts` and `warm-pool.ts` reverted to
+`nativePlan = false` (the generated `omp-ui-plan` extension driver) across all
+omp versions. Because upstream native plan approval self-executes in-place on
+`"Approve and execute"`, enabling it by default hid Worktree / Fresh / Compacted
+execution contexts, branch switching, HTML plans, execution modes, prompt
+keywords, advisor staging, re-present, and transcript import in Launch setup.
+The native-plan parsers, tracker, and renderer compatibility branches remain in
+place so remote hosts or future non-self-executing upstream gates stay supported.

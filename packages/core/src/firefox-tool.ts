@@ -1,5 +1,5 @@
 import type { RpcHostToolDefinition } from "./host-bridge";
-import { FIREFOX_LIMITS, FIREFOX_TOOL_NAME } from "./firefox-companion";
+import { FIREFOX_TOOL_NAME } from "./firefox-companion";
 
 /**
  * Host tool definition for `omp-ui_firefox` (issue #1862).
@@ -52,31 +52,22 @@ export function firefoxTool(): RpcHostToolDefinition {
         },
         tab: {
           type: "string",
-          minLength: 1,
-          maxLength: FIREFOX_LIMITS.maxHandleChars,
           description: "Opaque session-scoped shared tab handle.",
         },
         context: {
           type: "string",
-          minLength: 1,
-          maxLength: FIREFOX_LIMITS.maxHandleChars,
           description: "Opaque authorized window/container context handle for op='open'.",
         },
         url: {
           type: "string",
-          minLength: 1,
-          maxLength: FIREFOX_LIMITS.maxUrlChars,
           description: "HTTP(S) URL for op='open' or op='navigate'.",
         },
         ref: {
           type: "string",
-          minLength: 1,
-          maxLength: FIREFOX_LIMITS.maxHandleChars,
           description: "Opaque snapshot element or native extension control reference.",
         },
         value: {
           type: "string",
-          maxLength: FIREFOX_LIMITS.maxValueChars,
           description: "Text value for op='fill', op='select', or op='extension_fill'.",
         },
         key: {
@@ -86,20 +77,14 @@ export function firefoxTool(): RpcHostToolDefinition {
         },
         dy: {
           type: "integer",
-          minimum: -FIREFOX_LIMITS.maxScrollDelta,
-          maximum: FIREFOX_LIMITS.maxScrollDelta,
           description: "Vertical scroll delta in CSS pixels (-2000..2000) for op='scroll'.",
         },
         reason: {
           type: "string",
-          minLength: 1,
-          maxLength: FIREFOX_LIMITS.maxReasonChars,
           description: "Short plain-language reason for op='handoff'.",
         },
         extension: {
           type: "string",
-          minLength: 1,
-          maxLength: FIREFOX_LIMITS.maxHandleChars,
           description: "Opaque approved extension handle for op='extension_open'.",
         },
       },
