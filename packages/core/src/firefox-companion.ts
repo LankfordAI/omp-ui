@@ -289,9 +289,10 @@ export function validateFirefoxWebUrl(
     return { ok: false, reason: "URLs with embedded credentials are not allowed." };
   }
   const hostname = parsed.hostname.toLowerCase();
-  const bareHost = hostname.startsWith("[") && hostname.endsWith("]")
+  const unbracketed = hostname.startsWith("[") && hostname.endsWith("]")
     ? hostname.slice(1, -1)
     : hostname;
+  const bareHost = unbracketed.replace(/\.+$/, "");
   const isLoopback =
     bareHost === "localhost" ||
     bareHost.endsWith(".localhost") ||

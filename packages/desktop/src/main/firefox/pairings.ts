@@ -37,6 +37,7 @@ export class FirefoxPairingStore {
   #port: number | null = null;
   readonly #profiles = new Map<string, FirefoxPairedProfileRuntime>();
   readonly #byInstallation = new Map<string, string>();
+  readonly #preservedUnloaded: FirefoxPairedProfileRecord[] = [];
 
   constructor(filePath: string, cipher: KeyCipher) {
     this.#filePath = filePath;
@@ -150,6 +151,7 @@ export class FirefoxPairingStore {
     }
     this.#profiles.clear();
     this.#byInstallation.clear();
+    this.#preservedUnloaded.length = 0;
     this.#port = null;
     this.#save();
   }
@@ -172,11 +174,17 @@ export class FirefoxPairingStore {
         ) {
           continue;
         }
-        if (!this.#cipher.available) continue;
+        if (!this.#cipher.available) {
+          this.#preservedUnloaded.push(rec);
+          continue;
+        }
         try {
           const plainHex = this.#cipher.decrypt(Buffer.from(rec.encryptedSecretB64, "base64"));
           const secret = Buffer.from(plainHex, "hex");
-          if (secret.length !== 32) continue;
+          if (secret.length !== 32) {
+            this.#preservedUnloaded.push(rec);
+            continue;
+          }
           const runtime: FirefoxPairedProfileRuntime = {
             pairingId: rec.pairingId,
             installationId: rec.installationId,
@@ -189,7 +197,8 @@ export class FirefoxPairingStore {
           this.#profiles.set(runtime.pairingId, runtime);
           this.#byInstallation.set(runtime.installationId, runtime.pairingId);
         } catch {
-          // Keyring unavailable or rotated; skip undecryptable record.
+          // Keyring temporarily locked or rotated; preserve record on disk instead of wiping it.
+          this.#preservedUnloaded.push(rec);
         }
       }
     } catch {
@@ -199,7 +208,7 @@ export class FirefoxPairingStore {
 
   #save(): void {
     fs.mkdirSync(path.dirname(this.#filePath), { recursive: true });
-    const profiles: FirefoxPairedProfileRecord[] = [];
+    const profiles: FirefoxPairedProfileRecord[] = [...this.#preservedUnloaded];
     for (const p of this.#profiles.values()) {
       if (p.inMemoryOnly || !this.#cipher.available) continue;
       const encrypted = this.#cipher.encrypt(p.secret.toString("hex"));

@@ -172,6 +172,8 @@ describe("firefox-companion contract", () => {
       expect(validateFirefoxWebUrl("http://0.0.0.0:9222/").ok).toBe(false);
       expect(validateFirefoxWebUrl("http://[::]:9222/").ok).toBe(false);
       expect(validateFirefoxWebUrl("http://[::ffff:127.0.0.1]:9222/").ok).toBe(false);
+      expect(validateFirefoxWebUrl("http://localhost.:9222/").ok).toBe(false);
+      expect(validateFirefoxWebUrl("http://sub.localhost.:3000/").ok).toBe(false);
 
       const allowed = new Set(["http://127.0.0.1:3000"]);
       const blocked = new Set([9222]);

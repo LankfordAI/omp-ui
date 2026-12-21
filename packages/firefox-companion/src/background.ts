@@ -62,6 +62,7 @@ let sessionKeys: DerivedSessionKeys | null = null;
 let connectionId = "";
 let c2sSeq = 0;
 let s2cSeq = 0;
+let sendChain: Promise<void> = Promise.resolve();
 let reconnectAttempt = 0;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
@@ -113,12 +114,21 @@ function clearAllGrants(reason: string): void {
   updateBadge();
 }
 
-async function sendEncrypted(payload: FirefoxEnvelope): Promise<void> {
-  if (!socket || socket.readyState !== WebSocket.OPEN || !sessionKeys) return;
-  const seq = c2sSeq;
-  c2sSeq += 1;
-  const frame = await encryptEnvelope(sessionKeys.c2sKey, sessionKeys.c2sInfo, seq, payload);
-  socket.send(JSON.stringify(frame));
+function sendEncrypted(payload: FirefoxEnvelope): Promise<void> {
+  const ws = socket;
+  const keys = sessionKeys;
+  if (!ws || ws.readyState !== WebSocket.OPEN || !keys) return Promise.resolve();
+  const next = sendChain.then(async () => {
+    if (socket !== ws || ws.readyState !== WebSocket.OPEN || sessionKeys !== keys) return;
+    const seq = c2sSeq;
+    c2sSeq += 1;
+    const frame = await encryptEnvelope(keys.c2sKey, keys.c2sInfo, seq, payload);
+    if (socket === ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(frame));
+    }
+  });
+  sendChain = next.catch(() => {});
+  return next;
 }
 
 async function ensureContentPort(grant: SharedTabGrant): Promise<browser.runtime.Port | null> {

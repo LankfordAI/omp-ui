@@ -137,8 +137,7 @@ export function FirefoxSettings() {
 
       {settings && !settings.encryptionAvailable && (
         <p className="mt-2 text-amber-500">
-          OS keyring encryption is unavailable ({settings.encryptionBackend}). Pairings will be kept
-          in memory for this session only.
+          OS keyring encryption is unavailable ({settings.encryptionBackend}). Pairings will be kept in memory for this session only.
         </p>
       )}
 
@@ -205,7 +204,7 @@ export function FirefoxSettings() {
               </div>
               <ol className="list-decimal space-y-0.5 pl-4 text-[11px] text-ink-faint">
                 <li>
-                  In Firefox, open <code>about:debugging#/runtime/this-firefox</code>.
+                  In Firefox, open the debugging page (<code>{"about:debugging#/runtime/this-firefox"}</code>).
                 </li>
                 <li>
                   Click <strong>Load Temporary Add-on…</strong> and select this file:
@@ -244,10 +243,7 @@ export function FirefoxSettings() {
               <ol className="list-decimal space-y-1 pl-4 text-[11px] text-ink-faint">
                 <li>Click <strong>Copy code</strong> above.</li>
                 <li>
-                  In Firefox, click the <strong>Extensions (puzzle piece)</strong> button in the
-                  top-right toolbar → <strong>omp-ui Firefox Companion</strong> →{" "}
-                  <strong>Pairing &amp; Settings</strong> (or open <code>about:addons</code> →{" "}
-                  <strong>Preferences</strong>).
+                  In Firefox, click the <strong>Extensions (puzzle piece)</strong> button in the top-right toolbar → <strong>{"omp-ui Firefox Companion"}</strong> → <strong>Pairing &amp; Settings</strong> (or open <code>{"about:addons"}</code> → <strong>Preferences</strong>).
                 </li>
                 <li>
                   Accept the consent box, paste the code, and click <strong>Start pairing</strong>.

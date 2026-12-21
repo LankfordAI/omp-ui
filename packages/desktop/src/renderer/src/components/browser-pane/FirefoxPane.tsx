@@ -90,8 +90,18 @@ export function FirefoxPane({
     return () => clearInterval(timer);
   }, [tabId, session?.phase, session?.generation]);
 
-  // Frame painter for firefox:frame
+  const phase = session?.phase ?? "unpaired";
+  const isShared =
+    phase === "watching" ||
+    phase === "acting" ||
+    phase === "paused" ||
+    phase === "handoff" ||
+    phase === "native";
+  const showCanvas = isShared && phase !== "paused" && phase !== "handoff";
+
+  // Frame painter for firefox:frame — re-attaches whenever the preview canvas mounts
   useEffect(() => {
+    if (!showCanvas) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const painter = createFramePainter(
@@ -118,7 +128,7 @@ export function FirefoxPane({
       painter.dispose();
       painterRef.current = null;
     };
-  }, [tabId]);
+  }, [tabId, showCanvas]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -199,8 +209,6 @@ export function FirefoxPane({
     await refresh();
   };
 
-  const phase = session?.phase ?? "unpaired";
-  const isShared = phase === "watching" || phase === "acting" || phase === "paused" || phase === "handoff" || phase === "native";
 
   const filteredInventory = inventory.filter((t) => {
     if (!search.trim()) return true;
@@ -352,8 +360,7 @@ export function FirefoxPane({
               <span>Allow sending screenshots to the model provider (may include sensitive content)</span>
             </label>
             <p className="text-[11px] text-ink-faint">
-              Shared page text and explicitly enabled screenshots are sent to this session&apos;s
-              model provider and persisted in the local transcript.
+              Shared page text and explicitly enabled screenshots are sent to this session&apos;s model provider and persisted in the local transcript.
             </p>
             <Button size="sm" onClick={() => void handleShare()}>
               Share with this session
