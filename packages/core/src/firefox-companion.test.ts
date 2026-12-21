@@ -189,6 +189,11 @@ describe("firefox-companion contract", () => {
           blockedPorts: blocked,
         }).ok,
       ).toBe(false);
+      expect(
+        validateFirefoxWebUrl("http://127.0.0.1.nip.io:9222/json", {
+          blockedPorts: blocked,
+        }).ok,
+      ).toBe(false);
     });
   });
 

@@ -309,13 +309,11 @@ export function validateFirefoxWebUrl(
     : parsed.protocol === "https:"
       ? 443
       : 80;
-  if (isLoopback) {
-    if (opts?.blockedPorts?.has(port)) {
-      return { ok: false, reason: "Local control endpoint ports are never allowed." };
-    }
-    if (!opts?.allowedLoopbackOrigins?.has(parsed.origin)) {
-      return { ok: false, reason: "Loopback origin is not explicitly shared for this grant." };
-    }
+  if (opts?.blockedPorts?.has(port)) {
+    return { ok: false, reason: "Local control endpoint ports are never allowed." };
+  }
+  if (isLoopback && !opts?.allowedLoopbackOrigins?.has(parsed.origin)) {
+    return { ok: false, reason: "Loopback origin is not explicitly shared for this grant." };
   }
   return { ok: true, url: parsed.toString(), origin: parsed.origin };
 }
