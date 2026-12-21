@@ -477,8 +477,17 @@ export class FirefoxCompanionHost {
     if (!g || g.owner.runtimeKey !== owner.runtimeKey) return false;
     g.phase = "paused";
     g.handoffReason = reason;
-    g.nativeArmed = false;
-    this.#native.terminate("paused");
+    if (g.nativeArmed) {
+      g.nativeArmed = false;
+      g.nativeApprovedExtensions.clear();
+      this.#native.terminate("paused");
+      for (const other of this.#grantsByTab.values()) {
+        if (other !== g && other.nativeArmed) {
+          other.nativeArmed = false;
+          other.nativeApprovedExtensions.clear();
+        }
+      }
+    }
     this.#callbacks.onChange();
     return true;
   }
@@ -538,7 +547,17 @@ export class FirefoxCompanionHost {
     for (const t of g.tabs.values()) {
       this.#tabOwnerByFirefoxTab.delete(`${g.pairingId}:${t.tabId}`);
     }
-    this.#native.terminate(reason);
+    if (g.nativeArmed) {
+      g.nativeArmed = false;
+      g.nativeApprovedExtensions.clear();
+      this.#native.terminate(reason);
+      for (const other of this.#grantsByTab.values()) {
+        if (other.nativeArmed) {
+          other.nativeArmed = false;
+          other.nativeApprovedExtensions.clear();
+        }
+      }
+    }
     this.#relay.sendEnvelope(g.pairingId, {
       kind: "revoke",
       id: crypto.randomUUID(),

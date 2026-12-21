@@ -89,7 +89,9 @@ function isVisible(el: Element): boolean {
 if (!window.__ompFirefoxCompanionInstalled) {
   window.__ompFirefoxCompanionInstalled = true;
 
-  const docNonce = crypto.randomUUID();
+  const nonceBytes = new Uint8Array(16);
+  crypto.getRandomValues(nonceBytes);
+  const docNonce = Array.from(nonceBytes, (b) => b.toString(16).padStart(2, "0")).join("");
   let snapshotRevision = 0;
   let refMap = new Map<string, WeakRef<Element>>();
 

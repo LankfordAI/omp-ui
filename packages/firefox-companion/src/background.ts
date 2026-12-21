@@ -556,7 +556,27 @@ async function connectPaired(): Promise<void> {
         s2cSeq += 1;
         const env = parseFirefoxEnvelope(plain);
         if (env) {
-          void handleEnvelope(env);
+          void handleEnvelope(env).catch((err) => {
+            if (
+              env.kind === "inventory" ||
+              env.kind === "share" ||
+              env.kind === "preview" ||
+              env.kind === "command"
+            ) {
+              void sendEncrypted({
+                v: FIREFOX_PROTOCOL_VERSION,
+                kind: "reply",
+                id: env.id,
+                connection: connectionId,
+                ...(env.grant ? { grant: env.grant } : {}),
+                body: {
+                  ok: false,
+                  error: "unsupported",
+                  message: err instanceof Error ? err.message : "Firefox command failed.",
+                },
+              });
+            }
+          });
         }
       }
       })
