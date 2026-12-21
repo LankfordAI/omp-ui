@@ -10,7 +10,9 @@ const execFileP = promisify(execFile);
 
 const cleanups: string[] = [];
 afterEach(() => {
-  for (const dir of cleanups.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of cleanups.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });
 
 /** A throwaway git repo with one committed seed file and a HEAD to diff against. */
