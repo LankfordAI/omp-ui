@@ -222,7 +222,7 @@ read-only provenance marker (`movedTo`) pointing at the target host and tab;
 the target record carries `movedFrom` pointing back. The source keeps its
 transcript, artifacts, and worktree checkout on disk, refuses resume, clears
 snooze/reminders/held/scheduled prompts, and jumps to the target on click or
-**Open on &lt;label&gt;**. A worktree session carries its transcript, settings,
+**Open on <label>**. A worktree session carries its transcript, settings,
 branch commits, uncommitted tracked edits, and untracked non-ignored files to a
 new worktree on the target; a checkout session carries only transcript and
 settings. Chats are host-local and never move.

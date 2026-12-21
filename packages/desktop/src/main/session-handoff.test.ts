@@ -670,6 +670,31 @@ describe("SessionHandoff host handlers (issue #1858)", () => {
       }),
     ).toEqual({ status: "ok", worktreePath: null });
 
+    const plain = path.join(s.base, "plain-checkout");
+    fs.mkdirSync(plain);
+    s.registeredProjectPath.mockImplementation((projectPath: string) => {
+      if (projectPath === plain || projectPath === s.targetRepo || projectPath === s.sourceRepo) {
+        return projectPath;
+      }
+      throw new Error("that project is not registered here");
+    });
+    expect(
+      await s.handoff.preflightTarget({
+        requester: REQUESTER,
+        projectCwd: plain,
+        branch: null,
+        branchSha: null,
+      }),
+    ).toEqual({ status: "ok", worktreePath: null });
+    expect(
+      await s.handoff.preflightTarget({
+        requester: REQUESTER,
+        projectCwd: plain,
+        branch: "feature",
+        branchSha: s.branchSha,
+      }),
+    ).toEqual({ status: "refused", reason: `${plain} is not a git checkout` });
+
     expect(
       await s.handoff.preflightTarget({
         requester: REQUESTER,
@@ -863,7 +888,14 @@ describe("SessionHandoff orchestrator (issue #1858)", () => {
       CH.handoffFinish,
     ]);
     const finishReq = target.finishReqs[0] as {
-      git: { syncId: string; baseSyncId: string; branchSha: string; headSha: string; base: string };
+      git: {
+        syncId: string;
+        baseSyncId: string;
+        baseSha: string | null;
+        branchSha: string;
+        headSha: string;
+        base: string;
+      };
       carry: { model: string };
       movedFrom: { instanceId: string | null; tabId: string; label: string };
     };
@@ -874,6 +906,7 @@ describe("SessionHandoff orchestrator (issue #1858)", () => {
       dirtyCount: 0,
     });
     expect(finishReq.git.baseSyncId).toMatch(/^handoff-base-/);
+    expect(finishReq.git.baseSha).toBe(s.baseSha);
     expect(finishReq.carry.model).toBe("model-a");
     expect(finishReq.movedFrom).toMatchObject({ instanceId: null, tabId: "source-tab", label: "This computer" });
 
@@ -919,6 +952,43 @@ describe("SessionHandoff orchestrator (issue #1858)", () => {
     expect(s.packStart).not.toHaveBeenCalled();
     expect(s.markMoved).not.toHaveBeenCalled();
     expect(target.calls.map((c) => c.channel)).toEqual([CH.fleetProjectManage, CH.handoffPreflight]);
+  });
+
+  it("accepts an already-settled source between preview and stop and leaves the target dormant", async () => {
+    const s = await setup({ live: true });
+    s.registry.updateSession("source-tab", { worktree: null });
+    let liveChecks = 0;
+    const sessions = s.deps.sessions;
+    sessions.isLive = (tabId: string) => {
+      if (tabId !== "source-tab") return false;
+      liveChecks += 1;
+      return liveChecks <= 2;
+    };
+    const target = targetRequest(s, { hasBase: true });
+
+    const outcome = await s.handoff.continueOnHost({
+      sourceTabId: "source-tab",
+      sourceInstanceId: null,
+      targetInstanceId: "box-a",
+      targetProjectCwd: null,
+      cloneOnTarget: true,
+    });
+    expect(outcome).toEqual({
+      status: "ok",
+      targetTabId: "remote-target-tab",
+      targetInstanceId: "box-a",
+      targetLabel: "box-a",
+      worktree: null,
+      stoppedSource: false,
+      warnings: ["target warning"],
+    });
+    expect(s.settle).not.toHaveBeenCalled();
+    expect(s.packStart).toHaveBeenCalledWith("source-tab");
+    expect(target.finishReqs).toHaveLength(1);
+    expect(s.registry.sessions.find((r) => r.tabId === "source-tab")!.movedTo).toMatchObject({
+      instanceId: "box-a",
+      tabId: "remote-target-tab",
+    });
   });
 
   it("refuses a missing target checkout or clone URL before any host action", async () => {

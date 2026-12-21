@@ -2,9 +2,10 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FleetGitBundleService, snapshotLocalWipCommit } from "./fleet-git-bundle";
+import { FleetGitBundleService, snapshotLocalWipCommit, type FleetGitRunner } from "./fleet-git-bundle";
 import type { FleetRequester } from "./fleet";
-import { git } from "./git";
+import { FLEET_GIT_BUNDLE_MAX_BYTES } from "./fleet-git-sync";
+import { git, type GitOptions } from "./git";
 import { resolveProjectCloneUrl } from "./project-copy";
 import {
   cleanupSyncRefs,
@@ -209,6 +210,7 @@ describe("session handoff git helpers (issue #1858)", () => {
       worktreesRoot,
       branch: "feature",
       base: "main",
+      baseSha,
       branchSha,
       headSha: branchSha,
       dirtyCount: 0,
@@ -238,6 +240,7 @@ describe("session handoff git helpers (issue #1858)", () => {
       worktreesRoot,
       branch: "feature",
       base: "main",
+      baseSha,
       branchSha,
       headSha: branchSha,
       dirtyCount: 0,
@@ -251,7 +254,7 @@ describe("session handoff git helpers (issue #1858)", () => {
   });
 
   it("carries tracked edits, untracked files, binary content, and deletions as unstaged/untracked", async () => {
-    const { source, target, worktreesRoot, branchSha } = await setupSourceAndTarget();
+    const { source, target, worktreesRoot, baseSha, branchSha } = await setupSourceAndTarget();
     // Dirty the source worktree without committing it.
     fs.writeFileSync(path.join(source, "src.txt"), "dirty tracked\n");
     fs.writeFileSync(path.join(source, "new.txt"), "untracked file\n");
@@ -265,20 +268,29 @@ describe("session handoff git helpers (issue #1858)", () => {
     expect(transferred.headSha).toBe(wipSha);
     expect(transferred.branchSha).toBe(branchSha);
 
+    const diffOptions: GitOptions[] = [];
+    const runGit: FleetGitRunner = (cwd, args, options) => {
+      if (args[0] === "diff" && args.includes("--binary")) diffOptions.push(options ?? {});
+      return git(cwd, args, options);
+    };
     const result = await materializeHandoffWorktree({
       projectCwd: target,
       worktreesRoot,
       branch: "feature",
       base: "main",
+      baseSha,
       branchSha,
       headSha: wipSha,
       dirtyCount: 5,
       syncId: "handoff-wip",
       baseSyncId: null,
+      runGit,
     });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.materialized.appliedDirty).toBe(true);
+    expect(diffOptions).toHaveLength(1);
+    expect(diffOptions[0]!.maxBuffer).toBe(FLEET_GIT_BUNDLE_MAX_BYTES);
     const wt = result.materialized.worktree.path;
     expect(fs.readFileSync(path.join(wt, "src.txt"), "utf8")).toBe("dirty tracked\n");
     expect(fs.readFileSync(path.join(wt, "new.txt"), "utf8")).toBe("untracked file\n");
@@ -294,7 +306,7 @@ describe("session handoff git helpers (issue #1858)", () => {
   });
 
   it("refuses a dirty submodule gitlink change and rolls back the worktree and branch", async () => {
-    const { source, target, worktreesRoot, branchSha } = await setupSourceAndTarget();
+    const { source, target, worktreesRoot, baseSha, branchSha } = await setupSourceAndTarget();
     const indexDir = tempDir("omp-ui-gitlink-");
     const env = { GIT_INDEX_FILE: path.join(indexDir, "index") };
     await git(source, ["read-tree", branchSha], { env });
@@ -311,6 +323,7 @@ describe("session handoff git helpers (issue #1858)", () => {
       worktreesRoot,
       branch: "feature",
       base: "main",
+      baseSha,
       branchSha,
       headSha,
       dirtyCount: 1,
@@ -332,6 +345,7 @@ describe("session handoff git helpers (issue #1858)", () => {
       worktreesRoot,
       branch: "feature",
       base: "main",
+      baseSha,
       branchSha,
       headSha: branchSha,
       dirtyCount: 0,
@@ -343,5 +357,120 @@ describe("session handoff git helpers (issue #1858)", () => {
     await result.materialized.rollback();
     expect(fs.existsSync(result.materialized.worktree.path)).toBe(false);
     expect((await git(target, ["rev-parse", "refs/heads/feature"])).trim()).toBe(baseSha);
+  });
+
+  it("allows a fast-forward preflight when the source commit is absent and materializes after the bundle lands", async () => {
+    const root = tempDir("omp-ui-handoff-late-ff-");
+    const source = path.join(root, "source");
+    const target = path.join(root, "target");
+    const worktreesRoot = path.join(root, "worktrees");
+    await initRepo(source);
+    const baseSha = await commitFile(source, "src.txt", "base\n", "base");
+    await cloneRepo(source, target);
+    await git(source, ["checkout", "-q", "-b", "feature"]);
+    const branchSha = await commitFile(source, "src.txt", "feature\n", "feature");
+    await expect(git(target, ["cat-file", "-e", branchSha])).rejects.toThrow();
+    await git(target, ["update-ref", "refs/heads/feature", baseSha]);
+
+    const preflight = await preflightHandoffWorktree(target, "feature", branchSha, worktreesRoot);
+    expect(preflight).toEqual({
+      ok: true,
+      worktreePath: mintWorktreePath(worktreesRoot, target, "feature"),
+    });
+
+    const transferred = await transferBundle(source, target, source, "feature", "main", false, "handoff-late-ff");
+    expect(transferred.headSha).toBe(branchSha);
+    const result = await materializeHandoffWorktree({
+      projectCwd: target,
+      worktreesRoot,
+      branch: "feature",
+      base: "main",
+      baseSha,
+      branchSha,
+      headSha: branchSha,
+      dirtyCount: 0,
+      syncId: "handoff-late-ff",
+      baseSyncId: null,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect((await git(target, ["rev-parse", "refs/heads/feature"])).trim()).toBe(branchSha);
+    expect(fs.readFileSync(path.join(result.materialized.worktree.path, "src.txt"), "utf8")).toBe("feature\n");
+  });
+
+  it("verifies the base commit SHA and base sync ref when the base branch name is absent locally", async () => {
+    const root = tempDir("omp-ui-handoff-base-sha-");
+    const source = path.join(root, "source");
+    const target = path.join(root, "target");
+    const worktreesRoot = path.join(root, "worktrees");
+    await initRepo(source);
+    const baseSha = await commitFile(source, "src.txt", "base\n", "base");
+    await git(source, ["branch", "develop"]);
+    await git(source, ["checkout", "-q", "-b", "feature"]);
+    const branchSha = await commitFile(source, "src.txt", "feature\n", "feature");
+    await cloneRepo(source, target);
+    await git(target, ["checkout", "-q", "-b", "main", "origin/main"]);
+    await git(target, ["branch", "-D", "feature"]);
+    await expect(git(target, ["rev-parse", "--verify", "--quiet", "refs/heads/develop"])).rejects.toThrow();
+
+    const transferred = await transferBundle(source, target, source, "feature", "develop", false, "handoff-base-sha");
+    expect(transferred.baseSha).toBe(baseSha);
+    expect(transferred.headSha).toBe(branchSha);
+    await git(target, ["update-ref", "refs/omp-ui/sync/handoff-base-sha-base", baseSha]);
+
+    const result = await materializeHandoffWorktree({
+      projectCwd: target,
+      worktreesRoot,
+      branch: "feature",
+      base: "develop",
+      baseSha,
+      branchSha,
+      headSha: branchSha,
+      dirtyCount: 0,
+      syncId: "handoff-base-sha",
+      baseSyncId: "handoff-base-sha-base",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.materialized.worktree.base).toBe("develop");
+    expect((await git(target, ["rev-parse", "refs/heads/feature"])).trim()).toBe(branchSha);
+    expect(fs.readFileSync(path.join(result.materialized.worktree.path, "src.txt"), "utf8")).toBe("feature\n");
+  });
+
+  it("refuses a mismatched base sync ref and a missing base commit object", async () => {
+    const { target, worktreesRoot, baseSha, branchSha } = await setupSourceAndTarget();
+    await git(target, ["update-ref", "refs/omp-ui/sync/session-mismatch", branchSha]);
+    await git(target, ["update-ref", "refs/omp-ui/sync/base-mismatch", branchSha]);
+    expect(
+      await materializeHandoffWorktree({
+        projectCwd: target,
+        worktreesRoot,
+        branch: "feature",
+        base: "main",
+        baseSha,
+        branchSha,
+        headSha: branchSha,
+        dirtyCount: 0,
+        syncId: "session-mismatch",
+        baseSyncId: "base-mismatch",
+      }),
+    ).toEqual({ ok: false, reason: "base git bundle sync ref does not match the base commit SHA" });
+
+    await git(target, ["update-ref", "refs/omp-ui/sync/session-missing-base", branchSha]);
+    expect(
+      await materializeHandoffWorktree({
+        projectCwd: target,
+        worktreesRoot,
+        branch: "feature",
+        base: "main",
+        baseSha: "d".repeat(40),
+        branchSha,
+        headSha: branchSha,
+        dirtyCount: 0,
+        syncId: "session-missing-base",
+        baseSyncId: null,
+      }),
+    ).toEqual({ ok: false, reason: "base commit object is missing on the target" });
+    expect(fs.existsSync(mintWorktreePath(worktreesRoot, target, "feature"))).toBe(false);
   });
 });

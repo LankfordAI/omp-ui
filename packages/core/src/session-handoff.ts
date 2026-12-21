@@ -113,6 +113,7 @@ export type SessionHandoffPreflightOutcome =
 export interface SessionHandoffFinishGitSpec {
   syncId: string;
   baseSyncId: string | null;
+  baseSha: string | null;
   branch: string;
   base: string | null;
   branchSha: string;
@@ -420,7 +421,7 @@ export function parseSessionHandoffFinishGitSpec(value: unknown, label = "sessio
   const obj = objectValue(value, label);
   rejectUnknownKeys(
     obj,
-    ["syncId", "baseSyncId", "branch", "base", "branchSha", "headSha", "dirtyCount", "hasSubmodules"],
+    ["syncId", "baseSyncId", "baseSha", "branch", "base", "branchSha", "headSha", "dirtyCount", "hasSubmodules"],
     label,
   );
   let base: string | null;
@@ -434,9 +435,16 @@ export function parseSessionHandoffFinishGitSpec(value: unknown, label = "sessio
   let baseSyncId: string | null;
   if (obj.baseSyncId === null) baseSyncId = null;
   else baseSyncId = syncId(obj.baseSyncId, `${label}.baseSyncId`);
+  let baseSha: string | null;
+  if (obj.baseSha === null) baseSha = null;
+  else baseSha = shaText(obj.baseSha, `${label}.baseSha`);
+  if (baseSyncId !== null && baseSha === null) {
+    throw new Error(`${label}.baseSha is required when baseSyncId is set`);
+  }
   return {
     syncId: syncId(obj.syncId, `${label}.syncId`),
     baseSyncId,
+    baseSha,
     branch: branchName(obj.branch, `${label}.branch`),
     base,
     branchSha: shaText(obj.branchSha, `${label}.branchSha`),

@@ -399,6 +399,7 @@ export class SessionHandoff {
     }
     const ompRefusal = await this.#requireOmp("target");
     if (ompRefusal !== null) return this.#refuse(ompRefusal);
+    if (req.branch === null) return { status: "ok", worktreePath: null };
     const preflight = await preflightHandoffWorktree(projectCwd, req.branch, req.branchSha, this.#deps.worktreesRoot);
     return preflight.ok
       ? { status: "ok", worktreePath: preflight.worktreePath }
@@ -547,6 +548,7 @@ export class SessionHandoff {
           worktreesRoot: this.#deps.worktreesRoot,
           branch: req.git.branch,
           base: req.git.base,
+          baseSha: req.git.baseSha,
           branchSha: req.git.branchSha,
           headSha: req.git.headSha,
           dirtyCount: req.git.dirtyCount,
@@ -823,8 +825,9 @@ export class SessionHandoff {
         [{ requester, tabId: req.sourceTabId }],
       ).catch((err: unknown): SessionHandoffStopOutcome => this.#refuse(errorMessage(err)));
       if (stopped.status !== "ok") return this.#refuse(stopped.reason);
+      // The source may have settled between preview and stop; an already
+      // stopped source still moves, with the target arriving dormant.
       stoppedSource = stopped.stopped;
-      if (!stoppedSource) return this.#refuse("the session did not stop");
     }
 
     if (info.worktree !== null) {
@@ -898,6 +901,7 @@ export class SessionHandoff {
         gitSpec = {
           syncId,
           baseSyncId,
+          baseSha: open.baseSha?.toLowerCase() ?? null,
           branch: info.worktree.branch,
           base: open.base ?? info.worktree.base,
           branchSha: open.branchSha.toLowerCase(),

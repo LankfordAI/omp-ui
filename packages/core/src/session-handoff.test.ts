@@ -4,6 +4,7 @@ import {
   SESSION_HANDOFF_MIN_OMP,
   parseContinueOnHostRequest,
   parseSessionHandoffCarry,
+  parseSessionHandoffFinishGitSpec,
   parseSessionHandoffFinishRequest,
   parseSessionHandoffGitCleanupRequest,
   parseSessionHandoffGitOpenRequest,
@@ -97,6 +98,7 @@ describe("session handoff contract (issue #1858)", () => {
       git: {
         syncId: "handoff-1",
         baseSyncId: null,
+        baseSha: null,
         branch: "feature/x",
         base: "main",
         branchSha: SHA,
@@ -165,5 +167,23 @@ describe("session handoff contract (issue #1858)", () => {
 
   it("requires a valid SHA on the base git-open part at semantic call time", () => {
     expect(parseSessionHandoffGitOpenRequest({ requester: REQUESTER, tabId: "tab-1", part: "session" }).sha).toBeUndefined();
+  });
+
+  it("requires and normalizes baseSha when baseSyncId is set in a finish git spec", () => {
+    const base = {
+      syncId: "handoff-1",
+      baseSyncId: "handoff-base-1",
+      baseSha: SHA.toUpperCase(),
+      branch: "feature/x",
+      base: "main",
+      branchSha: SHA,
+      headSha: "b".repeat(40),
+      dirtyCount: 1,
+      hasSubmodules: false,
+    };
+    expect(parseSessionHandoffFinishGitSpec(base)).toMatchObject({ baseSha: SHA, baseSyncId: "handoff-base-1" });
+    expect(() => parseSessionHandoffFinishGitSpec({ ...base, baseSha: null })).toThrow(
+      "session handoff git spec.baseSha is required when baseSyncId is set",
+    );
   });
 });

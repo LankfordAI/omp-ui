@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  FLEET_GIT_BUNDLE_MAX_BYTES,
   FLEET_GIT_SYNC_REF_PREFIX,
   isSafeSyncId,
   isValidGitSha,
@@ -100,9 +101,16 @@ export async function preflightHandoffWorktree(
   const wantedSha = branchSha.toLowerCase();
   const targetSha = await resolveCommit(projectCwd, `refs/heads/${safeBranch}`, run);
   if (targetSha !== null && targetSha !== wantedSha) {
-    const targetIsAncestor = await isAncestor(projectCwd, targetSha, wantedSha, run);
-    if (!targetIsAncestor) {
-      return { ok: false, reason: `target branch "${safeBranch}" already has commits the source lacks` };
+    // Before transfer the source commit may be absent on the target; ancestry
+    // cannot be judged yet, so defer divergence refusal until materialize
+    // runs after the session bundle lands. Once both objects exist, refuse a
+    // non-fast-forward target branch.
+    const wantedObject = await resolveCommit(projectCwd, wantedSha, run);
+    if (wantedObject !== null) {
+      const targetIsAncestor = await isAncestor(projectCwd, targetSha, wantedSha, run);
+      if (!targetIsAncestor) {
+        return { ok: false, reason: `target branch "${safeBranch}" already has commits the source lacks` };
+      }
     }
   }
   const checkedOut = await branchCheckedOut(projectCwd, safeBranch, run);
@@ -128,6 +136,7 @@ export async function materializeHandoffWorktree(params: {
   worktreesRoot: string;
   branch: string;
   base: string | null;
+  baseSha: string | null;
   branchSha: string;
   headSha: string;
   dirtyCount: number;
@@ -154,13 +163,20 @@ export async function materializeHandoffWorktree(params: {
   if (syncSha === null || syncSha !== headSha) {
     return { ok: false, reason: "session git bundle sync ref is missing or does not match the head SHA" };
   }
-  if (params.baseSyncId !== null) {
-    const baseSyncRef = `${FLEET_GIT_SYNC_REF_PREFIX}${params.baseSyncId}`;
-    const baseSyncSha = await resolveCommit(params.projectCwd, baseSyncRef, run);
-    if (baseSyncSha === null) return { ok: false, reason: "base git bundle sync ref is missing" };
-    if (params.base !== null) {
-      const baseObject = await resolveCommit(params.projectCwd, params.base, run);
-      if (baseObject === null) return { ok: false, reason: "base commit object is missing on the target" };
+  if (params.baseSha !== null || params.baseSyncId !== null) {
+    if (params.baseSha === null || !isValidGitSha(params.baseSha)) {
+      return { ok: false, reason: "base commit SHA is required for base bundle" };
+    }
+    const baseSha = params.baseSha.toLowerCase();
+    const baseObject = await resolveCommit(params.projectCwd, baseSha, run);
+    if (baseObject === null) return { ok: false, reason: "base commit object is missing on the target" };
+    if (params.baseSyncId !== null) {
+      const baseSyncRef = `${FLEET_GIT_SYNC_REF_PREFIX}${params.baseSyncId}`;
+      const baseSyncSha = await resolveCommit(params.projectCwd, baseSyncRef, run);
+      if (baseSyncSha === null) return { ok: false, reason: "base git bundle sync ref is missing" };
+      if (baseSyncSha !== baseSha) {
+        return { ok: false, reason: "base git bundle sync ref does not match the base commit SHA" };
+      }
     }
   }
 
@@ -241,6 +257,7 @@ export async function materializeHandoffWorktree(params: {
       }
       const patch = await run(params.projectCwd, ["diff", "--binary", "--full-index", branchSha, headSha], {
         timeoutMs: GIT_BUNDLE_TIMEOUT_MS,
+        maxBuffer: FLEET_GIT_BUNDLE_MAX_BYTES,
       });
       if (patch.length > 0) {
         const tempDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "omp-ui-handoff-"));
