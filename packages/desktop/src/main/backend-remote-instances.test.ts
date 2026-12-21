@@ -77,8 +77,8 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
   await Promise.all(backends.splice(0).map((be) => be.killAll()));
   vi.unstubAllEnvs();
-  fs.rmSync(base, { recursive: true, force: true });
-});
+  fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}, 30_000);
 
 describe("remote instances wiring (issue #416)", () => {
   it("projects an empty remoteInstances list and answers instance:identity with a minted id", async () => {
