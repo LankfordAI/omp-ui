@@ -255,7 +255,7 @@ export function FirefoxPane({
       {!settings?.enabled ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-ink-faint">
           <p>Firefox Companion is turned off.</p>
-          <p>Enable it under Settings → Safety → Host access → Firefox Companion.</p>
+          <p>Enable it under Settings → Features → Experimental → Firefox Companion.</p>
         </div>
       ) : !isShared ? (
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3">

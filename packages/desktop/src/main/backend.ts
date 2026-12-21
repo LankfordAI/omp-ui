@@ -3867,6 +3867,14 @@ export class MainBackend {
         await this.firefoxHost.resume(owner);
         return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
       }
+      case "armNative": {
+        const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
+        if (!owner) return { ok: false, error: "Session not found." };
+        const res = await this.firefoxHost.armNative(owner);
+        return res.ok
+          ? { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) }
+          : { ok: false, error: res.error ?? "Failed to arm native add-on mode." };
+      }
       case "stop": {
         this.desktopFirefoxStream.subscribe(cmd.tabId, "desktop", false);
         const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);

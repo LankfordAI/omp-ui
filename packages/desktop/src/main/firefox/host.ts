@@ -495,6 +495,26 @@ export class FirefoxCompanionHost {
     return true;
   }
 
+  async armNative(owner: FirefoxOwner): Promise<{ ok: boolean; error?: string }> {
+    const g = this.#grantsByTab.get(owner.tabId);
+    if (!g || g.owner.runtimeKey !== owner.runtimeKey) {
+      return { ok: false, error: "No active Firefox Companion grant for this session." };
+    }
+    const profile = this.#store.getByPairingId(g.pairingId);
+    if (!profile?.nativeEnabled) {
+      return { ok: false, error: "Native add-on UI is not enabled for this paired profile." };
+    }
+    const res = await this.#native.call("arm_window", { marker: "omp-ui Firefox Companion" });
+    if (!res.ok) {
+      return { ok: false, error: String(res.body.message ?? "Could not arm Firefox window.") };
+    }
+    g.nativeArmed = true;
+    g.nativeExpiresAtMs = Date.now() + FIREFOX_LIMITS.nativeGrantTtlMs;
+    g.phase = "native";
+    this.#callbacks.onChange();
+    return { ok: true };
+  }
+
   async revoke(owner: FirefoxOwner, reason: string): Promise<void> {
     const g = this.#grantsByTab.get(owner.tabId);
     if (!g) return;

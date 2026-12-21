@@ -476,6 +476,7 @@ async function connectPaired(): Promise<void> {
   socket = ws;
   const clientNonce = randomBytes(32);
   let stage: "hello" | "challenge" | "open" = "hello";
+  let recvChain: Promise<void> = Promise.resolve();
 
   ws.onopen = () => {
     ws.send(
@@ -490,10 +491,13 @@ async function connectPaired(): Promise<void> {
     stage = "challenge";
   };
 
-  ws.onmessage = async (event) => {
-    try {
-      const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
-      if (stage === "challenge") {
+  ws.onmessage = (event) => {
+    const rawData = String(event.data);
+    recvChain = recvChain
+      .then(async () => {
+        if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+        const msg = JSON.parse(rawData) as Record<string, unknown>;
+        if (stage === "challenge") {
         if (msg.type !== "server_challenge" || typeof msg.serverNonceB64 !== "string") {
           ws.close();
           return;
@@ -552,12 +556,13 @@ async function connectPaired(): Promise<void> {
         s2cSeq += 1;
         const env = parseFirefoxEnvelope(plain);
         if (env) {
-          await handleEnvelope(env);
+          void handleEnvelope(env);
         }
       }
-    } catch {
-      ws.close();
-    }
+      })
+      .catch(() => {
+        ws.close();
+      });
   };
 
   ws.onclose = () => {

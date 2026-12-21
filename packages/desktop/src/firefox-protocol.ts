@@ -101,6 +101,7 @@ export type FirefoxCommand =
   | { kind: "pause"; tabId: string; expectedGeneration: number; reason?: string }
   | { kind: "handoff"; tabId: string; expectedGeneration: number; reason?: string }
   | { kind: "resume"; tabId: string; expectedGeneration: number }
+  | { kind: "armNative"; tabId: string; expectedGeneration: number }
   | { kind: "stop"; tabId: string; expectedGeneration: number };
 
 export type FirefoxReply =
