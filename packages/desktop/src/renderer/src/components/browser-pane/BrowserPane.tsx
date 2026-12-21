@@ -187,7 +187,11 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
     const load = () => {
       void firefoxBridge?.request({ kind: "settings" }).then((res) => {
         if (!active) return;
-        setFirefoxEnabled(res.ok && "settings" in res && res.settings.enabled);
+        const enabled = res.ok && "settings" in res && res.settings.enabled;
+        setFirefoxEnabled(enabled);
+        if (!enabled && useStore.getState().rpc[tabId]?.browserPane.source === "firefox") {
+          setBrowserPaneSource(tabId, "embedded");
+        }
       });
     };
     load();
@@ -196,7 +200,7 @@ export function BrowserPane({ tabId, posture }: { tabId: string; posture: Browse
       active = false;
       unsub();
     };
-  }, [instanceId]);
+  }, [instanceId, tabId, setBrowserPaneSource]);
 
   if (!firefoxEnabled) {
     return <EmbeddedBrowserPane tabId={tabId} posture={posture} />;

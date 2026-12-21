@@ -127,11 +127,12 @@ export function FirefoxPane({
       },
     );
     painterRef.current = painter;
-    onFirefoxFrame((frameTabId, bytes) => {
+    const unsub = onFirefoxFrame((frameTabId, bytes) => {
       if (frameTabId !== tabId) return;
       return painter.write(bytes);
     });
     return () => {
+      unsub();
       painter.dispose();
       painterRef.current = null;
     };

@@ -10,8 +10,22 @@ const suppliedBackend = window.ompBackend;
 const desktopReceiver = "onBrowserPaneFrame" in suppliedBackend ? null : createDesktopPaneFrameReceiver();
 export const desktopPaneMedia: DesktopPaneMedia | null = desktopReceiver;
 export const firefoxBridge: FirefoxBridge | null = window.ompFirefox ?? null;
-export function onFirefoxFrame(cb: (tabId: string, frame: Uint8Array) => void | Promise<void>): void {
-  desktopReceiver?.onFrame("firefox:frame", cb);
+let activeFirefoxFrameListener: ((tabId: string, frame: Uint8Array) => void | Promise<void>) | null = null;
+let firefoxFrameWired = false;
+
+export function onFirefoxFrame(
+  cb: (tabId: string, frame: Uint8Array) => void | Promise<void>,
+): () => void {
+  activeFirefoxFrameListener = cb;
+  if (!firefoxFrameWired && desktopReceiver) {
+    firefoxFrameWired = true;
+    desktopReceiver.onFrame("firefox:frame", (tabId, frame) => activeFirefoxFrameListener?.(tabId, frame));
+  }
+  return () => {
+    if (activeFirefoxFrameListener === cb) {
+      activeFirefoxFrameListener = null;
+    }
+  };
 }
 if (desktopReceiver !== null) {
   window.addEventListener("pagehide", () => desktopReceiver.dispose(), { once: true });
