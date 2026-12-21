@@ -16,7 +16,6 @@
   "permissions": [
     "storage",
     "tabs",
-    "webNavigation",
     "scripting",
     "cookies",
     "<all_urls>"
