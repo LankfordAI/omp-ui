@@ -436,6 +436,14 @@ describe("SessionHandoff host handlers (issue #1858)", () => {
     });
     s.registry.updateSession("source-tab", { sessionId: SESSION_ID });
 
+    const originalOmpPath = s.deps.ompPath;
+    s.deps.ompPath = () => null;
+    expect(await s.handoff.sourceInfo({ requester: REQUESTER, tabId: "source-tab" })).toEqual({
+      status: "refused",
+      reason: "source omp binary not resolved",
+    });
+    s.deps.ompPath = originalOmpPath;
+
     s.ompVersion.mockResolvedValueOnce("18.9.9");
     expect(await s.handoff.sourceInfo({ requester: REQUESTER, tabId: "source-tab" })).toEqual({
       status: "refused",
@@ -743,6 +751,18 @@ describe("SessionHandoff host handlers (issue #1858)", () => {
         branchSha: null,
       }),
     ).toEqual({ status: "refused", reason: "that project is not registered here" });
+
+    const originalTargetOmpPath = s.deps.ompPath;
+    s.deps.ompPath = () => null;
+    expect(
+      await s.handoff.preflightTarget({
+        requester: REQUESTER,
+        projectCwd: s.targetRepo,
+        branch: null,
+        branchSha: null,
+      }),
+    ).toEqual({ status: "refused", reason: "target omp binary not resolved" });
+    s.deps.ompPath = originalTargetOmpPath;
 
     s.ompVersion.mockResolvedValueOnce("18.2.0");
     expect(

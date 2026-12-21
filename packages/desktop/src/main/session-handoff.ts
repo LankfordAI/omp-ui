@@ -242,7 +242,7 @@ export class SessionHandoff {
   }
 
   async #requireOmp(which: "source" | "target"): Promise<string | null> {
-    if (this.#deps.ompPath() === null) return `${which} omp is below 18.10.0`;
+    if (this.#deps.ompPath() === null) return `${which} omp binary not resolved`;
     let version: string | null;
     try {
       version = await this.#deps.ompVersion();
