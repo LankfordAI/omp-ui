@@ -753,7 +753,8 @@ describe("SessionHandoff host handlers (issue #1858)", () => {
     ).toEqual({ status: "refused", reason: "target omp is below 18.10.0" });
 
     const syncId = "handoff-cleanup-1";
-    await git(s.targetRepo, ["update-ref", `refs/omp-ui/sync/${syncId}`, s.baseSha]);
+    const targetBaseSha = (await git(s.targetRepo, ["rev-parse", "HEAD"])).trim();
+    await git(s.targetRepo, ["update-ref", `refs/omp-ui/sync/${syncId}`, targetBaseSha]);
     await s.handoff.cleanupTargetGit({
       requester: REQUESTER,
       projectCwd: s.targetRepo,

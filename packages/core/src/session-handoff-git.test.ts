@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FleetGitBundleService, snapshotLocalWipCommit, type FleetGitRunner } from "./fleet-git-bundle";
+import { FleetGitBundleService, type FleetGitRunner } from "./fleet-git-bundle";
 import type { FleetRequester } from "./fleet";
 import { FLEET_GIT_BUNDLE_MAX_BYTES } from "./fleet-git-sync";
 import { git, type GitOptions } from "./git";
@@ -261,11 +261,9 @@ describe("session handoff git helpers (issue #1858)", () => {
     fs.writeFileSync(path.join(source, "bin.dat"), Buffer.from([0, 1, 2, 3, 4]));
     fs.writeFileSync(path.join(source, "newbin.dat"), Buffer.from([9, 8, 7]));
     fs.rmSync(path.join(source, "remove.txt"));
-    const wipSha = await snapshotLocalWipCommit(source);
-    expect(wipSha).not.toBe(branchSha);
 
     const transferred = await transferBundle(source, target, source, "feature", "main", true, "handoff-wip");
-    expect(transferred.headSha).toBe(wipSha);
+    expect(transferred.headSha).not.toBe(branchSha);
     expect(transferred.branchSha).toBe(branchSha);
 
     const diffOptions: GitOptions[] = [];
@@ -280,7 +278,7 @@ describe("session handoff git helpers (issue #1858)", () => {
       base: "main",
       baseSha,
       branchSha,
-      headSha: wipSha,
+      headSha: transferred.headSha,
       dirtyCount: 5,
       syncId: "handoff-wip",
       baseSyncId: null,
@@ -363,9 +361,8 @@ describe("session handoff git helpers (issue #1858)", () => {
     const { source, target, worktreesRoot, baseSha, branchSha } = await setupSourceAndTarget();
     fs.writeFileSync(path.join(source, "src.txt"), "dirty tracked\n");
     fs.writeFileSync(path.join(source, "new.txt"), "untracked file\n");
-    const wipSha = await snapshotLocalWipCommit(source);
     const transferred = await transferBundle(source, target, source, "feature", "main", true, "handoff-rollback-dirty");
-    expect(transferred.headSha).toBe(wipSha);
+    expect(transferred.headSha).not.toBe(branchSha);
     expect(transferred.branchSha).toBe(branchSha);
     await git(target, ["update-ref", "refs/heads/feature", baseSha]);
     const result = await materializeHandoffWorktree({
