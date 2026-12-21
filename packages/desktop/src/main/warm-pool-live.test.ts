@@ -12,8 +12,10 @@ import {
   ProviderKeys,
   Registry,
   RpcClient,
+  readInstalledOmpVersionCached,
   resolveOmpBinary,
   setHostToolsCommand,
+  supportsNativePlan,
   type CouncilDocument,
   type RpcChildProcess,
   type RpcFrame,
@@ -368,7 +370,17 @@ function councilManager(baseUrl: string): {
       return result;
     },
     parked: async () => {
-      const key = warmPlanKey({ ompPath: requiredOmpPath(), projectCwd: project, advisor: false, thinking: "auto", advisorModel: null, autoresearchEnabled: false, councilEnabled: true });
+      const ompPath = requiredOmpPath();
+      const key = warmPlanKey({
+        ompPath,
+        projectCwd: project,
+        advisor: false,
+        thinking: "auto",
+        advisorModel: null,
+        autoresearchEnabled: false,
+        councilEnabled: true,
+        nativePlan: supportsNativePlan(await readInstalledOmpVersionCached(ompPath)),
+      });
       const slot = await waitFor(() => runtime.warmPool.reserve(key) ?? undefined, 90_000, "a ready real Council warm slot");
       track(slot.client);
       // Preserve this slot for the managed spawn but prevent an unobserved refill at teardown.
