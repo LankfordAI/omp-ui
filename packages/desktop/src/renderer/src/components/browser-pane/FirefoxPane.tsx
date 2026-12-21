@@ -62,15 +62,22 @@ export function FirefoxPane({
   }, [refresh]);
 
   useEffect(() => {
+    setInventory([]);
+    setSelectedTabIds([]);
     if (!firefoxBridge || !selectedProfileId) return;
     if (session && session.phase !== "choosing" && session.phase !== "unpaired" && session.phase !== "offline") {
       return;
     }
+    let cancelled = false;
     void firefoxBridge.request({ kind: "inventory", pairingId: selectedProfileId }).then((res) => {
+      if (cancelled) return;
       if (res.ok && "tabs" in res) {
         setInventory(res.tabs);
       }
     });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedProfileId, session?.phase]);
 
   // Visible-view lease renewal while watching/acting

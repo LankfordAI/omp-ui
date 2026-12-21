@@ -192,7 +192,8 @@ export class FirefoxRelayServer {
     const wss = new WebSocketServer({
       noServer: true,
       perMessageDeflate: false,
-      maxPayload: FIREFOX_LIMITS.maxImagePayloadBytes + 64 * 1024,
+      // Account for double base64 (JPEG in JSON + encrypted frame) plus envelope overhead.
+      maxPayload: Math.ceil((FIREFOX_LIMITS.maxImagePayloadBytes * 16) / 9) + 128 * 1024,
     });
 
     server.on("upgrade", (req, socket, head) => {
