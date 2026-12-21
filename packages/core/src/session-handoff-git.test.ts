@@ -37,6 +37,7 @@ async function initRepo(dir: string): Promise<void> {
   await git(dir, ["init", "-q", "-b", "main"]);
   await git(dir, ["config", "user.name", "Test User"]);
   await git(dir, ["config", "user.email", "test@example.com"]);
+  await git(dir, ["config", "core.autocrlf", "false"]);
 }
 
 async function commitFile(repo: string, rel: string, content: string | Buffer, message: string): Promise<string> {
@@ -49,9 +50,10 @@ async function commitFile(repo: string, rel: string, content: string | Buffer, m
 }
 
 async function cloneRepo(source: string, target: string): Promise<void> {
-  await git(path.dirname(target), ["clone", "-q", source, target]);
+  await git(path.dirname(target), ["clone", "-q", "-c", "core.autocrlf=false", source, target]);
   await git(target, ["config", "user.name", "Test User"]);
   await git(target, ["config", "user.email", "test@example.com"]);
+  await git(target, ["config", "core.autocrlf", "false"]);
 }
 
 /** Transfers `branch` from `sourceRepo` into `syncId` on `targetRepo` via the real bundle service. */
