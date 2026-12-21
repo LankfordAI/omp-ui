@@ -821,6 +821,9 @@ export class FirefoxCompanionHost {
     if (!tab) {
       return this.#errorResult("not_shared", "Tab handle is not part of this session's grant.");
     }
+    if ("tab" in action) {
+      g.activeTabHandle = tab.tabHandle;
+    }
 
     const isRead = action.op === "snapshot" || action.op === "screenshot";
     if (!isRead && g.access !== "interact") {
