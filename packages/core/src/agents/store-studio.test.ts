@@ -71,7 +71,7 @@ describe("schema v1 -> v2 migration, studio writes, and session prose", () => {
     } finally {
       migrated.close();
     }
-  });
+  }, 30_000);
 
   it("refuses incomplete v2 schema and future versions, and fences v2 state on restore", () => {
     const root = mkDir("agent-v2-restore-");

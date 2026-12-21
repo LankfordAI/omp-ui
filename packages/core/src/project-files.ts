@@ -27,7 +27,7 @@ export async function listProjectFiles(
     // projectCwd and keeps paths projectCwd-relative even when the project is
     // a subdirectory of its repo. Both queries reject outside a repo, triggering
     // the walkProjectFiles fallback without an extra rev-parse spawn.
-    const [listedOut, deletedOut] = await Promise.all([
+    const [listedRes, deletedRes] = await Promise.allSettled([
       git(projectCwd, [
         "ls-files",
         "-z",
@@ -39,6 +39,11 @@ export async function listProjectFiles(
       ]),
       git(projectCwd, ["ls-files", "-z", "--deleted", "--", "."]),
     ]);
+    if (listedRes.status !== "fulfilled" || deletedRes.status !== "fulfilled") {
+      throw listedRes.status === "rejected" ? listedRes.reason : (deletedRes as PromiseRejectedResult).reason;
+    }
+    const listedOut = listedRes.value;
+    const deletedOut = deletedRes.value;
     // A tracked-but-deleted file must not highlight as resolved — omp silently
     // skips it at send time.
     const deleted = new Set(deletedOut.split("\0").filter((f) => f !== ""));
