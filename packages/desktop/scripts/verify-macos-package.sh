@@ -66,7 +66,18 @@ helper="$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuild
 # OR'd in the exec bit, or every PTY spawn in the app fails (issue #489).
 test -x "$helper" || { printf 'node-pty spawn-helper is not executable: %s\n' "$helper" >&2; exit 1; }
 
-for binary in "$executable" "$pty"; do
+xa11y_dir="$app/Contents/Resources/app.asar.unpacked/node_modules/@crowecawcaw"
+test -d "$xa11y_dir" || { printf 'Missing unpacked @crowecawcaw/xa11y directory: %s\n' "$xa11y_dir" >&2; exit 1; }
+xa11y_nodes=()
+while IFS= read -r -d '' node_bin; do
+  xa11y_nodes+=("$node_bin")
+done < <(find "$xa11y_dir" -type f -name '*.node' -print0)
+if (( ${#xa11y_nodes[@]} == 0 )); then
+  printf 'Missing unpacked xa11y native binary under %s\n' "$xa11y_dir" >&2
+  exit 1
+fi
+
+for binary in "$executable" "$pty" "${xa11y_nodes[@]}"; do
   description="$(file -b "$binary")"
   if [[ "$description" != *Mach-O* || "$description" != *"$required_arch"* || "$description" == *"$forbidden_arch"* ]]; then
     printf 'Expected thin %s Mach-O binary at %s, got: %s\n' "$required_arch" "$binary" "$description" >&2

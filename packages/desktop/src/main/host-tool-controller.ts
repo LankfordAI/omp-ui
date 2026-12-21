@@ -14,6 +14,7 @@ interface PendingCommand {
   rev: number;
   enabled: boolean;
   artifactCapture: boolean;
+  firefox: boolean;
   swarmRole: SwarmHostToolRole;
   planReviewRole: PlanReviewHostToolRole;
   timer: NodeJS.Timeout;
@@ -29,6 +30,7 @@ interface Registration {
   desiredEpoch: number;
   desiredEnabled: boolean;
   desiredArtifactCapture: boolean;
+  desiredFirefox: boolean;
   desiredSwarmRole: SwarmHostToolRole;
   desiredPlanReviewRole: PlanReviewHostToolRole;
   desiredRev: number;
@@ -86,12 +88,14 @@ export class HostToolController {
     const swarmRole: SwarmHostToolRole = preSwarm?.role ?? options.swarmRole ?? "none";
     const planReviewRole: PlanReviewHostToolRole = prePlanReview?.role ?? options.planReviewRole ?? "none";
     const artifactCapture = preCapture?.enabled ?? (options.artifactCapture === true);
-    entry.hostToolOptions = { ...options, swarmRole, planReviewRole, artifactCapture };
+    const firefox = options.firefox === true;
+    entry.hostToolOptions = { ...options, swarmRole, planReviewRole, artifactCapture, ...(firefox ? { firefox: true } : {}) };
     const registration: Registration = {
       entry,
       desiredEpoch: this.epoch,
       desiredEnabled: options.artifacts,
       desiredArtifactCapture: artifactCapture,
+      desiredFirefox: firefox,
       desiredSwarmRole: swarmRole,
       desiredPlanReviewRole: planReviewRole,
       desiredRev: 1,
@@ -252,6 +256,36 @@ export class HostToolController {
     return promise;
   }
 
+  /**
+   * Enable or disable `omp-ui_firefox` for one live session.
+   * Refuses attachment while booting (no registration yet) rather than queuing an unowned grant.
+   * Resolves `true` only once OMP acknowledges `set_host_tools` with `success: true`.
+   */
+  setFirefox(entry: RpcLiveEntry, enabled: boolean): Promise<boolean> {
+    if (this.deps.current(entry.record.tabId) !== entry) {
+      return Promise.resolve(false);
+    }
+    const registration = this.entries.get(entry);
+    if (registration === undefined || !entry.hostToolsReady) {
+      return Promise.resolve(false);
+    }
+    if (
+      registration.desiredFirefox === enabled &&
+      registration.ackedRev === registration.desiredRev &&
+      registration.ackedOk &&
+      registration.pending === null
+    ) {
+      return Promise.resolve(true);
+    }
+    registration.desiredFirefox = enabled;
+    registration.desiredRev++;
+    const targetRev = registration.desiredRev;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    registration.revWaiters.push({ targetRev, resolve });
+    this.schedule(registration);
+    return promise;
+  }
+
   observe(entry: RpcLiveEntry, frame: RpcFrame): void {
     const registration = this.entries.get(entry);
     const control = normalizeControlFrame(frame);
@@ -299,6 +333,7 @@ export class HostToolController {
       ...entry.hostToolOptions!,
       artifacts: registration.desiredEnabled,
       artifactCapture: registration.desiredArtifactCapture,
+      ...(registration.desiredFirefox ? { firefox: true } : {}),
       swarmRole: registration.desiredSwarmRole,
       planReviewRole: registration.desiredPlanReviewRole,
     };
@@ -313,6 +348,7 @@ export class HostToolController {
       rev: registration.desiredRev,
       enabled: options.artifacts,
       artifactCapture: registration.desiredArtifactCapture,
+      firefox: registration.desiredFirefox,
       swarmRole: registration.desiredSwarmRole,
       planReviewRole: registration.desiredPlanReviewRole,
       timer: setTimeout(() => {

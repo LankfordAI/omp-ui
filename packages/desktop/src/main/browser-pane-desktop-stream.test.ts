@@ -146,11 +146,13 @@ describe("desktop pane stream", () => {
   it("keeps separate credit and ids per channel on one port", () => {
     const browser = createDesktopPaneStream("browser-pane:frame");
     const device = createDesktopPaneStream("device-pane:frame");
+    const firefox = createDesktopPaneStream("firefox:frame");
     const sent: DesktopFrameDelivery[] = [];
     const send = (delivery: DesktopFrameDelivery): void => { sent.push(delivery); };
     const acks: Record<DesktopFrameDelivery["channel"], (id: number) => void> = {
       "browser-pane:frame": (id) => browser.ack(id),
       "device-pane:frame": (id) => device.ack(id),
+      "firefox:frame": (id) => firefox.ack(id),
     };
     browser.subscribe("t", "desktop", true);
     device.subscribe("t", "desktop", true);

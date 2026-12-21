@@ -263,9 +263,12 @@ export interface CapabilitiesToolFeedback {
  * `ensure` is the answer to the last `browserPaneEnsure` and restarts at
  * `idle` whenever the pane component remounts.
  */
+export type BrowserPaneSource = "embedded" | "firefox";
+
 export interface BrowserPaneView {
   open: boolean;
   fullscreen: boolean;
+  source?: BrowserPaneSource;
   /** True when the #530 auto-open opened this pane and no user action has
    * touched it since; only such a pane auto-closes when the agent detaches. */
   agentOpened: boolean;
@@ -1628,6 +1631,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   closeBrowserPane(tabId: string): void;
   toggleBrowserPane(tabId: string): void;
   setBrowserPaneFullscreen(tabId: string, on: boolean): void;
+  setBrowserPaneSource(tabId: string, source: BrowserPaneSource): void;
   /** Re-runs `browserPaneEnsure` for the tab; a stale answer for a rebuilt tab is dropped. */
   ensureBrowserPane(tabId: string): Promise<void>;
   /** A `browser-pane:state` push; auto-opens the pane when the agent first attaches (#530). */

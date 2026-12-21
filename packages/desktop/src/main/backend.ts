@@ -344,6 +344,13 @@ import { DesktopNotifier } from "./desktop-notifier";
 import { createGnomeSoundGate, type GnomeSoundGate } from "./gnome-sound-gate";
 import { appendMainLog } from "./main-log";
 import { electronKeyCipher } from "./key-cipher";
+import { FirefoxCompanionHost } from "./firefox/host";
+import {
+  FIREFOX_IPC_CHANGE,
+  FIREFOX_IPC_REQUEST,
+  type FirefoxCommand,
+  type FirefoxReply,
+} from "../firefox-protocol";
 import { ProjectOpener } from "./project-open";
 import { RemoteVsCodeOpener } from "./remote-vscode-open";
 import { openExternalSafe } from "./open-external";
@@ -609,6 +616,9 @@ export class MainBackend {
   private readonly desktopPaneStream = createDesktopPaneStream(CH.onBrowserPaneFrame);
   /** Device frames share the port with their own credit and ids; always the JPEG path (#1006). */
   private readonly desktopDeviceStream = createDesktopPaneStream(CH.onDevicePaneFrame);
+  /** Firefox Companion frames share the desktop port with their own credit and ids (#1862). */
+  private readonly desktopFirefoxStream = createDesktopPaneStream("firefox:frame");
+  private readonly firefoxHost: FirefoxCompanionHost;
   private desktopPanePort: MessagePortMain | null = null;
   private desktopPaneSubscribe: ChannelTable["notify"][typeof CH.browserPaneSubscribe] | null = null;
   private readonly desktopPaneSubscriptions = new Map<string, Map<string, "media" | "jpeg">>();
@@ -814,12 +824,32 @@ export class MainBackend {
       opts.routineRunsFile ?? path.join(path.dirname(registryFile), "routine-runs.json"),
     );
     this.swarmWorkerRelay = new RemoteSwarmWorkerRelay((channel, args) => this.send(channel, ...args));
+    this.firefoxHost = new FirefoxCompanionHost(
+      path.join(path.dirname(registryFile), "firefox-companion.json"),
+      electronKeyCipher(),
+      {
+        onChange: () => {
+          this.sendToRenderers(FIREFOX_IPC_CHANGE, []);
+        },
+        onFrame: (tabId, frame) => {
+          this.desktopFirefoxStream.offer(tabId, frame);
+        },
+        onSyncToolRoster: (owner, enabled) => this.sessions.setFirefoxHostTool(owner, enabled),
+        blockedPorts: () => {
+          const ports = new Set<number>([9222]);
+          const relayPort = this.firefoxHost?.relayPort;
+          if (typeof relayPort === "number") ports.add(relayPort);
+          return ports;
+        },
+      },
+    );
     this.sessions =
       opts.sessions ??
       new SessionManager({
         registry: this.registry,
         registryFile,
         artifacts: this.artifacts,
+        firefox: this.firefoxHost,
         providerKeys: this.providerKeys,
         hasOAuthProvider: () => this.providerOAuth.hasModelAccount(),
         hasConfiguredModelsFileProvider: () => readModelsFileModelProviders().length > 0,
@@ -3584,6 +3614,7 @@ export class MainBackend {
         }
         this.desktopPaneStream.noteViewed(clientId, tabId);
         this.desktopDeviceStream.noteViewed(clientId, tabId);
+        this.desktopFirefoxStream.noteViewed(clientId, tabId);
         viewed(clientId, tabId);
         this.sessions.noteDesktopClientId(clientId);
         if (tabId !== null) this.notifier.viewedChanged(tabId);
@@ -3605,6 +3636,19 @@ export class MainBackend {
         dispatchNotify(desktopTable, channel, args);
       });
     }
+    ipcMain.handle(FIREFOX_IPC_REQUEST, async (event, command: FirefoxCommand): Promise<FirefoxReply> => {
+      const root = this.win.webContents;
+      if (
+        this.win.isDestroyed() ||
+        root.isDestroyed() ||
+        event.sender !== root ||
+        event.senderFrame == null ||
+        event.senderFrame !== root.mainFrame
+      ) {
+        throw new Error("firefox requests require the app root main frame");
+      }
+      return this.handleFirefoxCommand(command);
+    });
     ipcMain.on(DESKTOP_PANE_PORT_REQUEST, (event) => {
       const wc = this.win.webContents;
       if (this.desktopPaneStopped || this.win.isDestroyed() || wc.isDestroyed() ||
@@ -3635,10 +3679,12 @@ export class MainBackend {
           };
           this.desktopPaneStream.ready(deliver);
           this.desktopDeviceStream.ready(deliver);
+          this.desktopFirefoxStream.ready(deliver);
         } else if (data.type === "ack" && "id" in data && typeof data.id === "number" && "channel" in data) {
           // Each channel owns its credit: an ACK only releases its own stream's delivery.
           if (data.channel === CH.onBrowserPaneFrame) this.desktopPaneStream.ack(data.id);
           else if (data.channel === CH.onDevicePaneFrame) this.desktopDeviceStream.ack(data.id);
+          else if (data.channel === "firefox:frame") this.desktopFirefoxStream.ack(data.id);
         } else if (data.type === "media-lease-request" && "requestId" in data &&
           typeof data.requestId === "number" && Number.isFinite(data.requestId) &&
           "tabId" in data && typeof data.tabId === "string") {
@@ -3718,6 +3764,7 @@ export class MainBackend {
     this.desktopPanePort = null;
     this.desktopPaneStream.disconnect();
     this.desktopDeviceStream.disconnect();
+    this.desktopFirefoxStream.disconnect();
     port?.close();
   }
 
@@ -3729,6 +3776,135 @@ export class MainBackend {
     this.desktopPaneStream.reset();
     for (const { tabId, clientId } of this.desktopDeviceStream.reset()) {
       this.desktopPaneSubscribeDevice?.(tabId, clientId, false);
+    }
+    this.desktopFirefoxStream.reset();
+  }
+
+  private async handleFirefoxCommand(cmd: FirefoxCommand): Promise<FirefoxReply> {
+    if (!cmd || typeof cmd !== "object" || typeof cmd.kind !== "string") {
+      return { ok: false, error: "Invalid Firefox command." };
+    }
+    switch (cmd.kind) {
+      case "settings":
+        return { ok: true, settings: this.firefoxHost.getSettingsProjection() };
+      case "enable": {
+        const res = await this.firefoxHost.setEnabled(cmd.enabled === true);
+        return res.ok
+          ? { ok: true, settings: this.firefoxHost.getSettingsProjection() }
+          : { ok: false, error: res.error ?? "Failed to toggle Firefox Companion." };
+      }
+      case "resetPort": {
+        const res = await this.firefoxHost.resetPortAndRestart();
+        return res.ok
+          ? { ok: true, settings: this.firefoxHost.getSettingsProjection() }
+          : { ok: false, error: res.error ?? "Failed to reset Firefox Companion port." };
+      }
+      case "install": {
+        const res = await this.firefoxHost.resolveInstallListing();
+        return res.ok
+          ? { ok: true, guid: res.guid, listingUrl: res.listingUrl }
+          : { ok: false, error: res.error };
+      }
+      case "invite":
+        return { ok: true, invitation: this.firefoxHost.createInvitation() };
+      case "confirm":
+        return this.firefoxHost.confirmInvitation()
+          ? { ok: true, settings: this.firefoxHost.getSettingsProjection() }
+          : { ok: false, error: "No pending invitation to confirm." };
+      case "cancel":
+        this.firefoxHost.cancelInvitation();
+        return { ok: true, settings: this.firefoxHost.getSettingsProjection() };
+      case "forget":
+        await this.firefoxHost.forgetProfile(cmd.pairingId);
+        return { ok: true, settings: this.firefoxHost.getSettingsProjection() };
+      case "setNative":
+        this.firefoxHost.setProfileNativeEnabled(cmd.pairingId, cmd.enabled === true);
+        return { ok: true, settings: this.firefoxHost.getSettingsProjection() };
+      case "nativeReadiness": {
+        const readiness = await this.firefoxHost.checkNativeReadiness();
+        return { ok: true, ...readiness };
+      }
+      case "inventory": {
+        const inv = await this.firefoxHost.fetchInventory(cmd.pairingId);
+        return inv.ok && inv.tabs
+          ? { ok: true, tabs: inv.tabs }
+          : { ok: false, error: inv.error ?? "Failed to fetch Firefox tabs." };
+      }
+      case "sessionState":
+        return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
+      case "grant": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
+        const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
+        if (!owner) {
+          return { ok: false, error: "Session is not eligible for Firefox Companion." };
+        }
+        const res = await this.firefoxHost.grant(owner, {
+          pairingId: cmd.pairingId,
+          access: cmd.access,
+          allowCreate: cmd.allowCreate,
+          allowImageResults: cmd.allowImageResults,
+          createContext: cmd.createContext,
+          tabs: cmd.tabs,
+        });
+        if (!res.ok) return { ok: false, error: res.error ?? "Grant failed." };
+        this.desktopFirefoxStream.subscribe(cmd.tabId, "desktop", true);
+        return { ok: true, generation: res.generation };
+      }
+      case "watch": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
+        this.firefoxHost.renewViewLease(cmd.tabId);
+        void this.firefoxHost.requestPreviewFrame(cmd.tabId);
+        return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
+      }
+      case "pause":
+      case "handoff": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
+        const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
+        if (!owner) return { ok: false, error: "Session not found." };
+        await this.firefoxHost.pause(owner, cmd.reason ?? (cmd.kind === "handoff" ? "User takeover" : "Paused"));
+        return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
+      }
+      case "resume": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
+        const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
+        if (!owner) return { ok: false, error: "Session not found." };
+        await this.firefoxHost.resume(owner);
+        return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
+      }
+      case "armNative": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
+        const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
+        if (!owner) return { ok: false, error: "Session not found." };
+        const res = await this.firefoxHost.armNative(owner);
+        return res.ok
+          ? { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) }
+          : { ok: false, error: res.error ?? "Failed to arm native add-on mode." };
+      }
+      case "stop": {
+        const current = this.firefoxHost.getSessionProjection(cmd.tabId);
+        if (cmd.expectedGeneration !== current.generation) {
+          return { ok: false, error: "Stale grant generation." };
+        }
+        this.desktopFirefoxStream.subscribe(cmd.tabId, "desktop", false);
+        const owner = this.sessions.firefoxOwnerForTab(cmd.tabId);
+        await this.firefoxHost.revoke(owner ?? { tabId: cmd.tabId, runtimeKey: "" }, "user_stop");
+        return { ok: true, session: this.firefoxHost.getSessionProjection(cmd.tabId) };
+      }
     }
   }
 

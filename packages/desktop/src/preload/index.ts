@@ -8,6 +8,13 @@ import {
   type DesktopBackendBridge,
 } from "../browser-pane-desktop-protocol";
 import type { ArtifactHostBridge, ArtifactSurfaceNotice } from "../artifact-runtime-protocol";
+import {
+  FIREFOX_IPC_CHANGE,
+  FIREFOX_IPC_REQUEST,
+  type FirefoxBridge,
+  type FirefoxCommand,
+  type FirefoxReply,
+} from "../firefox-protocol";
 
 // contextIsolation stays enabled: listeners discard the Electron event and expose only typed data.
 const api = makeBackendClient({
@@ -35,6 +42,15 @@ if (process.isMainFrame && window === window.top) {
     },
   };
   contextBridge.exposeInMainWorld("ompArtifactHost", artifactHost);
+  const firefoxBridge: FirefoxBridge = {
+    request: (command: FirefoxCommand) => ipcRenderer.invoke(FIREFOX_IPC_REQUEST, command) as Promise<FirefoxReply>,
+    onChange: (listener: () => void) => {
+      const handler = (): void => listener();
+      ipcRenderer.on(FIREFOX_IPC_CHANGE, handler);
+      return () => ipcRenderer.removeListener(FIREFOX_IPC_CHANGE, handler);
+    },
+  };
+  contextBridge.exposeInMainWorld("ompFirefox", firefoxBridge);
   window.addEventListener("message", (event) => {
     if (event.source !== window || event.data !== DESKTOP_PANE_WINDOW_REQUEST) return;
     ipcRenderer.send(DESKTOP_PANE_PORT_REQUEST);

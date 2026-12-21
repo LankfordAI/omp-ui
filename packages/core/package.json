@@ -58,6 +58,8 @@
     "./magic-keywords": "./src/magic-keywords.ts",
     "./browser-pane": "./src/browser-pane.ts",
     "./device-pane": "./src/device-pane.ts",
+    "./firefox-companion": "./src/firefox-companion.ts",
+    "./firefox-tool": "./src/firefox-tool.ts",
     "./host-bridge": "./src/host-bridge.ts",
     "./html-artifact": "./src/html-artifact.ts",
     "./artifacts": "./src/artifacts.ts",

@@ -40,6 +40,8 @@ import { IS_ELECTRON, IS_MAC } from "../../lib/platform";
 import { findInstance, findOwner, registerBrowserPaneWriter, useStore, viewedClientId } from "../../store";
 import { Dot, ICON_STROKE, IconButton, IconClose } from "../ui";
 import { BrowserPaneClock } from "./BrowserPaneClock";
+import { FirefoxPane } from "./FirefoxPane";
+import { firefoxBridge } from "../../backend";
 
 /**
  * The browser pane (issue #519, ADR-0029): the session's shared page, painted
@@ -170,6 +172,82 @@ function keyLike(e: ReactKeyboardEvent<HTMLInputElement>): KeyLike {
 }
 
 export function BrowserPane({ tabId, posture }: { tabId: string; posture: BrowserPanePosture }) {
+  const source = useStore((s) => s.rpc[tabId]?.browserPane.source ?? "embedded");
+  const setBrowserPaneSource = useStore((s) => s.setBrowserPaneSource);
+  const closeBrowserPane = useStore((s) => s.closeBrowserPane);
+  const instanceId = useStore((s) => findInstance(s.state, tabId));
+  const [firefoxEnabled, setFirefoxEnabled] = useState(false);
+
+  useEffect(() => {
+    if (!IS_ELECTRON || !firefoxBridge || instanceId !== null) {
+      setFirefoxEnabled(false);
+      return;
+    }
+    let active = true;
+    const load = () => {
+      void firefoxBridge?.request({ kind: "settings" }).then((res) => {
+        if (!active) return;
+        const enabled = res.ok && "settings" in res && res.settings.enabled;
+        setFirefoxEnabled(enabled);
+        if (!enabled && useStore.getState().rpc[tabId]?.browserPane.source === "firefox") {
+          setBrowserPaneSource(tabId, "embedded");
+        }
+      });
+    };
+    load();
+    const unsub = firefoxBridge.onChange(load);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [instanceId, tabId, setBrowserPaneSource]);
+
+  if (!firefoxEnabled) {
+    return <EmbeddedBrowserPane tabId={tabId} posture={posture} />;
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between border-b border-line bg-surface-raised px-2 py-1 text-[11px]">
+        <div role="tablist" aria-label="Browser source" className="inline-flex rounded border border-line bg-surface p-0.5">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={source === "embedded"}
+            className={cn(
+              "rounded px-2 py-0.5 font-medium transition-colors",
+              source === "embedded" ? "bg-surface-raised text-ink" : "text-ink-faint hover:text-ink",
+            )}
+            onClick={() => setBrowserPaneSource(tabId, "embedded")}
+          >
+            Embedded
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={source === "firefox"}
+            className={cn(
+              "rounded px-2 py-0.5 font-medium transition-colors",
+              source === "firefox" ? "bg-surface-raised text-ink" : "text-ink-faint hover:text-ink",
+            )}
+            onClick={() => setBrowserPaneSource(tabId, "firefox")}
+          >
+            Firefox
+          </button>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1">
+        {source === "firefox" ? (
+          <FirefoxPane tabId={tabId} onClose={() => closeBrowserPane(tabId)} />
+        ) : (
+          <EmbeddedBrowserPane tabId={tabId} posture={posture} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function EmbeddedBrowserPane({ tabId, posture }: { tabId: string; posture: BrowserPanePosture }) {
   const pane = useStore((s) => s.rpc[tabId]?.browserPane);
   /** Hidden tabs stay mounted (display:none); only the viewed one takes frames. */
   const active = useStore((s) => s.activeTabId === tabId);

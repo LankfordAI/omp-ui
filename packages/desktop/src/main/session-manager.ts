@@ -282,6 +282,7 @@ import { AgentProposalRegistry } from "./agents/agent-proposal-registry";
 import type { AgentProposalDraft } from "@omp-ui/core/agents/agent-tool-args";
 import { IssueBridge } from "./issue-bridge";
 import type { ArtifactService } from "./artifact-service";
+import type { FirefoxCompanionHost } from "./firefox/host";
 import { HostToolController } from "./host-tool-controller";
 import type { SwarmManager } from "./swarm-manager";
 import type { RemoteSwarmWorkerRelay } from "./swarm-worker-relay";
@@ -473,6 +474,8 @@ export interface SessionManagerDependencies {
   providerKeys: ProviderKeys;
   /** Optional so Lite and focused session tests retain their existing capability set. */
   artifacts?: ArtifactService;
+  /** Local-only Firefox Companion host (issue #1862); absent on Host Lite / non-desktop. */
+  firefox?: FirefoxCompanionHost;
   /**
    * A catalogued provider sign-in with at least one account counts as a
    * model provider for the fresh-spawn gate (issue #368); the desktop backend
@@ -1064,6 +1067,36 @@ export class SessionManager {
           return this.devicePanes.runAgentCommand(tabId, cwd, args);
         },
       },
+      ...(deps.firefox === undefined
+        ? {}
+        : {
+            firefox: {
+              run: (tabId, args, signal) => {
+                const entry = this.live.get(tabId);
+                if (!entry || entry.kind !== "rpc-ui") {
+                  return Promise.resolve({
+                    content: [
+                      {
+                        type: "text" as const,
+                        text: JSON.stringify({
+                          status: "error",
+                          error: "not_shared",
+                          message: "Session is not a live rpc-ui session.",
+                        }),
+                      },
+                    ],
+                    details: { status: "error", error: "not_shared" },
+                    isError: true,
+                  });
+                }
+                return deps.firefox!.run(
+                  { tabId, runtimeKey: entry.record.lineageDir + ":" + entry.record.launchedAt },
+                  args,
+                  signal,
+                );
+              },
+            },
+          }),
       // The answerer lives for the app's lifetime (ADR-0095): the setting
       // gates only registration, so a registered tool never answers
       // "unavailable" when the switch was turned on after launch.
@@ -1513,6 +1546,7 @@ export class SessionManager {
     this.shellHost.killAll();
     this.browserPanes.disposeAll();
     this.devicePanes.disposeAll();
+    void this.deps.firefox?.dispose();
     this.watcherHub.disposeAll();
     this.hibernation.disposeAll();
     this.stallWatchdog.disposeAll();
@@ -4321,6 +4355,22 @@ export class SessionManager {
     if (entry.kind === "pty") return { status: "terminal" };
     return this.browserPanes.ensure(tabId);
   }
+  /** Returns the current live rpc-ui owner identity for Firefox Companion, or null if ineligible. */
+  firefoxOwnerForTab(tabId: string): { tabId: string; runtimeKey: string } | null {
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!record || record.fleet !== null || record.routine !== null) return null;
+    const entry = this.live.get(tabId);
+    if (!entry || entry.kind !== "rpc-ui") return null;
+    return { tabId, runtimeKey: `${entry.record.lineageDir}:${entry.record.launchedAt}` };
+  }
+
+  /** Synchronizes the omp-ui_firefox tool on the live rpc-ui process for this owner. */
+  async setFirefoxHostTool(owner: { tabId: string; runtimeKey: string }, enabled: boolean): Promise<boolean> {
+    const entry = this.live.get(owner.tabId);
+    if (!entry || entry.kind !== "rpc-ui") return false;
+    if (`${entry.record.lineageDir}:${entry.record.launchedAt}` !== owner.runtimeKey) return false;
+    return this.hostToolController.setFirefox(entry, enabled);
+  }
   /** The device pane's open path (#1006): the same lifecycle ladder as the browser pane; the host answers the tail. */
   async devicePaneEnsure(tabId: string): Promise<DevicePaneEnsureResult> {
     const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
@@ -5567,6 +5617,7 @@ export class SessionManager {
       // The page goes with the process; the last URL is what a resume restores.
       this.browserPanes.dispose(tabId);
       this.devicePanes.dispose(tabId);
+      void this.deps.firefox?.revoke({ tabId, runtimeKey: "" }, "session_ended");
       this.deps.send(CH.onSessionHibernated, tabId);
       this.deps.breadcrumb?.record("session-hibernate", { tabId });
       if (intent === "settle") {
@@ -6166,6 +6217,7 @@ export class SessionManager {
     this.killShell(tabId);
     this.browserPanes.dispose(tabId, { forgetUrl: true });
     this.devicePanes.dispose(tabId, { forget: true });
+    void this.deps.firefox?.revoke({ tabId, runtimeKey: "" }, "session_deleted");
     try {
       await deleteSessionFiles(
         this.deps.getSessionsRoot(),

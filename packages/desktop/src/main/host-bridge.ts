@@ -165,6 +165,7 @@ import type { ConfinedPlanRead } from "./plan-file";
 import type { ArtifactService } from "./artifact-service";
 import { readArtifactDatasetFile } from "./artifact-dataset-file";
 import type { IssueBridgeDeps } from "./issue-bridge";
+import { FIREFOX_TOOL_NAME } from "@omp-ui/core/firefox-companion";
 
 /**
  * omp 18.6.1 has no host-tool timer of its own: a request settles on a result,
@@ -291,6 +292,13 @@ export interface HostBridgeDeps {
   fleet?: FleetBridgeDeps;
   /** The device host tool's answerer (#1006); absent means the device tool answers as unavailable. */
   device?: { run(tabId: string, args: unknown): Promise<{ content: HostToolContent[]; isError: boolean }> };
+  firefox?: {
+    run(
+      tabId: string,
+      args: unknown,
+      signal: AbortSignal,
+    ): Promise<{ content: HostToolContent[]; details: Record<string, unknown>; isError: boolean }>;
+  };
   /** The theme host tools' answerers (#1168, #1175); absent means they answer as unavailable. */
   theme?: {
     save(tabId: string, args: ThemeToolArgs): Promise<SaveStoredThemeResult>;
@@ -620,7 +628,8 @@ export class HostBridge {
           raw.name !== OPENUI_TOOL_NAME &&
           raw.name !== ARTIFACT_CAPTURE_TOOL_NAME &&
           raw.name !== SECRET_EXEC_TOOL_NAME &&
-          raw.name !== SECRET_HTTP_TOOL_NAME)
+          raw.name !== SECRET_HTTP_TOOL_NAME &&
+          raw.name !== FIREFOX_TOOL_NAME)
       ) {
         return;
       }
@@ -767,6 +776,36 @@ export class HostBridge {
       const label = call.toolName === HTML_ARTIFACT_TOOL_NAME ? "render_html" : "artifact_capture";
       this.answer(call.id, hostToolErrorResult(call.id,
         `${label} refused: call ${call.toolName} directly as its own tool call; calls from eval or subagents get no transcript card and cannot be kept.`), send);
+      return;
+    }
+    if (call.toolName === FIREFOX_TOOL_NAME) {
+      if (!this.consumeDirectCall(tabId, call)) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(
+            call.id,
+            `${FIREFOX_TOOL_NAME} refused: call ${FIREFOX_TOOL_NAME} directly as its own tool call; calls from eval, subagents, or wrappers are not permitted.`,
+          ),
+          send,
+        );
+        return;
+      }
+      const firefox = this.deps.firefox;
+      if (firefox === undefined) {
+        this.answer(call.id, hostToolErrorResult(call.id, "Firefox Companion is unavailable"), send);
+        return;
+      }
+      const control = this.callControl(call.id, send);
+      try {
+        const res = await firefox.run(tabId, call.args, control.signal);
+        this.answer(call.id, hostToolResult(call.id, res.content, res.details, res.isError), send);
+      } catch (err) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(call.id, err instanceof Error ? err.message : String(err)),
+          send,
+        );
+      }
       return;
     }
     if (call.toolName === SECRET_EXEC_TOOL_NAME || call.toolName === SECRET_HTTP_TOOL_NAME) {

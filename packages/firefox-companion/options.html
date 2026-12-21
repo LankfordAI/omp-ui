@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>omp-ui Firefox Companion — Pairing</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="options">
+  <main>
+    <h1>omp-ui Firefox Companion</h1>
+    <section class="card">
+      <h2>Consent &amp; Data Disclosure</h2>
+      <p>
+        This add-on connects only to your local <code>omp-ui</code> desktop app over loopback
+        (<code>127.0.0.1</code>). No tabs, titles, page text, or screenshots are transmitted until
+        you explicitly pair this profile and choose specific tabs in <code>omp-ui</code>.
+        Anything you explicitly share with an agent session may be sent to your configured model
+        provider and stored in your local session transcript.
+      </p>
+      <label class="checkbox">
+        <input id="consent-check" type="checkbox">
+        <span>I understand and consent to local pairing with omp-ui on this computer.</span>
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Pair this Firefox profile</h2>
+      <p id="pair-status" class="muted">Not paired.</p>
+      <label for="profile-name">Profile label</label>
+      <input id="profile-name" type="text" maxlength="64" placeholder="e.g. Work or Personal">
+      <label for="invite-code">One-time invitation code from omp-ui Settings</label>
+      <textarea id="invite-code" rows="3" placeholder="Paste invitation code here"></textarea>
+      <div class="actions">
+        <button id="pair-btn" type="button">Start pairing</button>
+        <button id="unpair-btn" type="button" class="danger">Unpair profile</button>
+      </div>
+      <div id="verify-box" class="verify hidden">
+        <p>Confirm this verification code matches omp-ui:</p>
+        <code id="verify-code" class="verify-code"></code>
+        <button id="confirm-btn" type="button">Confirm match</button>
+      </div>
+      <p id="message" class="muted"></p>
+    </section>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>

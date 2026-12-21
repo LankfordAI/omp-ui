@@ -2,12 +2,33 @@ import type { OmpBackend } from "@omp-ui/core/types";
 import { makeBackendClient } from "@omp-ui/core/backend-channels";
 import { artifactFailure } from "@omp-ui/core/artifacts";
 import { createDesktopPaneFrameReceiver, type DesktopPaneMedia } from "./lib/browser-pane-desktop-stream";
+import type { FirefoxBridge } from "../../firefox-protocol";
 
 // The only module touching window.ompBackend (ADR-0002) — components import
 // this, never the global.
 const suppliedBackend = window.ompBackend;
 const desktopReceiver = "onBrowserPaneFrame" in suppliedBackend ? null : createDesktopPaneFrameReceiver();
 export const desktopPaneMedia: DesktopPaneMedia | null = desktopReceiver;
+export const firefoxBridge: FirefoxBridge | null = window.ompFirefox ?? null;
+const firefoxFrameListeners = new Set<(tabId: string, frame: Uint8Array) => void | Promise<void>>();
+let firefoxFrameWired = false;
+
+export function onFirefoxFrame(
+  cb: (tabId: string, frame: Uint8Array) => void | Promise<void>,
+): () => void {
+  firefoxFrameListeners.add(cb);
+  if (!firefoxFrameWired && desktopReceiver) {
+    firefoxFrameWired = true;
+    desktopReceiver.onFrame("firefox:frame", async (tabId, frame) => {
+      for (const listener of firefoxFrameListeners) {
+        await listener(tabId, frame);
+      }
+    });
+  }
+  return () => {
+    firefoxFrameListeners.delete(cb);
+  };
+}
 if (desktopReceiver !== null) {
   window.addEventListener("pagehide", () => desktopReceiver.dispose(), { once: true });
 }

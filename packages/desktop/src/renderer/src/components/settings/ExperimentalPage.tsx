@@ -10,6 +10,7 @@ import { IS_ELECTRON } from "../../lib/platform";
 import { agentCommand } from "../agents/actions";
 import { Button, ChoiceCapsule, Switch } from "../ui";
 import { Row } from "./rows";
+import { FirefoxSettings } from "./FirefoxSettings";
 
 function StopAgents({ hostId }: { hostId: string }) {
   const submitAgent = useStore((s) => s.submitAgent);
@@ -121,6 +122,9 @@ export function ExperimentalPage() {
       {local && agentsOn && state?.agentsProtocol === 1 && (
         <StopAgents key={features.hostId} hostId={features.hostId} />
       )}
+      <div className="mt-4 -mx-4">
+        <FirefoxSettings />
+      </div>
       <Row
         title="Linked Plan → Build review (beta)"
         hint="Launches the fresh or worktree builder as the main session with its planning session nested underneath in read-only Plan mode so the builder can ask questions and the planner verifies the finished diff automatically."

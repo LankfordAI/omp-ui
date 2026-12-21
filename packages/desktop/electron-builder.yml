@@ -26,6 +26,8 @@ asarUnpack:
   # agent-device pushes its bundled helper APKs through adb (real files) and
   # re-spawns process.execPath on its own bin (issue #1006).
   - "**/node_modules/agent-device/**"
+  # xa11y loads native accessibility bindings in the firefox-native-worker utilityProcess.
+  - "**/node_modules/@crowecawcaw/**"
 npmRebuild: false
 # node-pty's darwin prebuild stores spawn-helper mode 0644; OR the exec bit
 # back in the packed tree before signing (issue #489).
@@ -52,6 +54,10 @@ linux:
     - "!out/plan-verifier-smoke{,/**/*}"
     # No Linux prebuild exists; npm ci compiles build/Release/pty.node.
     - "!**/node_modules/node-pty/prebuilds{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y/bin{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-darwin-*{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-win32-*{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-linux-arm64{,/**/*}"
 mac:
   category: public.app-category.developer-tools
   icon: build/icon.png
@@ -76,6 +82,10 @@ mac:
     - "!out/plan-verifier-smoke{,/**/*}"
     - "!**/node_modules/node-pty/prebuilds/**/*.pdb"
     - "!**/node_modules/node-pty/prebuilds/win32-*{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y/bin{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-linux-*{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-win32-*{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-darwin-x64{,/**/*}"
 dmg:
   # The release uploads the DMG, ZIP, and checksums; latest-mac.yml never names
   # a DMG blockmap, so building one is wasted time.
@@ -100,6 +110,10 @@ win:
     - "!**/node_modules/node-pty/prebuilds/darwin-*{,/**/*}"
     # package:win builds x64 only.
     - "!**/node_modules/node-pty/prebuilds/win32-arm64{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y/bin{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-darwin-*{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-linux-*{,/**/*}"
+    - "!**/node_modules/@crowecawcaw/xa11y-win32-arm64{,/**/*}"
 nsis:
   oneClick: false
   perMachine: false

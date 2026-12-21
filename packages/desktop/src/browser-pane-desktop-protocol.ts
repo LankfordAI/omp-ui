@@ -8,7 +8,7 @@ export const DESKTOP_PANE_WINDOW_REQUEST = "omp-ui:browser-pane:desktop-port-req
 export const DESKTOP_PANE_WINDOW_PORT = "omp-ui:browser-pane:desktop-port";
 
 /** The lossy pane frame channels that ride the desktop MessagePort. */
-export type DesktopFrameChannel = "browser-pane:frame" | "device-pane:frame";
+export type DesktopFrameChannel = "browser-pane:frame" | "device-pane:frame" | "firefox:frame";
 
 export interface DesktopFrameDelivery {
   type: "frame";

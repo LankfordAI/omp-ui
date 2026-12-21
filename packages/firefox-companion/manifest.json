@@ -1,0 +1,44 @@
+{
+  "manifest_version": 2,
+  "name": "omp-ui Firefox Companion",
+  "version": "0.1.0",
+  "description": "Explicitly share selected Firefox tabs and containers with a local omp-ui desktop session.",
+  "incognito": "not_allowed",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "firefox-companion@lankford.ai",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["browsingActivity", "websiteActivity", "websiteContent"]
+      }
+    }
+  },
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting",
+    "cookies",
+    "<all_urls>"
+  ],
+  "content_security_policy": "script-src 'self'; object-src 'self'; connect-src ws://127.0.0.1:*",
+  "background": {
+    "scripts": ["background.js"],
+    "persistent": true
+  },
+  "browser_action": {
+    "default_title": "omp-ui Firefox Companion",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "48": "icons/icon-48.svg",
+      "96": "icons/icon-96.svg"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "48": "icons/icon-48.svg",
+    "96": "icons/icon-96.svg"
+  }
+}

@@ -14,6 +14,7 @@ export type BrowserPaneSlice = Pick<
   | "closeBrowserPane"
   | "toggleBrowserPane"
   | "setBrowserPaneFullscreen"
+  | "setBrowserPaneSource"
   | "ensureBrowserPane"
   | "handleBrowserPaneState"
   | "noteBrowserPaneFrame"
@@ -30,6 +31,7 @@ export function freshBrowserPaneView(): BrowserPaneView {
   return {
     open: false,
     fullscreen: false,
+    source: "embedded",
     agentOpened: false,
     ensure: "idle",
     unavailableReason: null,
@@ -118,8 +120,10 @@ export function createBrowserPaneSlice(
     // local patch simply stands until rejoin.
     patchPane(tabId, { open: true, agentOpened });
     if (isCompactShell()) get().showCompactSurface("browser-pane");
-    backend.browserPaneSetOpen(tabId, true);
-    void ensureBrowserPane(tabId);
+    if ((tab.browserPane.source ?? "embedded") === "embedded") {
+      backend.browserPaneSetOpen(tabId, true);
+      void ensureBrowserPane(tabId);
+    }
   };
 
   const openBrowserPane = (tabId: string): void => {
@@ -136,9 +140,12 @@ export function createBrowserPaneSlice(
   };
 
   const closeBrowserPane = (tabId: string): void => {
+    const prev = get().rpc[tabId]?.browserPane;
     patchPane(tabId, { open: false, fullscreen: false, agentOpened: false });
     if (isCompactShell()) get().closeCompactSurface();
-    backend.browserPaneSetOpen(tabId, false);
+    if (prev?.source !== "firefox") {
+      backend.browserPaneSetOpen(tabId, false);
+    }
   };
 
   return {
@@ -152,6 +159,17 @@ export function createBrowserPaneSlice(
     setBrowserPaneFullscreen(tabId, on) {
       patchPane(tabId, { fullscreen: on });
     },
+    setBrowserPaneSource(tabId, source) {
+      const prev = get().rpc[tabId]?.browserPane;
+      if (!prev || prev.source === source) return;
+      patchPane(tabId, { source, frame: null });
+      if (source === "firefox") {
+        if (prev.open) backend.browserPaneSetOpen(tabId, false);
+      } else if (prev.open) {
+        backend.browserPaneSetOpen(tabId, true);
+        void ensureBrowserPane(tabId);
+      }
+    },
     handleBrowserPaneState(tabId, state) {
       const previous = get().rpc[tabId]?.browserPane;
       if (previous === undefined) return;
@@ -162,6 +180,12 @@ export function createBrowserPaneSlice(
       // A host predating this field sends no `open` (ADR-0028 version skew):
       // keep the local posture rather than closing a pane that is genuinely
       // open. Main's flag is authoritative whenever it is present (#556).
+      if (previous.source === "firefox") {
+        // While Firefox is selected, embedded state pushes update cached state only
+        // and cannot steal the slot or trigger auto-open.
+        patchPane(tabId, { state, ensure });
+        return;
+      }
       patchPane(tabId, { state, open: state.open ?? previous.open, ensure });
       // The #530 auto-open: the agent just connected to a pane the user is not
       // looking at. A tab with no observed state has, by definition, had no
