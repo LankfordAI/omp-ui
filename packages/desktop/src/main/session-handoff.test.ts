@@ -226,6 +226,7 @@ async function setup(options: { live?: boolean } = {}): Promise<Setup> {
     remoteInstances: {
       summaries: () => [
         { id: "box-a", nickname: "box-a", status: "joined" },
+        { id: "box-b", nickname: "box-b", status: "joined" },
         { id: "box-off", nickname: "box-off", status: "unreachable" },
       ],
       request: remoteRequest,
@@ -962,6 +963,62 @@ describe("SessionHandoff orchestrator (issue #1858)", () => {
     ]);
     deferred.resolve({ status: "refused", reason: "source unavailable" });
     expect(await first).toEqual({ status: "refused", reason: "source unavailable" });
+  });
+
+  it("retries marking the source moved after a transient remote failure", async () => {
+    const s = await setup();
+    s.registry.updateSession("source-tab", { worktree: null });
+    const info = await s.handoff.sourceInfo({ requester: REQUESTER, tabId: "source-tab" });
+    expect(info.status).toBe("ok");
+    if (info.status !== "ok") return;
+
+    const target = targetRequest(s, { hasBase: true });
+    // Boundary: getMockImplementation erases the mock's callable signature.
+    const targetImpl = s.remoteRequest.getMockImplementation() as
+      | ((id: string, channel: string, args: unknown[]) => Promise<unknown>)
+      | undefined;
+    if (targetImpl === undefined) throw new Error("target mock missing");
+    let markAttempts = 0;
+    s.remoteRequest.mockImplementation(async (id: string, channel: string, args: unknown[]) => {
+      if (id !== "box-a") return await targetImpl(id, channel, args);
+      switch (channel) {
+        case CH.handoffInfo:
+          return info;
+        case CH.handoffStop:
+          return { status: "ok", stopped: false };
+        case CH.packStart:
+          return { ok: true as const, packId: "pack-1", sizeBytes: 3, missingBlobs: 0, message: null };
+        case CH.packChunk:
+          return args[1] === 0 ? "YWJj" : "";
+        case CH.packAbort:
+          return undefined;
+        case CH.handoffMarkMoved:
+          markAttempts += 1;
+          if (markAttempts === 1) throw new Error("source socket closed");
+          return { status: "ok", warning: null };
+        default:
+          throw new Error(`unexpected source channel ${channel}`);
+      }
+    });
+
+    const outcome = await s.handoff.continueOnHost({
+      sourceTabId: "source-tab",
+      sourceInstanceId: "box-a",
+      targetInstanceId: "box-b",
+      targetProjectCwd: null,
+      cloneOnTarget: true,
+    });
+    expect(outcome).toMatchObject({
+      status: "ok",
+      targetTabId: "remote-target-tab",
+      targetInstanceId: "box-b",
+      targetLabel: "box-b",
+      stoppedSource: false,
+    });
+    if (outcome.status !== "ok") return;
+    expect(outcome.warnings).toEqual(["target warning"]);
+    expect(markAttempts).toBe(2);
+    expect(target.finishReqs).toHaveLength(1);
   });
 
   it("refuses a target preflight failure before stopping or packing the source", async () => {

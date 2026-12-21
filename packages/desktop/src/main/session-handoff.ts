@@ -94,6 +94,9 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+const MARK_MOVED_ATTEMPTS = 3;
+const MARK_MOVED_RETRY_DELAY_MS = 200;
+
 function stoppedNote(stoppedSource: boolean): string {
   return stoppedSource ? " — source stopped; resume it from the sidebar" : "";
 }
@@ -466,6 +469,39 @@ export class SessionHandoff {
       return;
     }
     await cleanupSyncRefs(projectCwd, req.syncIds).catch(() => undefined);
+  }
+
+  async #markSourceMovedWithRetry(
+    sourceInstanceId: string | null,
+    sourceLabel: string,
+    sourceTabId: string,
+    requester: FleetRequester,
+    target: SessionMoveRef,
+  ): Promise<{ ok: true; warning: string | null } | { ok: false; error: string }> {
+    let lastError = "the source host did not answer";
+    for (let attempt = 1; attempt <= MARK_MOVED_ATTEMPTS; attempt += 1) {
+      try {
+        const outcome = await this.#callHost<SessionHandoffMarkMovedOutcome>(
+          sourceInstanceId,
+          sourceLabel,
+          CH.handoffMarkMoved,
+          [{ requester, tabId: sourceTabId, target }],
+        );
+        if (outcome.status === "ok") return { ok: true, warning: outcome.warning };
+        lastError = outcome.reason;
+      } catch (err) {
+        lastError = errorMessage(err);
+      }
+      if (attempt < MARK_MOVED_ATTEMPTS) {
+        if (sourceInstanceId !== null) {
+          await this.#deps.refreshRemote(sourceInstanceId).catch(() => undefined);
+        }
+        const deferred = Promise.withResolvers<void>();
+        setTimeout(() => deferred.resolve(), MARK_MOVED_RETRY_DELAY_MS * attempt);
+        await deferred.promise;
+      }
+    }
+    return { ok: false, error: lastError };
   }
 
   async #findFinishedTargetRow(
@@ -1132,31 +1168,25 @@ export class SessionHandoff {
     }
     warnings.push(...finish.warnings);
 
-    try {
-      const marked = await this.#callHost<SessionHandoffMarkMovedOutcome>(
-        req.sourceInstanceId,
-        sourceLabel,
-        CH.handoffMarkMoved,
-        [
-          {
-            requester,
-            tabId: req.sourceTabId,
-            target: {
-              instanceId: req.targetInstanceId,
-              tabId: finish.tabId,
-              label: targetLabel,
-              movedAtMs: movedAt,
-            },
-          },
-        ],
+    const targetRef: SessionMoveRef = {
+      instanceId: req.targetInstanceId,
+      tabId: finish.tabId,
+      label: targetLabel,
+      movedAtMs: movedAt,
+    };
+    const marked = await this.#markSourceMovedWithRetry(
+      req.sourceInstanceId,
+      sourceLabel,
+      req.sourceTabId,
+      requester,
+      targetRef,
+    );
+    if (marked.ok) {
+      if (marked.warning !== null) warnings.push(marked.warning);
+    } else {
+      warnings.push(
+        `The source copy was not marked as moved after ${MARK_MOVED_ATTEMPTS} attempts: ${marked.error}`,
       );
-      if (marked.status === "ok") {
-        if (marked.warning !== null) warnings.push(marked.warning);
-      } else {
-        warnings.push(`The source copy was not marked as moved: ${marked.reason}`);
-      }
-    } catch (err) {
-      warnings.push(`The source copy was not marked as moved: ${errorMessage(err)}`);
     }
 
     const remotes = [...new Set([req.sourceInstanceId, req.targetInstanceId].filter((id): id is string => id !== null))];

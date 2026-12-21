@@ -322,6 +322,7 @@ function Row({
   slim,
   scope,
   selection,
+  hasJoinedRemote,
 }: {
   entry: SidebarEntry;
   onActivate: () => void;
@@ -329,10 +330,11 @@ function Row({
   slim: boolean;
   scope: SelectionScope;
   selection: RowSelection;
+  hasJoinedRemote: boolean;
 }) {
   // Issue #888: gate the row context menu on the local binary's floor.
   const ompInstalledVersion = useStore((st) => st.ompUpdate.installedVersion);
-  const state = useStore((st) => st.state);
+  const hasOtherHost = entry.instanceId !== null || hasJoinedRemote;
   return (
     <div data-sidebar-row-key={sidebarRowKey(entry)} className={cn(!entry.reachable && "opacity-60")}>
       <SessionRow
@@ -350,11 +352,7 @@ function Row({
           // opens an empty one (issue #888). Moved rows offer only Open on
           // <label> (#1858).
           if (!entry.reachable) return;
-          const flags = sessionRowMenuFlags(
-            entry,
-            ompInstalledVersion,
-            hasOtherHostFor(state, entry.instanceId),
-          );
+          const flags = sessionRowMenuFlags(entry, ompInstalledVersion, hasOtherHost);
           if (
             !flags.migrate &&
             !flags.continueOnHost &&
@@ -420,6 +418,7 @@ function SidebarGroupList({
   openSessionMenu,
   slim,
   selection,
+  hasJoinedRemote,
 }: {
   section: "active" | "working" | "settled";
   groups: readonly SidebarGroup[];
@@ -430,6 +429,7 @@ function SidebarGroupList({
   openSessionMenu: OpenSessionMenu;
   slim: boolean;
   selection: RowSelection;
+  hasJoinedRemote: boolean;
 }) {
   const rowGap = slim ? "space-y-px" : "space-y-1";
   const flatScope = section === "active" ? "main" : section;
@@ -446,6 +446,7 @@ function SidebarGroupList({
               slim={slim}
               scope={flatScope}
               selection={selection}
+              hasJoinedRemote={hasJoinedRemote}
             />
           ));
         }
@@ -496,6 +497,7 @@ function SidebarGroupList({
                     slim={slim}
                     scope={groupScope}
                     selection={selection}
+                    hasJoinedRemote={hasJoinedRemote}
                   />
                 ))}
               </div>
@@ -530,6 +532,7 @@ function SidebarSection({
   slim,
   section,
   selection,
+  hasJoinedRemote,
 }: {
   heading: string;
   entries?: SidebarEntry[];
@@ -548,6 +551,7 @@ function SidebarSection({
   slim: boolean;
   section: "snoozed" | "working" | "settled";
   selection: RowSelection;
+  hasJoinedRemote: boolean;
 }) {
   const open = shown && totalCount > 0;
   return (
@@ -582,6 +586,7 @@ function SidebarSection({
               openSessionMenu={openSessionMenu}
               slim={slim}
               selection={selection}
+              hasJoinedRemote={hasJoinedRemote}
             />
           ) : (
             (entries ?? []).map((entry) => (
@@ -593,6 +598,7 @@ function SidebarSection({
                 slim={slim}
                 scope={section}
                 selection={selection}
+                hasJoinedRemote={hasJoinedRemote}
               />
             ))
           )}
@@ -720,6 +726,7 @@ const EMPTY_TAB_IDS: ReadonlySet<string> = new Set();
 
 export function Sidebar() {
   const state = useStore((st) => st.state);
+  const hasJoinedRemote = hasOtherHostFor(state, null);
   const openProjectQuickOpen = useStore((st) => st.openProjectQuickOpen);
   const openSettings = useStore((st) => st.openSettings);
   const newSessionKeys = useKeybindingLabel("newSession");
@@ -1511,6 +1518,7 @@ export function Sidebar() {
                         slim={false}
                         scope={pinnedScope}
                         selection={rowSelection}
+                        hasJoinedRemote={hasJoinedRemote}
                       />
                     ))}
                   </div>
@@ -1529,6 +1537,7 @@ export function Sidebar() {
                       openSessionMenu={openSessionMenu}
                       slim={false}
                       selection={rowSelection}
+                      hasJoinedRemote={hasJoinedRemote}
                     />
                   </div>
                 )}
@@ -1575,6 +1584,7 @@ export function Sidebar() {
                 slim={false}
                 section="snoozed"
                 selection={rowSelection}
+                hasJoinedRemote={hasJoinedRemote}
               />
             )}
             <SidebarSection
@@ -1593,6 +1603,7 @@ export function Sidebar() {
               slim={false}
               section="working"
               selection={rowSelection}
+              hasJoinedRemote={hasJoinedRemote}
             />
             {lists.counts.settled > 0 && (
               <SidebarSection
@@ -1611,6 +1622,7 @@ export function Sidebar() {
                 slim
                 section="settled"
                 selection={rowSelection}
+                hasJoinedRemote={hasJoinedRemote}
               />
             )}
             {state?.persistentAgentsEnabled && (
