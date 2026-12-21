@@ -148,6 +148,7 @@ function rowsFromRemoteState(state: unknown): Array<{
 
 export class SessionHandoff {
   readonly #deps: SessionHandoffDeps;
+  readonly #inFlight = new Set<string>();
 
   constructor(deps: SessionHandoffDeps) {
     this.#deps = deps;
@@ -835,6 +836,18 @@ export class SessionHandoff {
   }
 
   async continueOnHost(req: ContinueOnHostRequest): Promise<ContinueOnHostOutcome> {
+    if (this.#inFlight.has(req.sourceTabId)) {
+      return this.#refuse("this session is already moving to another host — wait for that move to finish");
+    }
+    this.#inFlight.add(req.sourceTabId);
+    try {
+      return await this.#continueOnHost(req);
+    } finally {
+      this.#inFlight.delete(req.sourceTabId);
+    }
+  }
+
+  async #continueOnHost(req: ContinueOnHostRequest): Promise<ContinueOnHostOutcome> {
     const sourceLabel = this.#hostLabel(req.sourceInstanceId);
     const targetLabel = this.#hostLabel(req.targetInstanceId);
     if (req.sourceInstanceId === req.targetInstanceId) {

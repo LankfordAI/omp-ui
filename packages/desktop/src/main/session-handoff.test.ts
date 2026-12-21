@@ -14,6 +14,7 @@ import {
   type FleetGitHasCommitOutcome,
   type FleetProjectManageOutcome,
   type SessionHandoffFinishOutcome,
+  type SessionHandoffInfoOutcome,
   type SessionHandoffPreflightOutcome,
 } from "@omp-ui/core";
 import { SessionHandoff, type SessionHandoffDeps } from "./session-handoff";
@@ -936,6 +937,31 @@ describe("SessionHandoff orchestrator (issue #1858)", () => {
       label: "box-a",
     });
     expect(s.refreshRemote).toHaveBeenCalledWith("box-a");
+  });
+
+  it("refuses a concurrent handoff for the same source tab before a second host call", async () => {
+    const s = await setup();
+    const deferred = Promise.withResolvers<SessionHandoffInfoOutcome>();
+    s.remoteRequest.mockImplementationOnce(() => deferred.promise);
+    const req = {
+      sourceTabId: "source-tab",
+      sourceInstanceId: "box-a",
+      targetInstanceId: null,
+      targetProjectCwd: "/local/app",
+      cloneOnTarget: false,
+    };
+    const first = s.handoff.continueOnHost(req);
+    const second = await s.handoff.continueOnHost(req);
+    expect(second).toEqual({
+      status: "refused",
+      reason: "this session is already moving to another host — wait for that move to finish",
+    });
+    expect(s.remoteRequest).toHaveBeenCalledTimes(1);
+    expect(s.remoteRequest).toHaveBeenCalledWith("box-a", CH.handoffInfo, [
+      { requester: REQUESTER, tabId: "source-tab" },
+    ]);
+    deferred.resolve({ status: "refused", reason: "source unavailable" });
+    expect(await first).toEqual({ status: "refused", reason: "source unavailable" });
   });
 
   it("refuses a target preflight failure before stopping or packing the source", async () => {
