@@ -14,6 +14,7 @@ import {
   hydrateSessionFile,
   isValidGitSha,
   materializeHandoffWorktree,
+  parseSessionMoveRef,
   preflightHandoffWorktree,
   resolveProjectCloneUrl,
   resolveSessionLocation,
@@ -95,6 +96,54 @@ function errorMessage(err: unknown): string {
 
 function stoppedNote(stoppedSource: boolean): string {
   return stoppedSource ? " — source stopped; resume it from the sidebar" : "";
+}
+
+function unconfirmedFinishNote(targetLabel: string, stoppedSource: boolean): string {
+  return stoppedSource
+    ? ` — source stopped; could not confirm the move on ${targetLabel}; check the target before resuming the source`
+    : ` — could not confirm the move on ${targetLabel}; check the target before continuing`;
+}
+
+function parseWorktree(raw: unknown): SessionWorktree | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  // Boundary: target state:get rows carry SessionWorktree records from the target registry.
+  const fields = raw as { path?: unknown; branch?: unknown; base?: unknown };
+  if (typeof fields.path !== "string" || typeof fields.branch !== "string") return null;
+  const base = fields.base === undefined ? null : fields.base;
+  if (base !== null && typeof base !== "string") return null;
+  return { path: fields.path, branch: fields.branch, base };
+}
+
+function rowsFromRemoteState(state: unknown): Array<{
+  tabId: string;
+  worktree: SessionWorktree | null;
+  movedFrom: SessionMoveRef | null;
+}> {
+  if (typeof state !== "object" || state === null || Array.isArray(state)) return [];
+  // Boundary: target state:get carries BackendState; only projects[].sessions[] are read.
+  const stateFields = state as { projects?: unknown };
+  if (!Array.isArray(stateFields.projects)) return [];
+  const rows: Array<{
+    tabId: string;
+    worktree: SessionWorktree | null;
+    movedFrom: SessionMoveRef | null;
+  }> = [];
+  for (const project of stateFields.projects) {
+    if (typeof project !== "object" || project === null || Array.isArray(project)) continue;
+    const projectFields = project as { sessions?: unknown };
+    if (!Array.isArray(projectFields.sessions)) continue;
+    for (const session of projectFields.sessions) {
+      if (typeof session !== "object" || session === null || Array.isArray(session)) continue;
+      const sessionFields = session as { tabId?: unknown; worktree?: unknown; movedFrom?: unknown };
+      if (typeof sessionFields.tabId !== "string") continue;
+      rows.push({
+        tabId: sessionFields.tabId,
+        worktree: parseWorktree(sessionFields.worktree),
+        movedFrom: parseSessionMoveRef(sessionFields.movedFrom),
+      });
+    }
+  }
+  return rows;
 }
 
 export class SessionHandoff {
@@ -416,6 +465,42 @@ export class SessionHandoff {
       return;
     }
     await cleanupSyncRefs(projectCwd, req.syncIds).catch(() => undefined);
+  }
+
+  async #findFinishedTargetRow(
+    sourceInstanceId: string | null,
+    sourceTabId: string,
+    targetInstanceId: string | null,
+  ): Promise<{ tabId: string; worktree: SessionWorktree | null } | null> {
+    let rows: Array<{
+      tabId: string;
+      worktree: SessionWorktree | null;
+      movedFrom: SessionMoveRef | null;
+    }>;
+    if (targetInstanceId === null) {
+      rows = this.#deps.registry.sessions.map((record) => ({
+        tabId: record.tabId,
+        worktree: record.worktree,
+        movedFrom: record.movedFrom ?? null,
+      }));
+    } else {
+      let state: unknown;
+      try {
+        state = await this.#deps.remoteInstances.request(targetInstanceId, CH.getState, []);
+      } catch {
+        return null;
+      }
+      rows = rowsFromRemoteState(state);
+    }
+    const matches = rows.filter(
+      (row) =>
+        row.movedFrom !== null &&
+        row.movedFrom.instanceId === sourceInstanceId &&
+        row.movedFrom.tabId === sourceTabId,
+    );
+    const [match] = matches;
+    if (matches.length !== 1 || match === undefined) return null;
+    return { tabId: match.tabId, worktree: match.worktree };
   }
 
   async #cleanupTargetSyncIds(
@@ -1010,7 +1095,23 @@ export class SessionHandoff {
       );
     } catch (err) {
       await this.#cleanupTargetSyncIds(req.targetInstanceId, targetLabel, targetProjectCwd, requester, syncIds);
-      return this.#refuse(`${errorMessage(err)}${stoppedNote(stoppedSource)}`);
+      const recovered = await this.#findFinishedTargetRow(
+        req.sourceInstanceId,
+        req.sourceTabId,
+        req.targetInstanceId,
+      );
+      if (recovered === null) {
+        return this.#refuse(`${errorMessage(err)}${unconfirmedFinishNote(targetLabel, stoppedSource)}`);
+      }
+      warnings.push(
+        "The target host did not return a finish response; recovered the moved session from its row.",
+      );
+      finish = {
+        status: "ok",
+        tabId: recovered.tabId,
+        worktree: recovered.worktree,
+        warnings: [],
+      };
     }
     if (finish.status !== "ok") {
       await this.#cleanupTargetSyncIds(req.targetInstanceId, targetLabel, targetProjectCwd, requester, syncIds);

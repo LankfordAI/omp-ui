@@ -199,7 +199,11 @@ export async function materializeHandoffWorktree(params: {
     if (rolledBack) return;
     rolledBack = true;
     try {
-      await removeWorktree(params.projectCwd, worktreePath);
+      // The carried dirty patch is discarded on rollback. removeWorktree's
+      // default path removes dirty checkouts with --force and prunes stale
+      // metadata if git refuses, so the normal dirty case leaves no checkout
+      // registered when the branch ref is restored or deleted.
+      await removeWorktree(params.projectCwd, worktreePath, { requireClean: false });
     } catch {
       // Best-effort: continue restoring the branch ref.
     }

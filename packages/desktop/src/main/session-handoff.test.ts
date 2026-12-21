@@ -293,6 +293,8 @@ function targetRequest(s: Setup, opts: {
   preflight?: SessionHandoffPreflightOutcome;
   pushFinishRefuseSession?: boolean;
   finish?: SessionHandoffFinishOutcome;
+  finishError?: Error;
+  state?: unknown;
 } = {}): { calls: Array<{ channel: string; args: unknown[] }>; cleanupCalls: string[][]; finishReqs: unknown[]; ingestPushed: string[][] } {
   const calls: Array<{ channel: string; args: unknown[] }> = [];
   const cleanupCalls: string[][] = [];
@@ -341,6 +343,7 @@ function targetRequest(s: Setup, opts: {
       }
       case CH.handoffFinish: {
         finishReqs.push(args[0]);
+        if (opts.finishError !== undefined) throw opts.finishError;
         return opts.finish ?? {
           status: "ok",
           tabId: "remote-target-tab",
@@ -348,6 +351,8 @@ function targetRequest(s: Setup, opts: {
           warnings: ["target warning"],
         } satisfies SessionHandoffFinishOutcome;
       }
+      case CH.getState:
+        return opts.state ?? { projects: [] };
       case CH.handoffGitCleanup: {
         // Boundary: fake remote request args carry the parsed cleanup request.
         const cleanupReq = args[0] as { syncIds: string[] };
@@ -1078,6 +1083,116 @@ describe("SessionHandoff orchestrator (issue #1858)", () => {
     expect(target.cleanupCalls[0]).toHaveLength(2);
     expect(target.cleanupCalls[0]![0]).toMatch(/^handoff-/);
     expect(target.cleanupCalls[0]![1]).toMatch(/^handoff-base-/);
+    expect(s.registry.sessions.find((r) => r.tabId === "source-tab")!.movedTo).toBeNull();
+  });
+
+  it("recovers a completed target row when the finish response is lost", async () => {
+    const s = await setup({ live: true });
+    const target = targetRequest(s, {
+      hasBase: true,
+      finishError: new Error("socket closed after target finish"),
+      state: {
+        projects: [
+          {
+            project: { path: s.remoteTargetPath },
+            sessions: [
+              {
+                tabId: "remote-target-tab",
+                worktree: null,
+                movedFrom: { instanceId: null, tabId: "source-tab", label: "This computer", movedAtMs: 1 },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    s.pullStart.mockResolvedValue({
+      status: "accepted",
+      transferId: "pull-session",
+      totalBytes: 3,
+      headSha: s.branchSha,
+      branchSha: s.branchSha,
+      baseSha: s.baseSha,
+      branch: "feature",
+      dirtyCount: 0,
+      hasSubmodules: false,
+    } satisfies FleetGitBundlePullStartOutcome);
+    s.pullChunk.mockResolvedValue({
+      status: "chunk",
+      seq: 0,
+      data: "YWJj",
+      done: true,
+    } satisfies FleetGitBundlePullChunkOutcome);
+
+    const outcome = await s.handoff.continueOnHost({
+      sourceTabId: "source-tab",
+      sourceInstanceId: null,
+      targetInstanceId: "box-a",
+      targetProjectCwd: null,
+      cloneOnTarget: true,
+    });
+    expect(outcome).toMatchObject({
+      status: "ok",
+      targetTabId: "remote-target-tab",
+      targetInstanceId: "box-a",
+      targetLabel: "box-a",
+      worktree: null,
+      stoppedSource: true,
+    });
+    if (outcome.status !== "ok") return;
+    expect(outcome.warnings).toContain(
+      "The target host did not return a finish response; recovered the moved session from its row.",
+    );
+    expect(target.calls.map((c) => c.channel)).toContain(CH.getState);
+    expect(target.cleanupCalls).toHaveLength(1);
+    expect(s.markMoved).toHaveBeenCalledWith("source-tab", "box-a");
+    expect(s.registry.sessions.find((r) => r.tabId === "source-tab")!.movedTo).toMatchObject({
+      instanceId: "box-a",
+      tabId: "remote-target-tab",
+      label: "box-a",
+    });
+    expect(s.refreshRemote).toHaveBeenCalledWith("box-a");
+  });
+
+  it("surfaces an unconfirmed finish instead of steering back to resume the source", async () => {
+    const s = await setup({ live: true });
+    const target = targetRequest(s, {
+      hasBase: true,
+      finishError: new Error("socket closed after target finish"),
+      state: { projects: [] },
+    });
+    s.pullStart.mockResolvedValue({
+      status: "accepted",
+      transferId: "pull-session",
+      totalBytes: 3,
+      headSha: s.branchSha,
+      branchSha: s.branchSha,
+      baseSha: s.baseSha,
+      branch: "feature",
+      dirtyCount: 0,
+      hasSubmodules: false,
+    } satisfies FleetGitBundlePullStartOutcome);
+    s.pullChunk.mockResolvedValue({
+      status: "chunk",
+      seq: 0,
+      data: "YWJj",
+      done: true,
+    } satisfies FleetGitBundlePullChunkOutcome);
+
+    const outcome = await s.handoff.continueOnHost({
+      sourceTabId: "source-tab",
+      sourceInstanceId: null,
+      targetInstanceId: "box-a",
+      targetProjectCwd: null,
+      cloneOnTarget: true,
+    });
+    expect(outcome).toEqual({
+      status: "refused",
+      reason:
+        "socket closed after target finish — source stopped; could not confirm the move on box-a; check the target before resuming the source",
+    });
+    expect(target.calls.map((c) => c.channel)).toContain(CH.getState);
+    expect(s.markMoved).not.toHaveBeenCalled();
     expect(s.registry.sessions.find((r) => r.tabId === "source-tab")!.movedTo).toBeNull();
   });
 

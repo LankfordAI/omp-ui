@@ -359,6 +359,41 @@ describe("session handoff git helpers (issue #1858)", () => {
     expect((await git(target, ["rev-parse", "refs/heads/feature"])).trim()).toBe(baseSha);
   });
 
+  it("rollback force-removes a dirty carried worktree and restores the branch ref", async () => {
+    const { source, target, worktreesRoot, baseSha, branchSha } = await setupSourceAndTarget();
+    fs.writeFileSync(path.join(source, "src.txt"), "dirty tracked\n");
+    fs.writeFileSync(path.join(source, "new.txt"), "untracked file\n");
+    const wipSha = await snapshotLocalWipCommit(source);
+    const transferred = await transferBundle(source, target, source, "feature", "main", true, "handoff-rollback-dirty");
+    expect(transferred.headSha).toBe(wipSha);
+    expect(transferred.branchSha).toBe(branchSha);
+    await git(target, ["update-ref", "refs/heads/feature", baseSha]);
+    const result = await materializeHandoffWorktree({
+      projectCwd: target,
+      worktreesRoot,
+      branch: "feature",
+      base: "main",
+      baseSha,
+      branchSha,
+      headSha: transferred.headSha,
+      dirtyCount: 2,
+      syncId: "handoff-rollback-dirty",
+      baseSyncId: null,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.materialized.appliedDirty).toBe(true);
+    const wt = result.materialized.worktree.path;
+    const dirtyStatus = await git(wt, ["status", "--porcelain"]);
+    expect(dirtyStatus).toMatch(/ src\.txt/);
+    expect(dirtyStatus).toContain("?? new.txt");
+    await result.materialized.rollback();
+    expect(fs.existsSync(wt)).toBe(false);
+    expect((await git(target, ["rev-parse", "refs/heads/feature"])).trim()).toBe(baseSha);
+    const listed = await git(target, ["worktree", "list", "--porcelain"]);
+    expect(listed).not.toContain(wt);
+  });
+
   it("allows a fast-forward preflight when the source commit is absent and materializes after the bundle lands", async () => {
     const root = tempDir("omp-ui-handoff-late-ff-");
     const source = path.join(root, "source");
