@@ -774,8 +774,6 @@ export function Sidebar() {
   // title bar (issue #60), and the compact sheet ignores it.
   const collapsed = useStore((st) => st.sidebarCollapsed);
   const sidebarWidth = useStore((st) => st.sidebarWidth);
-  const inspectorWidth = useStore((st) => st.inspectorWidth);
-  const inspectorOpen = useStore((st) => st.inspectorOpen);
   const activeTabId = useStore((st) => st.activeTabId);
   const split = useSplitSlot(activeTabId);
   const setSidebarWidth = useStore((st) => st.setSidebarWidth);
@@ -1305,9 +1303,7 @@ export function Sidebar() {
         ...resolveDesktopPanelWidths({
           viewportWidth,
           sidebarWidth,
-          inspectorWidth,
           sidebarCollapsed: false,
-          inspectorOpen,
           split,
         }),
         pinned: false,

@@ -16,7 +16,7 @@ import { Button } from "./ui";
  * verb. Terminal construction mirrors TerminalTab (same options, addons, WebGL
  * context-loss handling); the differences are the shell channels, the lazy
  * spawn-on-first-visible, and a ResizeObserver (the drawer width moves with
- * the inspector rail without a window resize).
+ * the sidebar without a window resize).
  */
 
 export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolean }) {
@@ -91,7 +91,7 @@ export function ShellDrawer({ tabId, visible }: { tabId: string; visible: boolea
       if (pendingBytes >= 4 * 1024 * 1024) flushPending();
     });
 
-    // The drawer width moves with the inspector rail without a window resize,
+    // The drawer width moves with the sidebar without a window resize,
     // so TerminalTab's window-listener alone is insufficient.
     const pushResize = createPtyResizePusher(term, (cols, rows) =>
       backend.shellResize(tabId, cols, rows),

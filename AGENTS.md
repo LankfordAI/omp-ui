@@ -5,7 +5,7 @@ Instructions for coding agents working in this repository.
 ## Project orientation
 
 - Read `CONTEXT.md` first — it defines the project vocabulary (session, live
-  session, tab, lineage, owned session, inspector rail, ...). Use those terms
+  session, tab, lineage, owned session, session card, ...). Use those terms
   and respect their _Avoid_ lists in code, commits, and issues.
 - Current architecture lives in `docs/architecture.md`. Phase plans remain in
   `docs/` (`phase-1-pty-embed.md`, `phase-2-rpc-ui.md`, `phase-3-acp.md`), and
@@ -106,7 +106,7 @@ Body must cover (matching `.github/ISSUE_TEMPLATE/feature_request.yml`):
 - **Problem / motivation** — the problem, not just the solution
 - **Proposed solution** — in CONTEXT.md vocabulary
 - **Area** — sidebar, terminal tab, native transcript, composer, session HUD,
-  inspector rail, plan mode, `packages/core`, packaging, other
+  session card, plan mode, `packages/core`, packaging, other
 - **Alternatives considered** — cite the ADR if one covers this ground
 - **Additional context**
 

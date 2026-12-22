@@ -1,6 +1,8 @@
 import { addSpendTotals, emptySpendTotals, type SpendTotals } from "@omp-ui/core/session-spend";
 import type { BackendState, SessionSummary } from "@omp-ui/core/types";
 import type { RpcTabState } from "../store/types";
+import { sessionSpendTrustworthy } from "./format";
+import type { SessionStats } from "./rpc-types";
 
 export type SpawnedChildKind = "dispatched" | "swarm";
 
@@ -233,6 +235,27 @@ export function spawnedSpendForTab(
     }
   }
   return aggregateSpawnedSpend(descendants, rpc);
+}
+
+/**
+ * The one figure that answers "what has this session cost?": the whole-session
+ * read when it covers this run's receipts, else the run's own receipts, else
+ * spawned children alone. The first two include spawned children. `partial`
+ * marks a lower bound (a child's spend is unknown). Null when nothing has been
+ * reported.
+ */
+export function headlineSpend(
+  stats: SessionStats | null,
+  spend: SpendTotals | null,
+  spawned: SpawnedSpendSummary | null,
+): { cost: number; partial: boolean } | null {
+  const partial = spawned !== null && spawned.missing > 0;
+  const spawnedCost = spawned?.totals.cost ?? 0;
+  if (spend !== null && (stats === null || sessionSpendTrustworthy(spend.cost, stats.cost))) {
+    return { cost: spend.cost + spawnedCost, partial };
+  }
+  if (stats !== null) return { cost: stats.cost + spawnedCost, partial };
+  return spawned !== null && spawned.reported > 0 ? { cost: spawnedCost, partial } : null;
 }
 
 function bucketFingerprint(bucket: SpendBucket | null): string {

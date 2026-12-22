@@ -220,7 +220,7 @@ function seedStage(opts: {
   const loadSwarm = vi.fn(async () => {});
   const fillSwarmPosts = vi.fn(async () => {});
   const loadMoreSwarmPosts = vi.fn(async () => {});
-  const focusRailPane = vi.fn();
+  const openSessionCard = vi.fn();
   const onShowTranscript = vi.fn();
 
   useStore.setState({
@@ -318,7 +318,7 @@ function seedStage(opts: {
     loadSwarm,
     fillSwarmPosts,
     loadMoreSwarmPosts,
-    focusRailPane,
+    openSessionCard,
   });
 
   const onSurfaceChange = vi.fn();
@@ -345,7 +345,7 @@ function seedStage(opts: {
     openSession,
     steerSwarm,
     fillSwarmPosts,
-    focusRailPane,
+    openSessionCard,
     onShowTranscript,
     onSurfaceChange,
   };

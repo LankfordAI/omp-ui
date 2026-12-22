@@ -25,6 +25,7 @@ import {
   removeLineageArtifact,
   writeLineageArtifact,
 } from "./lineage-artifact";
+import type { HostStats } from "./types";
 
 export const FLEET_PROMPT_ARTIFACT = "fleet-prompt.md";
 
@@ -164,6 +165,35 @@ export async function sampleHostResources(
     totalMemoryBytes: os.totalmem(),
     availableMemoryBytes: availableMemory(),
   };
+}
+
+/** Shares one sample per window between fleet reports and the session card. */
+export function createCachedHostResources(
+  ttlMs = 5_000,
+  sample: () => Promise<HostResources> = sampleHostResources,
+): () => Promise<HostResources> {
+  let cached: { at: number; value: Promise<HostResources> } | null = null;
+  return () => {
+    const now = Date.now();
+    if (cached !== null && now - cached.at < ttlMs) return cached.value;
+    const entry = { at: now, value: sample() };
+    cached = entry;
+    // A failed sample is not cached: the next call samples again.
+    entry.value.catch(() => {
+      if (cached === entry) cached = null;
+    });
+    return entry.value;
+  };
+}
+
+/** Space on the drive holding `target`; null when it cannot be read. */
+export async function sampleDisk(target: string): Promise<HostStats["disk"]> {
+  try {
+    const { blocks, bavail, bsize } = await fs.promises.statfs(target);
+    return { totalBytes: blocks * bsize, availableBytes: bavail * bsize };
+  } catch {
+    return null;
+  }
 }
 
 /** Seams for the OS and package-manager probes; every default reads the real host. */

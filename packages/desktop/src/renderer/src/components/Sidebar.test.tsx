@@ -256,8 +256,6 @@ beforeEach(() => {
     sidebarCollapsed: false,
     compactSurface: null,
     sidebarWidth: 272,
-    inspectorWidth: 304,
-    inspectorOpen: false,
     newSession,
     openSession,
   });

@@ -154,14 +154,14 @@ describe("ChangesViewer", () => {
     expect(document.body.textContent).toContain("a.ts#2");
   });
 
-  it("footer button focuses the rail Diffs pane and closes the overlay", () => {
-    const focusRailPane = vi.fn();
-    useStore.setState({ focusRailPane });
+  it("footer button opens the Diff pane's Branch scope and closes the overlay", () => {
+    const openDiffPane = vi.fn();
+    useStore.setState({ openDiffPane });
     mount();
     open({ cards: [cardA, cardB], tabId: "tab-changes" });
     const working = buttonByText("Working-tree diff")!;
     act(() => working.click());
-    expect(focusRailPane).toHaveBeenCalledWith("tab-changes", "diffs");
+    expect(openDiffPane).toHaveBeenCalledWith("tab-changes", { scope: "branch" });
     expect(dialog()).toBeNull();
   });
 

@@ -798,6 +798,8 @@ describe("session bundle", () => {
       const rejectedCalls: Array<[string, unknown[]]> = [
         ["listBranches", [rogueDir]],
         ["getBranchDiff", [rogueDir]],
+        ["getBranchDiffStat", [rogueDir]],
+        ["hostStats", [rogueDir]],
         ["checkoutBranch", [rogueDir, "main"]],
         ["resolveMergeDestination", [rogueDir, null]],
         ["getMergeBackStatus", [rogueDir, "feat-1", "main", null]],

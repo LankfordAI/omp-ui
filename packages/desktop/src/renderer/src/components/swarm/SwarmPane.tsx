@@ -8,7 +8,7 @@ import { SwarmUnlandedWorktreesBanner } from "./SwarmUnlandedWorktreesBanner";
 type SwarmSubTab = "board" | "members";
 
 /**
- * Inspector Rail Swarm pane (ADR-0103): follows whichever swarm member tab is
+ * The session card's Swarm page (ADR-0103): follows whichever swarm member tab is
  * currently viewed (coordinator or any worker), presenting the shared append-only
  * Board and the live Members roster with inline model hot-swap and approvals jump.
  */

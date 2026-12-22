@@ -55,7 +55,7 @@ export function ReorderGrip({ label, lifted, onGripMouseDown, onGripMouseUp, onG
   );
 }
 
-/** One titled block of an inspector rail pane. */
+/** One titled block of a session card page. */
 export function Section({
   title,
   action,

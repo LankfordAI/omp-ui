@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { readBranchDiff, readBranchFileLines } from "./branch-diff";
+import { readBranchDiff, readBranchDiffStat, readBranchFileLines } from "./branch-diff";
 
 const execFileP = promisify(execFile);
 
@@ -292,6 +292,82 @@ describe("readBranchDiff", () => {
     expect(diff.mergeBase).toBeNull();
     expect(diff.baseRef).toBeNull();
     expect(diff.diff).toContain("+changed");
+  });
+});
+
+/** Added and removed lines counted from the patch and untracked text, as the Diff pane does. */
+async function countedFromDiff(dir: string, base: string | null = null) {
+  const { diff, untracked } = await readBranchDiff(dir, base);
+  let added = 0;
+  let removed = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("+++ ")) added++;
+    else if (line.startsWith("-") && !line.startsWith("--- ")) removed++;
+  }
+  for (const file of untracked) {
+    if (!file.binary && file.text !== "") added += file.text.replace(/\n$/, "").split("\n").length;
+  }
+  return { added, removed };
+}
+
+describe("readBranchDiffStat", () => {
+  it("totals exactly what readBranchDiff shows and counts uncommitted paths apart", async () => {
+    const dir = await tmpRepo();
+    const git = (args: string[]) => execFileP("git", args, { cwd: dir });
+    const write = (name: string, body: string | Buffer) => fs.writeFileSync(path.join(dir, name), body);
+    write("staged.txt", "a\nb\nc\n");
+    write("unstaged.txt", "a\nb\nc\n");
+    write("old name.txt", "one\ntwo\nthree\nfour\nfive\nsix\n");
+    write("blob.bin", Buffer.from([0, 1, 2]));
+    await git(["add", "-A"]);
+    await git(["commit", "-q", "-m", "base files"]);
+    await git(["checkout", "-q", "-b", "feature"]);
+
+    write("committed.txt", "x\ny\n");
+    await git(["add", "-A"]);
+    await git(["commit", "-q", "-m", "committed"]);
+    write("staged.txt", "a\nB\nc\n");
+    await git(["add", "staged.txt"]);
+    await git(["mv", "old name.txt", "new name.txt"]);
+    write("unstaged.txt", "a\nc\n");
+    write("blob.bin", Buffer.from([0, 9, 9, 9]));
+    write("untracked.txt", "p\nq");
+    write("untracked.bin", Buffer.from([0, 1]));
+    write("empty.txt", "");
+
+    const stat = await readBranchDiffStat(dir, "main");
+    const { uncommittedFiles, repoRoot, ...totals } = stat;
+    expect(totals).toEqual(await countedFromDiff(dir, "main"));
+    expect(totals).toEqual({ added: 5, removed: 2 });
+    expect(repoRoot).toBe(fs.realpathSync.native(dir));
+    // staged, rename (one path, not two), unstaged, blob, three untracked.
+    expect(uncommittedFiles).toBe(7);
+
+    await git(["add", "-A"]);
+    await git(["commit", "-q", "-m", "everything"]);
+    const after = await readBranchDiffStat(dir, "main");
+    expect(after).toEqual({ ...totals, repoRoot, uncommittedFiles: 0 });
+  });
+
+  it("answers zeros outside a repository", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "branch-diff-test-"));
+    cleanups.push(dir);
+    expect(await readBranchDiffStat(dir)).toEqual({
+      repoRoot: null,
+      added: 0,
+      removed: 0,
+      uncommittedFiles: 0,
+    });
+  });
+
+  it("counts staged and untracked files before the first commit", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "branch-diff-test-"));
+    cleanups.push(dir);
+    await execFileP("git", ["init", "-q", "-b", "main"], { cwd: dir });
+    fs.writeFileSync(path.join(dir, "staged.txt"), "a\nb\n");
+    await execFileP("git", ["add", "."], { cwd: dir });
+    fs.writeFileSync(path.join(dir, "loose.txt"), "c\n");
+    expect(await readBranchDiffStat(dir)).toMatchObject({ added: 3, removed: 0, uncommittedFiles: 2 });
   });
 });
 

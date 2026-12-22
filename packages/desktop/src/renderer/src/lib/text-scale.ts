@@ -5,9 +5,8 @@ import { useSyncExternalStore } from "react";
  *
  * App-level zoom stays disabled on purpose — the renderer is an app, not a
  * document (style.css) — but the transcript IS a document, so it gets its own
- * scale. It is a view preference like the inspector rail's collapse state,
- * not session state, so it lives outside the store; unlike the rail it must
- * survive a restart, hence localStorage.
+ * scale. It is a view preference, not session state, so it lives outside the
+ * store, and it must survive a restart, hence localStorage.
  */
 const KEY = "omp-ui.transcriptScale";
 

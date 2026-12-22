@@ -154,6 +154,12 @@ describe("knowledge vault channels (issue #764)", () => {
   });
 });
 
+it("proxies the session card's change totals and host stats", () => {
+  for (const channel of ["branch:diffStat", "host:stats"]) {
+    expect(REMOTE_PROXY_CHANNELS.has(channel), channel).toBe(true);
+  }
+});
+
 describe("fleet channels (issue #899)", () => {
   it("proxies only the host report and the tab-routed session summary", () => {
     expect(REMOTE_PROXY_CHANNELS.has("fleet:hostReport")).toBe(true);

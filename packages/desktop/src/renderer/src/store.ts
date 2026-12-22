@@ -41,6 +41,7 @@ import { createDevicePaneSlice } from "./store/slices/device-pane";
 import { createDiffPaneSlice } from "./store/slices/diff-pane";
 import { createEditorPaneSlice } from "./store/slices/editor-pane";
 import { createCollabSlice } from "./store/slices/collab";
+import { createCommitRequestSlice, installCommitRequestRunner } from "./store/slices/commit-request";
 import { createFrameReductionSlice } from "./store/slices/frame-reduction";
 import { createStatsSlice } from "./store/slices/stats";
 import { createFleetSlice } from "./store/slices/fleet";
@@ -138,6 +139,7 @@ export {
   findOwner,
   findRecord,
   findWorktreeHolderSession,
+  finishWorktreeTabId,
   forkSourceOf,
   isChatTab,
   isHomeView,
@@ -618,6 +620,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...devicePane,
     ...diffPane,
     ...editorPane,
+    ...createCommitRequestSlice(set, get),
     ...lab,
     ...stats,
     ...fleet,
@@ -901,6 +904,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       // takes the audio back (#810); installed beside the mic guard so the
       // first transition it sees is post-restore, same rationale.
       installLiveReplayGuards(api);
+      installCommitRequestRunner(api);
       // The Needs-attention stack (issue #1037): returning focus or visibility
       // to this window clears the viewed tab's mark, the same subscriber
       // grouping as the guards above so the first event it sees is post-restore.

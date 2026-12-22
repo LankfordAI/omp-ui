@@ -209,7 +209,7 @@ export function resolveRunSpend(
   return null;
 }
 
-/** Formats run spend matching SessionHud / InspectorRail labels; omits zero totals (#1449). */
+/** Formats run spend matching SessionHud / session card labels; omits zero totals (#1449). */
 export function formatRunSpend(spend: RoutineRunSpend | SpendTotals | null | undefined): string | null {
   if (spend == null) return null;
   const parts: string[] = [];

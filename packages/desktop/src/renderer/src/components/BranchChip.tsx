@@ -6,7 +6,7 @@ import { projectKey } from "../lib/project-key";
 import type { GitResolutionTrigger } from "../lib/git-resolution-prompt";
 import { useDismissal } from "../lib/use-dismissal";
 import { checkoutOccupant, findWorktreeHolderSession, occupantActivityPhrase, useStore } from "../store";
-import { Button, ICON_STROKE, tipProps } from "./ui";
+import { Button, Chevron, ICON_STROKE, tipProps } from "./ui";
 import {
   baseBranchSegment,
   mintBranchName,
@@ -54,6 +54,17 @@ const NETWORK_REFRESH_DEBOUNCE_MS = 250;
  * only coalesce there, so a shorter interval would spend real fetches. */
 const NETWORK_POLL_INTERVAL_MS = 60_000;
 
+function BranchGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={cn("size-3.5 shrink-0", className)}>
+      <circle cx="5" cy="4" r="1.6" {...ICON_STROKE} />
+      <circle cx="5" cy="12" r="1.6" {...ICON_STROKE} />
+      <circle cx="11" cy="6" r="1.6" {...ICON_STROKE} />
+      <path d="M5 5.6v4.8M11 7.6c0 2.2-2.4 2.4-3.7 3" {...ICON_STROKE} />
+    </svg>
+  );
+}
+
 /** The checkout, pull, or push awaiting the busy-session confirm. */
 type Pending =
   | { kind: "checkout"; branch: string; create: boolean }
@@ -92,8 +103,9 @@ export function BranchChip({
   placement?: "float" | "flow";
   /** `touch` applies 44px mobile touch targets. */
   density?: "desktop" | "touch";
-  /** `strip` renders as a composer strip cap beside the prompt-options button. */
-  triggerVariant?: "chip" | "strip";
+  /** `strip` renders as a composer strip cap beside the prompt-options button;
+   *  `row` as a full-width session card row. */
+  triggerVariant?: "chip" | "strip" | "row";
   /** Strip-only: square the right corners when a pull cap sits to the right. */
   joinRight?: boolean;
   /** Called when the BranchChip popover opens (used for mutual exclusion with prompt options). */
@@ -632,7 +644,9 @@ export function BranchChip({
         )}
         onClick={toggleMenu}
         className={cn(
-          triggerVariant === "strip"
+          triggerVariant === "row"
+            ? "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink aria-expanded:bg-hover"
+            : triggerVariant === "strip"
             ? cn(
                 "tap-target inline-flex h-7 min-w-0 shrink items-center gap-1 border border-l-0 border-line px-2 text-sm text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink aria-expanded:bg-hover",
                 joinRight ? "rounded-none" : "rounded-r-md",
@@ -640,7 +654,25 @@ export function BranchChip({
             : "tap-target inline-flex h-6 min-w-0 items-center gap-1 rounded-md border border-line px-1.5 font-mono text-xs leading-4 text-ink-mid transition-colors duration-150 hover:bg-hover hover:text-ink",
         )}
       >
-        {triggerVariant === "strip" ? (
+        {triggerVariant === "row" ? (
+          <>
+            <BranchGlyph className="text-ink-dim" />
+            <span className="min-w-0 flex-1 truncate">{current ?? "detached"}</span>
+            {resolvable && (ahead > 0 || behind > 0) && (
+              <span className={cn("shrink-0 text-xs tabular-nums", diverged ? "text-copper" : "text-ink-dim")}>
+                <span aria-hidden>
+                  {[ahead > 0 ? `↑${ahead}` : "", behind > 0 ? `↓${behind}` : ""].filter(Boolean).join(" ")}
+                </span>
+                <span className="sr-only">
+                  {[ahead > 0 ? `${commits(ahead)} ahead` : "", behind > 0 ? `${commits(behind)} behind` : ""]
+                    .filter(Boolean)
+                    .join(", ")}
+                </span>
+              </span>
+            )}
+            <Chevron open={menuOpen} className="text-ink-faint" />
+          </>
+        ) : triggerVariant === "strip" ? (
           <>
             <span className="min-w-0 max-w-36 truncate">
               ⎇ {workspace?.mode === "worktree" ? workspace.branch : current ?? "detached"}
@@ -651,12 +683,7 @@ export function BranchChip({
           </>
         ) : (
           <>
-            <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
-              <circle cx="5" cy="4" r="1.6" {...ICON_STROKE} />
-              <circle cx="5" cy="12" r="1.6" {...ICON_STROKE} />
-              <circle cx="11" cy="6" r="1.6" {...ICON_STROKE} />
-              <path d="M5 5.6v4.8M11 7.6c0 2.2-2.4 2.4-3.7 3" {...ICON_STROKE} />
-            </svg>
+            <BranchGlyph />
             <span className="min-w-0 max-w-44 truncate">
               {workspace?.mode === "worktree" ? workspace.branch : current ?? "detached"}
             </span>

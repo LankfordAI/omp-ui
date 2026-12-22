@@ -23,7 +23,7 @@ export interface ChangesViewerCard {
 
 interface ChangesOpenDetail {
   cards: ChangesViewerCard[];
-  /** Present when the working-tree footer button can jump the rail to Diffs. */
+  /** Present when the working-tree footer button can open the Diff pane. */
   tabId?: string;
 }
 
@@ -64,7 +64,7 @@ function ChangesViewer({
   const { cards, tabId } = detail;
   // One card opens by default (a lone diff should not hide); many stay closed
   // so the summary is scannable. Controlled either way so expand/collapse-all
-  // works — same openPaths idiom as DiffsPane in InspectorRail.tsx.
+  // works.
   const single = cards.length === 1 ? cards[0]?.key : undefined;
   const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(
     () => new Set(single !== undefined ? [single] : []),
@@ -159,7 +159,7 @@ function ChangesViewer({
           <Button
             size="xs"
             onClick={() => {
-              useStore.getState().focusRailPane(tabId, "diffs");
+              useStore.getState().openDiffPane(tabId, { scope: "branch" });
               onClose();
             }}
           >

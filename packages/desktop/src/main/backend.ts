@@ -49,6 +49,7 @@ import {
   readModelCatalog,
   suggestCouncilMembers,
   readBranchDiff,
+  readBranchDiffStat,
   readBranchFileLines,
   readInstalledOmpVersion,
   readInstalledOmpVersionCached,
@@ -177,7 +178,8 @@ import {
   detectProjectIcon,
   projectIconDataUrl,
   createCachedCapabilitiesProbe,
-  sampleHostResources,
+  createCachedHostResources,
+  sampleDisk,
   detectHostOs,
   detectPackageManagers,
   type FleetDispatchRequest,
@@ -209,7 +211,6 @@ import {
   type FleetPullBranchOptions,
   type FleetHostOs,
   type FleetPackageManager,
-  type HostResources,
   type BrowserPaneInputEvent,
   type BrowserPaneNavigate,
   type DevicePaneAction,
@@ -515,9 +516,8 @@ export class MainBackend {
   private readonly fleetTerminals: FleetTerminalClient;
   /** Fleet result wake-up (issue #957, ADR-0069): the dispatching session's watch → stage → deliver ledger. */
   private readonly fleetWake: FleetWakeCoordinator;
-  /** fleet:hostReport caches: one shared resource sample per 5 s, repository
-   *  keys per path for 60 s, head commits per path for 15 s. */
-  private fleetResources: { at: number; value: Promise<HostResources> } | null = null;
+  /** One load sample per 5 s, shared by fleet:hostReport and host:stats. */
+  private readonly hostResources = createCachedHostResources();
   /** The member's OS, probed once per process; package managers cached 60 s (issue #905). */
   private fleetOs: Promise<FleetHostOs> | null = null;
   private fleetPackageManagers: { at: number; value: Promise<FleetPackageManager[]> } | null = null;
@@ -2704,6 +2704,15 @@ export class MainBackend {
           this.registeredProjectOrWorktreePath(projectCwd);
           return readBranchDiff(projectCwd, base ?? null);
         },
+        [CH.getBranchDiffStat]: (projectCwd: string, base?: string | null) => {
+          this.registeredProjectOrWorktreePath(projectCwd);
+          return readBranchDiffStat(projectCwd, base ?? null);
+        },
+        [CH.hostStats]: async (cwd: string | null) => {
+          const target = cwd === null ? os.homedir() : this.registeredProjectOrWorktreePath(cwd);
+          const [resources, disk] = await Promise.all([this.hostResources(), sampleDisk(target)]);
+          return { ...resources, disk };
+        },
         [CH.getBranchFileLines]: (
           projectCwd: string,
           filePath: string,
@@ -4681,21 +4690,12 @@ export class MainBackend {
    */
   private async fleetHostReport(): Promise<FleetHostReport> {
     const now = Date.now();
-    if (this.fleetResources === null || now - this.fleetResources.at >= 5_000) {
-      const value = sampleHostResources();
-      const entry = { at: now, value };
-      this.fleetResources = entry;
-      // A failed sample is not cached: the next report samples again.
-      value.catch(() => {
-        if (this.fleetResources === entry) this.fleetResources = null;
-      });
-    }
     this.fleetOs ??= detectHostOs();
     if (this.fleetPackageManagers === null || now - this.fleetPackageManagers.at >= 60_000) {
       const value = detectPackageManagers();
       const entry = { at: now, value };
       this.fleetPackageManagers = entry;
-      // Same as the resource sample: a failed probe is retried next report.
+      // A failed probe is not cached: the next report probes again.
       value.catch(() => {
         if (this.fleetPackageManagers === entry) this.fleetPackageManagers = null;
       });
@@ -4714,7 +4714,7 @@ export class MainBackend {
     }
     const records = this.registry.sessions;
     const [resources, hostOs, packageManagers, ompVersion, projects] = await Promise.all([
-      this.fleetResources.value,
+      this.hostResources(),
       this.fleetOs,
       this.fleetPackageManagers.value,
       // A failed probe answers null here; the entry above already scheduled its retry.

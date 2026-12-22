@@ -24,16 +24,15 @@ import { ephemeralProjectFace, projectFaces, type ProjectFace } from "../../lib/
 import { projectKey } from "../../lib/project-key";
 import { IS_ELECTRON } from "../../lib/platform";
 import { androidViewStorage, isAndroidShell } from "../../lib/android-shell";
-import { isRemoteSurface } from "../../lib/responsive";
+import { isCompactShell, isRemoteSurface } from "../../lib/responsive";
 import {
   BROWSER_PANE_DEFAULT_WIDTH,
   DEVICE_PANE_DEFAULT_WIDTH,
   DIFF_PANE_DEFAULT_WIDTH,
   EDITOR_PANE_DEFAULT_WIDTH,
   clampPanelWidth,
-  INSPECTOR_DEFAULT_WIDTH,
+  SESSION_CARD_DEFAULT_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
-  type RailTab,
 } from "../../lib/panel-layout";
 import { randomId } from "../../lib/random-id";
 import { markSharePrivacySeen } from "../../lib/share-privacy";
@@ -46,7 +45,7 @@ import { hasAnyRoutinesHost } from "./routines";
 export type { CompactSurface, RemoteHostFilter, RemoteTab } from "../types";
 
 const REMOTE_BLOCKED_COMPACT_SURFACES: Partial<Record<CompactSurface, true>> = {
-  inspector: true,
+  "session-card": true,
   "browser-pane": true,
   "device-pane": true,
   "diff-pane": true,
@@ -120,16 +119,17 @@ export interface ViewSlice {
   remoteHostFilter: RemoteHostFilter;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
-  inspectorWidth: number;
-  inspectorOpen: boolean;
-  /**
-   * A pending request to show one rail pane for a tab (issue #682). The rail's
-   * own selection is a module map nothing else can poke, so the request
-   * carries a `nonce` the mounted rail compares against the last one it
-   * handled; the rail applies it, opens itself, and remembers the pane.
-   */
-  railPaneFocus: Record<string, { pane: RailTab; nonce: number }>;
-  focusRailPane(tabId: string, pane: RailTab): void;
+  sessionCardWidth: number;
+  sessionCardPinned: boolean;
+  sessionCardPopover: string | null;
+  sessionCardPage: UiStore["sessionCardPage"];
+  sessionCardRoom: Record<string, boolean>;
+  setSessionCardWidth: UiStore["setSessionCardWidth"];
+  setSessionCardRoom: UiStore["setSessionCardRoom"];
+  setSessionCardPage: UiStore["setSessionCardPage"];
+  openSessionCard: UiStore["openSessionCard"];
+  toggleSessionCard: UiStore["toggleSessionCard"];
+  closeSessionCardPopover: UiStore["closeSessionCardPopover"];
   /** Split browser pane width preference (issue #519); persisted beside the other two. */
   browserPaneWidth: number;
   /** Split device pane width preference (issue #1006); persisted beside the browser pane's. */
@@ -198,8 +198,6 @@ export interface ViewSlice {
   goHome(): void;
   toggleSidebarCollapsed(): void;
   setSidebarWidth(width: number): void;
-  setInspectorWidth(width: number): void;
-  setInspectorOpen(open: boolean): void;
   setBrowserPaneWidth(width: number): void;
   setDevicePaneWidth(width: number): void;
   setDiffPaneWidth(width: number): void;
@@ -339,7 +337,8 @@ export async function restoreDesktopView(api: StoreApi<UiStore>): Promise<void> 
   if (widths !== null) {
     api.setState({
       sidebarWidth: widths.sidebarWidth,
-      inspectorWidth: widths.inspectorWidth,
+      sessionCardWidth: widths.sessionCardWidth,
+      sessionCardPinned: widths.sessionCardPinned,
       browserPaneWidth: widths.browserPaneWidth,
       devicePaneWidth: widths.devicePaneWidth,
       diffPaneWidth: widths.diffPaneWidth ?? DIFF_PANE_DEFAULT_WIDTH,
@@ -377,7 +376,8 @@ export function installDesktopViewPersistence(api: StoreApi<UiStore>): void {
       state.activeTabId === previous.activeTabId &&
       state.appUpdate.currentVersion === previous.appUpdate.currentVersion &&
       state.sidebarWidth === previous.sidebarWidth &&
-      state.inspectorWidth === previous.inspectorWidth &&
+      state.sessionCardWidth === previous.sessionCardWidth &&
+      state.sessionCardPinned === previous.sessionCardPinned &&
       state.browserPaneWidth === previous.browserPaneWidth &&
       state.devicePaneWidth === previous.devicePaneWidth &&
       state.diffPaneWidth === previous.diffPaneWidth &&
@@ -516,7 +516,15 @@ export function installLiveVoiceParkResumeGuard(
   return unsubscribe;
 }
 
-export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, get) => ({
+export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, get, api) => {
+  // Every path that changes the active tab closes the tab-owned popover.
+  api.subscribe((s, previous) => {
+    if (s.activeTabId === previous.activeTabId) return;
+    if (s.sessionCardPopover !== null && s.sessionCardPopover !== s.activeTabId) {
+      set({ sessionCardPopover: null });
+    }
+  });
+  return {
   tabs: [],
   activeTabId: null,
   restoringTabs: false,
@@ -545,9 +553,11 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   remoteHostFilter: null,
   sidebarCollapsed: false,
   sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-  inspectorWidth: INSPECTOR_DEFAULT_WIDTH,
-  inspectorOpen: false,
-  railPaneFocus: {},
+  sessionCardWidth: SESSION_CARD_DEFAULT_WIDTH,
+  sessionCardPinned: true,
+  sessionCardPopover: null,
+  sessionCardPage: {},
+  sessionCardRoom: {},
   browserPaneWidth: BROWSER_PANE_DEFAULT_WIDTH,
   devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
   diffPaneWidth: DIFF_PANE_DEFAULT_WIDTH,
@@ -758,19 +768,49 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   setSidebarWidth(width) {
     set({ sidebarWidth: clampPanelWidth("sidebar", width) });
   },
-  setInspectorWidth(width) {
-    set({ inspectorWidth: clampPanelWidth("inspector", width) });
+  setSessionCardWidth(width) {
+    set({ sessionCardWidth: clampPanelWidth("sessionCard", width) });
   },
-  setInspectorOpen(open) {
-    set({ inspectorOpen: open });
+  setSessionCardRoom(tabId, room) {
+    set((s) => {
+      if (s.sessionCardRoom[tabId] === room) return s;
+      return {
+        sessionCardRoom: { ...s.sessionCardRoom, [tabId]: room },
+        // Docked now, so narrowing again later must not bring the popover back.
+        ...(room && s.sessionCardPopover === tabId ? { sessionCardPopover: null } : {}),
+      };
+    });
   },
-  focusRailPane(tabId, pane) {
+  setSessionCardPage(tabId, page) {
+    set((s) => {
+      if ((s.sessionCardPage[tabId] ?? null) === page) return s;
+      const sessionCardPage = { ...s.sessionCardPage };
+      if (page === null) delete sessionCardPage[tabId];
+      else sessionCardPage[tabId] = page;
+      return { sessionCardPage };
+    });
+  },
+  openSessionCard(tabId, page) {
+    get().setSessionCardPage(tabId, page);
+    if (get().activeTabId !== tabId) return;
+    if (isCompactShell()) {
+      get().showCompactSurface("session-card");
+      return;
+    }
     set((s) => ({
-      railPaneFocus: {
-        ...s.railPaneFocus,
-        [tabId]: { pane, nonce: (s.railPaneFocus[tabId]?.nonce ?? 0) + 1 },
-      },
+      sessionCardPinned: true,
+      ...(s.sessionCardRoom[tabId] === true ? {} : { sessionCardPopover: tabId }),
     }));
+  },
+  toggleSessionCard(tabId) {
+    set((s) =>
+      s.sessionCardRoom[tabId] === true
+        ? { sessionCardPinned: !s.sessionCardPinned, sessionCardPopover: null }
+        : { sessionCardPinned: true, sessionCardPopover: s.sessionCardPopover === tabId ? null : tabId },
+    );
+  },
+  closeSessionCardPopover() {
+    set({ sessionCardPopover: null });
   },
   setBrowserPaneWidth(width) {
     set({ browserPaneWidth: clampPanelWidth("browserPane", width) });
@@ -807,7 +847,8 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
       get().reportError(err);
     }
   },
-});
+  };
+};
 
 export type SessionOwner = { instanceId: string | null; record: SessionSummary };
 const ownerIndexes = new WeakMap<BackendState, ReadonlyMap<string, SessionOwner>>();
@@ -927,6 +968,19 @@ export function sessionCwd(
   rec: Pick<OwnedSessionRecord, "projectCwd" | "worktree"> | undefined,
 ): string | undefined {
   return rec ? (rec.worktree?.path ?? rec.projectCwd) : undefined;
+}
+
+/**
+ * The tab whose Finish worktree dialog a session's worktree belongs to (issues
+ * #385–#389): its own, or its builder's for a linked planner. Undefined when
+ * the session has no worktree.
+ */
+export function finishWorktreeTabId(
+  record: Pick<SessionSummary, "worktree" | "planReview"> | undefined,
+  tabId: string,
+): string | undefined {
+  if (record?.worktree == null) return undefined;
+  return record.planReview?.role === "planner" ? record.planReview.partnerTabId : tabId;
 }
 
 /**

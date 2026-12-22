@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Inspector rail Session pane block order (#1424): the user's arrangement of
- * the pane's blocks. A view preference, not session state, so it lives
+ * Session details page block order (#1424): the user's arrangement of
+ * the page's blocks. A view preference, not session state, so it lives
  * outside the store and outside the version-gated DesktopViewStateV1
  * snapshot — its own localStorage key (the sidebar-section-open reasoning).
  *
@@ -24,7 +24,7 @@ export const DEFAULT_SESSION_PANE_ORDER: readonly SessionPaneBlock[] = SESSION_P
 const STORAGE_KEY = "omp-ui.inspectorSessionOrder.v1";
 
 /** Drag payload MIME for block drag-to-arrange (plain HTML5 DnD, no library). */
-export const INSPECTOR_BLOCK_MIME = "application/x-omp-ui-inspector-block";
+export const SESSION_BLOCK_MIME = "application/x-omp-ui-session-block";
 
 export function isSessionPaneBlock(value: string): value is SessionPaneBlock {
   return (SESSION_PANE_BLOCKS as readonly string[]).includes(value);
@@ -42,7 +42,7 @@ function isPermutation(value: unknown): value is SessionPaneBlock[] {
 }
 
 function load(): readonly SessionPaneBlock[] {
-  return parseInspectorSessionOrder(readStoredRaw());
+  return parseSessionDetailsOrder(readStoredRaw());
 }
 
 function readStoredRaw(): string | null {
@@ -54,7 +54,7 @@ function readStoredRaw(): string | null {
 }
 
 /** Parse + validate: only a full permutation of SESSION_PANE_BLOCKS; anything else falls back to the default. */
-export function parseInspectorSessionOrder(raw: string | null): readonly SessionPaneBlock[] {
+export function parseSessionDetailsOrder(raw: string | null): readonly SessionPaneBlock[] {
   if (raw === null) return DEFAULT_SESSION_PANE_ORDER;
   let parsed: unknown;
   try {
@@ -82,11 +82,11 @@ function equalsDefault(candidate: readonly SessionPaneBlock[]): boolean {
 }
 
 /** The pane's current block order; identity is stable until the order changes. */
-export function useInspectorSessionOrder(): readonly SessionPaneBlock[] {
+export function useSessionDetailsOrder(): readonly SessionPaneBlock[] {
   return useSyncExternalStore(subscribe, () => order);
 }
 
-export function setInspectorSessionOrder(next: readonly SessionPaneBlock[]): void {
+export function setSessionDetailsOrder(next: readonly SessionPaneBlock[]): void {
   if (!isPermutation(next)) return;
   order = [...next];
   try {
@@ -98,7 +98,7 @@ export function setInspectorSessionOrder(next: readonly SessionPaneBlock[]): voi
   emit();
 }
 
-export function resetInspectorSessionOrder(): void {
+export function resetSessionDetailsOrder(): void {
   order = DEFAULT_SESSION_PANE_ORDER;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
@@ -108,6 +108,6 @@ export function resetInspectorSessionOrder(): void {
   emit();
 }
 
-export function inspectorSessionOrderIsDefault(): boolean {
+export function sessionDetailsOrderIsDefault(): boolean {
   return equalsDefault(order);
 }

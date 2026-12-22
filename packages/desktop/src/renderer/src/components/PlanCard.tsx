@@ -7,7 +7,7 @@ import { Chip, Disclosure, Label, Panel } from "./ui";
 
 /**
  * Inline record of a plan proposal in the transcript (issue #93). The
- * PlanReview modal and the rail's PlansPane stay the review surfaces —
+ * PlanReview modal and the session card's PlansPage stay the review surfaces —
  * this card is the chronological trace, collapsed by default.
  *
  * Historical content uses the SAME corrected transforms as live review, and

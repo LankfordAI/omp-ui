@@ -361,22 +361,30 @@ The mint token reserved for agent liveness and success (ADR-0004). Spending it
 on chrome destroys the property that a glance answers "is it working?".
 _Avoid_: primary colour, brand colour, green
 
-**Inspector rail**:
-The right-hand strip in an rpc-ui tab: four labelled group buttons — Work
-(Todos, Agents, Jobs), Review (Plans, Diffs), Ask (Side questions),
-Info (Session) — over seven panes. The strip is the permanent posture:
-pressing a group opens its pane beside it, with a tab row for the group's
-members (a single-member group has none); re-pressing the active group (or
-the pane's close control) dismisses it. A group's badge is the sum of its
-members' counts, and each member tab carries its own. Remembers the selected
-group and each group's member per tab. A chat tab drops Plans and Diffs, so
-Review is hidden there.
-_Avoid_: right sidebar, panel, drawer
+**Session card**:
+The floating card at the top right of an rpc-ui tab's transcript, one per
+session. Its main card shows the machine and its load, Open in, branch, Commit,
+changes, and agents. Todos, Agents, Jobs, Plans, Swarm, Side questions, and
+Session details open as pages inside it, and the page is remembered per session
+until the app restarts. It docks beside the transcript when 560px of reading
+column is left for the prose. Otherwise the title bar's Session card button
+opens it as a popover, and the compact shell shows it as a right-side sheet.
+While it is hidden, the button carries a copper count of things waiting on the
+user, else a dot while agents run. A chat has no branch, Commit, changes, or
+Plans page (ADR-0114).
+_Avoid_: right sidebar, inspector, HUD menu
+
+**Commit request**:
+The prompt the **Session card** or the Diff pane sends to a session's agent to
+commit every uncommitted change in its checkout, optionally pushing and opening
+a pull request. omp-ui runs no git itself. Asked for during a turn, while
+messages are queued, or while subagents run, it waits and can be cancelled.
+_Avoid_: auto-commit, git action
 
 **Side question**:
 An OMP `/btw` exchange asked against the live session's context without
 entering the main transcript or any later turn. A native tab shows them in the
-**Inspector rail**'s _Side questions_ pane (one running at a time, follow-ups on
+**Session card**'s _Side questions_ page (one running at a time, follow-ups on
 an answered topic, history kept in the session's own `btw-history/` files so it
 survives hibernation); a terminal tab's TUI keeps OMP's own `/btw`. A file
 slash command with `side: true` frontmatter is also asked as a side question.
@@ -427,15 +435,15 @@ the host answers a question nobody asked. The one remote open target is
 _Avoid_: project switcher, launcher, project menu
 
 **Corner tools**:
-The collapsible card at the right end of the **Session HUD**'s title bar, just
+The collapsible card at the right end of the title bar of a terminal tab and
+the Welcome screen (a native tab has the **Session card** button there), just
 left of the native window controls: one icon that expands on hover or click
 into a compact card for the focused project — identity header, New session, the
 Open in VS Code / Files / Terminal targets (or **Remote VS Code open** for a
 remote checkout), and Project settings…. It surfaces the actions the **Project
 quick-open** hides behind its drill-in page; the full action list stays there.
 Pinned by a click, closed by Escape or a click-away; an unpinned card closes
-when the pointer leaves. Worktree opens stay in the **Session HUD**'s worktree
-chip. Absent in the compact shell, where there is no desktop to launch into.
+when the pointer leaves. Absent in the compact shell, where there is no desktop to launch into.
 _Avoid_: quick menu, T3 menu, HUD menu
 
 **Remote VS Code open**:
@@ -508,8 +516,8 @@ lets the agent drive the same page over a host-local endpoint it learns from
 a hidden message. It opens as a resizable split beside the native transcript
 and can take the transcript's whole column (fullscreen) with the floating
 composer kept; on compact screens it is a bottom sheet. It is a view onto the
-same live session, never a **Tab**, and not one of the **Inspector rail**'s
-panes. "Attach page to prompt" hands the composer a screenshot **Attachment**
+same live session, never a **Tab**, and not one of the **Session card**'s
+pages. "Attach page to prompt" hands the composer a screenshot **Attachment**
 plus the page URL as ordinary text. Closing it only stops the stream; the page
 lives until the session hibernates, is deleted, or switches to a terminal.
 On the local desktop app, the **Browser pane** also offers a **Firefox** source
@@ -1031,7 +1039,7 @@ fine. Application failures say "omp-ui could not verify" and stop — they
 must never send the agent to rewrite valid source.
 _Avoid_: plan lint, plan validation prompt, renderer check
 
-**Review from transcript** in Inspector rail → Review → Plans is an explicit
+**Review from transcript** in Session card → Plans is an explicit
 exact-source adoption path (issue #1158). A picker reads original entries on
 the current branch, including pre-compaction ancestors, and selects one user
 or successfully completed assistant text part and a whole-document or complete
@@ -1390,8 +1398,8 @@ cache).
 _Avoid_: allow list (the checklist UI, not the policy), permission profile,
 ACL, whitelist
 
-**Proposed plans pane**:
-The inspector rail pane (ADR-0004 vocab) that lists every plan the focus
+**Proposed plans page**:
+The **Session card** page that lists every plan the focus
 session has proposed — the live pending plan first, with review / request
 changes / dismiss / not now actions, then interrupted plans with re-present /
 dismiss, then settled plans dimmed by verdict. The list is main-process owned
@@ -1410,7 +1418,7 @@ _Avoid_: plan inbox, plan queue, plan history
 **Interrupted plan**:
 A proposed plan still awaiting a verdict whose plan review gate ended with its
 session process — an app restart, a crash, or a relaunch — so no agent is
-blocked on it (ADR-0033). The proposed plans pane offers re-present, which
+blocked on it (ADR-0033). The proposed plans page offers re-present, which
 raises a real plan review for the same file through the plan extension without
 an agent turn (preflight runs again on the file's current bytes, and the
 session enters Plan mode first if it left it), and dismiss, which stops
@@ -1418,14 +1426,15 @@ tracking it; the file stays on disk. It never blocks the session, raises no
 notification, and does not make the sidebar row read "answer needed".
 _Avoid_: orphaned plan, stale plan, lost plan, abandoned plan
 
-**Branch diff pane**:
-The inspector rail pane that shows every working-tree change on the focus
-session's project git branch — the tracked diff plus new untracked files read
-as creates, one `DiffViewer` per file. It is a repo view, not a session view:
-the rail asks the main process (`core/branch-diff.ts`, the git-only
-`getBranchDiff` channel) and renders the parsed result, so "all changes on
-the current branch" is what the user reads regardless of which session
-produced them. For a worktree session the pane diffs the working tree against
+**Branch scope**:
+The Diff pane's view of every working-tree change on the focus session's
+project git branch: the tracked diff plus new untracked files read as creates.
+Its sibling is the Turn scope, the agent's own edits. It is a repo view, not a
+session view: the pane asks the main process (`core/branch-diff.ts`, the
+git-only `getBranchDiff` channel) and renders the parsed result, so "all changes
+on the current branch" is what the user reads regardless of which session
+produced them. The **Session card**'s Changes row totals the same comparison.
+For a worktree session the pane diffs the working tree against
 `merge-base(base, HEAD)` — the branch's cut point — so committed session work
 stays visible instead of vanishing at the first commit; a "since <base>" chip
 marks that reading. Sessions without a recorded base diff against the repo's
@@ -1437,7 +1446,7 @@ unpushed commits stay visible. Committed work in a plain checkout therefore
 never vanishes at the first commit. The plain `git diff HEAD` reading remains
 for a detached HEAD and for a branch with neither a different default nor a
 resolvable upstream.
-_Avoid_: per-session diff log, file edit history
+_Avoid_: branch diff pane, per-session diff log, file edit history
 
 **Worktree session**:
 A session whose omp process runs in a dedicated git worktree of its project —
@@ -1447,7 +1456,7 @@ at its empty-transcript hero, the cut is offered directly: the composer's
 branch chip worktree section, whose create button mints the checkout on
 demand, or the first prompt does. `projectCwd` still names the
 project (the row's project label, parameter memory); the worktree is the
-session's effective working tree, so the branch diff pane, branch chip,
+session's effective working tree, so the Diff pane, branch chip,
 @-picker, console shell and MCP manager all read it. omp resolves
 project-scope config from its cwd, so the checkout carries a `.omp` symlink
 to the project's own directory (issue #325) — one source of truth, no copy to
@@ -1580,7 +1589,7 @@ membership in that live session at runtime — session-local, never a config
 write, never a restart, and confirmed only by the snapshot omp publishes.
 Scope and session are captured at open and never retargeted by focus, and
 the roster describes the main session even while a subagent view is shown.
-It is a viewer, not a package manager, and not an inspector rail pane. A
+It is a viewer, not a package manager, and not a session card page. A
 catalog row states which layer its switch flips. The roster's coverage is
 runtime-only: skill files the session never loaded, and tools registered
 only by other sessions, are not represented, while a loaded skill hidden
@@ -1629,8 +1638,8 @@ _Avoid_: avatar, logo, favicon (the favicon is one source, not the term)
 The Settings → Memory surface configures omp's memory backend and recall
 behavior and summarizes resolved bank locations for the focused project. It is
 the only memory surface omp-ui has: there is no memory browse or edit surface
-at all, only that resolved-bank summary. The inspector rail deliberately
-exposes no Memory pane while omp has no narrow, typed runtime surface for the
+at all, only that resolved-bank summary. The session card deliberately
+exposes no Memory page while omp has no narrow, typed runtime surface for the
 memories injected into a session; omp-ui neither substitutes the project/global
 bank view nor parses the full system prompt. The browse and edit channels were
 removed in #330, leaving `memory:overview` as the sole memory channel.
@@ -1735,7 +1744,7 @@ _Avoid_: knowledge routing, docs home, vault target
 **Vault note**:
 A markdown note inside a registered vault, whichever hand wrote it. One the
 agent wrote carries a **Provenance stamp**; an edit of a note it did not
-create is marked as such. The inspector rail's Session pane lists the Vault
+create is marked as such. The session card's Session details page lists the Vault
 notes touched this session under "Vault notes".
 _Avoid_: page, doc, entry
 
@@ -2184,7 +2193,7 @@ _Avoid_: margin note, sidebar label, avatar
 
 **Glass chrome**:
 The Settings → Appearance step (Off / Subtle / Frosted) that lets chrome
-planes — title bar, sidebar, inspector rail, composer card, sheets, modals —
+planes — title bar, sidebar, composer card, sheets, modals —
 composite at reduced opacity with a backdrop blur, over an achromatic wash
 under the app or the theme's **backdrop**. Text is never filtered; the
 transcript's reading plane and xterm hosts stay opaque, except that over a
@@ -2205,7 +2214,7 @@ _Avoid_: hotkey profile, keymap, accelerator
 
 **Compact shell**:
 The renderer's layout below 900 pixels wide, for phones, foldables and narrow
-windows: a nav row replaces the title bar, the inspector rail, session actions
+windows: a nav row replaces the title bar, the session card, session actions
 and prompt options become sheets, and the composer sits in flow. Below 600
 pixels in either dimension the sidebar is the sessions sheet; at 600 or more in
 both it stays docked beside the transcript, and on a foldable in book posture it
@@ -2283,7 +2292,7 @@ An owned native `rpc-ui` session spawned as a non-coordinator member (`role: "wo
 or `"verifier"`) of a *swarm*. Mutating workers default to isolated git worktrees;
 verifiers default to the shared checkout. Omitted from top-level sidebar sections
 while attached to a swarm and surfaced through the *swarm tether*, the Attention
-stack while awaiting human input, and the Swarm stage / Inspector rail.
+stack while awaiting human input, and the Swarm stage / Session card.
 _Avoid_: subagent, vibe worker, background job
 
 **Swarm tether**:
@@ -2317,7 +2326,7 @@ One entry in OMP's async job manager for a *live session*: an async `bash`
 command, a background `task` subagent, an eval agent, or other work that runs
 past the tool call that started it, identified by OMP's job id (`bg_N`, or the
 subagent's id). omp-ui reads and cancels them through a per-lineage generated
-bridge and shows them in the **Inspector rail**'s _Jobs_ pane; OMP owns them
+bridge and shows them in the **Session card**'s _Jobs_ page; OMP owns them
 and evicts a finished one shortly after its result is delivered. A named
 `bash` service is daemon-supervised and is not a background job.
 _Avoid_: process, service, task (the `task` tool is one job type), worker
@@ -2353,7 +2362,7 @@ autoresearch session
 **Lab**:
 The main-pane surface that lists every project's **Experiments** with progress
 cards, and shows one experiment's runs, notes, and controls in a detail view.
-Deliberately not a **Tab** and not one of the **Inspector rail**'s panes:
+Deliberately not a **Tab** and not one of the **Session card**'s pages:
 opening it hides the tab column, and activating any tab closes it. Reached from
 a project page in the **Project quick-open**, the command palette, the Session HUD's
 autoresearch chip, or `/autoresearch lab`.

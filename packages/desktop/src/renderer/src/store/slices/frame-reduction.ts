@@ -88,6 +88,7 @@ import {
   parseSessionStats,
 } from "../../lib/rpc-types";
 import { reduceSubagentFrame, SUBAGENT_BUFFER_CAP, subagentKey } from "../../lib/subagent-events";
+import { noteSubagentLifecycle } from "../../lib/subagent-roster";
 import { isCouncilTaskItem } from "../../lib/council-waves";
 import { ensureSpawnChanges } from "../../lib/subagent-changes";
 import {
@@ -900,6 +901,11 @@ export function createFrameReductionSlice(
             if (!suppressCouncilMarker) {
               m.appendItem(tabId, markerItem(label, "copper"));
             }
+          }
+          if (type === "subagent_lifecycle" && status !== undefined) {
+            m.patchRpc(tabId, {
+              subagentRuns: noteSubagentLifecycle(tab.subagentRuns, key, status, Date.now()),
+            });
           }
           // Per-agent buffer for the subagent view and the Agents pane
           // roster (issue #63). Identity return means the frame added

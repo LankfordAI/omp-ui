@@ -47,16 +47,12 @@ export function useSplitSlot(tabId: string | null): SplitSlot | null {
 export function useDesktopPanelWidths(tabId: string): DesktopPanelWidths {
   const viewportWidth = useViewportWidth();
   const sidebarWidth = useStore((s) => s.sidebarWidth);
-  const inspectorWidth = useStore((s) => s.inspectorWidth);
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
-  const inspectorOpen = useStore((s) => s.inspectorOpen);
   const split = useSplitSlot(tabId);
   return resolveDesktopPanelWidths({
     viewportWidth,
     sidebarWidth,
-    inspectorWidth,
     sidebarCollapsed,
-    inspectorOpen,
     split,
   });
 }

@@ -60,7 +60,7 @@ function runtime(patch: Partial<RpcTabState> = {}): RpcTabState {
   return {
     status: "ready", items: [], transcriptRevision: 0, todos: [], model: null, availableModels: [], commands: [],
     activeTurnKeywords: [],
-    session: emptySessionRuntime(), stats: null, subagents: [], subagentItems: {}, selectedSubagent: null,
+    session: emptySessionRuntime(), stats: null, subagents: [], subagentItems: {}, subagentRuns: {}, selectedSubagent: null,
     subagentMarkers: new Map(), stallCount: 0, extensionStatus: {},
     extensionQueue: [], busy: false, initialPrompt: null,
     hasRenamed: true, titleAttempt: null, plan: null, planReview: null, planText: null, planHtml: null, planDeferred: false,
@@ -228,9 +228,9 @@ describe("compact App shell", () => {
     const sessions = document.body.querySelector<HTMLButtonElement>('button .sr-only')?.parentElement as HTMLButtonElement;
     act(() => sessions.click());
     expect(useStore.getState().compactSurface).toBe("sessions");
-    const inspector = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("Inspector"))!;
-    act(() => inspector.click());
-    expect(useStore.getState().compactSurface).toBe("inspector");
+    const card = document.body.querySelector<HTMLButtonElement>("[data-session-card-button]")!;
+    act(() => card.click());
+    expect(useStore.getState().compactSurface).toBe("session-card");
     act(() => useStore.setState({ activeTabId: "pty" }));
     expect(useStore.getState().compactSurface).toBeNull();
     act(() => { useStore.getState().showCompactSurface("sessions"); fireMedia(COMPACT_SHELL_QUERY, false); });
@@ -251,9 +251,9 @@ describe("compact App shell", () => {
     expect(useStore.getState().compactSurface).toBe("browser-pane");
   });
 
-  it("shows aggregate inspector badges and keeps every tab mounted", () => {
+  it("badges the session card button with the pending plan and keeps every tab mounted", () => {
     renderApp();
-    expect(document.body.textContent).toContain("3");
+    expect(document.body.querySelector("[data-session-card-badge]")?.textContent).toBe("1");
     expect(document.body.querySelector('[data-rpc-tab="rpc"]')).not.toBeNull();
     expect(document.body.querySelector('[data-terminal-tab="pty"]')).not.toBeNull();
     expect(document.body.querySelector('[data-terminal-tab="pty"]')?.parentElement?.style.display).toBe("none");
@@ -751,7 +751,7 @@ describe("Agents workspace", () => {
     expect(useStore.getState().compactSurface).toBe("browser-pane");
   });
 
-  it("dismisses the compact drawer, hides Inspector, and cannot resurrect the view on re-enable", async () => {
+  it("dismisses the compact drawer, hides the session card button, and cannot resurrect the view on re-enable", async () => {
     useStore.setState({ state: enabled });
     renderApp();
     act(() => useStore.getState().showCompactSurface("sessions"));
@@ -759,12 +759,12 @@ describe("Agents workspace", () => {
     await settleLazy();
     expect(useStore.getState().compactSurface).toBeNull();
     expect(document.querySelector("nav")?.textContent).toContain("Agents");
-    expect(document.querySelector("nav")?.textContent).not.toContain("Inspector");
+    expect(document.querySelector("nav [data-session-card-button]")).toBeNull();
     act(() => useStore.setState({ state: backendState({ persistentAgentsEnabled: false }) }));
     expect(useStore.getState().agentsView).toBeNull();
     act(() => useStore.setState({ state: enabled }));
     expect(document.body.textContent).not.toContain("Work queue");
-    expect(document.querySelector("nav")?.textContent).toContain("Inspector");
+    expect(document.querySelector("nav [data-session-card-button]")).not.toBeNull();
   });
 });
 

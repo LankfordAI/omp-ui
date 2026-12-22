@@ -51,7 +51,7 @@ export function SwarmMemberDrawer({
   const [expandedBriefs, setExpandedBriefs] = useState<Record<number, boolean>>({});
   const [editingModel, setEditingModel] = useState(false);
   const openSession = useStore((s) => s.openSession);
-  const focusRailPane = useStore((s) => s.focusRailPane);
+  const openSessionCard = useStore((s) => s.openSessionCard);
   const setSwarmMemberModel = useStore((s) => s.setSwarmMemberModel);
   const { instanceId, catalog, availableModels, ensureCatalog } = useSwarmModelCatalog(tabId);
   const isEphemeral = useStore(
@@ -265,8 +265,8 @@ export function SwarmMemberDrawer({
             Message
           </Button>
         )}
-        <Button size="xs" variant="ghost" onClick={() => focusRailPane(tabId, "swarm")}>
-          Open Swarm pane
+        <Button size="xs" variant="ghost" onClick={() => openSessionCard(tabId, "swarm")}>
+          Open Swarm page
         </Button>
       </div>
       </aside>

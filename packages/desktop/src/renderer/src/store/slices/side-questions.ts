@@ -273,9 +273,9 @@ export function createSideQuestionsSlice(
     line: string,
   ): Promise<void> => {
     const question = line.trim().replace(/^\/btw\b/, "").trim();
-    // The pane is the surface: no transcript row for either form, and the
-    // pane opens first so the answer streams into a visible card.
-    get().focusRailPane(tabId, "btw");
+    // The page is the surface: no transcript row for either form, and the
+    // page opens first so the answer streams into a visible card.
+    get().openSessionCard(tabId, "btw");
     if (question === "") {
       await refreshSideQuestions(tabId);
       return;
@@ -300,7 +300,7 @@ export function createSideQuestionsSlice(
     question: string,
   ): Promise<boolean> => {
     if (question.trim() === "") return false;
-    get().focusRailPane(tabId, "btw");
+    get().openSessionCard(tabId, "btw");
     if (
       !supportsNativeBtw(get().rpc[tabId]?.capabilities?.ompVersion ?? null)
     ) {
@@ -324,8 +324,8 @@ export function createSideQuestionsSlice(
     name: string,
     args: string,
   ): Promise<void> => {
-    // The pane is the surface, opened first like /btw (issue #775).
-    get().focusRailPane(tabId, "btw");
+    // The page is the surface, opened first like /btw (issue #775).
+    get().openSessionCard(tabId, "btw");
     if (args.length > BTW_QUESTION_CHAR_LIMIT) {
       refuseSideQuestion(
         tabId,

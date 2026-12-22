@@ -63,7 +63,7 @@ afterEach(() => {
 describe("RemoteShell", () => {
   it("blocks desktop-only compact surfaces on remote surface", () => {
     stubViewport(471, 744);
-    const blocked = ["inspector", "browser-pane", "device-pane", "diff-pane", "editor-pane"] as const;
+    const blocked = ["session-card", "browser-pane", "device-pane", "diff-pane", "editor-pane"] as const;
     for (const surface of blocked) {
       useStore.getState().showCompactSurface(surface);
       expect(useStore.getState().compactSurface).toBeNull();

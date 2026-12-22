@@ -325,17 +325,13 @@ function VibeChip({
   tabId: string;
   className?: string;
 }) {
-  const setInspectorOpen = useStore((s) => s.setInspectorOpen);
-  const focusRailPane = useStore((s) => s.focusRailPane);
+  const openSessionCard = useStore((s) => s.openSessionCard);
   const working = vibeWorkLive(vibe);
   const title = working ? `vibe: ${vibe.workers.length} worker(s), work in flight` : vibe.workers.length > 0 ? `vibe: ${vibe.workers.length} worker(s) at rest` : "vibe mode on, no workers yet";
   return (
     <button
       type="button"
-      onClick={() => {
-        setInspectorOpen(true);
-        focusRailPane(tabId, "agents");
-      }}
+      onClick={() => openSessionCard(tabId, "agents")}
       title={`${title}. ${"open the worker roster"}`}
       aria-label={title}
       className={cn("shrink-0 rounded border border-transparent", className)}
@@ -364,8 +360,7 @@ function JobsChip({
   tabId: string;
   className?: string;
 }) {
-  const setInspectorOpen = useStore((s) => s.setInspectorOpen);
-  const focusRailPane = useStore((s) => s.focusRailPane);
+  const openSessionCard = useStore((s) => s.openSessionCard);
   const title = `${count} background job(s) running`;
   const figure = glance !== null && glance.widget !== null ? jobWidgetFigure(glance.widget) : null;
   const glanceTitle =
@@ -376,10 +371,7 @@ function JobsChip({
   return (
     <button
       type="button"
-      onClick={() => {
-        setInspectorOpen(true);
-        focusRailPane(tabId, "jobs");
-      }}
+      onClick={() => openSessionCard(tabId, "jobs")}
       title={glanceTitle !== null ? `${title}. ${glanceTitle}. ${openTitle}` : `${title}. ${openTitle}`}
       aria-label={title}
       className={cn("shrink-0 rounded border border-transparent", className)}
@@ -2345,7 +2337,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // 12px chip and the composer's 14px pill. The pill owns mode (it is where
   // mode is set), so the header no longer restates it. An exceptional Plan
   // still reads in the pill's iris `plan` segment, the plan card in the
-  // transcript, and the Review group of the inspector rail.
+  // transcript, and the session card's Plans row.
   // `available:true` is emitted for both on and off sessions (off reports
   // configured:false), so the record flag alone was the gate — and it can be
   // stale after an advisor-toggle relaunch. The extension's `configured` is

@@ -13,7 +13,7 @@ This documentation covers installing, using, configuring, troubleshooting, devel
 ## Task guides
 
 - [Getting started](getting-started.md) installs the supported Linux AppImage and walks through the first project and session.
-- [User guide](user-guide.md) explains projects, owned sessions, tabs, session controls, plan review, worktree sessions, and the inspector rail.
+- [User guide](user-guide.md) explains projects, owned sessions, tabs, session controls, plan review, worktree sessions, and the Session card.
 - [Settings](settings.md) covers app preferences, provider credentials, the managed omp binary, memory, themes, and session defaults.
 - [Remote access](remote-access.md) configures the browser client, authentication, network binding, and HTTPS expectations.
 - [Remote instances](remote-instances.md) joins other omp-ui apps as remote instances: their sessions in this sidebar's list and their projects in the project quick-open, what crosses and what stays host-local, reconnection, and credential storage.

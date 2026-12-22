@@ -733,6 +733,7 @@ function freshRpcTabState(
     stats: null,
     subagents: [],
     subagentItems: {},
+    subagentRuns: {},
     selectedSubagent: null,
     browserPane: freshBrowserPaneView(),
     devicePane: freshDevicePaneView(),

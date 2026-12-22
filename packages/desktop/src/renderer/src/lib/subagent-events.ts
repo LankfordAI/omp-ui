@@ -25,6 +25,8 @@ export function subagentKey(frame: unknown): string {
   const progress = field(payload, "progress");
   return (
     strField(payload, "id") ??
+    // A detached agent's progress frames carry the id only here.
+    strField(progress, "id") ??
     strField(payload, "agent") ??
     strField(progress, "agent") ??
     "subagent"

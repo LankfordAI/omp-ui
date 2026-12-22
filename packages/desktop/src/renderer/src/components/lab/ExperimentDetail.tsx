@@ -87,7 +87,8 @@ export function ExperimentDetail({ target }: { target: Target }) {
   const stopExperiment = useStore((s) => s.stopExperiment);
   const startNewSegment = useStore((s) => s.startNewSegment);
   const openFinishWorktree = useStore((s) => s.openFinishWorktree);
-  const setInspectorOpen = useStore((s) => s.setInspectorOpen);
+  const openSessionCard = useStore((s) => s.openSessionCard);
+  const openDiffPane = useStore((s) => s.openDiffPane);
 
   const detail = cache?.detail[detailKey];
   const overviewRecord =
@@ -213,8 +214,12 @@ export function ExperimentDetail({ target }: { target: Target }) {
           {worktree && live && (
             <Button
               onClick={() => {
-                void openSession(linked.tabId);
-                setInspectorOpen(true);
+                void openSession(linked.tabId).then(() => {
+                  // A tab still booting has no Diff pane to open; the card's
+                  // Changes row is on screen instead.
+                  openSessionCard(linked.tabId, null);
+                  openDiffPane(linked.tabId, { scope: "branch" });
+                });
               }}
             >
               Branch diff
