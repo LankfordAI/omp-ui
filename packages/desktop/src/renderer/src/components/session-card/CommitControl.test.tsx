@@ -11,6 +11,7 @@ const info = {
   repoRoot: PROJECT,
   mergeInProgress: false,
   upstreamRef: null,
+  upstreamRemote: null,
   defaultRemote: "origin",
   defaultBranch: "main",
 };
@@ -85,7 +86,7 @@ describe("CommitControl", () => {
   it("offers no pull request from the default branch and no push without a remote", () => {
     const disabled = (text: string): boolean | undefined =>
       [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) => b.textContent?.trim() === text)?.disabled;
-    seed({}, { current: "main", upstreamRef: "origin/main" });
+    seed({}, { current: "main", upstreamRef: "origin/main", upstreamRemote: "origin" });
     render(1);
     act(() => button("Commit options")!.click());
     expect(disabled("Commit all and push")).toBe(false);

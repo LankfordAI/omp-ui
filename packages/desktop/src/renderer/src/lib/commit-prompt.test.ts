@@ -6,18 +6,25 @@ const input: CommitPromptInput = {
   cwd: "/repo",
   branch: "feat/x",
   upstreamRef: "origin/feat/x",
+  upstreamRemote: "origin",
   defaultRemote: "origin",
   defaultBranch: "main",
 };
 
 describe("commitPushTarget", () => {
   it("never pushes a feature branch to the default branch it was cut from", () => {
-    expect(commitPushTarget("feat/x", "origin/main")).toBeNull();
-    expect(commitPushTarget("feat/x", "origin/feat/x")).toBe("origin/feat/x");
-    expect(commitPushTarget("main", "origin/main")).toBe("origin/main");
+    const target = (branch: string, upstreamRef: string | null, upstreamRemote: string | null = "origin") =>
+      commitPushTarget(branch, { upstreamRef, upstreamRemote });
+    expect(target("feat/x", "origin/main")).toBeNull();
+    expect(target("feat/x", "origin/feat/x")).toBe("origin/feat/x");
+    expect(target("main", "origin/main")).toBe("origin/main");
+    expect(target("x", "team/fork/x", "team/fork")).toBe("team/fork/x");
     // A shared suffix is not the same branch.
-    expect(commitPushTarget("x", "origin/feat-x")).toBeNull();
-    expect(commitPushTarget("feat/x", null)).toBeNull();
+    expect(target("x", "origin/feat-x")).toBeNull();
+    expect(target("x", "origin/feat/x")).toBeNull();
+    // A local upstream (remote ".") is no push target.
+    expect(target("x", "x", ".")).toBeNull();
+    expect(target("feat/x", null, null)).toBeNull();
   });
 });
 

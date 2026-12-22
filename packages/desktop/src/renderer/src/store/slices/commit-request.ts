@@ -63,6 +63,7 @@ async function sendCommit(set: SetState, get: GetState, tabId: string, action: C
       cwd,
       branch: info.current,
       upstreamRef: info.upstreamRef,
+      upstreamRemote: info.upstreamRemote,
       defaultRemote: info.defaultRemote,
       defaultBranch: info.defaultBranch,
     }),

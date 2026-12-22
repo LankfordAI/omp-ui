@@ -96,7 +96,7 @@ export function CommitControl({
 
   const pushRefusal =
     info.defaultRemote !== null ||
-    (info.current !== null && commitPushTarget(info.current, info.upstreamRef) !== null)
+    (info.current !== null && commitPushTarget(info.current, info) !== null)
       ? null
       : "This repository has no remote to push to";
   const pullRequestRefusal =

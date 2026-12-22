@@ -8,6 +8,7 @@ export interface CommitPromptInput {
   cwd: string;
   branch: string;
   upstreamRef: string | null;
+  upstreamRemote: string | null;
   defaultRemote: string | null;
   defaultBranch: string | null;
 }
@@ -18,13 +19,16 @@ export interface CommitPromptInput {
  * its upstream, and pushing there would land the work on the default branch,
  * so only an upstream of the same name counts (git's `push.default=simple`).
  */
-export function commitPushTarget(branch: string, upstreamRef: string | null): string | null {
-  return upstreamRef?.endsWith(`/${branch}`) ? upstreamRef : null;
+export function commitPushTarget(
+  branch: string,
+  { upstreamRef, upstreamRemote }: Pick<CommitPromptInput, "upstreamRef" | "upstreamRemote">,
+): string | null {
+  return upstreamRef === `${upstreamRemote}/${branch}` ? upstreamRef : null;
 }
 
 export function commitPrompt(input: CommitPromptInput): string {
   const { action, cwd, branch, defaultRemote, defaultBranch } = input;
-  const target = commitPushTarget(branch, input.upstreamRef);
+  const target = commitPushTarget(branch, input);
   return withoutAccidentalKeywords((q) => {
     const lines = [
       `Commit all uncommitted work in this checkout: ${q.inline(cwd)}, on branch ${q.inline(branch)}.`,
