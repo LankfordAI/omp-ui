@@ -209,6 +209,7 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
             ref={panelRef}
             role="dialog"
             aria-label="Subagent models — this session"
+            data-session-card-layer=""
             tabIndex={-1}
             className="fixed z-[70] overflow-y-auto rounded-lg border border-line bg-raised p-2.5 shadow-xl"
             style={{

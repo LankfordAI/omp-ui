@@ -426,11 +426,25 @@ export function createLifecycleSlice(
         s.activeTabId !== null && gone.includes(s.activeTabId)
           ? (tabs.filter((t) => !t.hidden).at(-1)?.tabId ?? null)
           : s.activeTabId;
-      for (const id of gone) delete rpc[id];
+      const sessionCardPage = { ...s.sessionCardPage };
+      const sessionCardRoom = { ...s.sessionCardRoom };
+      const commitRequests = { ...s.commitRequests };
+      for (const id of gone) {
+        delete rpc[id];
+        delete sessionCardPage[id];
+        delete sessionCardRoom[id];
+        delete commitRequests[id];
+      }
       return {
         rpc,
         tabs,
         activeTabId,
+        sessionCardPage,
+        sessionCardRoom,
+        commitRequests,
+        ...(s.sessionCardPopover !== null && gone.includes(s.sessionCardPopover)
+          ? { sessionCardPopover: null }
+          : {}),
         exited: gone.reduce((ex, id) => dropExited(ex, id), s.exited),
         liveVoice: gone.reduce((badge, id) => dropLiveVoiceBadge(badge, id), s.liveVoice),
         hibernated: gone.reduce((hb, id) => dropHibernated(hb, id), s.hibernated),

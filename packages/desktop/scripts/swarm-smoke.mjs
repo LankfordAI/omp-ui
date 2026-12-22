@@ -753,23 +753,24 @@ const ROWS = [
     "S3",
     "Live Approvals & Steering",
     async () => {
-      // Open Inspector Rail Work group -> Swarm tab so SwarmPane is mounted live alongside SwarmStage.
-      await clickLabel(app, "Work");
+      // Open the session card's Swarm page so SwarmPane is mounted live alongside SwarmStage.
+      // Every visited tab keeps its card mounted, so only a laid-out one counts.
       await waitFor(
         () =>
           app.run(() => {
-            const rail = document.querySelector('button[aria-label="Work"]')?.closest("aside");
-            if (!rail) return false;
-            const tab = [...rail.querySelectorAll("button")].find((b) =>
-              /^Swarm(\s+\d+)?$/.test(b.innerText.replace(/\s+/g, " ").trim()),
-            );
-            if (!tab) return false;
-            if (rail.innerText.includes("Members") && rail.innerText.includes("Board")) return true;
-            tab.click();
+            const shown = (selector) =>
+              [...document.querySelectorAll(selector)].find((el) => el.getClientRects().length > 0);
+            const card = shown("[data-session-card]");
+            if (card === undefined) {
+              shown("[data-session-card-button]")?.click();
+              return false;
+            }
+            if (card.innerText.includes("Members") && card.innerText.includes("Board")) return true;
+            card.querySelector('[data-card-row="swarm"]')?.click();
             return false;
           }),
         15_000,
-        "Inspector Rail SwarmPane mounted",
+        "session card Swarm page mounted",
       );
 
       // Steer @worker from SwarmStage steer bar to trigger a bash approval prompt under always-ask.
@@ -780,7 +781,7 @@ const ROWS = [
       });
       await click(app, "Post");
 
-      // Wait for live approval surfaces (Attention stack, SwarmStage copper banner, Inspector Rail SwarmPane pill) without reload.
+      // Wait for live approval surfaces (Attention stack, SwarmStage copper banner, session card SwarmPane pill) without reload.
       const surfaces = await waitFor(async () => {
         const res = await app.run(() => {
           const attention = document.querySelector('[role="group"][aria-label^="Needs attention"]')?.innerText ?? "";
@@ -788,22 +789,22 @@ const ROWS = [
             (b) => b.innerText.replace(/\s+/g, " ").trim() === "Open @worker",
           );
           const bannerText = stageBanner?.parentElement?.innerText ?? "";
-          const railPill = [...document.querySelectorAll("button")].find((b) =>
+          const cardPill = [...document.querySelectorAll("button")].find((b) =>
             /^\d+ approvals?$/.test(b.innerText.replace(/\s+/g, " ").trim()),
           );
           return {
             attentionHasWorker: attention.length > 0,
             bannerOk: bannerText.includes("@worker is waiting on you"),
-            railPillText: railPill?.innerText.replace(/\s+/g, " ").trim() ?? null,
+            cardPillText: cardPill?.innerText.replace(/\s+/g, " ").trim() ?? null,
           };
         });
-        return res.attentionHasWorker && res.bannerOk && res.railPillText !== null ? res : null;
+        return res.attentionHasWorker && res.bannerOk && res.cardPillText !== null ? res : null;
       }, 60_000, "live approval banner, attention card, and SwarmPane pill");
 
       const awaitingShot = await shot(app, "S3-awaiting-approval");
       check(
         "Attention stack, Swarm stage copper banner, and SwarmPane pill update live without reload",
-        surfaces.attentionHasWorker && surfaces.bannerOk && surfaces.railPillText === "1 approval",
+        surfaces.attentionHasWorker && surfaces.bannerOk && surfaces.cardPillText === "1 approval",
         surfaces,
       );
 
@@ -844,18 +845,18 @@ const ROWS = [
           const banner = [...document.querySelectorAll("button")].find(
             (b) => b.innerText.replace(/\s+/g, " ").trim() === "Open @worker",
           );
-          const railPill = [...document.querySelectorAll("button")].find((b) =>
+          const cardPill = [...document.querySelectorAll("button")].find((b) =>
             /^\d+ approvals?$/.test(b.innerText.replace(/\s+/g, " ").trim()),
           );
-          return { hasBanner: banner !== undefined, hasRailPill: railPill !== undefined };
+          return { hasBanner: banner !== undefined, hasCardPill: cardPill !== undefined };
         });
-        return !res.hasBanner && !res.hasRailPill ? res : null;
+        return !res.hasBanner && !res.hasCardPill ? res : null;
       }, 15_000, "approval pill and banner cleared");
 
       const clearedShot = await shot(app, "S3-approval-cleared");
       check(
         "Answering approval prompt clears copper banner and SwarmPane pill immediately",
-        !cleared.hasBanner && !cleared.hasRailPill,
+        !cleared.hasBanner && !cleared.hasCardPill,
         cleared,
       );
       return [awaitingShot, clearedShot];

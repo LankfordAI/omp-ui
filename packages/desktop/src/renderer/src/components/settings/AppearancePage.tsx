@@ -520,7 +520,7 @@ export function DisplaySection() {
       <div className="mt-4 border-t border-line-soft pt-3">
         <h3 className="text-base font-semibold text-ink">Glass chrome</h3>
         <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
-          Lets the sidebar, rail, title bar, composer card, and dialogs show a soft backdrop through them. Text is never blurred; terminals stay opaque.
+          Lets the sidebar, title bar, composer card, and dialogs show a soft backdrop through them. Text is never blurred; terminals stay opaque.
         </p>
         <div className="mt-2 grid grid-cols-3 gap-2">
           {GLASS_CHROME_STEPS.map((g) => {

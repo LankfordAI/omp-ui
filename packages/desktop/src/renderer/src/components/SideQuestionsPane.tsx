@@ -22,7 +22,7 @@ import { Markdown } from "./Markdown";
 import { Button, Chip, Empty, IconButton, IconRefresh, type Tone } from "./ui";
 
 /**
- * The Side questions rail pane (issue #682, native since #775): the `/btw`
+ * The Side questions page (issue #682, native since #775): the `/btw`
  * exchanges asked against this session's context, none of which enter the
  * transcript. omp's native `btw` commands and the `btw_delta`/`btw_record`
  * frames build the snapshot; this pane only asks, cancels, and displays. A

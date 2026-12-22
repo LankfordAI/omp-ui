@@ -43,7 +43,8 @@ describe("desktop view state", () => {
         exited: {},
         activeTabId: "c",
         sidebarWidth: 416,
-        inspectorWidth: 256,
+        sessionCardWidth: 400,
+        sessionCardPinned: false,
         browserPaneWidth: 720,
         devicePaneWidth: 640,
         diffViewLayout: "split",
@@ -55,7 +56,7 @@ describe("desktop view state", () => {
 
     expect(saveDesktopView(window.localStorage, snapshot)).toBe(true);
     expect(snapshot.sidebarWidth).toBe(416);
-    expect(snapshot.inspectorWidth).toBe(256);
+    expect(snapshot).toMatchObject({ sessionCardWidth: 400, sessionCardPinned: false });
     expect(snapshot.diffViewLayout).toBe("split");
     expect(loadDesktopView(window.localStorage)).toEqual(snapshot);
   });
@@ -72,7 +73,8 @@ describe("desktop view state", () => {
         exited: {},
         activeTabId: "z",
         sidebarWidth: 272,
-        inspectorWidth: 304,
+        sessionCardWidth: 304,
+        sessionCardPinned: true,
         browserPaneWidth: 560,
         devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
         diffViewLayout: "unified",
@@ -90,7 +92,8 @@ describe("desktop view state", () => {
         exited: {},
         activeTabId: "t",
         sidebarWidth: 272,
-        inspectorWidth: 304,
+        sessionCardWidth: 304,
+        sessionCardPinned: true,
         browserPaneWidth: 560,
         devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
         diffViewLayout: "unified",
@@ -102,22 +105,22 @@ describe("desktop view state", () => {
   });
 
   it("version gate: equal non-null versions do NOT restore", () => {
-    const saved: DesktopViewStateV1 = { schemaVersion: 1, appVersion: "1.0.0", tabIds: [], activeTabId: null, sidebarWidth: 272, inspectorWidth: 304, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" };
+    const saved: DesktopViewStateV1 = { schemaVersion: 1, appVersion: "1.0.0", tabIds: [], activeTabId: null, sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" };
     expect(shouldRestoreDesktopView(saved, "1.0.0")).toBe(false);
   });
 
   it("version gate: differing non-null versions DO restore", () => {
-    const saved: DesktopViewStateV1 = { schemaVersion: 1, appVersion: "1.0.0", tabIds: [], activeTabId: null, sidebarWidth: 272, inspectorWidth: 304, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" };
+    const saved: DesktopViewStateV1 = { schemaVersion: 1, appVersion: "1.0.0", tabIds: [], activeTabId: null, sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" };
     expect(shouldRestoreDesktopView(saved, "1.1.0")).toBe(true);
   });
 
   it("version gate: a null saved appVersion never restores", () => {
-    const saved: DesktopViewStateV1 = { schemaVersion: 1, appVersion: null, tabIds: [], activeTabId: null, sidebarWidth: 272, inspectorWidth: 304, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" };
+    const saved: DesktopViewStateV1 = { schemaVersion: 1, appVersion: null, tabIds: [], activeTabId: null, sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" };
     expect(shouldRestoreDesktopView(saved, "1.1.0")).toBe(false);
   });
 
   it("version gate: a null currentVersion never restores", () => {
-    const saved: DesktopViewStateV1 = { schemaVersion: 1, appVersion: "1.0.0", tabIds: [], activeTabId: null, sidebarWidth: 272, inspectorWidth: 304, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" };
+    const saved: DesktopViewStateV1 = { schemaVersion: 1, appVersion: "1.0.0", tabIds: [], activeTabId: null, sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" };
     expect(shouldRestoreDesktopView(saved, null)).toBe(false);
   });
 
@@ -172,7 +175,8 @@ describe("desktop view state", () => {
       tabIds: ["a", "b"],
       activeTabId: "b",
       sidebarWidth: 300,
-      inspectorWidth: 250,
+      sessionCardWidth: 304,
+      sessionCardPinned: true,
       browserPaneWidth: 720,
       devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
       diffViewLayout: "unified",
@@ -188,27 +192,37 @@ describe("desktop view state", () => {
     };
     expect(parseDesktopView(JSON.stringify(base))).toMatchObject({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      inspectorWidth: 304,
+      sessionCardWidth: 304,
     });
     expect(parseDesktopView(JSON.stringify({
       ...base,
       sidebarWidth: 999,
-      inspectorWidth: 1,
+      sessionCardWidth: 9999,
       browserPaneWidth: 9999,
       devicePaneWidth: 9999,
-    }))).toMatchObject({ sidebarWidth: 512, inspectorWidth: 224, browserPaneWidth: 1600, devicePaneWidth: 900 });
+    }))).toMatchObject({ sidebarWidth: 512, sessionCardWidth: 480, browserPaneWidth: 1600, devicePaneWidth: 900 });
     expect(parseDesktopView(JSON.stringify({
       ...base,
       sidebarWidth: "bad",
-      inspectorWidth: null,
+      sessionCardWidth: null,
       browserPaneWidth: "wide",
       devicePaneWidth: Number.NaN,
     }))).toMatchObject({
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      inspectorWidth: 304,
+      sessionCardWidth: 304,
       browserPaneWidth: 560,
       devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
     });
+  });
+
+  it("starts the session card from the retired inspector width, docked", () => {
+    const base = { schemaVersion: 1, appVersion: "1.0.0", tabIds: [], activeTabId: null };
+    expect(parseDesktopView(JSON.stringify({ ...base, inspectorWidth: 400 }))).toMatchObject({
+      sessionCardWidth: 400,
+      sessionCardPinned: true,
+    });
+    // The card's own width wins once it has been saved.
+    expect(parseDesktopView(JSON.stringify({ ...base, inspectorWidth: 400, sessionCardWidth: 350 }))?.sessionCardWidth).toBe(350);
   });
 
   it("parses a v1 snapshot written before the browser pane existed with the pane default (#528)", () => {
@@ -228,7 +242,8 @@ describe("desktop view state", () => {
       tabIds: ["a"],
       activeTabId: "a",
       sidebarWidth: 300,
-      inspectorWidth: 250,
+      sessionCardWidth: 304,
+      sessionCardPinned: true,
       browserPaneWidth: BROWSER_PANE_DEFAULT_WIDTH,
       devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
       diffViewLayout: "unified",
@@ -255,7 +270,7 @@ describe("desktop view state", () => {
 
   it("round-trips the split diff layout through the snapshot (#933)", () => {
     const projected = projectDesktopView(
-      { tabs: [], exited: {}, activeTabId: null, sidebarWidth: 272, inspectorWidth: 304, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "split" },
+      { tabs: [], exited: {}, activeTabId: null, sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "split" },
       "1.0.0",
     );
     expect(projected.diffViewLayout).toBe("split");
@@ -296,7 +311,8 @@ describe("desktop view state", () => {
       tabIds: ["a", "b", "c"],
       activeTabId: null,
       sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      inspectorWidth: 304,
+      sessionCardWidth: 304,
+      sessionCardPinned: true,
       browserPaneWidth: 560,
       devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
       diffViewLayout: "unified",
@@ -315,7 +331,7 @@ describe("desktop view state", () => {
   });
 
   it("returns false without throwing when setItem throws", () => {
-    const snapshot = projectDesktopView({ tabs: [], exited: {}, activeTabId: null, sidebarWidth: 272, inspectorWidth: 304, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" }, "1.0.0");
+    const snapshot = projectDesktopView({ tabs: [], exited: {}, activeTabId: null, sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" }, "1.0.0");
     const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("storage denied");
     });
@@ -330,7 +346,7 @@ describe("desktop view state", () => {
     const storage = desktopViewStorage();
     expect(storage).not.toBeNull();
     const snapshot = projectDesktopView(
-      { tabs: [{ tabId: "t", hidden: false }], exited: {}, activeTabId: "t", sidebarWidth: 272, inspectorWidth: 304, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" },
+      { tabs: [{ tabId: "t", hidden: false }], exited: {}, activeTabId: "t", sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" },
       "1.0.0",
     );
     expect(saveDesktopView(storage!, snapshot)).toBe(true);
@@ -366,7 +382,7 @@ describe("browser view state (issue #890)", () => {
 
   const snapshot = (): DesktopViewStateV1 =>
     projectDesktopView(
-      { tabs: [{ tabId: "t", hidden: false }], exited: {}, activeTabId: "t", sidebarWidth: 272, inspectorWidth: 304, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" },
+      { tabs: [{ tabId: "t", hidden: false }], exited: {}, activeTabId: "t", sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, diffViewLayout: "unified" },
       "1.0.0",
     );
 

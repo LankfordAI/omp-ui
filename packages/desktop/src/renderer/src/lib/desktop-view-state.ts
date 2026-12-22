@@ -31,7 +31,7 @@ import {
   DIFF_PANE_DEFAULT_WIDTH,
   EDITOR_PANE_DEFAULT_WIDTH,
   clampPanelWidth,
-  INSPECTOR_DEFAULT_WIDTH,
+  SESSION_CARD_DEFAULT_WIDTH,
   SIDEBAR_DEFAULT_WIDTH,
 } from "./panel-layout";
 
@@ -53,8 +53,14 @@ export interface DesktopViewStateV1 {
   activeTabId: string | null;
   /** Expanded project sidebar width preference in CSS pixels. */
   sidebarWidth: number;
-  /** Open inspector pane width preference in CSS pixels. */
-  inspectorWidth: number;
+  /**
+   * Session card width preference in CSS pixels. Snapshots written before the
+   * card existed carry `inspectorWidth` instead; the parser starts the card
+   * from that width.
+   */
+  sessionCardWidth: number;
+  /** Whether the session card docks when it has room; absent means it does. */
+  sessionCardPinned: boolean;
   /**
    * Split browser pane width preference in CSS pixels. Absent from snapshots
    * written before the pane existed; the parser defaults it (#528).
@@ -134,10 +140,11 @@ export function parseDesktopView(raw: string | null): DesktopViewStateV1 | null 
     typeof value.sidebarWidth === "number" && Number.isFinite(value.sidebarWidth)
       ? clampPanelWidth("sidebar", value.sidebarWidth)
       : SIDEBAR_DEFAULT_WIDTH;
-  const inspectorWidth =
-    typeof value.inspectorWidth === "number" && Number.isFinite(value.inspectorWidth)
-      ? clampPanelWidth("inspector", value.inspectorWidth)
-      : INSPECTOR_DEFAULT_WIDTH;
+  const rawCardWidth = [value.sessionCardWidth, value.inspectorWidth].find(
+    (width): width is number => typeof width === "number" && Number.isFinite(width),
+  );
+  const sessionCardWidth =
+    rawCardWidth === undefined ? SESSION_CARD_DEFAULT_WIDTH : clampPanelWidth("sessionCard", rawCardWidth);
   const browserPaneWidth =
     typeof value.browserPaneWidth === "number" && Number.isFinite(value.browserPaneWidth)
       ? clampPanelWidth("browserPane", value.browserPaneWidth)
@@ -162,7 +169,8 @@ export function parseDesktopView(raw: string | null): DesktopViewStateV1 | null 
     tabIds,
     activeTabId: rawActive,
     sidebarWidth,
-    inspectorWidth,
+    sessionCardWidth,
+    sessionCardPinned: value.sessionCardPinned !== false,
     browserPaneWidth,
     devicePaneWidth,
     ...(diffPaneWidth !== undefined ? { diffPaneWidth } : {}),
@@ -237,7 +245,8 @@ export interface ProjectedView {
   exited: Record<string, number>;
   activeTabId: string | null;
   sidebarWidth: number;
-  inspectorWidth: number;
+  sessionCardWidth: number;
+  sessionCardPinned: boolean;
   browserPaneWidth: number;
   devicePaneWidth: number;
   diffPaneWidth?: number;
@@ -272,7 +281,8 @@ export function projectDesktopView(
     tabIds,
     activeTabId: view.activeTabId,
     sidebarWidth: clampPanelWidth("sidebar", view.sidebarWidth),
-    inspectorWidth: clampPanelWidth("inspector", view.inspectorWidth),
+    sessionCardWidth: clampPanelWidth("sessionCard", view.sessionCardWidth),
+    sessionCardPinned: view.sessionCardPinned,
     browserPaneWidth: clampPanelWidth("browserPane", view.browserPaneWidth),
     devicePaneWidth: clampPanelWidth("devicePane", view.devicePaneWidth),
     ...(view.diffPaneWidth !== undefined && view.diffPaneWidth !== DIFF_PANE_DEFAULT_WIDTH

@@ -262,7 +262,8 @@ const SEED_SNAPSHOT: DesktopViewStateV1 = {
   tabIds: ["pty-1", "rpc-1", "missing-1", "deleted-1"],
   activeTabId: "rpc-1",
   sidebarWidth: 416,
-  inspectorWidth: 256,
+  sessionCardWidth: 400,
+  sessionCardPinned: false,
   browserPaneWidth: 720,
   devicePaneWidth: 420,
   diffViewLayout: "split",
@@ -335,7 +336,8 @@ describe("desktop view restore across an AppImage update relaunch (issue #99)", 
     expect(st.tabs.map((t) => t.tabId)).toEqual(["pty-1", "rpc-1"]);
     expect(st.activeTabId).toBe("rpc-1");
     expect(st.sidebarWidth).toBe(416);
-    expect(st.inspectorWidth).toBe(256);
+    expect(st.sessionCardWidth).toBe(400);
+    expect(st.sessionCardPinned).toBe(false);
     expect(st.browserPaneWidth).toBe(720);
     expect(st.restoringTabs).toBe(false);
     expect(snapshots).toHaveLength(2);
@@ -417,7 +419,7 @@ describe("desktop view restore across an AppImage update relaunch (issue #99)", 
     expect(mockBackend.spawnSession).not.toHaveBeenCalled();
     expect(first.useStore.getState().restoringTabs).toBe(false);
     expect(first.useStore.getState().sidebarWidth).toBe(416);
-    expect(first.useStore.getState().inspectorWidth).toBe(256);
+    expect(first.useStore.getState().sessionCardWidth).toBe(400);
     expect(first.useStore.getState().tabs).toEqual([]);
     // The stale snapshot was replaced by the current (empty) view.
     expect(readSnapshot()).toMatchObject({ appVersion: "1.0.0", tabIds: [] });
@@ -442,7 +444,7 @@ describe("desktop view restore across an AppImage update relaunch (issue #99)", 
 
     expect(mockBackend.spawnSession).not.toHaveBeenCalled();
     expect(store.useStore.getState().sidebarWidth).toBe(416);
-    expect(store.useStore.getState().inspectorWidth).toBe(256);
+    expect(store.useStore.getState().sessionCardWidth).toBe(400);
     // The seed string is byte-for-byte untouched.
     expect(window.localStorage.getItem(DESKTOP_VIEW_STORAGE_KEY)).toBe(SEED_JSON);
   });
@@ -461,7 +463,7 @@ describe("desktop view restore across an AppImage update relaunch (issue #99)", 
 
     store.useStore.getState().setSidebarWidth(400);
     expect(spy).toHaveBeenCalledTimes(3);
-    store.useStore.getState().setInspectorWidth(260);
+    store.useStore.getState().setSessionCardWidth(360);
     expect(spy).toHaveBeenCalledTimes(4);
 
     store.useStore.setState({ tabs: [tabInfo({ tabId: "t1", mode: "rpc-ui", projectCwd: "/p/a", hidden: false })], rpc: {} });
@@ -567,13 +569,13 @@ describe("browser view restore without the version gate (issue #890)", () => {
     seedSession();
     window.localStorage.setItem(
       DESKTOP_VIEW_STORAGE_KEY,
-      JSON.stringify({ ...SEED_SNAPSHOT, sidebarWidth: 300, inspectorWidth: 260, browserPaneWidth: 600 }),
+      JSON.stringify({ ...SEED_SNAPSHOT, sidebarWidth: 300, sessionCardWidth: 360, browserPaneWidth: 600 }),
     );
     const store = await freshStore();
     await store.useStore.getState().init();
     const st = store.useStore.getState();
     expect(st.sidebarWidth).toBe(300);
-    expect(st.inspectorWidth).toBe(260);
+    expect(st.sessionCardWidth).toBe(360);
     expect(st.browserPaneWidth).toBe(600);
     // The diff layout is a cross-tab preference too (#933): same blob source.
     expect(st.diffViewLayout).toBe("split");

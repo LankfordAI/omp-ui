@@ -32,7 +32,7 @@ export const ISSUE_AREAS = [
   "Native transcript (rpc-ui)",
   "Composer",
   "Session HUD",
-  "Inspector rail",
+  "Session card",
   "Plan mode / plan review",
   "packages/core (PTY manager, rpc-ui client, session scanner)",
   "Packaging / distribution",
@@ -107,7 +107,7 @@ function issueToolParameters(): Record<string, unknown> {
       },
       description: {
         type: "string",
-        description: "bug: what went wrong (Description) — feature: the problem, not just the solution (Problem / motivation). Use omp-ui vocabulary (session, tab, lineage, inspector rail, ...).",
+        description: "bug: what went wrong (Description) — feature: the problem, not just the solution (Problem / motivation). Use omp-ui vocabulary (session, tab, lineage, session card, ...).",
       },
       steps: { type: "string", description: "bug only, required: numbered steps to reproduce." },
       expected: { type: "string", description: "bug only, required: expected behavior." },

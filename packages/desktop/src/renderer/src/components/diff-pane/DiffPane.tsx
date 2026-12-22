@@ -19,9 +19,13 @@ import {
   type DiffRow,
 } from "../../lib/omp-diff";
 import { projectKey } from "../../lib/project-key";
-import { findOwner, sessionCwd, useStore } from "../../store";
+import { useBranchDiffStat } from "../../lib/use-branch-diff-stat";
+import { findOwner, finishWorktreeTabId, sessionCwd, useStore } from "../../store";
+import { BranchChip } from "../BranchChip";
 import { DiffViewer } from "../DiffViewer";
 import { FileIcon } from "../FileIcon";
+import { CommitControl } from "../session-card/CommitControl";
+import { useTabPainting } from "../TabPaintingContext";
 import {
   Button,
   Chip,
@@ -177,7 +181,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
   const wrap = useStore((s) => s.diffViewWrap);
   const setWrap = useStore((s) => s.setDiffViewWrap);
 
-  const { cwd, base, instanceId, chat } = useStore(
+  const { cwd, base, instanceId, chat, finishTabId } = useStore(
     useShallow((s) => {
       const owner = findOwner(s.state, tabId);
       const rec = owner?.record;
@@ -186,12 +190,16 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
         base: rec?.worktree?.base ?? null,
         instanceId: owner?.instanceId ?? null,
         chat: rec?.chat === true,
+        finishTabId: finishWorktreeTabId(rec, tabId),
       };
     }),
   );
   const projKey = cwd === undefined ? undefined : projectKey(instanceId, cwd);
   const currentBranch = useStore((s) => (projKey ? s.branches[projKey]?.current : undefined));
+  const isRepo = useStore((s) => projKey !== undefined && s.branches[projKey]?.repoRoot != null);
   const branchDiffRevision = useStore((s) => (projKey ? (s.branchDiffRevision[projKey] ?? 0) : 0));
+  const refreshBranchDiff = useStore((s) => s.refreshBranchDiff);
+  const stat = useBranchDiffStat(tabId, useTabPainting());
 
   const scope = chat ? "turn" : (diffPane?.scope ?? "branch");
   const anchorId = diffPane?.anchorId ?? null;
@@ -478,15 +486,18 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
         {/* Branch metadata + refresh */}
         {scope === "branch" && branchLoad.status === "loaded" && branchLoad.repoRoot && (
           <div className="flex min-w-0 items-center gap-1">
-            <Chip mono title={branchLoad.repoRoot}>
-              {branchLoad.branch ?? "detached"}
-            </Chip>
             {branchLoad.mergeBase != null && diffBase !== null && (
               <Chip mono title={branchLoad.mergeBase}>
                 {`since ${shortBase(diffBase)}`}
               </Chip>
             )}
-            <IconButton label="Refresh branch diff" onClick={() => void refreshBranch()}>
+            {/* Bumps the revision, so the uncommitted count re-reads with the diff. */}
+            <IconButton
+              label="Refresh branch diff"
+              onClick={() => {
+                if (cwd !== undefined) refreshBranchDiff(cwd, instanceId);
+              }}
+            >
               <IconRefresh />
             </IconButton>
           </div>
@@ -554,6 +565,30 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
           <IconClose />
         </IconButton>
       </div>
+
+      {/* The checkout itself, in either scope: its branch, and Commit. Aligned
+          to the top so an open branch menu grows down without moving Commit.
+          The branch row asks for the branch, so it mounts before a repo is known. */}
+      {!chat && cwd !== undefined && (
+        <div
+          data-diff-checkout=""
+          className={cn(
+            "shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-b border-line bg-raised px-1.5 py-1",
+            isRepo ? "grid" : "hidden",
+          )}
+        >
+          <BranchChip
+            tabId={tabId}
+            projectCwd={cwd}
+            instanceId={instanceId}
+            finishTabId={finishTabId}
+            placement="flow"
+            triggerVariant="row"
+            density={posture === "sheet" ? "touch" : "desktop"}
+          />
+          <CommitControl tabId={tabId} uncommittedFiles={stat?.uncommittedFiles ?? null} variant="button" />
+        </div>
+      )}
 
       {/* Main content area */}
       <div className="flex min-h-0 flex-1">

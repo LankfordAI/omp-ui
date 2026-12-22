@@ -40,7 +40,7 @@ let root: Root | null = null;
 function runtime(queue: unknown[], ompVersion?: string | null): RpcTabState {
   return { status: "ready", items: [], transcriptRevision: 0, todos: [], model: null, availableModels: [], commands: [],
     activeTurnKeywords: [],
-    session: emptySessionRuntime(), stats: null, subagents: [], subagentItems: {}, selectedSubagent: null,
+    session: emptySessionRuntime(), stats: null, subagents: [], subagentItems: {}, subagentRuns: {}, selectedSubagent: null,
     subagentMarkers: new Map(), stallCount: 0, extensionStatus: {},
     extensionQueue: queue, busy: false, initialPrompt: null, hasRenamed: true, titleAttempt: null,
     plan: null, planReview: null, planReadiness: null, experimentProposal: null, approvalPrompt: null,

@@ -7,8 +7,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { CornerTools } from "./components/CornerTools";
 import { ImageViewerHost } from "./components/ImageViewer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { inspectorBadgeTotal } from "./lib/inspector-badges";
-import { findSwarmSummary } from "./lib/sidebar-sessions";
+import { SessionCardButton } from "./components/session-card/SessionCardButton";
 import { RoutineFocusProvider } from "./components/RoutineFocusProvider";
 import { RoutinesHostMenu } from "./components/routines/RoutinesHostMenu";
 import { OmpUpdateCard } from "./components/OmpUpdateCard";
@@ -16,7 +15,7 @@ import { SettleToast } from "./components/SettleToast";
 import { GpuCrashCard } from "./components/GpuCrashCard";
 import { BackgroundSeedToast } from "./components/BackgroundSeedToast";
 import { Sidebar } from "./components/Sidebar";
-import { Button, Chevron, IconButton, IconInspect, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
+import { Button, Chevron, IconButton, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
 import { cn } from "./lib/cn";
 import { AndroidBackTab, useAndroidBack } from "./lib/android-back";
 import { formatHotkey } from "./lib/hotkeys";
@@ -228,9 +227,12 @@ function TitleBar() {
         </>
       )}
 
-      {/* The focused project's toolbox, parked left of the caption-button
-          inset (issue #1021); it carves its own no-drag box. */}
-      {!artifactsOpen && !routinesOpen && !agentsOpen && !customizationsOpen && <CornerTools />}
+      {/* Parked left of the caption-button inset (issue #1021), each in its own
+          no-drag box: a native tab's session card, else the focused project's
+          toolbox for terminal tabs and the Welcome screen. */}
+      {!artifactsOpen && !routinesOpen && !agentsOpen && !customizationsOpen && (
+        activeTab?.mode === "rpc-ui" ? <SessionCardButton tabId={activeTab.tabId} /> : <CornerTools />
+      )}
 
       {IS_ELECTRON && OVERLAY_INSET > 0 && (
         <div className="h-full shrink-0" style={{ width: OVERLAY_INSET }} />
@@ -393,15 +395,6 @@ export default function App() {
   const toggleConsole = useStore((s) => s.toggleConsole);
   const setPlanMode = useStore((s) => s.setPlanMode);
   const activeTitle = useStore((s) => (s.activeTabId ? tabTitle(s.state, s.activeTabId) : undefined));
-  // A number, not the active runtime: a frame on the active tab must not
-  // re-render the shell (issue #867).
-  const inspectorCount = useStore((s) => {
-    const id = s.activeTabId;
-    if (id === null || s.tabs.find((tab) => tab.tabId === id)?.mode !== "rpc-ui") return 0;
-    const rec = findRecord(s.state, id);
-    const summary = rec?.swarm ? findSwarmSummary(s.state, rec.swarm.swarmId) : null;
-    return inspectorBadgeTotal(s.rpc[id], rec, summary);
-  });
   const showCompactSurface = useStore((s) => s.showCompactSurface);
   const closeCompactSurface = useStore((s) => s.closeCompactSurface);
   const compact = useCompactShell();
@@ -767,15 +760,7 @@ export default function App() {
             )}
           </span>
           {activeTab?.mode === "rpc-ui" ? (
-            <Button variant="ghost" className="relative h-11 min-w-11 justify-center px-2 text-ink-mid [app-region:no-drag]" onClick={() => showCompactSurface("inspector")}>
-              <IconInspect className="size-4" />
-              <span className="sr-only">Inspector</span>
-              {inspectorCount > 0 && (
-                <span aria-hidden className="absolute right-1 top-1.5 min-w-3.5 rounded-full bg-copper-wash px-1 text-center font-mono text-xs leading-3.5 text-copper">
-                  {inspectorCount > 99 ? "99+" : inspectorCount}
-                </span>
-              )}
-            </Button>
+            <SessionCardButton tabId={activeTab.tabId} compact />
           ) : <span className="w-11" />}
           {/* Reserve the caption-button strip so no control slides under it.
               Left undeclared, like TitleBar's: the native overlay owns the hit

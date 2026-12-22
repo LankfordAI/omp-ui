@@ -1,10 +1,6 @@
 export const SIDEBAR_DEFAULT_WIDTH = 312;
 export const SIDEBAR_MIN_WIDTH = 224;
 export const SIDEBAR_MAX_WIDTH = 512;
-export const INSPECTOR_DEFAULT_WIDTH = 304;
-export const INSPECTOR_MIN_WIDTH = 224;
-export const INSPECTOR_MAX_WIDTH = 480;
-export const INSPECTOR_STRIP_WIDTH = 60;
 export const BROWSER_PANE_DEFAULT_WIDTH = 560;
 export const BROWSER_PANE_MIN_WIDTH = 360;
 export const BROWSER_PANE_MAX_WIDTH = 1600;
@@ -17,22 +13,25 @@ export const DIFF_PANE_MAX_WIDTH = 1600;
 export const EDITOR_PANE_DEFAULT_WIDTH = 640;
 export const EDITOR_PANE_MIN_WIDTH = 360;
 export const EDITOR_PANE_MAX_WIDTH = 1600;
+export const SESSION_CARD_DEFAULT_WIDTH = 304;
+export const SESSION_CARD_MIN_WIDTH = 304;
+export const SESSION_CARD_MAX_WIDTH = 480;
+/** Gap on each side of the session card. */
+export const SESSION_CARD_INSET = 12;
 export const MAIN_CONTENT_MIN_WIDTH = 320;
 /**
  * The desktop transcript floor while no split pane shares the column
- * (issue #1042): with only sidebar + inspector competing, they used to yield
- * just after the bare 320px collapse guard, so two maxed panes could starve
- * the prose. Round 0 measured ~460px of transcript beside an open rail; now
- * the chrome gives room before the column falls under a readable measure.
- * A split pane is deliberate content, so its posture keeps the old guard.
+ * (issue #1042): the sidebar gives room, and the session card undocks, before
+ * the column falls under a readable measure. A split pane is deliberate
+ * content, so its posture keeps the bare 320px collapse guard.
  */
 export const DESKTOP_CONTENT_MIN_WIDTH = 560;
 export const PANEL_KEYBOARD_STEP = 16;
 
-/** The inspector rail's panes; InspectorRail groups them (Work, Review, Ask, Info). */
-export type RailTab = "todos" | "agents" | "jobs" | "swarm" | "session" | "plans" | "diffs" | "btw";
+/** The pages the session card opens inside itself; the main card is the absence of one. */
+export type SessionCardPage = "todos" | "agents" | "jobs" | "plans" | "btw" | "session" | "swarm";
 
-export type DesktopPanel = "sidebar" | "inspector" | "browserPane" | "devicePane" | "diffPane" | "editorPane";
+export type DesktopPanel = "sidebar" | "sessionCard" | "browserPane" | "devicePane" | "diffPane" | "editorPane";
 
 /** The panes that can take the split column beside the transcript. */
 export type SplitKind = "browserPane" | "devicePane" | "diffPane" | "editorPane";
@@ -49,10 +48,10 @@ const PANEL_BOUNDS = {
     min: SIDEBAR_MIN_WIDTH,
     max: SIDEBAR_MAX_WIDTH,
   },
-  inspector: {
-    defaultWidth: INSPECTOR_DEFAULT_WIDTH,
-    min: INSPECTOR_MIN_WIDTH,
-    max: INSPECTOR_MAX_WIDTH,
+  sessionCard: {
+    defaultWidth: SESSION_CARD_DEFAULT_WIDTH,
+    min: SESSION_CARD_MIN_WIDTH,
+    max: SESSION_CARD_MAX_WIDTH,
   },
   browserPane: {
     defaultWidth: BROWSER_PANE_DEFAULT_WIDTH,
@@ -85,19 +84,15 @@ export function clampPanelWidth(panel: DesktopPanel, value: number): number {
 export interface DesktopPanelWidthsInput {
   viewportWidth: number;
   sidebarWidth: number;
-  inspectorWidth: number;
   sidebarCollapsed: boolean;
-  inspectorOpen: boolean;
   /** The pane taking a split column beside the transcript, or null when none does. */
   split: SplitSlot | null;
 }
 
 export interface DesktopPanelWidths {
   sidebarWidth: number;
-  inspectorWidth: number;
   splitWidth: number;
   sidebarAllowedMax: number;
-  inspectorAllowedMax: number;
   splitAllowedMax: number;
   /**
    * False when the split budget cannot hold the split pane at its minimum
@@ -109,41 +104,30 @@ export interface DesktopPanelWidths {
 
 /**
  * Resolves committed preferences against the shared desktop width budget.
- * The inspector yields first, then the project sidebar, then the split pane.
- * Permanent chrome and the transcript reserve are never counted as resizable
- * space.
+ * The project sidebar yields first, then the split pane. The transcript
+ * reserve is never counted as resizable space.
  */
 export function resolveDesktopPanelWidths({
   viewportWidth,
   sidebarWidth,
-  inspectorWidth,
   sidebarCollapsed,
-  inspectorOpen,
   split,
 }: DesktopPanelWidthsInput): DesktopPanelWidths {
   const viewport = Number.isFinite(viewportWidth) ? Math.max(0, viewportWidth) : 0;
   const sidebarPreference = clampPanelWidth("sidebar", sidebarWidth);
-  const inspectorPreference = clampPanelWidth("inspector", inspectorWidth);
   const splitBounds = split === null ? null : PANEL_BOUNDS[split.kind];
   // No split pane means the column is prose: it keeps its readable measure.
   // A split pane is deliberate content beside the transcript, so only the
   // bare collapse guard applies (issue #1042).
   const contentMin = split === null ? DESKTOP_CONTENT_MIN_WIDTH : MAIN_CONTENT_MIN_WIDTH;
-  const fixed = contentMin + INSPECTOR_STRIP_WIDTH;
-  const variableBudget = Math.max(0, viewport - fixed);
+  const variableBudget = Math.max(0, viewport - contentMin);
 
   // The variable set: every open/expanded pane at its preference, reduced in
-  // yield order (inspector, sidebar, split pane) down to its minimum until
+  // yield order (sidebar, split pane) down to its minimum until
   // the set fits the budget. A pane outside the set contributes 0.
   let effectiveSidebar = sidebarCollapsed ? 0 : sidebarPreference;
-  let effectiveInspector = inspectorOpen ? inspectorPreference : 0;
   let effectiveSplit = split === null ? 0 : clampPanelWidth(split.kind, split.width);
-  let overflow = Math.max(0, effectiveSidebar + effectiveInspector + effectiveSplit - variableBudget);
-  if (inspectorOpen) {
-    const reduction = Math.min(overflow, Math.max(0, effectiveInspector - INSPECTOR_MIN_WIDTH));
-    effectiveInspector -= reduction;
-    overflow -= reduction;
-  }
+  let overflow = Math.max(0, effectiveSidebar + effectiveSplit - variableBudget);
   if (!sidebarCollapsed) {
     const reduction = Math.min(overflow, Math.max(0, effectiveSidebar - SIDEBAR_MIN_WIDTH));
     effectiveSidebar -= reduction;
@@ -153,31 +137,23 @@ export function resolveDesktopPanelWidths({
     effectiveSplit -= Math.min(overflow, Math.max(0, effectiveSplit - splitBounds.min));
   }
 
-  // Each pane's ceiling is what the budget leaves after the others' effective
-  // widths, never below its own minimum so the resize handle keeps a range.
+  // Each pane's ceiling is what the budget leaves after the other's effective
+  // width, never below its own minimum so the resize handle keeps a range.
   const sidebarAllowedMax = sidebarCollapsed
     ? SIDEBAR_MAX_WIDTH
     : Math.max(
         SIDEBAR_MIN_WIDTH,
-        Math.min(SIDEBAR_MAX_WIDTH, variableBudget - effectiveInspector - effectiveSplit),
+        Math.min(SIDEBAR_MAX_WIDTH, variableBudget - effectiveSplit),
       );
-  const inspectorAllowedMax = !inspectorOpen
-    ? INSPECTOR_MAX_WIDTH
-    : Math.max(
-        INSPECTOR_MIN_WIDTH,
-        Math.min(INSPECTOR_MAX_WIDTH, variableBudget - effectiveSidebar - effectiveSplit),
-      );
-  const splitRoom = variableBudget - effectiveSidebar - effectiveInspector;
+  const splitRoom = variableBudget - effectiveSidebar;
   if (splitBounds !== null && splitRoom < splitBounds.min) {
     // The pane falls back to the column posture, so the split it reserved is
-    // not rendered: the sidebar and inspector get the budget back.
+    // not rendered: the sidebar gets the budget back.
     return {
       ...resolveDesktopPanelWidths({
         viewportWidth,
         sidebarWidth,
-        inspectorWidth,
         sidebarCollapsed,
-        inspectorOpen,
         split: null,
       }),
       splitFits: false,
@@ -190,13 +166,39 @@ export function resolveDesktopPanelWidths({
 
   return {
     sidebarWidth: effectiveSidebar,
-    inspectorWidth: effectiveInspector,
     splitWidth: effectiveSplit,
     sidebarAllowedMax,
-    inspectorAllowedMax,
     splitAllowedMax,
     splitFits: true,
   };
+}
+
+export interface SessionCardLayout {
+  /** The card can sit beside the transcript. */
+  room: boolean;
+  width: number;
+  allowedMax: number;
+}
+
+/**
+ * Where the session card fits in a transcript column `columnWidth` wide. It
+ * docks only when the transcript keeps its readable measure, and gives way
+ * before every other panel by undocking, so it takes no part in
+ * `resolveDesktopPanelWidths`. `columnFree` is false while something other
+ * than the transcript owns the column.
+ */
+export function resolveSessionCard(
+  columnWidth: number,
+  preferredWidth: number,
+  columnFree: boolean,
+): SessionCardLayout {
+  const gaps = 2 * SESSION_CARD_INSET;
+  const dockMax = Math.min(SESSION_CARD_MAX_WIDTH, columnWidth - DESKTOP_CONTENT_MIN_WIDTH - gaps);
+  const room = columnFree && dockMax >= SESSION_CARD_MIN_WIDTH;
+  const allowedMax = room
+    ? dockMax
+    : Math.max(0, Math.min(SESSION_CARD_MAX_WIDTH, columnWidth - gaps));
+  return { room, allowedMax, width: Math.min(clampPanelWidth("sessionCard", preferredWidth), allowedMax) };
 }
 
 export interface DockedSidebarWidth {

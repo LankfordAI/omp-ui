@@ -70,7 +70,7 @@ import { WorktreeBranchFields } from "./WorktreeBranchFields";
  * worktree session), while refine
  * sends the agent back to revise the draft. "Not now" or the close button
  * defers the decision without answering the gate: the agent stays paused and
- * the plan stays pending in the rail's plans tab until the user returns. Both
+ * the plan stays pending on the session card's Plans page until the user returns. Both
  * defer and refine keep the working tree read-only. Council review is a
  * refine whose follow-up asks the planner to run the session's council on the
  * plan first. It shows only when this process can launch a council.

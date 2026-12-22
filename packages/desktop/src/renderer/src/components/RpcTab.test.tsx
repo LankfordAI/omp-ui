@@ -768,26 +768,27 @@ describe("RpcTab hero slash-command replies", () => {
 
 describe("RpcTab floating composer (issue #395)", () => {
   /** Column bottom 800, float top 660 => 140px of tail clearance. */
-  function measure(): { column: HTMLElement; float: HTMLElement } {
+  function measure(): { frame: HTMLElement; float: HTMLElement } {
     const float = document.body.querySelector<HTMLElement>("[data-composer-float]")!;
     const column = float.parentElement!;
     vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ bottom: 800 } as DOMRect);
     vi.spyOn(float, "getBoundingClientRect").mockReturnValue({ top: 660 } as DOMRect);
     act(() => fireResize());
-    return { column, float };
+    // The session card sits beside the column and reads the inset too.
+    return { frame: column.parentElement!, float };
   }
 
   it("floats the composer and reserves its height as the transcript's tail inset", () => {
     seed(null); // a settled assistant item: the session is docked, not at the hero
     renderTab(true);
-    const { column, float } = measure();
+    const { frame, float } = measure();
     expect(float.className).toContain("absolute");
     // The wrapper is transparent to the pointer (its cards re-enable their
     // own) — the frosted card itself lives in Composer; its fill classes are
     // not pinned here (round-4 owner directive restored the floating card,
     // and class wording gets deleted rather than re-pinned).
     expect(float.className).toContain("pointer-events-none");
-    expect(column.style.getPropertyValue("--transcript-bottom-inset")).toBe("140px");
+    expect(frame.style.getPropertyValue("--transcript-bottom-inset")).toBe("140px");
   });
 
   it("keeps the stack in flow at the hero, where the transcript is not mounted", () => {
@@ -796,17 +797,17 @@ describe("RpcTab floating composer (issue #395)", () => {
       rpc: { ...current.rpc, [TAB]: { ...current.rpc[TAB]!, items: [] } },
     }));
     renderTab(true);
-    const { column, float } = measure();
+    const { frame, float } = measure();
     expect(float.className).not.toContain("absolute");
-    expect(column.style.getPropertyValue("--transcript-bottom-inset")).toBe("");
+    expect(frame.style.getPropertyValue("--transcript-bottom-inset")).toBe("");
   });
 
   it("keeps the stack in flow while the plan review owns the column", () => {
     seedPendingReview();
     renderTab(true);
-    const { column, float } = measure();
+    const { frame, float } = measure();
     expect(float.className).not.toContain("absolute");
-    expect(column.style.getPropertyValue("--transcript-bottom-inset")).toBe("");
+    expect(frame.style.getPropertyValue("--transcript-bottom-inset")).toBe("");
   });
 });
 

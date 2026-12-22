@@ -1,7 +1,8 @@
+import { useState } from "react";
 import { cn } from "../lib/cn";
 import type { TodoPhase, TodoTask } from "../lib/rpc-types";
 import { useStore } from "../store";
-import { Empty, Meter } from "./ui";
+import { Chevron, Empty, Meter } from "./ui";
 
 /**
  * The agent's plan. omp emits `todoPhases[] = [{ phase, tasks }]` — `tasks`,
@@ -54,6 +55,8 @@ function TaskGlyph({ status }: { status: string }) {
 export function TodoPanel({ tabId }: { tabId: string }) {
   const phases = useStore((s) => s.rpc[tabId]?.todos) ?? [];
   const setTodos = useStore((s) => s.setTodos);
+  // A phase is open until it completes; a click overrides that for the phase.
+  const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>({});
 
   if (phases.length === 0) {
     return <Empty title="No todos" hint="The agent publishes a plan here once it starts one." />;
@@ -79,25 +82,36 @@ export function TodoPanel({ tabId }: { tabId: string }) {
         const tasks = phase.tasks ?? [];
         const done = tasks.filter((t) => t.status === "completed").length;
         const progress = `${done} of ${tasks.length} complete`;
+        const name = phase.phase ?? `Phase ${pi + 1}`;
+        const key = `${pi}:${name}`;
+        const open = toggled[key] ?? done < tasks.length;
         return (
           <section key={pi}>
-            <div className="mb-1 flex items-baseline gap-2">
-              <h3 className="min-w-0 flex-1 truncate text-xs text-ink">
-                {phase.phase ?? `Phase ${pi + 1}`}
-              </h3>
-              <span
-                className="shrink-0 font-mono text-xs tabular-nums text-ink-faint"
-                title={progress}
+            <h3 className="mb-1 text-xs text-ink">
+              <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setToggled((prev) => ({ ...prev, [key]: !open }))}
+                className="flex w-full items-center gap-1.5 rounded text-left hover:text-ink-mid"
               >
-                {done}/{tasks.length}
-              </span>
-            </div>
+                <Chevron open={open} className="size-3 shrink-0 text-ink-faint" />
+                <span className="min-w-0 flex-1 truncate" title={name}>
+                  {name}
+                </span>
+                <span
+                  className="shrink-0 font-mono text-xs tabular-nums text-ink-faint"
+                  title={progress}
+                >
+                  {done}/{tasks.length}
+                </span>
+              </button>
+            </h3>
             <Meter
               fraction={tasks.length > 0 ? done / tasks.length : 0}
               className="mb-1.5"
               title={progress}
             />
-            <ul className="space-y-0.5">
+            {open && <ul className="space-y-0.5">
               {tasks.map((task, ti) => {
                 const label = STATUS_LABEL[task.status];
                 return (
@@ -125,7 +139,7 @@ export function TodoPanel({ tabId }: { tabId: string }) {
                   </li>
                 );
               })}
-            </ul>
+            </ul>}
           </section>
         );
       })}

@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { git, refArg } from "./git";
 import { readDefaultBranch } from "./branches";
-import type { BranchDiff, BranchFileLines } from "./types";
+import type { BranchDiff, BranchDiffStat, BranchFileLines } from "./types";
 
 // Git is a plain child_process here (core/git.ts) — this module is
 // transport-agnostic Node, exactly like pty.ts and title-model.ts. The
@@ -45,11 +45,12 @@ interface BaseDiff {
 async function diffFromFirstBase(
   root: string,
   candidates: readonly string[],
+  format: readonly string[],
 ): Promise<BaseDiff | null> {
   for (const candidate of candidates) {
     try {
       const mergeBase = (await git(root, ["merge-base", refArg(candidate), "HEAD"])).trim();
-      const diff = await git(root, ["diff", mergeBase, "--no-ext-diff"]);
+      const diff = await git(root, ["diff", ...format, mergeBase, "--no-ext-diff"]);
       return { mergeBase, baseRef: candidate, diff };
     } catch {
       // Next candidate; the caller falls back to `git diff HEAD`.
@@ -74,87 +75,76 @@ async function readUpstreamRef(root: string): Promise<string | null> {
   }
 }
 
-/**
- * Working-tree state of the project's git repo: the active branch name, the
- * tracked diff, and new untracked files read as creates. The tracked diff is
- * taken in one pass (commits + staged + unstaged) from the first base on a
- * four-rung ladder (issue #711): the recorded worktree `base`, as
- * `merge-base(base, HEAD)`; else, on a named branch, the repo's default
- * branch when this branch is not it, as `merge-base(default, HEAD)`; else
- * the branch's configured upstream, as `merge-base(upstream, HEAD)`, so
- * unpushed commits on the default branch stay visible; else plain
- * `git diff HEAD` (staged + unstaged). An unresolvable rung falls to the
- * next; a recorded base that fails goes straight to `git diff HEAD`.
- * Projects outside any git repo resolve to all-null fields — a no-repo
- * state, not an error.
- */
-export async function readBranchDiff(
+/** The repo root holding `projectCwd` and its branch (null when detached); null outside a repo. */
+async function readRepoHead(
   projectCwd: string,
-  base: string | null = null,
-): Promise<BranchDiff> {
-  const empty: BranchDiff = {
-    branch: null,
-    repoRoot: null,
-    diff: "",
-    untracked: [],
-    mergeBase: null,
-    baseRef: null,
-  };
+): Promise<{ root: string; branch: string | null } | null> {
   let root: string;
   try {
     root = path.resolve((await git(projectCwd, ["rev-parse", "--show-toplevel"])).trim());
   } catch {
-    return empty;
+    return null;
   }
-
-  // `branch --show-current` is empty (not an error) on a detached HEAD.
-  let branch: string | null;
   try {
-    branch = (await git(root, ["branch", "--show-current"])).trim() || null;
+    // `branch --show-current` is empty (not an error) on a detached HEAD.
+    return { root, branch: (await git(root, ["branch", "--show-current"])).trim() || null };
   } catch {
-    branch = null;
+    return { root, branch: null };
   }
+}
 
-  // Diff base ladder (issue #711): the recorded worktree base; else, on a
-  // named branch, the repo's default branch when this branch is not it;
-  // else the branch's upstream, so unpushed commits on the default branch
-  // stay visible too; else plain `git diff HEAD`. Each rung that cannot
-  // resolve (deleted ref, unrelated history) falls to the next. A recorded
-  // base that fails goes straight to the HEAD diff, as before.
+/**
+ * The tracked diff in git's `format` (`[]` for a patch), taken in one pass
+ * (commits + staged + unstaged) from the first base on a four-rung ladder
+ * (issue #711): the recorded worktree `base`, as `merge-base(base, HEAD)`;
+ * else, on a named branch, the repo's default branch when this branch is not
+ * it; else the branch's configured upstream, so unpushed commits on the
+ * default branch stay visible; else plain `git diff HEAD` (staged +
+ * unstaged). A rung that cannot resolve (deleted ref, unrelated history)
+ * falls to the next; a recorded base that fails goes straight to the HEAD
+ * diff.
+ */
+async function readTrackedDiff(
+  root: string,
+  branch: string | null,
+  base: string | null,
+  format: readonly string[],
+): Promise<Pick<BranchDiff, "mergeBase" | "baseRef" | "diff">> {
   let resolved: BaseDiff | null = null;
   if (base !== null) {
-    resolved = await diffFromFirstBase(root, [base]);
+    resolved = await diffFromFirstBase(root, [base], format);
   } else if (branch !== null) {
     const defaultBranch = await readDefaultBranch(root);
     if (defaultBranch !== null && defaultBranch !== branch) {
       // The origin/<name> retry covers a deleted local default whose
       // remote-tracking ref remains (readDefaultBranch strips origin/).
-      resolved = await diffFromFirstBase(root, [defaultBranch, `origin/${defaultBranch}`]);
+      resolved = await diffFromFirstBase(root, [defaultBranch, `origin/${defaultBranch}`], format);
     }
     if (resolved === null) {
       const upstream = await readUpstreamRef(root);
-      if (upstream !== null) resolved = await diffFromFirstBase(root, [upstream]);
+      if (upstream !== null) resolved = await diffFromFirstBase(root, [upstream], format);
     }
   }
-  const mergeBase = resolved?.mergeBase ?? null;
-  const baseRef = resolved?.baseRef ?? null;
-  let diff = resolved?.diff ?? "";
-  if (mergeBase === null) {
-    // `diff HEAD` covers staged + unstaged; a repo with no commits yet
-    // (unborn HEAD) rejects that, so fall back to the two halves.
+  if (resolved !== null) return resolved;
+  // `diff HEAD` covers staged + unstaged; a repo with no commits yet
+  // (unborn HEAD) rejects that, so fall back to the two halves.
+  let diff = "";
+  try {
+    diff = await git(root, ["diff", ...format, "HEAD", "--no-ext-diff"]);
+  } catch {
     try {
-      diff = await git(root, ["diff", "HEAD", "--no-ext-diff"]);
+      const unstaged = await git(root, ["diff", ...format, "--no-ext-diff"]);
+      const staged = await git(root, ["diff", ...format, "--cached", "--no-ext-diff"]);
+      diff = `${staged}${unstaged}`;
     } catch {
-      try {
-        const unstaged = await git(root, ["diff", "--no-ext-diff"]);
-        const staged = await git(root, ["diff", "--cached", "--no-ext-diff"]);
-        diff = `${staged}${unstaged}`;
-      } catch {
-        // Unreadable repo — report what we can (the branch) with an empty diff.
-      }
+      // Unreadable repo — report what we can (the branch) with an empty diff.
     }
   }
+  return { mergeBase: null, baseRef: null, diff };
+}
 
+/** New untracked files read as creates, bounded in count and size. */
+async function readUntracked(root: string): Promise<BranchDiff["untracked"]> {
   const untracked: BranchDiff["untracked"] = [];
   try {
     // `-z` so a path with a newline cannot split a record.
@@ -169,8 +159,80 @@ export async function readBranchDiff(
   } catch {
     // No untracked listing — the tracked diff still stands.
   }
+  return untracked;
+}
 
-  return { branch, repoRoot: root, diff, untracked, mergeBase, baseRef };
+/**
+ * Working-tree state of the project's git repo: the active branch name, the
+ * tracked diff (see `readTrackedDiff` for its base), and new untracked files
+ * read as creates. Projects outside any git repo resolve to all-null fields —
+ * a no-repo state, not an error.
+ */
+export async function readBranchDiff(
+  projectCwd: string,
+  base: string | null = null,
+): Promise<BranchDiff> {
+  const head = await readRepoHead(projectCwd);
+  if (head === null) {
+    return { branch: null, repoRoot: null, diff: "", untracked: [], mergeBase: null, baseRef: null };
+  }
+  const { mergeBase, baseRef, diff } = await readTrackedDiff(head.root, head.branch, base, []);
+  const untracked = await readUntracked(head.root);
+  return { branch: head.branch, repoRoot: head.root, diff, untracked, mergeBase, baseRef };
+}
+
+/** Paths a commit of everything would take: staged, unstaged, or untracked. */
+async function countUncommittedFiles(root: string): Promise<number> {
+  const listed = await git(root, [
+    "--no-optional-locks",
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=all",
+  ]);
+  const records = listed.split("\0");
+  let count = 0;
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i]!;
+    if (record === "") continue;
+    count += 1;
+    // A rename or copy is followed by its source path as a record of its own.
+    if (/[RC]/.test(record.slice(0, 2))) i += 1;
+  }
+  return count;
+}
+
+/**
+ * Line totals for exactly what `readBranchDiff` would show, without the patch
+ * text, plus the number of paths with uncommitted changes. The two are
+ * separate facts: commits on the branch count toward the totals only.
+ */
+export async function readBranchDiffStat(
+  projectCwd: string,
+  base: string | null = null,
+): Promise<BranchDiffStat> {
+  const head = await readRepoHead(projectCwd);
+  if (head === null) return { repoRoot: null, added: 0, removed: 0, uncommittedFiles: 0 };
+  const { root, branch } = head;
+  const [tracked, untracked, uncommittedFiles] = await Promise.all([
+    readTrackedDiff(root, branch, base, ["--numstat"]),
+    readUntracked(root),
+    countUncommittedFiles(root),
+  ]);
+  let added = 0;
+  let removed = 0;
+  for (const line of tracked.diff.split("\n")) {
+    // `added<TAB>removed<TAB>path`; a binary file reports `-` for both.
+    const match = /^(\d+)\t(\d+)\t/.exec(line);
+    if (match === null) continue;
+    added += Number(match[1]);
+    removed += Number(match[2]);
+  }
+  for (const file of untracked) {
+    if (file.binary || file.text === "") continue;
+    added += file.text.replace(/\n$/, "").split("\n").length;
+  }
+  return { repoRoot: root, added, removed, uncommittedFiles };
 }
 
 function isConfinedWithin(rootReal: string, targetReal: string): boolean {

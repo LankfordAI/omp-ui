@@ -89,7 +89,7 @@ export function OpenInObsidianButton({
   tabId?: string;
   /** Whether an obsidian:// handler is registered; false falls back to copy. */
   uriHandler?: boolean;
-  /** Icon-only face for dense rows (the rail's Vault notes). A refused clipboard
+  /** Icon-only face for dense rows (the session card's Vault notes). A refused clipboard
    *  puts the link in the button's label instead of an inline line, so the row
    *  never grows a second line. */
   iconOnly?: boolean;

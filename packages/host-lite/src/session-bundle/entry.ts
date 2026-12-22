@@ -58,6 +58,9 @@ import {
   pullRequestUrl,
   pushBranch,
   readBranchDiff,
+  readBranchDiffStat,
+  createCachedHostResources,
+  sampleDisk,
   readBranchFileLines,
   readInstalledOmpVersion,
   readMergeBackStatus,
@@ -167,6 +170,9 @@ export { probeAgentIsolation } from "../../../desktop/src/main/agents/isolation"
 export { nativeTurn } from "../../../desktop/src/main/agents/native";
 export { startModelBroker } from "../../../desktop/src/main/agents/model-broker";
 export { buildAgentLaunch } from "@omp-ui/core/agents/launch";
+
+/** One load sample per window for every session card reading this host. */
+const hostResources = createCachedHostResources();
 
 /** One rebroadcast frame; the seam's sink signature (RemoteHost addSink). */
 type LiteSink = (channel: string, args: unknown[]) => void;
@@ -1497,6 +1503,15 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.getBranchDiff]: (projectCwd: string, base?: string | null) => {
       registeredProjectOrWorktreePath(projectCwd);
       return readBranchDiff(projectCwd, base ?? null);
+    },
+    [CH.getBranchDiffStat]: (projectCwd: string, base?: string | null) => {
+      registeredProjectOrWorktreePath(projectCwd);
+      return readBranchDiffStat(projectCwd, base ?? null);
+    },
+    [CH.hostStats]: async (cwd: string | null) => {
+      const target = cwd === null ? os.homedir() : registeredProjectOrWorktreePath(cwd);
+      const [resources, disk] = await Promise.all([hostResources(), sampleDisk(target)]);
+      return { ...resources, disk };
     },
     [CH.getBranchFileLines]: (
       projectCwd: string,

@@ -9,7 +9,7 @@ import { ResizeHandle } from "../ui";
 import { useDesktopPanelWidths } from "../split-slot";
 import { EditorPane } from "./EditorPane";
 
-/** The desktop split: the built-in editor pane as a resizable column between the transcript and the inspector rail (#1437). */
+/** The desktop split: the built-in editor pane as a resizable column beside the transcript (#1437). */
 export function EditorPaneSplit({ tabId }: { tabId: string }) {
   const resolved = useDesktopPanelWidths(tabId);
   const editorPaneWidth = useStore((s) => s.editorPaneWidth);

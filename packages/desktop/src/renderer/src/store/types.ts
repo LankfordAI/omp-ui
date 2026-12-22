@@ -154,7 +154,9 @@ import type {
 import type { LiveReplayState, LiveReplayTarget } from "./slices/live-audio";
 import type { UnreadSlice } from "./slices/unread";
 import type { ContinueOnHostRequest, SessionHandoffProgress } from "@omp-ui/core/session-handoff";
-import type { RailTab } from "../lib/panel-layout";
+import type { SessionCardPage } from "../lib/panel-layout";
+import type { CommitAction } from "../lib/commit-prompt";
+import type { SubagentRun } from "../lib/subagent-roster";
 import type { AutoresearchSnapshot, ExperimentProposal } from "@omp-ui/core/autoresearch";
 import type { ApprovalChoice, ApprovalPrompt } from "@omp-ui/core/approval";
 import type { CompactionThresholdSettings } from "@omp-ui/core/compaction-threshold";
@@ -343,6 +345,8 @@ export interface RpcTabState {
   stats: SessionStats | null;
   subagents: SubagentInfo[];
   subagentItems: Record<string, RenderItem[]>;
+  /** First sight and last status of every subagent this process reported. */
+  subagentRuns: Record<string, SubagentRun>;
   selectedSubagent: string | null;
   browserPane: BrowserPaneView;
   devicePane: DevicePaneView;
@@ -883,13 +887,19 @@ export interface EditorPaneView {
 
 export type CompactSurface =
   | "sessions"
-  | "inspector"
+  | "session-card"
   | "session-actions"
   | "composer-options"
   | "browser-pane"
   | "device-pane"
   | "diff-pane"
   | "editor-pane";
+
+/** One request for a session's agent to commit the checkout. */
+export interface CommitRequest {
+  action: CommitAction;
+  phase: "waiting" | "sending" | "running";
+}
 
 export type RemoteTab = "triage" | "sessions" | "hosts";
 export type RemoteHostFilter = string | null;
@@ -1545,8 +1555,30 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   remoteHostFilter: RemoteHostFilter;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
-  inspectorWidth: number;
-  inspectorOpen: boolean;
+  /** Session card width preference, shared by every session. */
+  sessionCardWidth: number;
+  /** Whether the session card docks whenever its tab has room for it. */
+  sessionCardPinned: boolean;
+  /** The tab whose session card is open as a popover; null = none. */
+  sessionCardPopover: string | null;
+  /** The page each tab's session card shows; absent = the main card. */
+  sessionCardPage: Record<string, SessionCardPage>;
+  /** Whether each tab can dock its session card, as RpcTab last measured it. */
+  sessionCardRoom: Record<string, boolean>;
+  setSessionCardWidth(width: number): void;
+  setSessionCardRoom(tabId: string, room: boolean): void;
+  setSessionCardPage(tabId: string, page: SessionCardPage | null): void;
+  /** Shows the card for a tab, on a page or on the main card (null). A
+   *  background tab only remembers the page (issue #1117). */
+  openSessionCard(tabId: string, page: SessionCardPage | null): void;
+  toggleSessionCard(tabId: string): void;
+  closeSessionCardPopover(): void;
+  /** Commit requests by tab, waiting for or running in that session's agent. */
+  commitRequests: Record<string, CommitRequest>;
+  /** Asks the session's agent to commit; waits while a turn or agents run. */
+  requestCommit(tabId: string, action: CommitAction): void;
+  /** Only a waiting request can be cancelled. */
+  cancelCommit(tabId: string): void;
   /** Split browser pane width preference (issue #519). */
   browserPaneWidth: number;
   /** Split device pane width preference (issue #1006). */
@@ -1600,11 +1632,6 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   goHome(): void;
   toggleSidebarCollapsed(): void;
   setSidebarWidth(width: number): void;
-  setInspectorWidth(width: number): void;
-  setInspectorOpen(open: boolean): void;
-  /** A pending request to show one rail pane for a tab; the mounted rail applies each `nonce` once (issue #682). */
-  railPaneFocus: Record<string, { pane: RailTab; nonce: number }>;
-  focusRailPane(tabId: string, pane: RailTab): void;
   setBrowserPaneWidth(width: number): void;
   setDevicePaneWidth(width: number): void;
   setDiffPaneWidth(width: number): void;

@@ -1,7 +1,8 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../lib/cn";
-import { useCompactShell, useRemoteSurface } from "../lib/responsive";
+import { resolveSessionCard, SESSION_CARD_INSET } from "../lib/panel-layout";
+import { useCompactShell, useRemoteSurface, useViewportWidth } from "../lib/responsive";
 import { findMatches, preExchange, type RenderItem } from "../lib/transcript";
 import { findOwner, findRecord, useStore, type RpcFailure } from "../store";
 import { backend } from "../backend";
@@ -16,7 +17,6 @@ import { CloneProgressBanner } from "./CloneProgressBanner";
 import { ProjectRequestCard } from "./ProjectRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { FindBar } from "./FindBar";
-import { InspectorRail } from "./InspectorRail";
 import { PlanReview } from "./PlanReview";
 import { RemoteInstanceBanner } from "./RemoteInstanceBanner";
 import { SessionHud } from "./SessionHud";
@@ -38,7 +38,8 @@ import { DiffPane } from "./diff-pane/DiffPane";
 import { DiffPaneSplit } from "./diff-pane/DiffPaneSplit";
 import { EditorPane } from "./editor-pane/EditorPane";
 import { EditorPaneSplit } from "./editor-pane/EditorPaneSplit";
-import { useDesktopPanelWidths } from "./split-slot";
+import { SessionCard } from "./session-card/SessionCard";
+import { useDesktopPanelWidths, useSplitSlot } from "./split-slot";
 import { SwarmStageHeader } from "./swarm/SwarmStageHeader";
 
 const SwarmStage = lazy(() =>
@@ -360,6 +361,27 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
     viewingSubagent === null &&
     !columnTaken &&
     !(planReviewOpen && active);
+  // The session card docks beside the transcript when the column has room. The
+  // column width is computed, not measured: docking narrows the column itself,
+  // and a measurement would feed that back into the decision.
+  const viewportWidth = useViewportWidth();
+  const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
+  const sessionCardWidth = useStore((s) => s.sessionCardWidth);
+  const sessionCardPinned = useStore((s) => s.sessionCardPinned);
+  const setSessionCardRoom = useStore((s) => s.setSessionCardRoom);
+  const splitOpen = useSplitSlot(tabId) !== null;
+  const [cardPreviewWidth, setCardPreviewWidth] = useState<number | null>(null);
+  const card = resolveSessionCard(
+    viewportWidth -
+      (sidebarCollapsed ? 0 : resolved.sidebarWidth) -
+      (splitOpen && resolved.splitFits ? resolved.splitWidth : 0),
+    cardPreviewWidth ?? sessionCardWidth,
+    !compact && !columnTaken && !swarmStage && !planReviewOpen,
+  );
+  const cardDocked = card.room && sessionCardPinned && !remoteSurface;
+  useLayoutEffect(() => {
+    setSessionCardRoom(tabId, card.room);
+  }, [tabId, card.room, setSessionCardRoom]);
   const [planFrame, setPlanFrame] = useState<HTMLIFrameElement | null>(null);
   useLiveTalkHotkey(tabId, active && !swarmStage, planReviewOpen ? planFrame : null);
   const surface = useStore((s) => s.compactSurface);
@@ -424,7 +446,9 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
 
 
   const slotRef = useRef<HTMLDivElement | null>(null);
-  /** The session column the float is positioned against and the inset is written to. */
+  /** The session column plus the card beside or over it; the inset is written here so both inherit it. */
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  /** The session column the float is positioned against. */
   const columnRef = useRef<HTMLDivElement | null>(null);
   /** The floating stack itself: the extension dialog card plus the composer. */
   const floatRef = useRef<HTMLDivElement | null>(null);
@@ -477,23 +501,24 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   // height) keeps the lift off the bottom edge in the number, so the reserve
   // stays correct if that offset ever changes.
   useLayoutEffect(() => {
+    const frame = frameRef.current;
     const column = columnRef.current;
     const float = floatRef.current;
-    if (!floating || column === null || float === null) {
-      column?.style.removeProperty("--transcript-bottom-inset");
+    if (!floating || frame === null || column === null || float === null) {
+      frame?.style.removeProperty("--transcript-bottom-inset");
       return;
     }
     const write = () => {
       const inset = column.getBoundingClientRect().bottom - float.getBoundingClientRect().top;
-      column.style.setProperty("--transcript-bottom-inset", `${Math.max(0, inset)}px`);
+      frame.style.setProperty("--transcript-bottom-inset", `${Math.max(0, inset)}px`);
     };
     write();
     const observer = new ResizeObserver(write);
     observer.observe(float); // draft growth, attachments, the dialog card
-    observer.observe(column); // window resize, console drawer, rail pane
+    observer.observe(column); // window resize, console drawer, docked session card
     return () => {
       observer.disconnect();
-      column.style.removeProperty("--transcript-bottom-inset");
+      frame.style.removeProperty("--transcript-bottom-inset");
     };
   }, [floating]);
 
@@ -609,10 +634,15 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
       )}
 
       {/* The console drawer spans the full tab width — transcript column and
-          rail — docked at the bottom edge below the composer (issue #33). */}
+          session card — docked at the bottom edge below the composer (issue #33). */}
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
-          <div ref={columnRef} className="relative flex min-w-0 flex-1 flex-col">
+          <div ref={frameRef} className="relative flex min-w-0 flex-1">
+          <div
+            ref={columnRef}
+            className="relative flex min-w-0 flex-1 flex-col"
+            style={cardDocked ? { marginRight: card.width + 2 * SESSION_CARD_INSET } : undefined}
+          >
             {viewingSubagent !== null ? (
               <>
                 <SubagentView tabId={tabId} agentKey={viewingSubagent} />
@@ -774,11 +804,21 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
               </>
             )}
           </div>
+          {!remoteSurface && (
+            <SessionCard
+              tabId={tabId}
+              active={active}
+              compact={compact}
+              layout={card}
+              docked={cardDocked}
+              onPreviewWidth={setCardPreviewWidth}
+            />
+          )}
+          </div>
           {!remoteSurface && rpc.browserOpen && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
           {!remoteSurface && rpc.deviceOpen && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
           {!remoteSurface && rpc.diffOpen && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
           {!remoteSurface && rpc.editorOpen && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
-          {!remoteSurface && <InspectorRail tabId={tabId} active={active} />}
         </div>
         {!remoteSurface && <ConsoleDrawer tabId={tabId} />}
         {compact && !remoteSurface && active && (

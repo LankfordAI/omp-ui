@@ -18,7 +18,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: What should omp-ui do? Use CONTEXT.md vocabulary where it applies (session, tab, lineage, inspector rail, ...).
+      description: What should omp-ui do? Use CONTEXT.md vocabulary where it applies (session, tab, lineage, session card, ...).
     validations:
       required: true
   - type: dropdown
@@ -31,7 +31,7 @@ body:
         - Native transcript (rpc-ui)
         - Composer
         - Session HUD
-        - Inspector rail
+        - Session card
         - Plan mode / plan review
         - packages/core (PTY manager, rpc-ui client, session scanner)
         - Packaging / distribution

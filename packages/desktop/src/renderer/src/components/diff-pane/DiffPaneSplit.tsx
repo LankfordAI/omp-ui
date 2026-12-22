@@ -9,7 +9,7 @@ import { ResizeHandle } from "../ui";
 import { useDesktopPanelWidths } from "../split-slot";
 import { DiffPane } from "./DiffPane";
 
-/** The desktop split: the diff review pane as a resizable column between the transcript and the inspector rail (#1430). */
+/** The desktop split: the diff review pane as a resizable column beside the transcript (#1430). */
 export function DiffPaneSplit({ tabId }: { tabId: string }) {
   const resolved = useDesktopPanelWidths(tabId);
   const diffPaneWidth = useStore((s) => s.diffPaneWidth);

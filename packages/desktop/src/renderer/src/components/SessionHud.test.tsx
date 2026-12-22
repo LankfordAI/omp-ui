@@ -143,7 +143,6 @@ beforeEach(() => {
       }),
     },
     compactSurface: null,
-    inspectorOpen: false,
     compactionSettings: {},
     compactSession, exportHtml, shareSession, forkIntoNewTab, newSession, toggleConsole,
   });
@@ -2847,7 +2846,7 @@ describe("SessionHud background-jobs chip (issue #835)", () => {
     expect(chip?.textContent).toContain("2");
   });
 
-  it("clicking opens the inspector on the Jobs pane", () => {
+  it("clicking opens the session card on the Jobs page", () => {
     seedJobs({
       version: ASYNC_JOBS_SNAPSHOT_VERSION, rootId: null, agents: [], processKey: "p", revision: 1, available: true, unavailable: null,
       canInspect: true, canCancel: true, canCancelNested: false, recent: [], result: null,
@@ -2856,8 +2855,7 @@ describe("SessionHud background-jobs chip (issue #835)", () => {
     const host = renderWide();
     const chip = host.querySelector<HTMLButtonElement>('button[aria-label*="background job"]')!;
     act(() => chip.click());
-    expect(useStore.getState().inspectorOpen).toBe(true);
-    expect(useStore.getState().railPaneFocus[TAB]?.pane).toBe("jobs");
+    expect(useStore.getState().sessionCardPage[TAB]).toBe("jobs");
   });
 
   it("the chip shows the freshest live widget's figure", () => {

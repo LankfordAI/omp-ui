@@ -1,26 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { buildAsyncJobRows, type AsyncJob, type AsyncJobRow } from "@omp-ui/core/async-jobs";
 import { AGENT_TONE } from "../lib/agent-tone";
 import { asyncNoticeKey, orphanNoticeKeys, type AsyncNoticeSource } from "../lib/async-notices";
 import { cn } from "../lib/cn";
 import { formatDuration } from "../lib/duration";
-import { startVisibleInterval } from "../lib/visible-interval";
+import { useNow } from "../lib/use-now";
 import { useStore } from "../store";
 import { Section } from "./RailSection";
 import { useTabPainting } from "./TabPaintingContext";
 import { Button, Chip, Dot, Empty, IconButton, IconRefresh } from "./ui";
 import { CompletionRing, JobWidgetBlocks, JobWidgetGlance } from "./JobWidget";
-
-/** Re-renders once a second while any job runs, so elapsed times move. */
-function useNow(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const stop = startVisibleInterval(() => setNow(Date.now()), 1000);
-    return stop;
-  }, [active]);
-  return now;
-}
 
 /** Stable empty identity so the selector never re-renders on an absent feed. */
 const NO_NOTICES: Record<string, AsyncNoticeSource> = {};
@@ -185,6 +174,54 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** The height a job's output keeps until it is expanded (`max-h-48`). */
+const JOB_OUTPUT_COLLAPSED_PX = 192;
+
+/** A job's output tail: opens at its newest line and follows it while the reader stays there. */
+function JobOutput({ text, truncated }: { text: string; truncated: boolean }) {
+  const ref = useRef<HTMLPreElement>(null);
+  const atEnd = useRef(true);
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+
+  useLayoutEffect(() => {
+    const pre = ref.current;
+    if (pre === null) return;
+    const measure = () => setOverflows(pre.scrollHeight > JOB_OUTPUT_COLLAPSED_PX);
+    measure();
+    if (atEnd.current) pre.scrollTop = pre.scrollHeight;
+    // The card is resizable, and a new width re-wraps the text.
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(pre);
+    return () => observer.disconnect();
+  }, [text, truncated, expanded]);
+
+  return (
+    <>
+      <pre
+        ref={ref}
+        onScroll={(event) => {
+          const pre = event.currentTarget;
+          atEnd.current = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 4;
+        }}
+        className={cn(
+          "overflow-auto whitespace-pre-wrap break-all rounded bg-sunken p-1.5 text-xs",
+          !expanded && "max-h-48",
+        )}
+      >
+        {truncated ? `${"… earlier output trimmed"}\n` : ""}
+        {text}
+      </pre>
+      {overflows && (
+        <Button size="xs" variant="ghost" className="mt-1" onClick={() => setExpanded(!expanded)}>
+          {expanded ? "Show less" : "Show more"}
+        </Button>
+      )}
+    </>
+  );
+}
+
 function JobRow({
   job,
   depth,
@@ -277,10 +314,7 @@ function JobRow({
               {job.outputTail === "" && !job.outputTruncated ? (
                 <span className="text-ink-faint">No output yet</span>
               ) : (
-                <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded bg-sunken p-1.5 text-xs">
-                  {job.outputTruncated ? `${"… earlier output trimmed"}\n` : ""}
-                  {job.outputTail}
-                </pre>
+                <JobOutput text={job.outputTail} truncated={job.outputTruncated} />
               )}
             </Field>
           </dl>

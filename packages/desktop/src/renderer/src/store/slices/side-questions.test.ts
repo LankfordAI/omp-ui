@@ -74,7 +74,7 @@ function setup(
     rpc: {
       [h.TAB]: rpcTabState({ sideQuestions, capabilities: capabilities(ompVersion) }),
     },
-    railPaneFocus: {},
+    sessionCardPage: {},
   });
 }
 
@@ -93,7 +93,7 @@ describe("native /btw (issue #775)", () => {
     // Nothing carried the literal line to the model.
     expect(commands("prompt")).toEqual([]);
     expect(items()).toEqual([]);
-    expect(h.useStore.getState().railPaneFocus[h.TAB]).toMatchObject({ pane: "btw", nonce: 1 });
+    expect(h.useStore.getState().sessionCardPage[h.TAB]).toBe("btw");
   });
 
   it("bare /btw refreshes and focuses the pane without asking anything", async () => {
@@ -101,7 +101,7 @@ describe("native /btw (issue #775)", () => {
     expect(commands("btw")).toEqual([]);
     expect(commands("get_btw_history")).toHaveLength(1);
     expect(items()).toEqual([]);
-    expect(h.useStore.getState().railPaneFocus[h.TAB]?.pane).toBe("btw");
+    expect(h.useStore.getState().sessionCardPage[h.TAB]).toBe("btw");
   });
 
   it("does not treat /btwfoo as the command", async () => {
@@ -230,7 +230,7 @@ describe("the ? draft route (issue #1233)", () => {
     expect(commands("btw")).toHaveLength(1);
     expect(commands("btw")[0]).toMatchObject({ question: "what changed?" });
     expect(commands("prompt")).toEqual([]);
-    expect(h.useStore.getState().railPaneFocus[h.TAB]?.pane).toBe("btw");
+    expect(h.useStore.getState().sessionCardPage[h.TAB]).toBe("btw");
   });
 
   it("an empty question is a no-op and reports refusal", async () => {
@@ -262,7 +262,7 @@ describe("terminal tabs keep omp's own /btw (issue #775)", () => {
         .filter(({ cmd }) => cmd.type === "prompt" && typeof cmd.message === "string")
         .map(({ cmd }) => String(cmd.message)),
     ).toEqual(["/btw hi"]);
-    expect(h.useStore.getState().railPaneFocus).toEqual({});
+    expect(h.useStore.getState().sessionCardPage).toEqual({});
   });
 });
 
@@ -304,7 +304,7 @@ function setupSide(
         capabilities: capabilities("18.13.0"),
       }),
     },
-    railPaneFocus: {},
+    sessionCardPage: {},
     sideQuestionTitles: {},
   });
 }
@@ -346,7 +346,7 @@ describe("side commands in a native tab (issue #955)", () => {
     expect(prompts()).not.toContain("/sitrep foo");
     expect(commands("btw")).toEqual([]);
     expect(items()).toEqual([]);
-    expect(h.useStore.getState().railPaneFocus[h.TAB]?.pane).toBe("btw");
+    expect(h.useStore.getState().sessionCardPage[h.TAB]).toBe("btw");
   });
 
   it("asks the rendered question through native btw and titles the topic by the typed line", async () => {
@@ -455,7 +455,7 @@ function setupInject(status: "ready" | "running"): void {
     rpc: {
       [h.TAB]: rpcTabState({ status, capabilities: capabilities("18.16.0") }),
     },
-    railPaneFocus: {},
+    sessionCardPage: {},
     sideQuestionInjects: {},
   });
 }

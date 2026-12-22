@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const backendMocks = vi.hoisted(() => ({
   getBranchDiff: vi.fn(),
   getBranchFileLines: vi.fn(),
+  getBranchDiffStat: vi.fn(async () => ({ added: 1, removed: 0, uncommittedFiles: 2 })),
   browserPaneSetOpen: vi.fn(),
   devicePaneSetOpen: vi.fn(),
 }));
@@ -25,7 +26,7 @@ vi.mock(import("../../lib/highlight"), async (importOriginal) => {
   return { ...actual, useHighlightTokens: () => null };
 });
 
-import type { BackendState } from "@omp-ui/core/types";
+import type { BackendState, BranchDiff, BranchList } from "@omp-ui/core/types";
 import type { RenderItem } from "../../lib/transcript";
 import { useStore } from "../../store";
 import { rpcTabState } from "../../test/fixtures";
@@ -35,6 +36,17 @@ import { DiffPane } from "./DiffPane";
 
 const TAB = "tab-diff";
 const PROJECT = "/repo/app";
+const gitInfo = {
+  current: "feat/diff",
+  repoRoot: PROJECT,
+  branches: ["feat/diff", "main"],
+  mergeInProgress: false,
+  ahead: 0,
+  behind: 0,
+  upstreamRef: null,
+  defaultRemote: "origin",
+  defaultBranch: "main",
+} as unknown as BranchList;
 let root: Root | null = null;
 
 function seedStore(items: RenderItem[], scope: "turn" | "branch" = "turn"): void {
@@ -197,6 +209,7 @@ describe("DiffPane", () => {
       baseRef: "main",
     });
     seedStore([], "branch");
+    useStore.setState({ branches: { [PROJECT]: gitInfo } });
 
     await act(async () => {
       renderPane();
@@ -207,6 +220,80 @@ describe("DiffPane", () => {
     expect(document.body.textContent).toContain("since main");
     expect(document.body.textContent).toContain("git-file.ts");
     expect(document.body.textContent).toContain("newLine");
+  });
+
+  const diffOf = (path: string): BranchDiff => ({
+    branch: "feat/diff",
+    repoRoot: PROJECT,
+    diff: "",
+    untracked: [{ path, text: "one\n", binary: false }],
+    mergeBase: "abc1234",
+    baseRef: "main",
+  });
+  const settle = (): Promise<void> => act(async () => {});
+  const bump = (revision: Record<string, number>): Promise<void> =>
+    act(async () => useStore.setState({ branchDiffRevision: revision }));
+
+  it("re-reads the branch diff only when its own checkout's revision changes", async () => {
+    useStore.setState({ branchDiffRevision: {} });
+    backendMocks.getBranchDiff.mockResolvedValueOnce(diffOf("first.txt")).mockResolvedValueOnce(diffOf("second.txt"));
+    seedStore([], "branch");
+    renderPane();
+    await settle();
+    expect(document.body.textContent).toContain("first.txt");
+    await bump({ "/repo/other": 1 });
+    expect(backendMocks.getBranchDiff).toHaveBeenCalledTimes(1);
+    await bump({ "/repo/other": 1, [PROJECT]: 1 });
+    expect(backendMocks.getBranchDiff).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain("second.txt");
+    expect(document.body.textContent).not.toContain("first.txt");
+  });
+
+  it("keeps a newer branch diff when an older request resolves last", async () => {
+    const older = Promise.withResolvers<BranchDiff>();
+    const newer = Promise.withResolvers<BranchDiff>();
+    useStore.setState({ branchDiffRevision: {} });
+    backendMocks.getBranchDiff.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    seedStore([], "branch");
+    renderPane();
+    await settle();
+    await bump({ [PROJECT]: 1 });
+    await act(async () => newer.resolve(diffOf("newer.txt")));
+    await act(async () => older.resolve(diffOf("older.txt")));
+    expect(document.body.textContent).toContain("newer.txt");
+    expect(document.body.textContent).not.toContain("older.txt");
+  });
+
+  it("reads a worktree session's own checkout against its recorded base (issue #261)", async () => {
+    backendMocks.getBranchDiff.mockResolvedValue(diffOf("change.txt"));
+    seedStore([], "branch");
+    useStore.setState((s) => {
+      const group = s.state!.projects[0]!;
+      const worktree = { path: "/worktrees/feature", branch: "feat/diff", base: "main" };
+      return {
+        state: { ...s.state!, projects: [{ ...group, sessions: [{ ...group.sessions[0]!, worktree }] }] } as BackendState,
+      };
+    });
+    renderPane();
+    await settle();
+    expect(backendMocks.getBranchDiff).toHaveBeenCalledWith("/worktrees/feature", "main");
+  });
+
+  it("keeps the branch and Commit row in both scopes", async () => {
+    backendMocks.getBranchDiff.mockResolvedValue(diffOf("change.txt"));
+    for (const scope of ["turn", "branch"] as const) {
+      seedStore([], scope);
+      useStore.setState({ branches: { [PROJECT]: gitInfo } });
+      renderPane();
+      await settle();
+      const row = document.querySelector<HTMLElement>("[data-diff-checkout]")!;
+      expect(row.textContent).toContain("feat/diff");
+      expect(row.textContent).toContain("Commit all");
+      expect(row.textContent).toContain("2 files");
+      act(() => root!.unmount());
+      document.body.replaceChildren();
+    }
+    root = null;
   });
 
   it("closes BrowserPane when opening DiffPane in the shared split slot", () => {

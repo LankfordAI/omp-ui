@@ -1161,6 +1161,27 @@ export interface BranchDiff {
   baseRef: string | null;
 }
 
+/** Line totals for the same comparison as BranchDiff, plus what a commit would take. */
+export interface BranchDiffStat {
+  /** Null when the path is not inside a git repository. */
+  repoRoot: string | null;
+  added: number;
+  removed: number;
+  /** Paths with staged, unstaged, or untracked changes. */
+  uncommittedFiles: number;
+}
+
+/** One load sample of the host that owns a session. */
+export interface HostStats {
+  cpuCount: number;
+  /** 0..1, or null when the sample window saw no ticks. */
+  cpuUtilization: number | null;
+  totalMemoryBytes: number;
+  availableMemoryBytes: number;
+  /** The drive holding the requested path; null when it cannot be read. */
+  disk: { totalBytes: number; availableBytes: number } | null;
+}
+
 /**
  * Bounded 1-based line slice read from a text file inside a registered project
  * or worktree checkout, used to expand unmodified context gaps in diffs (#1430).

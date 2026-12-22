@@ -521,11 +521,11 @@ export interface DiffViewerProps {
   patch?: string;
   renamedFrom?: string;
   binary?: boolean;
-  /** Controlled open state (branch diff pane expand/collapse all). Uncontrolled when undefined. */
+  /** Controlled open state (the Diff pane's expand/collapse all). Uncontrolled when undefined. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   /** Initial state for the uncontrolled path; the closed default stays for
-   *  callers without one (branch diff pane's multi-file scroll wall, #34). */
+   *  callers without one (the Diff pane's multi-file scroll wall, #34). */
   defaultOpen?: boolean;
   /** Optional relative directory display hint (e.g. stripped of projectCwd). */
   displayPath?: string;

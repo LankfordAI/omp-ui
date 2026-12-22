@@ -1409,7 +1409,7 @@ function FleetWakeCard({ item }: { item: FleetWakeItem }) {
 }
 
 function SwarmWakeCard({ item, tabId }: { item: SwarmWakeItem; tabId?: string }) {
-  const focusRailPane = useStore((s) => s.focusRailPane);
+  const openSessionCard = useStore((s) => s.openSessionCard);
   const range =
     item.card.fromSeq === item.card.toSeq
       ? `#${item.card.toSeq}`
@@ -1432,7 +1432,7 @@ function SwarmWakeCard({ item, tabId }: { item: SwarmWakeItem; tabId?: string })
         {tabId && (
           <button
             type="button"
-            onClick={() => focusRailPane(tabId, "swarm")}
+            onClick={() => openSessionCard(tabId, "swarm")}
             className="shrink-0 rounded px-1.5 py-0.5 text-xs text-signal hover:bg-hover"
           >
             Open Swarm

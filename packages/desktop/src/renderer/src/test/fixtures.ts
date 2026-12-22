@@ -221,6 +221,7 @@ export function rpcTabState(patch: Partial<RpcTabState> = {}): RpcTabState {
     stats: null,
     subagents: [],
     subagentItems: {},
+    subagentRuns: {},
     selectedSubagent: null,
     browserPane: {
       open: false,

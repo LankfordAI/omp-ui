@@ -1,17 +1,20 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   consumeFleetInbox,
   createCachedCapabilitiesProbe,
+  createCachedHostResources,
   detectHostOs,
   detectPackageManagers,
   FLEET_INBOX_ARTIFACT,
   parseOsRelease,
   probeHostCapabilities,
   readFleetInbox,
+  sampleDisk,
   stageFleetInbox,
+  type HostResources,
 } from "./fleet-host";
 
 /** An isExecutableFile seam that answers true only for the listed paths. */
@@ -28,6 +31,48 @@ function files(map: Record<string, string>): (p: string) => Promise<string> {
     return text;
   };
 }
+
+const RESOURCES: HostResources = {
+  cpuCount: 8,
+  cpuUtilization: 0.25,
+  totalMemoryBytes: 64,
+  availableMemoryBytes: 32,
+};
+
+describe("createCachedHostResources", () => {
+  it("shares one sample inside the window and samples again after it", async () => {
+    vi.useFakeTimers();
+    try {
+      const sample = vi.fn(async () => RESOURCES);
+      const read = createCachedHostResources(5_000, sample);
+      await Promise.all([read(), read()]);
+      vi.advanceTimersByTime(4_999);
+      await read();
+      expect(sample).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      await read();
+      expect(sample).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not cache a failed sample", async () => {
+    const sample = vi.fn(async () => RESOURCES).mockRejectedValueOnce(new Error("no /proc"));
+    const read = createCachedHostResources(5_000, sample);
+    await expect(read()).rejects.toThrow("no /proc");
+    await expect(read()).resolves.toEqual(RESOURCES);
+  });
+});
+
+describe("sampleDisk", () => {
+  it("reads the drive holding a path and answers null for an unreadable one", async () => {
+    const disk = await sampleDisk(os.tmpdir());
+    expect(disk!.totalBytes).toBeGreaterThan(0);
+    expect(disk!.availableBytes).toBeLessThanOrEqual(disk!.totalBytes);
+    expect(await sampleDisk(path.join(os.tmpdir(), "omp-ui-no-such-dir", "x"))).toBeNull();
+  });
+});
 
 describe("parseOsRelease", () => {
   it("skips blanks and comments, strips one pair of matching quotes, unescapes", () => {

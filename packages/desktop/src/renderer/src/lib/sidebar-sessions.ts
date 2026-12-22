@@ -461,7 +461,7 @@ export function isRoutineRun(s: SessionSummary): boolean {
  * Whether a session is a non-coordinator /swarm worker (ADR-0103, #1492):
  * omitted from top-level sidebar sections and footer live/working counts,
  * surfaced only via the coordinator's Swarm tether, the Attention stack while
- * live and awaiting human input, and the Inspector Rail Swarm pane.
+ * live and awaiting human input, and the session card's Swarm page.
  */
 export function isSwarmWorker(s: SessionSummary): boolean {
   return s.swarm != null && s.swarm.role !== "coordinator";

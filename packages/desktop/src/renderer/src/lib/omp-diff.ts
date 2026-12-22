@@ -163,7 +163,7 @@ export function parseOmpDiff(diff: string): DiffRow[] {
   return rows;
 }
 
-/** +/− counts shared by DiffViewer's header and the branch diff pane's summary. */
+/** +/− counts shared by DiffViewer's header and the Diff pane's totals. */
 export function diffCounts(rows: readonly DiffRow[]): { added: number; removed: number } {
   let added = 0;
   let removed = 0;

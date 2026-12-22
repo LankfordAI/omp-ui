@@ -9,7 +9,7 @@ import { ResizeHandle } from "../ui";
 import { useDesktopPanelWidths } from "../split-slot";
 import { DevicePane } from "./DevicePane";
 
-/** The desktop split: the device pane as a resizable column between the transcript and the inspector rail. */
+/** The desktop split: the device pane as a resizable column beside the transcript. */
 export function DevicePaneSplit({ tabId }: { tabId: string }) {
   const resolved = useDesktopPanelWidths(tabId);
   const devicePaneWidth = useStore((s) => s.devicePaneWidth);

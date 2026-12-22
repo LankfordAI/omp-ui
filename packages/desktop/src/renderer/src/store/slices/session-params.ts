@@ -1,6 +1,7 @@
 // Session parameter domain (decomposed for #295): prompting, slash commands,
 // and every per-session parameter command — model, advisor, modes, retry,
 // compaction, plan, todos, refreshes, subagent drill-down.
+import { noteSubagentRuns } from "../../lib/subagent-roster";
 import type { ApprovalMode, BackendState, CouncilInitializationStage, ImageAttachment, ServiceTier, SessionCouncilStatus, SessionReference } from "@omp-ui/core/types";
 import type { SetSessionCapabilityOverridesResult } from "@omp-ui/core/capabilities";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
@@ -3803,7 +3804,11 @@ export function createSessionParamsSlice(
       { quiet: true },
     );
     if (resp === null) return;
-    m.patchRpc(tabId, { subagents: parseSubagents(respData(resp)) });
+    const subagents = parseSubagents(respData(resp));
+    m.patchRpc(tabId, {
+      subagents,
+      subagentRuns: noteSubagentRuns(get().rpc[tabId]?.subagentRuns ?? {}, subagents, Date.now()),
+    });
     m.syncSubagentSubscription(tabId);
   };
 

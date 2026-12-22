@@ -10,7 +10,9 @@ import type {
   AppUpdateState,
   BackendState,
   BranchDiff,
+  BranchDiffStat,
   BranchFileLines,
+  HostStats,
   ProjectFileBytesResult,
   ProjectFileReadResult,
   ProjectFileWriteResult,
@@ -1779,6 +1781,11 @@ export const BACKEND_CHANNELS = {
     channel: "branch:diff",
     ...request<[projectCwd: string, base?: string | null], BranchDiff>([str(), trailingOptional(nullable(str()))]),
   },
+  /** Line totals of the same comparison, and how many paths are uncommitted. */
+  getBranchDiffStat: {
+    channel: "branch:diffStat",
+    ...request<[projectCwd: string, base?: string | null], BranchDiffStat>([str(), trailingOptional(nullable(str()))]),
+  },
   /**
    * Bounded 1-based inclusive line slice of a text file inside a registered
    * project or worktree checkout, used to expand unmodified diff context gaps.
@@ -1939,6 +1946,11 @@ export const BACKEND_CHANNELS = {
    * projects for placement; proxied, so a joiner asks each member.
    */
   fleetHostReport: { channel: "fleet:hostReport", ...request<[], FleetHostReport>([]) },
+  /** Load of the host that owns the path; null reads the home directory's drive. */
+  hostStats: {
+    channel: "host:stats",
+    ...request<[cwd: string | null], HostStats>([nullable(str())]),
+  },
   /** The owner-rendered summary of one session; tab-routed to its owner. */
   fleetSessionSummary: { channel: "fleet:sessionSummary", ...request<[tabId: string], string>([str()]) },
   /** This app plus every joined instance as dispatch targets. Local only. */

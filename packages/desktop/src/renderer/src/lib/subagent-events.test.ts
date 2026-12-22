@@ -3,6 +3,9 @@ import type { RenderItem } from "./transcript";
 import { reduceSubagentFrame, SUBAGENT_BUFFER_CAP, subagentKey } from "./subagent-events";
 
 describe("subagentKey", () => {
+  it("reads a detached agent's id from its progress, not its shared type name", () => {
+    expect(subagentKey({ payload: { agent: "task", progress: { id: "Probe0", agent: "task" } } })).toBe("Probe0");
+  });
   it("prefers the payload id over the display name (issue #62)", () => {
     const frame = {
       type: "subagent_progress",

@@ -67,7 +67,7 @@ export function LiveVoiceStrip({
   // tab switch-in; the `ended` flip covers stop and failed-start, where the
   // current connection's rows are on disk while the snapshot may already be
   // gone (live null → history is everything). Deps are scalars, so the
-  // effect never re-fires per render (the #810 rail section's refresh shape).
+  // effect never re-fires per render (the #810 recordings section's refresh shape).
   useEffect(() => {
     let cancelled = false;
     void listLiveHistory(tabId)

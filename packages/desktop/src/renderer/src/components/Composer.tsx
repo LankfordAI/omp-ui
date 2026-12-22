@@ -55,6 +55,7 @@ import { slashCompletion } from "../lib/slash-completion";
 import {
   checkoutOccupant,
   effectivePlanEnabled,
+  finishWorktreeTabId,
   effectiveWorkspacePolicy,
   findInstance,
   findOwner,
@@ -408,14 +409,7 @@ export const Composer = memo(function Composer({
   const offerWorkspace =
     unprompted && !hasWorktree && !isEphemeralWorkspace && !isLinkedPlanner && cwd !== undefined;
 
-  // The finish-worktree offer (issues #385–#389): this tab for any worktree
-  // session — a null base no longer withholds it, the dialog falls back to
-  // the default branch. For a nested planner, route to its builder owner.
-  const finishTabId = hasWorktree
-    ? isLinkedPlanner && planReviewMembership
-      ? planReviewMembership.partnerTabId
-      : tabId
-    : undefined;
+  const finishTabId = useStore((s) => finishWorktreeTabId(findRecord(s.state, tabId), tabId));
   const sendPrompt = useStore((s) => s.sendPrompt);
   const holdPrompt = useStore((s) => s.holdPrompt);
   const worktreeSetupState = useStore((s) => s.worktreeSetupState[tabId] ?? null);

@@ -14,7 +14,7 @@ components/CouncilRoster.tsx: provider/id
 components/ExecutionBranchSetup.tsx: new-branch-name
 components/FinishWorktreeDialog.tsx: omp's git guard saved these before a git command in this worktree discarded them; untracked files are never saved, and saves expire with git's reflog
 components/FinishWorktreeDialog.tsx: release/next
-components/InspectorRail.tsx: id
+components/session-card/SessionDetailsPage.tsx: id
 components/LiveVoiceStrip.tsx: omp did not expose the output audio for this reply
 components/Markdown.tsx: html
 components/MigrateSessionDialog.tsx: omp packs the transcript (with its images and artifacts) and unpacks it on the target at that directory. The session must be stopped. To another machine the source copy stays put and is marked as moved; on this machine omp consolidates the duplicate copies into the new location.
@@ -78,15 +78,15 @@ components/ApprovalModeControl.tsx: approval mode
 components/AskFormCard.tsx: recommended
 components/ComposerActions.tsx: while running
 components/ContextBreakdown.tsx: context split
-components/InspectorRail.tsx: context
-components/InspectorRail.tsx: failed edits
-components/InspectorRail.tsx: messages
-components/InspectorRail.tsx: model
-components/InspectorRail.tsx: queue
-components/InspectorRail.tsx: session
-components/InspectorRail.tsx: spend
-components/InspectorRail.tsx: stats
-components/InspectorRail.tsx: tokens
+components/session-card/SessionDetailsPage.tsx: context
+components/session-card/SessionDetailsPage.tsx: failed edits
+components/session-card/SessionDetailsPage.tsx: messages
+components/session-card/SessionDetailsPage.tsx: model
+components/session-card/SessionDetailsPage.tsx: queue
+components/session-card/SessionDetailsPage.tsx: session
+components/session-card/SessionDetailsPage.tsx: spend
+components/session-card/SessionDetailsPage.tsx: stats
+components/session-card/SessionDetailsPage.tsx: tokens
 components/JobsPane.tsx: command
 components/JobsPane.tsx: directory
 components/JobsPane.tsx: pids
@@ -174,8 +174,8 @@ components/settings/RemoteInstancesPage.tsx: via its own settings.
 components/settings/SessionsDomain.tsx: days
 
 # speaker labels
-components/InspectorRail.tsx: assistant
-components/InspectorRail.tsx: user
+components/session-card/SessionDetailsPage.tsx: assistant
+components/session-card/SessionDetailsPage.tsx: user
 components/TranscriptView.tsx: assistant
 components/TranscriptView.tsx: you
 

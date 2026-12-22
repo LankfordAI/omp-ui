@@ -162,6 +162,7 @@ export function SubagentControls({
             ref={panelRef}
             role="dialog"
             aria-label="Steer"
+            data-session-card-layer=""
             tabIndex={-1}
             className="fixed z-[70] rounded-lg border border-line bg-raised p-2 shadow-xl"
             style={{

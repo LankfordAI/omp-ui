@@ -414,7 +414,7 @@ describe("isHomeView and goHome (issue #1327)", () => {
       Object.assign(state, typeof partial === "function" ? partial(state) : partial);
     };
     const get = () => state;
-    const slice = createViewSlice(set as never, get as never, {} as never);
+    const slice = createViewSlice(set as never, get as never, { subscribe: vi.fn() } as never);
     const genBefore = getNavigationGeneration();
 
     slice.goHome();
