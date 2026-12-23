@@ -3183,7 +3183,12 @@ export function TranscriptView({
       // does not. The observer fires on every content-height change — every
       // streaming flush — but slack only moves with widths, so unchanged
       // widths skip both forced-layout reads (#858).
-      const elWidth = el.getBoundingClientRect().width;
+      const cs = getComputedStyle(el);
+      const extraRightPad = Math.max(
+        0,
+        (parseFloat(cs.paddingRight) || 0) - (parseFloat(cs.paddingLeft) || 0),
+      );
+      const elWidth = el.getBoundingClientRect().width - extraRightPad;
       const contentWidth = content.getBoundingClientRect().width;
       if (elWidth === lastElWidth && contentWidth === lastContentWidth) return;
       lastElWidth = elWidth;
@@ -3643,6 +3648,7 @@ export function TranscriptView({
             loadOlder();
           }
         }}
+        style={{ paddingRight: "calc(1rem + var(--session-card-inset, 0px))" }}
         className="transcript-scroll h-full overflow-y-auto px-4 py-4 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]"
       >
         <div

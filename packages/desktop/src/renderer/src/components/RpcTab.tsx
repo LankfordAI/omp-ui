@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../lib/cn";
 import { resolveSessionCard, SESSION_CARD_INSET } from "../lib/panel-layout";
@@ -62,13 +62,19 @@ function TranscriptSkeleton({ centered = false }: { centered?: boolean }) {
   ));
   if (centered) {
     return (
-      <div className="animate-rise flex min-h-0 flex-1 flex-col justify-end px-4 pb-6">
+      <div
+        className="animate-rise flex min-h-0 flex-1 flex-col justify-end px-4 pb-6"
+        style={{ paddingRight: "calc(1rem + var(--session-card-inset, 0px))" }}
+      >
         <div className="reading-card mx-auto flex w-full max-w-[var(--transcript-max)] flex-col gap-3">{bars}</div>
       </div>
     );
   }
   return (
-    <div className="animate-rise flex flex-1 flex-col px-5 py-4">
+    <div
+      className="animate-rise flex flex-1 flex-col px-5 py-4"
+      style={{ paddingRight: "calc(1.25rem + var(--session-card-inset, 0px))" }}
+    >
       <div className="reading-card flex flex-col gap-3">{bars}</div>
     </div>
   );
@@ -79,7 +85,10 @@ function TranscriptSkeleton({ centered = false }: { centered?: boolean }) {
 function HeroGreeting({ projectCwd, chat }: { projectCwd: string | undefined; chat: boolean }) {
   const project = projectCwd?.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
   return (
-    <div className="animate-rise flex min-h-0 flex-1 flex-col items-center justify-end gap-2 px-6 pb-6">
+    <div
+      className="animate-rise flex min-h-0 flex-1 flex-col items-center justify-end gap-2 px-6 pb-6"
+      style={{ paddingRight: "calc(1.5rem + var(--session-card-inset, 0px))" }}
+    >
       <div className="reading-card flex flex-col items-center gap-2">
         <h1 className="text-balance-tight text-center font-display text-2xl text-ink">
           {chat
@@ -99,7 +108,10 @@ function HeroGreeting({ projectCwd, chat }: { projectCwd: string | undefined; ch
 /** Ambient pre-exchange items (boot notices, markers), quiet, below the hero card. */
 function HeroFooter({ items, tabId }: { items: RenderItem[]; tabId: string }) {
   return (
-    <div className="flex min-h-0 flex-[0.85] flex-col items-center gap-1 overflow-y-auto px-6 pt-4">
+    <div
+      className="flex min-h-0 flex-[0.85] flex-col items-center gap-1 overflow-y-auto px-6 pt-4"
+      style={{ paddingRight: "calc(1.5rem + var(--session-card-inset, 0px))" }}
+    >
       {items.length > 0 && (
         <div className="reading-card flex max-w-full flex-col items-center gap-1">
           {items.map((item) =>
@@ -641,7 +653,11 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           <div
             ref={columnRef}
             className="relative flex min-w-0 flex-1 flex-col"
-            style={cardDocked ? { marginRight: card.width + 2 * SESSION_CARD_INSET } : undefined}
+            style={
+              cardDocked
+                ? ({ "--session-card-inset": `${card.width + 2 * SESSION_CARD_INSET}px` } as CSSProperties)
+                : undefined
+            }
           >
             {viewingSubagent !== null ? (
               <>
@@ -656,7 +672,10 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     stay answerable. The inset mirrors the scroller's padding
                     + scrollbar gutters so both cards land on the subagent
                     column's edges at Full (issue #1059). */}
-                <div className="px-[calc(1rem+var(--scrollbar-w,10px))]">
+                <div
+                  className="px-[calc(1rem+var(--scrollbar-w,10px))]"
+                  style={{ paddingRight: "calc(1rem + var(--scrollbar-w, 10px) + var(--session-card-inset, 0px))" }}
+                >
                   {active && <ApprovalCard tabId={tabId} />}
                   {active && <CloneProgressBanner tabId={tabId} />}
                   {active && <ProjectRequestCard tabId={tabId} />}
@@ -747,6 +766,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                 <div
                   ref={floatRef}
                   data-composer-float
+                  style={{ paddingRight: "var(--session-card-inset, 0px)" }}
                   className={cn(
                     floating && "pointer-events-none absolute inset-x-0 bottom-3 z-10",
                   )}

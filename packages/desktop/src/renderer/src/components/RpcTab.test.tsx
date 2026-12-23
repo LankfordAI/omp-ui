@@ -996,3 +996,47 @@ describe("RpcTab Swarm stage mounting", () => {
     expect(document.body.querySelector("header")).toBeNull();
   });
 });
+
+describe("RpcTab docked session card scrollbar reserve", () => {
+  it("publishes --session-card-inset on column instead of marginRight and pads floatRef", () => {
+    seed(null);
+    useStore.setState((current) => ({
+      sessionCardPinned: true,
+      sessionCardWidth: 304,
+      rpc: { ...current.rpc },
+    }));
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 1400, configurable: true });
+    try {
+      act(() => fireResize());
+      renderTab(true);
+      const float = document.body.querySelector<HTMLElement>("[data-composer-float]")!;
+      const column = float.parentElement!;
+      expect(column.style.marginRight).toBe("");
+      expect(column.style.getPropertyValue("--session-card-inset")).toBe("328px");
+      expect(float.style.paddingRight).toBe("var(--session-card-inset, 0px)");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: prevWidth, configurable: true });
+    }
+  });
+
+  it("leaves --session-card-inset unset when the plan review owns the column", () => {
+    seedPendingReview();
+    useStore.setState({
+      sessionCardPinned: true,
+      sessionCardWidth: 304,
+    });
+    const prevWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 1400, configurable: true });
+    try {
+      act(() => fireResize());
+      renderTab(true);
+      const float = document.body.querySelector<HTMLElement>("[data-composer-float]")!;
+      const column = float.parentElement!;
+      expect(column.style.marginRight).toBe("");
+      expect(column.style.getPropertyValue("--session-card-inset")).toBe("");
+    } finally {
+      Object.defineProperty(window, "innerWidth", { value: prevWidth, configurable: true });
+    }
+  });
+});

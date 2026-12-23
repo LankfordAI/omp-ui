@@ -34,7 +34,10 @@ export function SubagentView({
   const controllable = subagentControllable(status);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 border-b border-line-soft glass-surface px-4 py-2">
+      <div
+        className="flex items-center gap-2 border-b border-line-soft glass-surface px-4 py-2"
+        style={{ paddingRight: "calc(1rem + var(--session-card-inset, 0px))" }}
+      >
         <button
           type="button"
           aria-label="Back to main agent"
@@ -94,7 +97,10 @@ export function SubagentView({
         )}
       </div>
       {items.length === 0 ? (
-        <p className="reading-card mx-4 my-3 text-xs text-ink-faint">
+        <p
+          className="reading-card mx-4 my-3 text-xs text-ink-faint"
+          style={{ marginRight: "calc(1rem + var(--session-card-inset, 0px))" }}
+        >
           No activity captured yet — the transcript fills in as the agent works.
         </p>
       ) : (

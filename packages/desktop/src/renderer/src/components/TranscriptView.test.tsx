@@ -5002,3 +5002,99 @@ describe("Inline media asset cards integration (#1756/#1757)", () => {
     }
   });
 });
+
+describe("TranscriptView docked session card right padding", () => {
+  it("applies --session-card-inset as paddingRight on .transcript-scroll", () => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    try {
+      act(() => {
+        root.render(<TranscriptView items={[]} tabId="tab-card-pad" />);
+      });
+      const scroller = el.querySelector<HTMLElement>(".transcript-scroll")!;
+      expect(scroller.style.paddingRight).toBe("calc(1rem + var(--session-card-inset, 0px))");
+    } finally {
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
+
+  it("subtracts extra right padding in measureHanging and updates --transcript-axis on card resize", () => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    let padRight = "16px";
+    let axisLeft = 40;
+    const origGetComputedStyle = window.getComputedStyle;
+    const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle").mockImplementation((node, pseudo) => {
+      const style = origGetComputedStyle(node, pseudo);
+      if (node instanceof HTMLElement && node.classList.contains("transcript-scroll")) {
+        return new Proxy(style, {
+          get(target, prop) {
+            if (prop === "paddingLeft") return "16px";
+            if (prop === "paddingRight") return padRight;
+            const value = Reflect.get(target, prop, target);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        });
+      }
+      return style;
+    });
+    try {
+      act(() => {
+        root.render(<TranscriptView items={[]} tabId="tab-card-hanging" />);
+      });
+      const view = el.querySelector<HTMLElement>(".ambient")!;
+      const scroller = el.querySelector<HTMLElement>(".transcript-scroll")!;
+      const column = el.querySelector<HTMLElement>(".transcript-column")!;
+      const axis = column.querySelector<HTMLElement>(".w-\\[var\\(--transcript-max\\)\\]")!;
+
+      vi.spyOn(view, "getBoundingClientRect").mockReturnValue({ left: 0, width: 1200 } as DOMRect);
+      vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({ left: 0, width: 1200 } as DOMRect);
+      vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ left: 40, width: 760 } as DOMRect);
+      vi.spyOn(axis, "getBoundingClientRect").mockImplementation(() => ({ left: axisLeft, width: 760 } as DOMRect));
+
+      expect(resizeCallback).not.toBeNull();
+      // Undocked baseline: (1200 - 760) / 2 = 220 >= 128 -> data-hanging="true".
+      act(() => {
+        resizeCallback!(
+          [{ target: scroller, contentBoxSize: [{ inlineSize: 1168 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      act(() => {
+        resizeCallback!([] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+      });
+      expect(column.getAttribute("data-hanging")).toBe("true");
+
+      // Docked card reserve arrives via paddingRight (16px -> 344px) at fixed scroller width (1200px).
+      padRight = "344px";
+      act(() => {
+        resizeCallback!(
+          [{ target: scroller, contentBoxSize: [{ inlineSize: 856 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      // (1200 - (344 - 16) - 760) / 2 = 56 < 128 (HANGING_GUTTER_PX)
+      expect(column.getAttribute("data-hanging")).toBe("false");
+      expect(view.style.getPropertyValue("--transcript-axis")).toBe("420px");
+
+      // Resizing the docked card changes paddingRight without changing window/scroller width.
+      padRight = "400px";
+      axisLeft = 12;
+      act(() => {
+        resizeCallback!(
+          [{ target: scroller, contentBoxSize: [{ inlineSize: 800 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(column.getAttribute("data-hanging")).toBe("false");
+      expect(view.style.getPropertyValue("--transcript-axis")).toBe("392px");
+    } finally {
+      getComputedStyleSpy.mockRestore();
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
+});
