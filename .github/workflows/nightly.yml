@@ -278,7 +278,7 @@ jobs:
 
   windows-x64:
     needs: meta
-    runs-on: windows-latest
+    runs-on: [self-hosted, windows-fleet]
     env:
       NIGHTLY_VERSION: ${{ needs.meta.outputs.version }}
     steps:
