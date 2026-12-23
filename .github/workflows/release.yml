@@ -335,18 +335,20 @@ jobs:
           if (-not (Select-String -Path $latest -Pattern "sha512" -Quiet)) { throw "latest.yml has no sha512" }
           if (-not (Select-String -Path $latest -Pattern $installers[0].Name -SimpleMatch -Quiet)) { throw "latest.yml does not name the installer" }
       - name: Upload Windows assets
-        shell: bash
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          cd packages/desktop/dist
-          installers=(*-windows-preview-x64-setup.exe)
-          gh release upload "$GITHUB_REF_NAME" --clobber \
-            "${installers[0]}" \
-            "${installers[0]}.blockmap" \
-            latest.yml
+          $ErrorActionPreference = "Stop"
+          $dist = "packages/desktop/dist"
+          $installers = @(Get-ChildItem $dist -File -Filter "*-windows-preview-x64-setup.exe")
+          if ($installers.Count -ne 1) { throw "Expected exactly one Windows installer, found $($installers.Count)" }
+          $installer = $installers[0].FullName
+          gh release upload $env:GITHUB_REF_NAME --clobber `
+            $installer `
+            "$installer.blockmap" `
+            (Join-Path $dist "latest.yml")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   release-manifest:
     needs: [release-linux, release-container, package-macos, release-windows, release-android, test-windows, release-notes]
