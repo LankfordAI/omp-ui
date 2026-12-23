@@ -1063,16 +1063,16 @@ The counting rule sums `usage` from assistant `message` entries and
 `model_usage` entries at or after each file's `session` header timestamp, so
 fork copies count once. `toolResult` usage is never counted, because a sync
 task's `details.usage` re-reports its own transcript. Advisor transcripts are
-excluded; the gauge popover's advisor readout owns them. A `.jsonl` with no session header in
+excluded; the advisor roster readout owns them. A `.jsonl` with no session header in
 its first 4 KiB is ignored. When the root session file changes (`/new`,
 `/branch`, resume), the bridge starts a new total.
 
-The HUD gauge chip, the compact sheet's Spend row, and the rail's token and spend
-sections read the snapshot when it is `available`, and fall back to
+The Session card's **Session details** page and the compact sheet's Spend row
+read the snapshot when it is `available`, and fall back to
 `get_session_stats` otherwise. That covers an unpersisted session, the moment
 before the arm lands, and a joined remote instance on an older omp-ui. The
 bridge runs on whichever host owns the omp process, so remote sessions need no
-new IPC. `get_session_stats` still owns the rail's message counts, failed-edit
+new IPC. `get_session_stats` still owns Session details' message counts, failed-edit
 counts (`editRejections`), and context usage.
 
 ### Experiments (autoresearch)

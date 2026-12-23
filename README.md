@@ -4,7 +4,7 @@ omp-ui is a desktop app for [Oh My Pi](https://github.com/can1357/oh-my-pi), the
 
 omp-ui runs on Linux and macOS, with a Windows preview. It can also serve itself to a browser or the signed preview Android client, and join headless `omp-ui-lite` fleet members across machines.
 
-![A native session in omp-ui in the Charcoal theme: the session list with a Swarm tether and Plan Ready badge on the left, the Clean transcript with an inline OpenUI benchmark card and expanded edited-files card in the middle, and the inspector rail showing completed todos on the right](docs/images/readme/native-session.png)
+![A native session in omp-ui in the Graphite theme: the session list on the left, the native composer in the middle, and the docked Session card showing machine load, branch, Commit all, Changes, and Session details on the right](docs/images/readme/native-session.png)
 
 ## What it does
 
