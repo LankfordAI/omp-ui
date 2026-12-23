@@ -812,7 +812,7 @@ const ROWS = [
           const button = [...form.querySelectorAll("button")].find(
             (b) => b.innerText.replace(/\s+/g, " ").trim() === "Post",
           );
-          if (!(input instanceof HTMLInputElement) || !(button instanceof HTMLButtonElement)) return false;
+          if (!(input instanceof HTMLInputElement) || !button) return false;
           Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, recipient);
           select.dispatchEvent(new Event("change", { bubbles: true }));
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, message);
