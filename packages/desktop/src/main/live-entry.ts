@@ -7,6 +7,7 @@ import type {
   OwnedSessionRecord,
   PtyHandle,
   RpcClient,
+  RpcFrame,
   SessionCouncilStatus,
 } from "@omp-ui/core";
 
@@ -87,6 +88,10 @@ export interface RpcLiveEntry extends LiveEntryBase {
   activeModel: string | null;
   /** Canonical key of disabled MCP servers captured at spawn time (issue #1567). */
   launchedMcpDisabledKey: string;
+  /** True once `commandsAtReady` has resolved the boot rail for this process incarnation. */
+  commandRailStarted: boolean;
+  /** Turn/wake commands sent via `rpcSend` before `commandsAtReady`; drained after `#pendingResumeCommands`. */
+  readonly preReadyCommands: RpcFrame[];
 }
 
 export type LiveEntry = PtyLiveEntry | RpcLiveEntry;
@@ -154,6 +159,8 @@ export function createRpcLiveEntry(
     fleetWakeSent: new Set(),
     activeModel: null,
     launchedMcpDisabledKey: "",
+    commandRailStarted: false,
+    preReadyCommands: [],
   };
 }
 

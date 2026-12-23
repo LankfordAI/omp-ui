@@ -3290,6 +3290,7 @@ export class SessionManager {
       const current = this.deps.registry.sessions.find(session => session.tabId === record.tabId);
       if (current === undefined || this.live.get(record.tabId) !== entry)
         throw new Error("session was replaced or deleted before protocol readiness");
+      entry.commandRailStarted = true;
       const resolved = this.resolveHostToolsFor(current);
       entry.sessionToolAccess = resolved.sessionAccess;
       entry.projectToolAccess = resolved.projectAccess;
@@ -3325,6 +3326,14 @@ export class SessionManager {
           commands.push(...queuedAfterReap);
         } else {
           for (const deferred of queuedAfterReap) this.holdModelCommand(record.tabId, entry, deferred);
+        }
+      }
+      const preReady = entry.preReadyCommands.splice(0);
+      if (preReady.length > 0) {
+        if (entry.modelHold === null) {
+          commands.push(...preReady);
+        } else {
+          for (const deferred of preReady) this.holdModelCommand(record.tabId, entry, deferred);
         }
       }
       const artifactsOn =
@@ -5841,6 +5850,10 @@ export class SessionManager {
           MODEL_HOLD_COMMANDS.has(String(cmd.type)) &&
           typeof cmd.message === "string" &&
           cmd.message.startsWith(FLEET_WAKE_COMMAND_PREFIX);
+        if ((isTurnCommand || isSwarmWakeCommand) && !entry.rpc.dead && !entry.commandRailStarted) {
+          entry.preReadyCommands.push(cmd);
+          return true;
+        }
         const hasRefreshPayload =
           MODEL_HOLD_COMMANDS.has(String(cmd.type)) &&
           typeof cmd.message === "string" &&

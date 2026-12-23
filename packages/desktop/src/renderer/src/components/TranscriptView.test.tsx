@@ -85,6 +85,12 @@ vi.mock("../backend", () => ({
   backendFor: () => previewBackendMocks,
 }));
 
+// OpenUiCard lazy-loads OpenUiSurface (~2.3 MB OpenUI/Recharts/Lucide graph);
+// TranscriptView tests only verify routing to [data-openui-card], not surface internals (#1887).
+vi.mock("./OpenUiSurface", () => ({
+  OpenUiSurface: () => <div data-testid="mock-openui-surface" />,
+}));
+
 // The mcpMount branch reaches for the real store action; the summary test
 // stubs it and restores the original below.
 const originalOpenCapabilitiesViewer = useStore.getState().openCapabilitiesViewer;
@@ -153,6 +159,10 @@ function scrollTo(scroller: HTMLDivElement, top: number) {
 // Clean suites explicitly reset to DEFAULT_TRANSCRIPT_STYLE_ID / "clean".
 beforeEach(() => {
   applyTranscriptStyle("detailed");
+});
+
+afterEach(() => {
+  document.body.innerHTML = "";
 });
 
 describe("TranscriptView error containment", () => {
@@ -4416,9 +4426,11 @@ describe("TranscriptView request telemetry & live retry/stall (issue #1625)", ()
 
     // After ask settles and a second completed reply lands, both replies remain visible
     // and only the last reply receives the aggregated exchange receipt.
-    useStore.setState({
-      state: backendState({ transcriptStyle: "clean" }),
-      rpc: { "tab-qwen4": rpcTabState({ status: "ready", busy: false }) },
+    act(() => {
+      useStore.setState({
+        state: backendState({ transcriptStyle: "clean" }),
+        rpc: { "tab-qwen4": rpcTabState({ status: "ready", busy: false }) },
+      });
     });
     const phase2Items: RenderItem[] = [
       ...phase1Items.slice(0, -1),

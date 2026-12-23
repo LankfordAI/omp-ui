@@ -463,16 +463,37 @@ async function clickLabel(cdp, label, scope = null) {
     `button [aria-label="${label}"]`,
   );
 }
-async function openSettingsSection(cdp, sectionName) {
-  if (!(await cdp.run(DOM.exists, '[aria-labelledby="settings-title"]'))) {
+async function openSettingsSection(cdp, domainLabel, subTabLabel = null) {
+  const modal = '[aria-labelledby="settings-title"]';
+  if (!(await cdp.run(DOM.exists, modal))) {
     await clickLabel(cdp, "Settings");
-    await waitFor(() => cdp.run(DOM.exists, '[aria-labelledby="settings-title"]'), 15_000, "Settings modal");
+    await waitFor(() => cdp.run(DOM.exists, modal), 15_000, "Settings modal");
   }
-  await click(cdp, sectionName, '[aria-labelledby="settings-title"]');
+  await click(cdp, domainLabel, `${modal} nav[aria-label="Settings domains"]`);
+  if (subTabLabel !== null) {
+    const tablist = `${modal} [role="tablist"][aria-label="${domainLabel} sections"]`;
+    await click(cdp, subTabLabel, tablist);
+    await waitFor(
+      () =>
+        cdp.run(
+          ({ scope, text }) => {
+            const root = document.querySelector(scope);
+            if (root === null) return false;
+            const tab = [...root.querySelectorAll('button[role="tab"]')].find(
+              (b) => b.innerText.replace(/\s+/g, " ").trim() === text,
+            );
+            return tab?.getAttribute("aria-selected") === "true";
+          },
+          { scope: tablist, text: subTabLabel },
+        ),
+      10_000,
+      `Settings sub-tab "${domainLabel} -> ${subTabLabel}" selected`,
+    );
+  }
 }
 async function closeSettings(cdp) {
   if (await cdp.run(DOM.exists, '[aria-labelledby="settings-title"]')) {
-    await clickLabel(cdp, "Close", '[aria-labelledby="settings-title"]').catch(() =>
+    await clickLabel(cdp, "Close settings", '[aria-labelledby="settings-title"]').catch(() =>
       cdp.key("Escape", "Escape", 27),
     );
     await waitFor(
@@ -490,7 +511,7 @@ const ROWS = [
     "S1",
     "Graduated Settings",
     async () => {
-      await openSettingsSection(app, "Experimental");
+      await openSettingsSection(app, "Capabilities", "Experimental");
       const experimentalText = await app.run(DOM.text, '[aria-labelledby="settings-title"]');
       const swarmAbsentFromExperimental =
         typeof experimentalText === "string" && !/\bSwarm\b.*orchestration/i.test(experimentalText);
@@ -504,7 +525,7 @@ const ROWS = [
         { experimentalHasSwarmSwitch },
       );
 
-      await openSettingsSection(app, "Swarm");
+      await openSettingsSection(app, "Capabilities", "Council & Swarm");
       await waitFor(
         () => app.run(DOM.exists, '[aria-labelledby="settings-title"] [role="switch"][aria-label="Swarm"]'),
         10_000,
@@ -544,7 +565,7 @@ const ROWS = [
         60_000,
         "renderer reloaded after S1",
       );
-      await openSettingsSection(app, "Swarm");
+      await openSettingsSection(app, "Capabilities", "Council & Swarm");
       await waitFor(
         () => app.run(DOM.exists, '[aria-labelledby="settings-title"] [role="switch"][aria-label="Swarm"]'),
         15_000,
@@ -629,8 +650,15 @@ const ROWS = [
         const coord = s.sessions.find((x) => x.swarm?.swarmId === sw.swarmId && x.swarm?.role === "coordinator");
         const worker = s.sessions.find((x) => x.swarm?.swarmId === sw.swarmId && x.swarm?.role === "worker");
         if (!coord || !worker || !worker.worktree) return null;
-        // Wait until coordinator & worker have posted (postCount >= 3: brief + coord + worker) and both idle.
-        if (sw.postCount < 3 || coord.turnRunning || worker.turnRunning) return null;
+        // Wait until coordinator & worker have posted (postCount >= 3: brief + coord + worker),
+        // left booting/active, and settled to waiting/idle (#1885).
+        if (
+          sw.postCount < 3 ||
+          sw.waitingCount < 2 ||
+          sw.activeCount > 0 ||
+          coord.turnRunning ||
+          worker.turnRunning
+        ) return null;
         return { sw, coord, worker };
       }, 90_000, "coordinator & @worker spawned and posted");
       ctx.swarmId = ready.sw.swarmId;
@@ -773,13 +801,31 @@ const ROWS = [
         "session card Swarm page mounted",
       );
 
-      // Steer @worker from SwarmStage steer bar to trigger a bash approval prompt under always-ask.
-      await app.run(DOM.fill, { selector: 'select[aria-label="Recipient"]', value: "worker" });
-      await app.run(DOM.fill, {
-        selector: 'input[aria-label="Steer message"]',
-        value: `${TRIGGER_APPROVAL_TAG}: create and commit worker-note.txt in your worktree`,
-      });
-      await click(app, "Post");
+      // Steer @worker from SwarmStage steer bar (outside [data-session-card]) to trigger a bash approval prompt under always-ask.
+      const steerPosted = await app.run(
+        ({ recipient, message }) => {
+          const selects = [...document.querySelectorAll('select[aria-label="Recipient"]')];
+          const select = selects.find((el) => !el.closest("[data-session-card]"));
+          const form = select?.closest("form");
+          if (!(select instanceof HTMLSelectElement) || !form) return false;
+          const input = form.querySelector('input[aria-label="Steer message"]');
+          const button = [...form.querySelectorAll("button")].find(
+            (b) => b.innerText.replace(/\s+/g, " ").trim() === "Post",
+          );
+          if (!(input instanceof HTMLInputElement) || !(button instanceof HTMLButtonElement)) return false;
+          Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, recipient);
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, message);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          button.click();
+          return true;
+        },
+        {
+          recipient: "worker",
+          message: `${TRIGGER_APPROVAL_TAG}: create and commit worker-note.txt in your worktree`,
+        },
+      );
+      if (!steerPosted) throw new Error("SwarmStage steer bar not found outside [data-session-card]");
 
       // Wait for live approval surfaces (Attention stack, SwarmStage copper banner, session card SwarmPane pill) without reload.
       const surfaces = await waitFor(async () => {
@@ -1161,7 +1207,13 @@ app.whenReady().then(() => {
 let exitCode = 1;
 try {
   console.log(`swarm-smoke: scratch=${scratch} omp=${ompPath} (${summary.ompVersion})`);
-  launch(process.execPath, [path.join(here, "dev-headless.mjs"), "--pane", ...chromiumArgs], baseEnv, "dev-headless");
+  const webBuilt = fs.existsSync(path.join(desktopDir, "out", "web", "index.html"));
+  launch(
+    process.execPath,
+    [path.join(here, "dev-headless.mjs"), "--pane", ...(webBuilt ? ["--no-web-watch"] : []), ...chromiumArgs],
+    baseEnv,
+    "dev-headless",
+  );
   const portFile = path.join(userData, "dev-cdp-port.txt");
   const port = await waitFor(
     () => (fs.existsSync(portFile) ? fs.readFileSync(portFile, "utf8").trim() : null),
