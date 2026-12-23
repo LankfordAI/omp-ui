@@ -9,10 +9,10 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.8.6 is adopted with the omp v19.8.3–v19.8.6 parity ports (#1835–#1839,
- * #1843, #1853): `providers.deltaTunnel` rename, 19.8.3 settings rows, native
- * RPC plan mode, 19.8.3 `get_state` fields, SubQ provider,
- * `paste.autoFileThreshold`, `live.idleStopMinutes`, `task.promptCacheFanout`,
- * and `display.requestStatusDelaySeconds`.
+ * 19.8.11 is adopted with the omp v19.8.7–v19.8.11 feature ports (#1895):
+ * Sarvam, Neuralwatt, and Fireworks Nexus providers, `task.capEffortAtParent`,
+ * `tools.agentCursorStyle`, `thinkingTitles`, `modelRoleStorage`, Grok Voice
+ * 3.0 (`live.model`), RPC `todo_updated`, `/loop`, RPC-native `/goal`, and
+ * mid-turn aside folding, parking, and actionable `/btw` steers.
  */
-export const MIN_SUPPORTED_OMP = "19.8.6";
+export const MIN_SUPPORTED_OMP = "19.8.11";

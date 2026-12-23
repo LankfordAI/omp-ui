@@ -165,7 +165,7 @@ jobs:
   # One supported harness per policy (bump MIN_SUPPORTED_OMP when a release
   # adopts features from a newer omp; below-floor users auto-upgrade at launch,
   # see packages/core/src/harness-floor.ts). The pin below tracks that floor —
-  # currently both are 19.8.6; bump the two together and keep the sha256 in
+  # currently both are 19.8.11; bump the two together and keep the sha256 in
   # sync with the release asset. The suite stays serial inside each
   # shard (vitest.live.config.ts) — every test boots a real omp and parallel
   # boots starve one another — so wall time falls by splitting FILES across
@@ -204,20 +204,20 @@ jobs:
             node_modules
             packages/*/node_modules
           key: nm-v2-${{ runner.os }}-${{ runner.arch }}-node22-noelectron-${{ hashFiles('package-lock.json') }}
-      - name: Restore OMP 19.8.6 binary cache
+      - name: Restore OMP 19.8.11 binary cache
         id: omp-cache
         if: ${{ inputs.hosted }}
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.temp }}/omp-19.8.6
-          key: omp-bin-v1-${{ runner.os }}-${{ runner.arch }}-19.8.6-db61442cb892
-      - name: Provision OMP 19.8.6 (the supported harness) for live tests
+          path: ${{ runner.temp }}/omp-19.8.11
+          key: omp-bin-v1-${{ runner.os }}-${{ runner.arch }}-19.8.11-9cd33b371410
+      - name: Provision OMP 19.8.11 (the supported harness) for live tests
         id: live-omp
         shell: bash
         run: |
           set -euo pipefail
-          version=19.8.6
-          sha256=db61442cb892ff15771242432255121a56adc16f8204dbe0f4fd8dc042e36d14
+          version=19.8.11
+          sha256=9cd33b371410ebbffb362b85fe7243161371a7c3810ce663a2216bc57e8e1936
           dir="$RUNNER_TEMP/omp-${version}"
           omp="$dir/omp"
           mkdir -p "$dir"
@@ -230,14 +230,14 @@ jobs:
           printf '%s  %s\n' "$sha256" "$omp" | sha256sum --check
           "$omp" --version
           printf 'path=%s\n' "$omp" >> "$GITHUB_OUTPUT"
-      - name: Save OMP 19.8.6 binary cache
+      - name: Save OMP 19.8.11 binary cache
         if: ${{ inputs.hosted && steps.omp-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         continue-on-error: true
         with:
-          path: ${{ runner.temp }}/omp-19.8.6
-          key: omp-bin-v1-${{ runner.os }}-${{ runner.arch }}-19.8.6-db61442cb892
-      - name: Run live proofs shard ${{ matrix.shard }}/${{ strategy.job-total }} against OMP 19.8.6
+          path: ${{ runner.temp }}/omp-19.8.11
+          key: omp-bin-v1-${{ runner.os }}-${{ runner.arch }}-19.8.11-9cd33b371410
+      - name: Run live proofs shard ${{ matrix.shard }}/${{ strategy.job-total }} against OMP 19.8.11
         run: node packages/desktop/scripts/run-live-shard.mjs ${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           OMP_UI_OMP_PATH: ${{ steps.live-omp.outputs.path }}
