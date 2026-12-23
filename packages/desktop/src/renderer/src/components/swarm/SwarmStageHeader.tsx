@@ -61,7 +61,10 @@ export function SwarmStageHeader({
   };
 
   return (
-    <header className="shrink-0 border-b border-line bg-raised/60 px-3 py-2">
+    <header
+      className="shrink-0 border-b border-line bg-raised/60 px-3 py-2"
+      style={{ paddingRight: "calc(0.75rem + var(--session-card-inset, 0px))" }}
+    >
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium">
           {status === "active" ? (
