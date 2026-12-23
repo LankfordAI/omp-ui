@@ -1,14 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
-import type { AdvisorStatsView } from "@omp-ui/core/advisor-stats";
 import { formatAdvisorCatchupLabel } from "@omp-ui/core/advisor-catchup";
 import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
 import { PRECISE_MAX_CORRECTIONS } from "@omp-ui/core/precise";
 import type { LimitsView, QuotaLimitedSummary } from "@omp-ui/core/limits";
-import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
 import { ContextBreakdownSection } from "./ContextBreakdown";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
@@ -29,12 +27,11 @@ import { deltaLabel } from "./lab/experiment-state";
 import { projectKey } from "../lib/project-key";
 import { identityWash } from "../lib/project-colors";
 import { ProjectMonogram } from "./ProjectMonogram";
-import { effectiveAdvisorEnabled, type ContextUsage, type RuntimeAdvisorInfo, type SubagentInfo, type UsageLimit } from "../lib/rpc-types";
+import { effectiveAdvisorEnabled, type ContextUsage, type SubagentInfo, type UsageLimit } from "../lib/rpc-types";
 import { JOB_WIDGET_TONE, backgroundWorkInFlight, freshestWidgetJob, jobWidgetFigure, runningJobCount } from "../lib/async-jobs";
 import type { AsyncJob } from "@omp-ui/core/async-jobs";
 import { canSettle, findInstance, findOwner, findRecord, forkSourceOf, isChatTab, sessionCwd, sessionProjectFace, useStore } from "../store";
 import type { RpcTabState } from "../store/types";
-import type { CacheWarmingMethod, SessionSpendSnapshot } from "@omp-ui/core/session-spend";
 import { useDismissal } from "../lib/use-dismissal";
 import { ConsoleToggle } from "./ConsoleDrawer";
 import { BrowserPaneToggle } from "./browser-pane/BrowserPaneToggle";
@@ -48,7 +45,7 @@ import { WorktreeChip } from "./WorktreeChip";
 import { PullRequestChip } from "./PullRequestChip";
 import { SecretsChip } from "./SecretsChip";
 import { AgentParticipation } from "./agents/AgentParticipation";
-import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, ProgressRing, Sheet, Switch, tipProps, type Tone } from "./ui";
+import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, Sheet, Switch, tipProps, type Tone } from "./ui";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, TONE_TEXT } from "./ui/tone";
 import { resolveDispatchLinks } from "../lib/dispatched-sessions";
 import {
@@ -63,8 +60,8 @@ import {
  * called, how full is the context, and what can I do to it right now".
  *
  * On desktop the HUD renders inside App's merged title bar (issue #60): the
- * wide face is liveness, the title menu, status chips and the gauge chip
- * (#941). The compact branch below still renders in-tab inside RpcTab.
+ * wide face is liveness, the title menu, and status chips. The compact branch
+ * below still renders in-tab inside RpcTab.
  * The two micro-controls below live here rather than in `ui.tsx` (which
  * Main owns) because only the RPC chrome consumes them.
  */
@@ -1509,9 +1506,6 @@ interface MainSpend {
   sessionTotal: boolean;
 }
 
-const GAUGE_SECTION = "mt-2.5 border-t border-line-soft pt-2.5 first:mt-0 first:border-t-0 first:pt-0";
-const GAUGE_HEADER = "flex items-center justify-between gap-3";
-
 /** One steady chip folded behind the Active chip. */
 interface SteadyChip {
   key: string;
@@ -1523,7 +1517,7 @@ interface SteadyChip {
  * The Active chip (CONTEXT.md): stands in for two or more steady chips —
  * worktree, active goal, vibe, jobs, autoresearch, fast mode, pinned approval
  * mode — and opens a popover holding them, each still fully functional.
- * Portaled like GaugeChip: the HUD root is overflow-hidden. Nested popovers
+ * Portaled because the HUD root is overflow-hidden. Nested popovers
  * opened from inside it carry data-hud-fold-layer so they do not dismiss it.
  */
 function ActiveChip({ items }: { items: readonly SteadyChip[] }) {
@@ -1593,13 +1587,6 @@ function ActiveChip({ items }: { items: readonly SteadyChip[] }) {
   );
 }
 
-/**
- * The wide face's gauge chip (#941): context ring, rounded fill and
- * whole-session spend. Its popover holds every readout the title bar used to
- * carry inline — context meter, compaction controls, spend breakdown, quota
- * windows, the advisor readout and roster, and extension notices. Always
- * rendered, so auto-compact stays reachable before the first usage report.
- */
 function formatBucketCost(bucket: SpendBucket): string {
   if (bucket.reported === 0) return "unknown";
   return bucket.missing > 0 ? `${formatCost(bucket.totals.cost)}+` : formatCost(bucket.totals.cost);
@@ -1614,372 +1601,6 @@ function spawnedTitleParts(summary: SpawnedSpendSummary): string[] {
     parts.push(`swarm members ${formatBucketCost(summary.swarm)} (${summary.swarm.count})`);
   }
   return parts;
-}
-
-function GaugeChip({
-  tabId,
-  usage,
-  markerTokens,
-  extendedContext,
-  mainSpend,
-  sessionSpend,
-  spawnedSpend,
-  warmingMethod,
-  limits,
-  breakdown,
-  showAdvisor,
-  advisor,
-  runtimeAdvisors,
-  notices,
-  compacting,
-  autoCompaction,
-  instanceId,
-  cwd,
-  rosterProjectCwd,
-  costCap,
-}: {
-  tabId: string;
-  usage: ContextUsage | null;
-  markerTokens: number | null;
-  extendedContext: boolean;
-  mainSpend: MainSpend | null;
-  sessionSpend: SessionSpendSnapshot | null;
-  spawnedSpend: SpawnedSpendSummary | null;
-  /** The warming method the newest cache_warming_* frame reported (issue #1238);
-   *  null on harnesses whose frames carry none — the popover then reads as today. */
-  warmingMethod: CacheWarmingMethod | null;
-  /** Only when available with at least one window or a quota-limited summary. */
-  limits: LimitsView | null;
-  /** Only when the bridge published an available split with categories. */
-  breakdown: ContextBreakdownView | null;
-  /** True when the advisor section should render (wire advisorEnabled or extension stats). */
-  showAdvisor: boolean;
-  /** Extension accounting when available; null when only runtime roster is present. */
-  advisor: AdvisorStatsView | null;
-  runtimeAdvisors: RuntimeAdvisorInfo[] | null;
-  notices: [string, string][];
-  compacting: boolean;
-  autoCompaction: boolean;
-  instanceId: string | null;
-  cwd: string | null;
-  /** The project whose advisor settings the roster edits; null = no edit. */
-  rosterProjectCwd: string | null;
-  /** omp's spend-cap stop (issue #952); null when no cap stopped the session. */
-  costCap: { message: string } | null;
-}) {
-  const compactSession = useStore((s) => s.compactSession);
-  const setAutoCompaction = useStore((s) => s.setAutoCompaction);
-  const openProjectSettings = useStore((s) => s.openProjectSettings);
-  const openSettings = useStore((s) => s.openSettings);
-  const [open, setOpen] = useState(false);
-  const anchor = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  // Portaled + fixed: the HUD root is overflow-hidden inside the h-9 title
-  // bar, so an in-tree `absolute top-full` panel is clipped to nothing.
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    const place = () => {
-      const rect = anchor.current?.getBoundingClientRect();
-      if (rect) setPos({ top: rect.bottom + 6, right: window.innerWidth - rect.right });
-    };
-    place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [open]);
-  const close = (): void => setOpen(false);
-  useDismissal({
-    open,
-    refs: [anchor, panelRef],
-    onClose: close,
-    onEscape: close,
-    restoreFocus: () => buttonRef.current?.focus(),
-  });
-
-  const readout = usage ? contextReadout(usage, markerTokens, extendedContext) : null;
-  let advisorReadout: ReactNode = null;
-  if (advisor) {
-    const ctxWindow = advisor.contextWindow > 0 ? advisor.contextWindow : 0;
-    const percent = ctxWindow > 0 ? (advisor.contextTokens / ctxWindow) * 100 : 0;
-    // A subscription-billed root advisor legitimately accrues $0. Descendant
-    // usage can still make the session-tree total nonzero, which stays numeric.
-    const subscribed = advisor.subscription && advisor.cost === 0;
-    const exact = `Parent advisor context${advisor.model ? ` · ${advisor.model}` : ""}: ${exactNum(advisor.contextTokens)} of ${ctxWindow > 0 ? exactNum(ctxWindow) : "?"} tokens (${percent.toFixed(2)}%) · ${subscribed
-        ? "parent advisor uses subscription billing"
-        : `session-tree advisor spend ${formatCost(advisor.cost)}`} · session-tree advisor tokens ${exactNum(advisor.totalTokens)}`;
-    advisorReadout = (
-      <span className="flex items-center gap-1.5 font-mono text-xs tabular-nums" title={exact}>
-        <Meter fraction={ctxWindow > 0 ? advisor.contextTokens / ctxWindow : 0} className="w-14" title={exact} />
-        <span className="text-ink-dim">{percent.toFixed(1)}%</span>
-        <span className="text-ink-faint">{subscribed ? "sub" : formatCost(advisor.cost)}</span>
-      </span>
-    );
-  } else if (showAdvisor && runtimeAdvisors !== null && runtimeAdvisors.length > 0) {
-    const runningCount = runtimeAdvisors.filter((a) => a.status === "running").length;
-    advisorReadout = (
-      <span className="font-mono text-xs tabular-nums text-ink-dim">
-        {runningCount > 0 ? `${runningCount} running` : `${runtimeAdvisors.length} configured`}
-      </span>
-    );
-  }
-
-  return (
-    <div ref={anchor} className="relative shrink-0 [app-region:no-drag]">
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label="Context and spend"
-        title={[readout?.exact, mainSpend?.title, costCap?.message].filter(Boolean).join("\n")}
-        onClick={() => setOpen(!open)}
-        className={cn(
-          // Proportional with tabular numerals (round-3 judge, Typography 2):
-          // the header's two facts are chrome numbers, not code. The ring
-          // shares the app's single icon stroke.
-          "titlebar-gauge flex items-center gap-1.5 rounded-md border border-line px-1.5 py-0.5 text-xs tabular-nums transition-colors hover:bg-hover",
-          open && "bg-hover",
-        )}
-      >
-        <ProgressRing fraction={readout?.fraction ?? 0} className="size-3.5 shrink-0" />
-        {/* The glyph stays short; the title spells out what it measures. */}
-        <span
-          // A value label, not a section header: sentence word, no caps tracking
-          // (round-3 judge, Typography 4 — the caps system is headers-only).
-          className="tab-label text-ink-faint"
-          title={
-            usage && readout
-              ? `Context used by this run: ${exactNum(usage.tokens)} of ${readout.window > 0 ? exactNum(readout.window) : "?"} tokens`
-              : "Context"
-          }
-        >
-          Context
-        </span>
-        <span className={readout ? percentTone(readout.percent) : "text-ink-dim"}>
-          {readout ? `${Math.round(readout.percent)}%` : "—"}
-        </span>
-        {mainSpend && (
-          <span
-            className={cn("titlebar-gauge-cost", costCap ? "text-rose" : "text-ink-faint")}
-            // Round-5 judge, Clarity 1: with the bridge snapshot the figure is
-            // the whole session — every turn, matching the receipts — so say
-            // "session"; only the fallback counts this process alone.
-            title={mainSpend.sessionTotal ? "Whole session — every turn, main and subagents, counted from the session's journal." : "Counts only the current process; the receipts in the transcript cover every turn."}
-          >
-            {formatCost(mainSpend.cost)}
-            {spawnedSpend !== null && spawnedSpend.missing > 0 ? "+" : ""}
-            <span className="ml-1 font-sans">
-              {mainSpend.sessionTotal ? "session" : "this run"}
-            </span>
-          </span>
-        )}
-      </button>
-      {open &&
-        pos &&
-        createPortal(
-          <div ref={panelRef} role="dialog" aria-label="Context and spend" className="fixed z-[70]" style={pos}>
-            <Panel className="edge-lit animate-pop-down origin-top-right max-h-[calc(100vh-3rem)] w-[22rem] overflow-y-auto p-3 text-xs">
-              {usage ? (
-                <div className={cn(GAUGE_SECTION, GAUGE_HEADER)}>
-                  <Label>context</Label>
-                  <ContextCluster
-                    usage={usage}
-                    markerTokens={markerTokens}
-                    extendedContext={extendedContext}
-                    showExtendedBadge
-                  />
-                </div>
-              ) : extendedContext ? (
-                <div className={cn(GAUGE_SECTION, GAUGE_HEADER)}>
-                  <Label>context</Label>
-                  <Chip tone="iris" title="Extended context enabled — larger context window active (/extended-context)">
-                    Extended
-                  </Chip>
-                </div>
-              ) : null}
-              <div className={cn(GAUGE_SECTION, GAUGE_HEADER)}>
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  tone="copper"
-                  title="Compact the conversation now"
-                  disabled={compacting}
-                  onClick={() => void compactSession(tabId)}
-                >
-                  Compact now
-                </Button>
-                {/* Label and switch stay adjacent: Switch renders no visible
-                    text, so proximity is the only association (issue #79). */}
-                <span className="flex items-center gap-2">
-                  <span className="text-ink-mid">Auto-compact</span>
-                  <Switch
-                    on={autoCompaction}
-                    label="Auto-compact"
-                    title="Auto-compact when the context window fills"
-                    onChange={(next) => void setAutoCompaction(tabId, next)}
-                  />
-                </span>
-              </div>
-              {/* Whole-session spend when the bridge has answered (issue #866),
-                  else get_session_stats' context-scoped figure. */}
-              {mainSpend && (
-                <div className={cn(GAUGE_SECTION, "gauge-spend space-y-1")}>
-                  <div className={GAUGE_HEADER}>
-                    <Label>spend</Label>
-                    <span className="font-mono tabular-nums text-ink-mid" title={mainSpend.title}>
-                      {`${spawnedSpend !== null && spawnedSpend.missing > 0
-                            ? `${formatCost(mainSpend.cost)}+`
-                            : formatCost(mainSpend.cost)} · ${compactNum(mainSpend.tokens)} tok · ${mainSpend.premium} premium${mainSpend.aiuCredits !== null
-                            ? ` · ${mainSpend.aiuCredits.credits.toFixed(2)}${mainSpend.aiuCredits.unknown > 0 ? "+" : ""} AI Credits`
-                            : ""}`}
-                    </span>
-                  </div>
-                  {costCap && (
-                    <div className={GAUGE_HEADER}>
-                      <Chip tone="rose" title={costCap.message || "Spend cap reached"}>
-                        Spend cap reached
-                      </Chip>
-                      {instanceId === null && (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          tone="rose"
-                          onClick={() => {
-                            setOpen(false);
-                            openSettings("models", "spend");
-                          }}
-                        >
-                          Raise cap…
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  {/* The main/subagent split belongs to the session figure;
-                      while that read lags behind the run (the pill fell back
-                      to `stats`), showing it would contradict the headline. */}
-                  {mainSpend.sessionTotal && sessionSpend !== null && (
-                    <>
-                      <div className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}>
-                        <span>Main</span>
-                        <span className="font-mono tabular-nums">{formatCost(sessionSpend.main.cost)}</span>
-                      </div>
-                      <div className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}>
-                        <span>{`Subagents (${sessionSpend.transcripts})`}</span>
-                        <span className="font-mono tabular-nums">{formatCost(sessionSpend.subagents.cost)}</span>
-                      </div>
-                    </>
-                  )}
-                  {spawnedSpend?.dispatched != null && (
-                    <div
-                      className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}
-                      title={
-                        spawnedSpend.dispatched.missing > 0
-                          ? `Spend reported by ${spawnedSpend.dispatched.reported} of ${spawnedSpend.dispatched.count} dispatched sessions; remaining sessions are unreachable or on an older host.`
-                          : undefined
-                      }
-                    >
-                      <span>{`Dispatched (${spawnedSpend.dispatched.count})`}</span>
-                      <span className="font-mono tabular-nums">
-                        {formatBucketCost(spawnedSpend.dispatched)}
-                      </span>
-                    </div>
-                  )}
-                  {spawnedSpend?.swarm != null && (
-                    <div
-                      className={cn(GAUGE_HEADER, "pl-2 text-ink-dim")}
-                      title={
-                        spawnedSpend.swarm.missing > 0
-                          ? `Spend reported by ${spawnedSpend.swarm.reported} of ${spawnedSpend.swarm.count} swarm members; remaining sessions are unreachable or on an older host.`
-                          : undefined
-                      }
-                    >
-                      <span>{`Swarm members (${spawnedSpend.swarm.count})`}</span>
-                      <span className="font-mono tabular-nums">
-                        {formatBucketCost(spawnedSpend.swarm)}
-                      </span>
-                    </div>
-                  )}
-                  {/* How warming refreshed the provider and what omp's journal
-                      attributes to it (issue #1238). The cost is part of the
-                      figures above — omp journals each billed refresh as a
-                      model_usage entry the bridge already sums — never an
-                      extra charge; an unjournaled cost reads as unknown, and
-                      with no reported method (an older harness) this line
-                      never appears. */}
-                  {mainSpend.sessionTotal && sessionSpend !== null && warmingMethod !== null && (
-                    <div className={cn(GAUGE_HEADER, "pl-2 text-ink-faint")} title="How prompt-cache warming refreshed the provider, and what omp's own journal attributes to those refreshes. The cost is part of the figures above — never an added charge; it shows unknown until omp journals a billed refresh.">
-                      <span>Cache warming</span>
-                      <span className="font-mono tabular-nums">
-                        {warmingMethod}
-                        {" · "}
-                        {sessionSpend.cacheWarm.requests > 0
-                          ? formatCost(sessionSpend.cacheWarm.cost)
-                          : "unknown"}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-              {limits && (
-                <div className={cn(GAUGE_SECTION, "space-y-1.5")}>
-                  <Label>quota</Label>
-                  <LimitsCluster limits={limits} layout="list" />
-                </div>
-              )}
-              {breakdown && (
-                <ContextBreakdownSection breakdown={breakdown} className={GAUGE_SECTION} />
-              )}
-              {showAdvisor && (
-                <div className={cn(GAUGE_SECTION, "gauge-advisor space-y-2")}>
-                  <div className={GAUGE_HEADER}>
-                    <Label>advisor</Label>
-                    {advisorReadout}
-                  </div>
-                  <AdvisorRosterView
-                    tabId={tabId}
-                    instanceId={instanceId}
-                    cwd={cwd}
-                    onEdit={
-                      rosterProjectCwd === null
-                        ? undefined
-                        : () => {
-                            close();
-                            openProjectSettings(rosterProjectCwd, instanceId, "advisors");
-                          }
-                    }
-                  />
-                  {advisor !== null && (
-                    <div className={GAUGE_HEADER}>
-                      <Label>advisor total</Label>
-                      <span
-                        className="font-mono tabular-nums text-ink-mid"
-                        title={`Session-tree advisor usage: ${exactNum(advisor.totalTokens)} tokens · ${formatCost(advisor.cost)}`}
-                      >
-                        {`${compactNum(advisor.totalTokens)} tok · ${advisor.subscription && advisor.cost === 0 ? "sub" : formatCost(advisor.cost)}`}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-              {notices.length > 0 && (
-                <div className={cn(GAUGE_SECTION, "space-y-1.5")}>
-                  <Label>extension status</Label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {notices.map(([key, text]) => (
-                      <Chip key={key} mono truncate title={`${key}: ${text}`}>
-                        {text}
-                      </Chip>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </Panel>
-          </div>,
-          document.body,
-        )}
-    </div>
-  );
 }
 
 /* ---------------------------------------------------------------- the HUD */
@@ -2030,9 +1651,6 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // lagging read, not a fact — fall back to the run figure rather than show
   // the pill asserting a smaller whole than its own part.
   const sessionSpend = useStore((s) => s.rpc[tabId]?.sessionSpend ?? null);
-  // How warming refreshed the provider, as the newest frame with a reported
-  // method saw it (issue #1238); null keeps the popover reading as today.
-  const warmingMethod = useStore((s) => s.rpc[tabId]?.cacheWarming ?? null);
   const spawnedSpendKey = useStore((s) => spawnedSpendFingerprint(spawnedSpendForTab(s.state, s.rpc, tabId)));
   const spawnedSpend =
     spawnedSpendKey === "" ? null : spawnedSpendForTab(useStore.getState().state, useStore.getState().rpc, tabId);
@@ -2687,7 +2305,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   if (approvalChip) steady.push({ key: "approval", label: "Approval", node: approvalChip });
   const fold = steady.length >= 2;
   return (
-    <div className="titlebar-hud flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden px-2 [app-region:drag]">
+    <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden px-2 [app-region:drag]">
       <LivenessBadge
         compacting={session?.isCompacting === true || compacting}
         stallMs={streamStallMs}
@@ -2697,8 +2315,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         title={`Status: ${label}`}
       />
       {/* Shrinkable, clipping, still draggable (NOT no-drag, NOT flex-1): the
-          status cluster clips here, so the gauge on the right is never cut
-          off (#941). */}
+          status cluster clips inside the title bar (#941). */}
       <div className="titlebar-status flex min-w-0 shrink items-center gap-2.5 overflow-hidden">
         {projectChip}
         {/* key: an open menu closes when the HUD switches to another tab. */}
@@ -2740,29 +2357,6 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {fold ? <ActiveChip key={`active:${tabId}`} items={steady} /> : steady.map((s) => <Fragment key={s.key}>{s.node}</Fragment>)}
       </div>
       <span className="min-w-0 flex-1" />
-      <GaugeChip
-        key={tabId}
-        tabId={tabId}
-        usage={usage}
-        markerTokens={markerTokens}
-        extendedContext={extendedContext}
-        mainSpend={mainSpend}
-        sessionSpend={sessionSpend}
-        spawnedSpend={spawnedSpend}
-        warmingMethod={warmingMethod}
-        limits={limitsReady}
-        breakdown={breakdownReady}
-        showAdvisor={showAdvisor}
-        advisor={showAdvisor && advisorStatsReady ? advisorStats : null}
-        runtimeAdvisors={runtimeAdvisors}
-        notices={notices}
-        compacting={session?.isCompacting === true || compacting}
-        autoCompaction={session?.autoCompactionEnabled ?? false}
-        instanceId={instanceId}
-        cwd={cwd}
-        rosterProjectCwd={chat ? null : projectCwd ?? null}
-        costCap={costCap ?? null}
-      />
     </div>
   );
 }

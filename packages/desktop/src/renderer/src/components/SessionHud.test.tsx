@@ -6,7 +6,6 @@ import type { GoalState, NativeGoal } from "@omp-ui/core/goal";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ASYNC_JOBS_SNAPSHOT_VERSION, type AsyncJob, type AsyncJobsSnapshot } from "@omp-ui/core/async-jobs";
 import type { LimitsView } from "@omp-ui/core/limits";
-import type { SpendTotals } from "@omp-ui/core/session-spend";
 import type { ApprovalMode, BackendState, ExperimentRecord, OmpSettingsSnapshot, ProjectExperiments, ServiceTier } from "@omp-ui/core/types";
 import { emptySessionRuntime, type SessionRuntime } from "../lib/rpc-types";
 import { backendState, remoteInstance, rpcTabState, tabInfo } from "../test/fixtures";
@@ -183,13 +182,6 @@ const menuItem = (text: string): HTMLButtonElement | undefined =>
     item.textContent?.trim().startsWith(text),
   );
 
-/** Clicks the wide face's gauge chip, opening the portaled context-and-spend popover. */
-const openGauge = (host: HTMLElement): void => {
-  const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]');
-  expect(chip).not.toBeNull();
-  act(() => chip!.click());
-};
-
 /** Opens the title menu and swaps it for the queue-modes panel. */
 const openModes = (host: HTMLElement): void => {
   openTitleMenu(host);
@@ -350,463 +342,6 @@ describe("wide Session HUD", () => {
     expect(document.body.textContent).not.toContain("Open in Files");
   });
 
-  it("gauge chip shows rounded context and spend; popover carries advisor (#107)", () => {
-    useStore.setState({
-      rpc: {
-        [TAB]: {
-          ...useStore.getState().rpc[TAB]!,
-          stats: {
-            userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2,
-            tokens: { input: 60_000, output: 40_000, reasoning: 0, cacheRead: 1_000_000, cacheWrite: 0, total: 1_100_000 },
-            cost: 0.0886, premiumRequests: 3, aiu: null, editRejections: [], contextUsage: null,
-          },
-          advisorStats: {
-            available: true, configured: true, active: false, model: "root/advisor", subscription: false,
-            contextWindow: 1000, contextTokens: 200, cost: 0.273, totalTokens: 320_000, advisors: [], configWarnings: [],
-          },
-        },
-      },
-    });
-    const host = renderWide();
-    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-    expect(chip.textContent).toContain("20%");
-    expect(chip.textContent).toContain("$0.0886");
-    expect(chip.querySelector(".titlebar-gauge-cost")?.textContent).toContain("$0.0886");
-
-    openGauge(host);
-    expect(chip.getAttribute("aria-expanded")).toBe("true");
-    const popover = document.body.querySelector<HTMLElement>('[role="dialog"][aria-label="Context and spend"]')!;
-    expect(popover).not.toBeNull();
-    expect(host.contains(popover)).toBe(false);
-    const spend = document.body.querySelector<HTMLElement>(".gauge-spend")!;
-    expect(spend.textContent).toContain("$0.0886");
-    expect(spend.textContent).toContain("1.1M tok");
-    const advisor = document.body.querySelector<HTMLElement>(".gauge-advisor")!;
-    expect(advisor).not.toBeNull();
-    const readout = [...advisor.querySelectorAll<HTMLElement>("[title]")]
-      .find((el) => el.title.includes("Parent advisor context"));
-    expect(readout?.title).toContain("Parent advisor context · root/advisor");
-    expect(readout?.title).toContain("session-tree advisor spend $0.2730");
-    expect(readout?.title).toContain("session-tree advisor tokens 320,000");
-    // Main spend still reads before the advisor cluster (#107).
-    expect(spend.compareDocumentPosition(advisor) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("prefers whole-session spend over the context-scoped stats, falling back when unavailable (#866)", () => {
-    const totals = (cost: number, totalTokens: number) => ({
-      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens, premiumRequests: 0, aiuNano: 0, aiuUnknownCalls: 0, requests: 1,
-    });
-    const sessionSpend = {
-      version: 1 as const, processKey: "omp-ui-p", revision: 1, available: true, unavailable: null,
-      sessionFile: "/s/root.jsonl",
-      main: totals(0.1987, 308_331), subagents: totals(0.5209, 519_108), total: totals(0.7196, 827_439),
-      transcripts: 2,
-      cacheWarm: { ...totals(0, 0), requests: 0 },
-    };
-    useStore.setState({
-      rpc: {
-        [TAB]: {
-          ...useStore.getState().rpc[TAB]!,
-          stats: {
-            userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2,
-            tokens: { input: 60_000, output: 40_000, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 100_000 },
-            cost: 0.0886, premiumRequests: 0, aiu: null, editRejections: [], contextUsage: null,
-          },
-          sessionSpend,
-        },
-      },
-    });
-    const host = renderWide();
-    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-    expect(chip.textContent).toContain("$0.7196");
-
-    openGauge(host);
-    const spend = (): HTMLElement => document.body.querySelector<HTMLElement>(".gauge-spend")!;
-    const row = (label: string): HTMLElement | null | undefined =>
-      [...spend().querySelectorAll<HTMLElement>("*")].find((el) => el.textContent?.trim() === label)?.parentElement;
-    expect(spend().textContent).toContain("$0.7196");
-    expect(spend().textContent).toContain("827.4K tok");
-    expect(row("Main")?.textContent).toContain("$0.1987");
-    expect(row("Subagents (2)")?.textContent).toContain("$0.5209");
-
-    act(() => useStore.setState({
-      rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, sessionSpend: { ...sessionSpend, available: false, unavailable: "this session is not persisted" } } },
-    }));
-    expect(chip.textContent).toContain("$0.0886");
-    expect(spend().textContent).toContain("$0.0886");
-    expect(spend().textContent).not.toContain("subagents");
-  });
-
-  // Issue #1238: one quiet line in the spend popover — method from a v19
-  // warming frame, cost from the bridge's journal attribution. No method
-  // (an older harness) means no line; nothing journaled reads unknown.
-  it("shows cache-warming method and attributed cost in the spend popover (#1238)", () => {
-    const totals = (cost: number, requests = 1) => ({
-      cost, input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 10, premiumRequests: 0, aiuNano: 0, aiuUnknownCalls: 0, requests,
-    });
-    const sessionSpend = {
-      version: 1 as const, processKey: "omp-ui-p", revision: 1, available: true, unavailable: null,
-      sessionFile: "/s/root.jsonl",
-      main: totals(0.5), subagents: totals(0.2), total: totals(0.7),
-      transcripts: 1,
-      cacheWarm: totals(0.05, 2),
-    };
-    useStore.setState({ rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, sessionSpend } } });
-    const host = renderWide();
-    openGauge(host);
-    const spend = (): HTMLElement => document.body.querySelector<HTMLElement>(".gauge-spend")!;
-    const row = (label: string): HTMLElement | null | undefined =>
-      [...spend().querySelectorAll<HTMLElement>("*")].find((el) => el.textContent?.trim() === label)?.parentElement;
-    // Method not yet observed: no line.
-    expect(spend().textContent).not.toContain("Cache warming");
-
-    act(() => useStore.setState({
-      rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, sessionSpend, cacheWarming: "prewarm" } },
-    }));
-    expect(row("Cache warming")?.textContent).toContain("prewarm · $0.0500");
-
-    // Journal has attributed nothing yet: unknown, never $0.0000.
-    act(() => useStore.setState({
-      rpc: {
-        [TAB]: {
-          ...useStore.getState().rpc[TAB]!,
-          sessionSpend: { ...sessionSpend, cacheWarm: totals(0, 0) },
-          cacheWarming: "replay",
-        },
-      },
-    }));
-    const warm = row("Cache warming");
-    expect(warm?.textContent).toContain("replay · unknown");
-    expect(spend().textContent).not.toContain("$0.0000");
-  });
-
-  it("includes dispatched children spend in headline, gauge pill, breakdown row, and compact sheet (#1279)", () => {
-    const totals = (cost: number, totalTokens: number, premiumRequests = 0) => ({
-      cost,
-      input: totalTokens,
-      output: 0,
-      reasoning: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens,
-      premiumRequests,
-      aiuNano: 0,
-      aiuUnknownCalls: 0,
-      requests: 1,
-    });
-    const parentSession = state.projects[0]!.sessions[0]!;
-    const makeChild = (
-      tabId: string,
-      spend: { cost: number; input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; totalTokens: number; premiumRequests: number; aiuNano: number; aiuUnknownCalls: number; requests: number } | null | undefined,
-      live: "live" | "dormant" = "dormant",
-    ) => ({
-      ...parentSession,
-      tabId,
-      sessionId: `sess-${tabId}`,
-      lineageDir: `lin-${tabId}`,
-      live,
-      spend,
-      fleet: {
-        dispatchId: `disp-${tabId}`,
-        batchId: "batch-1",
-        dispatchedAt: "2026-11-22T10:00:00.000Z",
-        requestedBy: { kind: "agent" as const, instanceId: "inst-1", label: "host", sourceTabId: TAB },
-      },
-    });
-    const sessionSpend = {
-      version: 1 as const,
-      processKey: "omp-ui-p",
-      revision: 1,
-      available: true,
-      unavailable: null,
-      sessionFile: "/s/root.jsonl",
-      main: totals(0.2, 200, 1),
-      subagents: totals(0.1, 100, 0),
-      total: totals(0.3, 300, 1),
-      transcripts: 1,
-      cacheWarm: { ...totals(0, 0), requests: 0 },
-    };
-    const withChildren = backendState({
-      projects: [
-        {
-          ...state.projects[0]!,
-          sessions: [
-            parentSession,
-            makeChild("child-1", totals(0.4, 400, 2), "live"),
-            makeChild("child-2", totals(0.5, 500, 1), "dormant"),
-          ],
-        },
-      ],
-    });
-    useStore.setState({
-      state: withChildren,
-      rpc: {
-        [TAB]: { ...useStore.getState().rpc[TAB]!, sessionSpend },
-      },
-    });
-    const host = renderWide();
-    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-    expect(chip.textContent).toContain("$1.2000");
-    openGauge(host);
-    const spend = (): HTMLElement => document.body.querySelector<HTMLElement>(".gauge-spend")!;
-    const row = (label: string): HTMLElement | null | undefined =>
-      [...spend().querySelectorAll<HTMLElement>("*")].find((el) => el.textContent?.trim() === label)?.parentElement;
-    expect(spend().textContent).toContain("$1.2000");
-    expect(spend().textContent).toContain("1.2K tok");
-    expect(spend().textContent).toContain("4 premium");
-    expect(row("Main")?.textContent).toContain("$0.2000");
-    expect(row("Subagents (1)")?.textContent).toContain("$0.1000");
-    expect(row("Dispatched (2)")?.textContent).toContain("$0.9000");
-
-    // Partial coverage when one child is from an older remote (spend: undefined): adds + suffix and tooltip.
-    const withPartial = backendState({
-      projects: [
-        {
-          ...state.projects[0]!,
-          sessions: [
-            parentSession,
-            makeChild("child-1", totals(0.4, 400, 2), "live"),
-            makeChild("child-older", undefined, "live"),
-          ],
-        },
-      ],
-    });
-    act(() => useStore.setState({ state: withPartial }));
-    expect(chip.textContent).toContain("$0.7000+");
-    const dispatchedRow = row("Dispatched (2)");
-    expect(dispatchedRow?.textContent).toContain("$0.4000+");
-    expect(dispatchedRow?.getAttribute("title")).toContain("1 of 2");
-
-    // Parent-lag invariant: lagging parent bridge ($0.05 < run stats $0.25) still falls back to stats
-    // and hides parent main/subagents split, while still adding dispatched spend to headline & showing row.
-    act(() =>
-      useStore.setState({
-        state: withChildren,
-        rpc: {
-          [TAB]: {
-            ...useStore.getState().rpc[TAB]!,
-            stats: {
-              userMessages: 1,
-              assistantMessages: 1,
-              toolCalls: 0,
-              toolResults: 0,
-              totalMessages: 2,
-              tokens: { input: 200, output: 50, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 250 },
-              cost: 0.25,
-              premiumRequests: 1,
-              aiu: null,
-              editRejections: [],
-              contextUsage: null,
-            },
-            sessionSpend: { ...sessionSpend, total: totals(0.05, 50, 0) },
-          },
-        },
-      }),
-    );
-    expect(chip.textContent).toContain("$1.1500");
-    expect(chip.textContent).toContain("this run");
-    expect(spend().textContent).not.toContain("subagents");
-    expect(row("Dispatched (2)")?.textContent).toContain("$0.9000");
-  });
-
-  it("rolls swarm member spend alongside fleet-dispatched spend into HUD pill, popover rows, tooltip, and lagging-parent fallback", () => {
-    const totals = (cost: number, totalTokens: number, premiumRequests = 0, aiuNano = 0, aiuUnknownCalls = 0) => ({
-      cost,
-      input: totalTokens,
-      output: 0,
-      reasoning: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens,
-      premiumRequests,
-      aiuNano,
-      aiuUnknownCalls,
-      requests: 1,
-    });
-    const parentSession = {
-      ...state.projects[0]!.sessions[0]!,
-      swarm: { swarmId: "sw-hud", role: "coordinator" as const, handle: "coordinator", group: null, coordinatorTabId: TAB },
-    };
-    const makeSwarmWorker = (
-      tabId: string,
-      spend: SpendTotals | null | undefined,
-      live: "live" | "dormant" = "live",
-    ) => ({
-      ...state.projects[0]!.sessions[0]!,
-      tabId,
-      sessionId: `sess-${tabId}`,
-      lineageDir: `lin-${tabId}`,
-      live,
-      spend,
-      swarm: { swarmId: "sw-hud", role: "worker" as const, handle: tabId, group: null, coordinatorTabId: TAB },
-    });
-    const dispatchedChild = {
-      ...state.projects[0]!.sessions[0]!,
-      tabId: "disp-hud-1",
-      sessionId: "sess-disp-hud-1",
-      lineageDir: "lin-disp-hud-1",
-      live: "dormant" as const,
-      spend: totals(0.3, 300, 1, 1e9, 0),
-      fleet: {
-        dispatchId: "disp-hud-1",
-        batchId: "batch-hud",
-        dispatchedAt: "2026-11-22T10:00:00.000Z",
-        requestedBy: { kind: "agent" as const, instanceId: "inst-1", label: "host", sourceTabId: TAB },
-      },
-    };
-    const sessionSpend = {
-      version: 1 as const,
-      processKey: "omp-ui-p",
-      revision: 1,
-      available: true,
-      unavailable: null,
-      sessionFile: "/s/root.jsonl",
-      main: totals(0.4, 400, 1),
-      subagents: totals(0.1, 100, 0),
-      total: totals(0.5, 500, 1),
-      transcripts: 1,
-      cacheWarm: { ...totals(0, 0), requests: 0 },
-    };
-    const withMixed = backendState({
-      projects: [
-        {
-          ...state.projects[0]!,
-          sessions: [
-            parentSession,
-            makeSwarmWorker("sw-1", totals(0.6, 600, 2, 1.5e9, 0), "live"),
-            makeSwarmWorker("sw-2", totals(0.4, 400, 1, 0, 1), "dormant"),
-            dispatchedChild,
-          ],
-        },
-      ],
-    });
-    useStore.setState({
-      state: withMixed,
-      rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, sessionSpend } },
-    });
-    const host = renderWide();
-    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-    // 0.5 (coord) + 1.0 (swarm) + 0.3 (dispatched) = 1.8000
-    expect(chip.textContent).toContain("$1.8000");
-    expect(chip.title).toContain("dispatched $0.3000 (1)");
-    expect(chip.title).toContain("swarm members $1.0000 (2)");
-    openGauge(host);
-    const spend = (): HTMLElement => document.body.querySelector<HTMLElement>(".gauge-spend")!;
-    const row = (label: string): HTMLElement | null | undefined =>
-      [...spend().querySelectorAll<HTMLElement>("*")].find((el) => el.textContent?.trim() === label)?.parentElement;
-    expect(spend().textContent).toContain("$1.8000");
-    expect(spend().textContent).toContain("1.8K tok");
-    expect(spend().textContent).toContain("5 premium");
-    expect(spend().textContent).toContain("2.50+ AI Credits");
-    expect(row("Dispatched (1)")?.textContent).toContain("$0.3000");
-    expect(row("Swarm members (2)")?.textContent).toContain("$1.0000");
-
-    // Partial coverage when one swarm member is from an older remote (spend: undefined): + suffix & tooltip.
-    const withPartialSwarm = backendState({
-      projects: [
-        {
-          ...state.projects[0]!,
-          sessions: [
-            parentSession,
-            makeSwarmWorker("sw-1", totals(0.6, 600, 2), "live"),
-            makeSwarmWorker("sw-older", undefined, "live"),
-          ],
-        },
-      ],
-    });
-    act(() => useStore.setState({ state: withPartialSwarm }));
-    expect(chip.textContent).toContain("$1.1000+");
-    const swarmRow = row("Swarm members (2)");
-    expect(swarmRow?.textContent).toContain("$0.6000+");
-    expect(swarmRow?.getAttribute("title")).toContain("1 of 2 swarm members");
-    expect(row("Dispatched (1)")).toBeUndefined();
-
-    // Lagging parent bridge with swarm members: falls back to stats ($0.25) + swarm ($1.00) = $1.2500 this run.
-    act(() =>
-      useStore.setState({
-        state: backendState({
-          projects: [
-            {
-              ...state.projects[0]!,
-              sessions: [
-                parentSession,
-                makeSwarmWorker("sw-1", totals(0.6, 600, 2), "live"),
-                makeSwarmWorker("sw-2", totals(0.4, 400, 1), "dormant"),
-              ],
-            },
-          ],
-        }),
-        rpc: {
-          [TAB]: {
-            ...useStore.getState().rpc[TAB]!,
-            stats: {
-              userMessages: 1,
-              assistantMessages: 1,
-              toolCalls: 0,
-              toolResults: 0,
-              totalMessages: 2,
-              tokens: { input: 200, output: 50, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 250 },
-              cost: 0.25,
-              premiumRequests: 1,
-              aiu: null,
-              editRejections: [],
-              contextUsage: null,
-            },
-            sessionSpend: { ...sessionSpend, total: totals(0.05, 50, 0) },
-          },
-        },
-      }),
-    );
-    expect(chip.textContent).toContain("$1.2500");
-    expect(chip.textContent).toContain("this run");
-    expect(spend().textContent).not.toContain("Subagents");
-    expect(row("Swarm members (2)")?.textContent).toContain("$1.0000");
-
-    // Child-only fallback (no parent sessionSpend or stats) propagates child AI Credits too.
-    act(() =>
-      useStore.setState({
-        state: withMixed,
-        rpc: {
-          [TAB]: {
-            ...useStore.getState().rpc[TAB]!,
-            stats: null,
-            sessionSpend: null,
-          },
-        },
-      }),
-    );
-    expect(chip.textContent).toContain("$1.3000");
-    expect(spend().textContent).toContain("2.50+ AI Credits");
-  });
-
-  it("labels the chip's spend as this-run-only and spells out the context word", () => {
-    useStore.setState({
-      rpc: {
-        [TAB]: {
-          ...useStore.getState().rpc[TAB]!,
-          stats: {
-            userMessages: 1, assistantMessages: 1, toolCalls: 0, toolResults: 0, totalMessages: 2,
-            tokens: { input: 60_000, output: 40_000, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 100_000 },
-            cost: 0.0886, premiumRequests: 0, aiu: null, editRejections: [], contextUsage: null,
-          },
-        },
-      },
-    });
-    const host = renderWide();
-    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-    const cost = chip.querySelector<HTMLElement>(".titlebar-gauge-cost")!;
-    // The header figure counts only this process; say so next to it.
-    expect(cost.textContent).toContain("this run");
-    expect(cost.getAttribute("title")).toBe("Counts only the current process; the receipts in the transcript cover every turn.");
-    // Round-3 judge, Clarity 2: the abbreviation left visible chrome — the
-    // face text now spells the word out, following the catalog.
-    const ctx = chip.querySelector<HTMLElement>("span[title]")!;
-    expect(ctx.textContent).toBe("Context");
-    expect(ctx.getAttribute("title")).toBe(
-      `Context used by this run: ${"20"} of ${"100"} tokens`,
-    );
-  });
-
   // Round-7 judge, Consistency 4: the header's exceptional-mode chip is gone —
   // the composer pill owns mode. The old #142/#143 chip tests went with it;
   // the title menu's Build/Plan rows stay covered by the displaced-actions
@@ -850,10 +385,10 @@ describe("wide Session HUD", () => {
     for (const el of controls) {
       expect(carvedOut(el), el.getAttribute("aria-label") ?? el.getAttribute("title") ?? el.getAttribute("data-tip") ?? el.textContent ?? "").toBe(true);
     }
-    // The two fixed controls of the #941 face are present and carved out.
+    // The fixed title menu control is present and carved out; the gauge chip is gone.
+    expect(hud.querySelector<HTMLElement>('button[aria-label="Context and spend"]')).toBeNull();
     const required = [
       hud.querySelector<HTMLElement>('button[aria-haspopup="menu"]'),
-      hud.querySelector<HTMLElement>('button[aria-label="Context and spend"]'),
     ];
     for (const el of required) {
       expect(el).not.toBeNull();
@@ -1119,126 +654,11 @@ describe("SessionHud title menu (issue #941)", () => {
   });
 });
 
-describe("SessionHud gauge chip (issue #941)", () => {
+describe("compact session-actions sheet reserved payloads and spend-cap stop", () => {
   const render = (): HTMLElement => {
     wideMedia();
     return mountHud();
   };
-  const popover = (): Element | null => document.body.querySelector('[role="dialog"][aria-label="Context and spend"]');
-
-  it("toggles auto-compact from the popover and stays open (#79)", () => {
-    const setAutoCompaction = vi.fn(async (): Promise<void> => {});
-    useStore.setState({ setAutoCompaction });
-    const host = render();
-    openGauge(host);
-    const sw = document.body.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Auto-compact"]')!;
-    expect(sw).not.toBeNull();
-    expect(host.contains(sw)).toBe(false);
-    // #79: the switch renders no visible text, so it shares a group with its label.
-    expect(sw.parentElement!.textContent).toContain("Auto-compact");
-    act(() => sw.click());
-    expect(setAutoCompaction).toHaveBeenCalledWith(TAB, true);
-    expect(popover()).not.toBeNull();
-  });
-
-  it("renders the context split from the breakdown bridge and hides an unavailable read (#1611)", () => {
-    useStore.setState({
-      rpc: {
-        [TAB]: {
-          ...useStore.getState().rpc[TAB]!,
-          contextBreakdown: {
-            available: true,
-            categories: [
-              { id: "systemPrompt", label: "System prompt", tokens: 5_000 },
-              { id: "messages", label: "Messages", tokens: 40_000 },
-            ],
-            usedTokens: 45_000,
-            freeTokens: 125_500,
-            autoCompactBufferTokens: 13_500,
-            contextWindow: 200_000,
-            thresholdTokens: 186_500,
-            snapcompactSavedTokens: null,
-            fetchedAtMs: 1_761_600_000_000,
-          },
-        },
-      },
-    });
-    const host = render();
-    openGauge(host);
-    const split = document.body.querySelector<HTMLElement>(".gauge-breakdown")!;
-    expect(split.textContent).toContain("context split");
-    expect(split.textContent).toContain("System prompt");
-    expect(split.textContent).toContain("Messages");
-    expect(split.textContent).toContain("Free");
-    expect(split.textContent).toContain("Compaction buffer");
-    // An unavailable read (omp < 19.4.7) renders nothing, not an empty section.
-    act(() => useStore.setState({
-      rpc: {
-        [TAB]: {
-          ...useStore.getState().rpc[TAB]!,
-          contextBreakdown: {
-            available: false,
-            unavailable: "this omp build exposes no context breakdown API (needs omp 19.4.7)",
-            categories: [],
-            usedTokens: 0,
-            freeTokens: 0,
-            autoCompactBufferTokens: 0,
-            contextWindow: 0,
-            thresholdTokens: null,
-            snapcompactSavedTokens: null,
-            fetchedAtMs: 0,
-          },
-        },
-      },
-    }));
-    expect(document.body.querySelector(".gauge-breakdown")).toBeNull();
-  });
-
-  it("compacts from the popover", () => {
-    const host = render();
-    openGauge(host);
-    const compact = document.body.querySelector<HTMLButtonElement>('button[data-tip="Compact the conversation now"]')!;
-    expect(compact.disabled).toBe(false);
-    act(() => compact.click());
-    expect(compactSession).toHaveBeenCalledWith(TAB);
-  });
-
-  it("never surfaces reserved omp-ui: bridge payloads as extension-status notices", () => {
-    useStore.setState({
-      rpc: {
-        [TAB]: {
-          ...useStore.getState().rpc[TAB]!,
-          extensionStatus: {
-            advisor: "available",
-            "omp-ui:tree": JSON.stringify({ version: 1, sessionId: "01a241e9-0000-4000-8000-000000000000" }),
-            "omp-ui:plan-transcript": JSON.stringify({ version: 1, sessionId: "01a241e9", available: true }),
-          },
-        },
-      },
-    });
-    const host = render();
-    openGauge(host);
-    const text = popover()!.textContent!;
-    expect(text).toContain("available");
-    expect(text).not.toContain("version");
-    expect(text).not.toContain("sessionId");
-    expect(text).not.toContain("omp-ui:");
-  });
-
-  it("truncates a long external status chip instead of overflowing the panel", () => {
-    const long = "x".repeat(300);
-    useStore.setState({
-      rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, extensionStatus: { "acme/bridge": long } } },
-    });
-    const host = render();
-    openGauge(host);
-    const chip = [...popover()!.querySelectorAll<HTMLElement>("[data-tip]")].find(
-      (el) => el.textContent?.includes("xxxx"),
-    )!;
-    expect(chip).toBeDefined();
-    expect(chip.querySelector("span.truncate")).not.toBeNull();
-    expect(chip.getAttribute("data-tip")).toBe(`acme/bridge: ${long}`);
-  });
 
   it("keeps reserved payloads out of the compact session-actions sheet", () => {
     useStore.setState({
@@ -1265,32 +685,6 @@ describe("SessionHud gauge chip (issue #941)", () => {
     expect(noticeChip.getAttribute("data-tip")).toBe("advisor: available");
   });
 
-  it("reads a dash without context usage", () => {
-    useStore.setState({
-      rpc: { [TAB]: { ...useStore.getState().rpc[TAB]!, session: { ...emptySessionRuntime(), contextUsage: null } } },
-    });
-    const host = render();
-    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-    expect(chip.textContent).toContain("—");
-    expect(chip.textContent).not.toContain("%");
-    expect(chip.querySelector(".titlebar-gauge-cost")).toBeNull();
-  });
-
-  it("dismisses on an outside pointerdown, and on Escape with focus back on the chip", () => {
-    const host = render();
-    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-    openGauge(host);
-    expect(popover()).not.toBeNull();
-    act(() => { document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); });
-    expect(popover()).toBeNull();
-    expect(chip.getAttribute("aria-expanded")).toBe("false");
-    openGauge(host);
-    expect(popover()).not.toBeNull();
-    keydown(document.body, "Escape");
-    expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(chip);
-  });
-
   describe("spend-cap stop (issue #952)", () => {
     const MESSAGE = "Cost cap reached: this session spent $1.00 of its $0.50 cap (--max-cost / session.maxCost), so the next model request was not sent.";
     const seedCap = (): void => {
@@ -1312,31 +706,16 @@ describe("SessionHud gauge chip (issue #941)", () => {
     const capChip = (host: HTMLElement): HTMLElement | undefined =>
       [...host.querySelectorAll<HTMLElement>("[data-tip]")].find((el) => el.textContent?.trim() === "Spend cap reached");
 
-    it("shows a rose chip in the wide row titled with omp's message, and tints the gauge spend", () => {
-      seedCap();
-      const host = render();
-      expect(capChip(host)?.dataset.tip).toBe(MESSAGE);
-      const gauge = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-      expect(gauge.title).toContain(MESSAGE);
-      expect(gauge.querySelector(".titlebar-gauge-cost")?.classList.contains("text-rose")).toBe(true);
-    });
+  it("shows a rose chip in the wide row titled with omp's message", () => {
+    seedCap();
+    const host = render();
+    expect(capChip(host)?.dataset.tip).toBe(MESSAGE);
+  });
 
-    it("shows no chip without a stop", () => {
-      const host = render();
-      expect(capChip(host)).toBeUndefined();
-    });
-
-    it("raises the cap from the gauge popover: closes it and opens Settings on omp", () => {
-      seedCap();
-      const host = render();
-      openGauge(host);
-      const raise = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-        .find((b) => b.textContent?.trim() === "Raise cap…");
-      expect(raise).toBeDefined();
-      act(() => raise!.click());
-      expect(useStore.getState().settingsTarget).toMatchObject({ scope: "global", domain: "models", subTab: "spend" });
-      expect(popover()).toBeNull();
-    });
+  it("shows no chip without a stop", () => {
+    const host = render();
+    expect(capChip(host)).toBeUndefined();
+  });
   });
 });
 
@@ -1674,9 +1053,6 @@ describe("SessionHud stream-stall chip (issue #228)", () => {
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     act(() => root!.render(<SessionHud tabId={TAB} />));
     expect(host.textContent).toContain("Compacting");
-    openGauge(host);
-    const compact = document.body.querySelector<HTMLButtonElement>('button[data-tip="Compact the conversation now"]')!;
-    expect(compact.disabled).toBe(true);
     openTitleMenu(host);
     expect(menuItem("Compact now")?.disabled).toBe(true);
   });
@@ -1708,13 +1084,6 @@ describe("SessionHud hibernated label (issue #246)", () => {
 });
 
 describe("SessionHud compaction threshold notch (issue #249)", () => {
-  const desktop = (): void => {
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
-    });
-  };
-
   const seed = (
     autoCompaction: boolean,
     settings?: Record<string, { thresholdPercent?: number; thresholdTokens?: number; reserveTokens?: number; modelThresholds?: Record<string, { thresholdPercent: number; thresholdTokens: number; fixed?: boolean }>; modelThresholdsEnabled?: boolean } | null>,
@@ -1736,57 +1105,6 @@ describe("SessionHud compaction threshold notch (issue #249)", () => {
   const meter = (scope: ParentNode): HTMLElement =>
     scope.querySelector<HTMLElement>(".titlebar-context-meter")!;
 
-  it("marks the auto-compaction threshold on the context meter while auto-compact is on", () => {
-    desktop();
-    seed(true, { "/p": { thresholdPercent: -1, thresholdTokens: -1 } });
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    act(() => root!.render(<SessionHud tabId={TAB} />));
-    openGauge(host);
-    const bar = meter(document.body);
-    expect(bar).not.toBeNull();
-    const notch = bar.querySelector("span");
-    expect(notch).not.toBeNull();
-    // 85 of the fixture's 100-token window: for such a small window the 16K
-    // default reserve is impossible, so the 15% reserve decides.
-    expect(notch!.style.left).toBe("calc(85% - 1px)");
-    expect(notch!.classList.contains("bg-void")).toBe(true);
-    expect(bar.title).toContain("omp auto-compacts when context exceeds 85 of 100 tokens (85.0% of window)");
-  });
-
-  it("hides the notch while auto-compact is off, even with settings loaded", () => {
-    desktop();
-    seed(false, { "/p": { thresholdPercent: -1, thresholdTokens: -1 } });
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    act(() => root!.render(<SessionHud tabId={TAB} />));
-    openGauge(host);
-    const bar = meter(document.body);
-    expect(bar.querySelector("span")).toBeNull();
-    expect(bar.title).not.toContain("omp auto-compacts");
-  });
-
-  it("shows no notch while the settings read is still in flight", () => {
-    desktop();
-    seed(true);
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    act(() => root!.render(<SessionHud tabId={TAB} />));
-    openGauge(host);
-    const bar = meter(document.body);
-    expect(bar).not.toBeNull();
-    expect(bar.querySelector("span")).toBeNull();
-    // The meter itself is unaffected by the missing settings.
-    expect(document.body.textContent).toContain("20.0%");
-  });
-
-  it("shows no notch when the settings read failed (cached null)", () => {
-    desktop();
-    seed(true, { "/p": null });
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    act(() => root!.render(<SessionHud tabId={TAB} />));
-    openGauge(host);
-    expect(meter(document.body).querySelector("span")).toBeNull();
-    expect(document.body.textContent).toContain("20.0%");
-  });
-
   it("marks the compact shell's header meter too", () => {
     // The default beforeEach matchMedia matches: true (compact shell).
     seed(true, { "/p": { thresholdPercent: -1, thresholdTokens: -1 } });
@@ -1799,29 +1117,6 @@ describe("SessionHud compaction threshold notch (issue #249)", () => {
     expect(notch!.style.left).toBe("calc(85% - 1px)");
   });
 
-  it("moves the notch to the modelThresholds base for the session's model (issue #831)", () => {
-    desktop();
-    // Base 60 on the fixture's 100-token window: e = 60, and the 16K default
-    // reserve is impossible there, so the 15% reserve decides → 60 − 9 = 51.
-    seed(true, {
-      "/p": {
-        thresholdPercent: -1,
-        thresholdTokens: -1,
-        modelThresholds: {
-          "anthropic/claude-sonnet-4-5": { thresholdPercent: -1, thresholdTokens: 60 },
-        },
-      },
-    });
-    useStore.setState((s) => ({
-      rpc: { [TAB]: { ...s.rpc[TAB]!, model: { id: "claude-sonnet-4-5", name: "Sonnet", provider: "anthropic" } } },
-    }));
-    const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-    act(() => root!.render(<SessionHud tabId={TAB} />));
-    openGauge(host);
-    const notch = meter(document.body).querySelector("span");
-    expect(notch).not.toBeNull();
-    expect(notch!.style.left).toBe("calc(51% - 1px)");
-  });
 });
 
 describe("SessionHud goal chip (issue #381, ADR-0046)", () => {
@@ -2173,94 +1468,6 @@ describe("SessionHud provider quota readout (issue #673)", () => {
     });
   };
 
-  it("renders the rate windows and their reset times in the gauge popover", () => {
-    seedLimits({
-      available: true,
-      provider: "anthropic",
-      windows: [
-        { id: "anthropic:5h", label: "5 hour", percent: 72, resetsAtMs: Date.now() + 40 * 60_000 },
-        { id: "anthropic:week", label: "week", percent: null, resetsAtMs: null },
-      ],
-      bankedResets: 2,
-      fetchedAtMs: Date.now() - 60_000,
-    });
-    const host = renderWide();
-    openGauge(host);
-    const cluster = document.body.querySelector<HTMLElement>(".titlebar-limits")!;
-    expect(cluster).not.toBeNull();
-    expect(host.contains(cluster)).toBe(false);
-    expect(cluster.textContent).toContain("5 hour 72%");
-    expect(cluster.textContent).toContain("week");
-    expect(cluster.textContent).toContain("resets");
-    expect(cluster.textContent).toContain("resets in");
-    // An unknown percent still gets a row; the tooltip names it.
-    expect(cluster.getAttribute("title")).toContain("usage unknown");
-    expect(cluster.getAttribute("title")).toContain("anthropic rate limits, fetched");
-    expect(cluster.textContent).toContain("×2");
-  });
-
-  it("shows the subscription plan beside the windows and in the tooltip", () => {
-    seedLimits({
-      available: true,
-      provider: "anthropic",
-      windows: [
-        { id: "anthropic:5h", label: "5 hour", percent: 72, resetsAtMs: Date.now() + 40 * 60_000 },
-      ],
-      bankedResets: 0,
-      subscriptionPlan: "Max 20x",
-      fetchedAtMs: Date.now() - 60_000,
-    });
-    const host = renderWide();
-    openGauge(host);
-    const cluster = document.body.querySelector<HTMLElement>(".titlebar-limits")!;
-    expect(cluster.textContent).toContain("Max 20x");
-    expect(cluster.getAttribute("title")).toContain("plan: Max 20x");
-    act(() => root!.unmount());
-    root = null;
-    host.remove();
-    // Without a plan the cluster stays quiet.
-    seedLimits({
-      available: true,
-      provider: "anthropic",
-      windows: [
-        { id: "anthropic:5h", label: "5 hour", percent: 72, resetsAtMs: Date.now() + 40 * 60_000 },
-      ],
-      bankedResets: 0,
-      fetchedAtMs: Date.now() - 60_000,
-    });
-    const host2 = renderWide();
-    openGauge(host2);
-    const cluster2 = document.body.querySelector<HTMLElement>(".titlebar-limits")!;
-    expect(cluster2.textContent).not.toContain("plan:");
-  });
-
-  it("hides the cluster when the bridge reports unavailable", () => {
-    seedLimits({
-      available: false,
-      unavailable: "this omp build does not report provider usage",
-      provider: null,
-      windows: [],
-      bankedResets: 0,
-      fetchedAtMs: 0,
-    });
-    const host = renderWide();
-    openGauge(host);
-    expect(document.body.querySelector(".titlebar-limits")).toBeNull();
-  });
-
-  it("hides the cluster for a provider that reports no windows", () => {
-    seedLimits({
-      available: true,
-      provider: "mistral",
-      windows: [],
-      bankedResets: 0,
-      fetchedAtMs: Date.now(),
-    });
-    const host = renderWide();
-    openGauge(host);
-    expect(document.body.querySelector(".titlebar-limits")).toBeNull();
-  });
-
   it("shows the credential-switch chip and the wait chip with its delay", () => {
     seedLimits(null, { at: Date.now(), kind: "rotation" });
     const host = renderWide();
@@ -2342,35 +1549,6 @@ describe("SessionHud provider quota readout (issue #673)", () => {
     expect(chip2.className).toContain("text-rose");
     expect(chip2.classList.contains("[app-region:no-drag]")).toBe(true);
     expect(chip2.getAttribute("data-tip")).toContain("b@example.com · reset time unknown");
-  });
-
-  it("renders quota-limited accounts in the gauge popover even when windows is empty", () => {
-    const resetsAtMs = Date.now() + 25 * 60_000;
-    seedLimits({
-      available: true,
-      provider: "openai-codex",
-      windows: [],
-      bankedResets: 0,
-      quotaLimited: {
-        limited: 1,
-        total: 2,
-        resetsAtMs,
-        accounts: [
-          { label: "a@example.com", resetsAtMs },
-          { label: "b@example.com", resetsAtMs: null },
-        ],
-      },
-      fetchedAtMs: Date.now() - 5_000,
-    });
-    const host = renderWide();
-    openGauge(host);
-    const cluster = document.body.querySelector<HTMLElement>(".titlebar-limits")!;
-    expect(cluster).not.toBeNull();
-    expect(cluster.textContent).toContain("1/2 accounts limited");
-    expect(cluster.textContent).toContain("a@example.com");
-    expect(cluster.textContent).toContain("b@example.com");
-    expect(cluster.textContent).toContain("Reset time unknown");
-    expect(cluster.getAttribute("title")).toContain("a@example.com");
   });
 
   it("renders quota-limited summary in the compact session-actions sheet", () => {
@@ -3367,12 +2545,5 @@ describe("SessionHud omp 19.8.3 status fields (#1838)", () => {
     expect(fastBtn).not.toBeNull();
     expect(fastBtn!.disabled).toBe(true);
 
-    // Open GaugeChip popover to inspect Extended badge and runtime-only advisor roster
-    const gaugeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Context and spend"]')!;
-    act(() => gaugeBtn.click());
-    const bodyText = document.body.textContent ?? "";
-    expect(bodyText).toContain("Extended");
-    expect(bodyText).toContain("watchdog");
-    expect(bodyText).toContain("1 running");
   });
 });

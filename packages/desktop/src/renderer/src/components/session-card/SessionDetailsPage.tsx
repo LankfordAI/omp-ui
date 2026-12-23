@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
 import { liveOutputSpeaking, type LiveAudioEntry } from "@omp-ui/core/live-voice";
 import type { CacheWarmingMethod, SpendTotals } from "@omp-ui/core/session-spend";
 import { cn } from "../../lib/cn";
-import { contextReadout } from "../../lib/context-readout";
+import { contextReadout, percentTone } from "../../lib/context-readout";
 import { editErrorKindLabel } from "../../lib/edit-rejections";
 import { compactNum, exactNum, formatCost, relativeTime, sessionSpendTrustworthy } from "../../lib/format";
 import {
@@ -23,11 +24,11 @@ import {
   type SpawnedSpendSummary,
   type SpendBucket,
 } from "../../lib/spawned-spend";
-import { useStore } from "../../store";
+import { findRecord, useStore } from "../../store";
 import { ContextBreakdownCluster } from "../ContextBreakdown";
 import { ReorderGrip, Section, type SectionGrip } from "../RailSection";
 import { VaultNotesSection } from "../VaultNotesSection";
-import { Button, Chip, CopyButton, Disclosure, Empty, IconButton, IconPause, IconPlay, IconRefresh } from "../ui";
+import { Button, Chip, CopyButton, Disclosure, Empty, IconButton, IconPause, IconPlay, IconRefresh, Meter, Switch } from "../ui";
 
 function Row({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
   return (
@@ -550,6 +551,33 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
   const contextUsage = session?.contextUsage ?? stats?.contextUsage ?? null;
   const extendedContext = session?.extendedContextEnabled === true;
   const computerActive = session?.computerActive === true;
+  const compacting = useStore((s) => s.rpc[tabId]?.compacting !== undefined);
+  const compactSession = useStore((s) => s.compactSession);
+  const setAutoCompaction = useStore((s) => s.setAutoCompaction);
+  const projectCwd = useStore((s) => findRecord(s.state, tabId)?.projectCwd);
+  const ensureCompactionSettings = useStore((s) => s.ensureCompactionSettings);
+  const compactionSettings = useStore((s) =>
+    projectCwd !== undefined ? s.compactionSettings[projectCwd] : undefined,
+  );
+  const needsCompaction = projectCwd !== undefined && compactionSettings === undefined;
+  useEffect(() => {
+    if (needsCompaction) void ensureCompactionSettings(projectCwd);
+  }, [needsCompaction, projectCwd, ensureCompactionSettings]);
+
+  const markerTokens =
+    contextUsage !== null &&
+    session?.autoCompactionEnabled === true &&
+    compactionSettings !== null &&
+    compactionSettings !== undefined
+      ? compactionThresholdTokens(
+          contextUsage.contextWindow,
+          compactionSettings,
+          model ? { provider: model.provider, id: model.id } : null,
+        )
+      : null;
+  const readout = contextUsage !== null
+    ? contextReadout(contextUsage, markerTokens, extendedContext)
+    : null;
   // The per-category split (issue #1611) is the bridge's authoritative read;
   // null until first observed, `available:false` (omp < 19.4.7) hides it too.
   const contextBreakdown = useStore((s) => s.rpc[tabId]?.contextBreakdown ?? null);
@@ -572,17 +600,13 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
   const [announce, setAnnounce] = useState("");
   const paneRef = useRef<HTMLDivElement | null>(null);
   const blockRefs = useRef(new Map<SessionPaneBlock, HTMLElement | null>());
-  /** The blocks as rendered: the stored order, filtered to what has data
-   *  right now. Context renders nothing without usage. The other blocks'
+  /** The blocks as rendered: the stored order. Every block's controls or
    *  empty states still render, except voice: VoiceRecordingsSection
    *  returns null with no recordings, so an empty voice block is absent
    *  from the DOM while still counted here. Keyboard moves land in the
    *  stored permutation (voice included), so the saved slot stays exact;
    *  only voice's drop-index measurement and insertion line skip it. */
-  const rendered = useMemo(
-    () => order.filter((id) => (id === "context" ? contextUsage !== null || extendedContext : true)),
-    [order, contextUsage, extendedContext],
-  );
+  const rendered = order;
 
   const moveBlock = (id: SessionPaneBlock, toRenderedIndex: number): void => {
     if (order.indexOf(id) === -1) return;
@@ -698,35 +722,56 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
     const grip = gripFor(id);
     switch (id) {
       case "context":
-        if (contextUsage === null && !extendedContext) return null;
         return (
           <Section key={id} grip={grip} title="context">
-            <dl>
-              {contextUsage !== null && (
-                <>
-                  <Row label="Used" title={contextReadout(contextUsage, null, extendedContext).exact}>
-                    <Num tone="ink">
-                      {Math.round(contextReadout(contextUsage, null, extendedContext).percent)}%
-                    </Num>
-                  </Row>
-                  <Row label="Tokens">
-                    <Num title={`${exactNum(contextUsage.tokens)} / ${contextUsage.contextWindow > 0 ? exactNum(contextUsage.contextWindow) : "?"}`}>
-                      {compactNum(contextUsage.tokens)}
-                      {contextUsage.contextWindow > 0 ? ` / ${compactNum(contextUsage.contextWindow)}` : ""}
-                    </Num>
-                  </Row>
-                </>
-              )}
-              {extendedContext && (
+            {contextUsage !== null && readout !== null && (
+              <div className="flex items-center gap-2 py-0.5" title={readout.exact}>
+                <Meter
+                  fraction={readout.fraction}
+                  marker={readout.marker}
+                  className="min-w-0 flex-1"
+                  title={readout.exact}
+                />
+                <span className="shrink-0 font-mono text-xs tabular-nums text-ink-mid">
+                  {compactNum(contextUsage.tokens)} / {readout.window > 0 ? compactNum(readout.window) : "?"}
+                </span>
+                <span className={cn("shrink-0 font-mono text-xs tabular-nums", percentTone(readout.percent))}>
+                  {readout.percent.toFixed(1)}%
+                </span>
+              </div>
+            )}
+            {extendedContext && (
+              <dl className="mt-1">
                 <Row label="Window">
                   <Chip tone="iris" title="Larger context window enabled via settings or /extended-context">
                     Extended
                   </Chip>
                 </Row>
-              )}
-            </dl>
+              </dl>
+            )}
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <Button
+                size="xs"
+                variant="ghost"
+                tone="copper"
+                title="Compact the conversation now"
+                disabled={session?.isCompacting === true || compacting}
+                onClick={() => void compactSession(tabId)}
+              >
+                Compact now
+              </Button>
+              <span className="flex items-center gap-2">
+                <span className="text-sm text-ink-dim">Auto-compact</span>
+                <Switch
+                  on={session?.autoCompactionEnabled ?? false}
+                  label="Auto-compact"
+                  title="Auto-compact when the context window fills"
+                  onChange={(next) => void setAutoCompaction(tabId, next)}
+                />
+              </span>
+            </div>
             {breakdownReady !== null && (
-              <div className="pt-1">
+              <div className="pt-2">
                 <ContextBreakdownCluster breakdown={breakdownReady} />
               </div>
             )}
@@ -859,11 +904,6 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
                 <span className="block truncate" title="When steering messages may interrupt tool execution">
                   {session?.interruptMode ?? "—"}
                 </span>
-              </Row>
-              <Row label="Auto-compact">
-                <Chip tone={session?.autoCompactionEnabled ? "signal" : "neutral"}>
-                  {session?.autoCompactionEnabled ? "On" : "Off"}
-                </Chip>
               </Row>
                 </dl>
               </Disclosure>

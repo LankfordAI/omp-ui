@@ -3,7 +3,7 @@ import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptySessionRuntime } from "../../lib/rpc-types";
 import { backendState } from "../../test/fixtures";
-import { TAB, backendMock, button, pageSection, renderPage, runtime, sessionStats, state, useStore } from "../../test/page-harness";
+import { PROJECT, TAB, backendMock, button, pageSection, renderPage, runtime, sessionStats, state, useStore } from "../../test/page-harness";
 import { SESSION_PANE_BLOCKS, resetSessionDetailsOrder, setSessionDetailsOrder } from "../../lib/session-details-order";
 
 // Dynamic for the same reason as the harness store import.
@@ -507,8 +507,7 @@ describe("Session pane block reorder (#1424)", () => {
 
   it("with no stored key the pane renders exactly the default sequence and no reset row", async () => {
     await openSessionPane();
-    // context has no usage data here, so the default minus that one block.
-    expect(blockIds()).toEqual(["stats", "model", "session", "queue", "notes", "voice"]);
+    expect(blockIds()).toEqual(["context", "stats", "model", "session", "queue", "notes", "voice"]);
     expect(document.body.textContent).not.toContain("Block order customized");
   });
 
@@ -520,7 +519,7 @@ describe("Session pane block reorder (#1424)", () => {
     key(grip, " ");
     key(grip, "ArrowDown");
     key(grip, " ");
-    expect(blockIds()).toEqual(["stats", "session", "model", "queue", "notes", "voice"]);
+    expect(blockIds()).toEqual(["context", "stats", "session", "model", "queue", "notes", "voice"]);
     // Persisted as a full permutation (sparse write).
     const stored = JSON.parse(window.localStorage.getItem("omp-ui.inspectorSessionOrder.v1") ?? "null");
     expect(stored).not.toBeNull();
@@ -536,7 +535,7 @@ describe("Session pane block reorder (#1424)", () => {
     key(grip, "ArrowUp");
     key(grip, "Escape");
     expect(window.localStorage.getItem("omp-ui.inspectorSessionOrder.v1")).toBeNull();
-    expect(blockIds()).toEqual(["stats", "model", "session", "queue", "notes", "voice"]);
+    expect(blockIds()).toEqual(["context", "stats", "model", "session", "queue", "notes", "voice"]);
   });
 
   it("reset restores the default order and removes the reset row", async () => {
@@ -549,7 +548,7 @@ describe("Session pane block reorder (#1424)", () => {
     act(() => reset.click());
     expect(window.localStorage.getItem("omp-ui.inspectorSessionOrder.v1")).toBeNull();
     expect(document.body.textContent).not.toContain("Block order customized");
-    expect(blockIds()).toEqual(["stats", "model", "session", "queue", "notes", "voice"]);
+    expect(blockIds()).toEqual(["context", "stats", "model", "session", "queue", "notes", "voice"]);
   });
 });
 
@@ -580,5 +579,148 @@ describe("Session details omp 19.8.3 status rows (#1838)", () => {
     expect(text).toContain("Extended");
     expect(text).toContain("Computer");
     expect(text).toContain("Active");
+  });
+});
+
+describe("Session details context meter and compaction controls", () => {
+  it("renders tokens, 1-decimal percentage, and threshold notch only when auto-compact and settings are present", async () => {
+    useStore.setState({
+      state,
+      compactionSettings: {
+        [PROJECT]: { thresholdPercent: -1, thresholdTokens: -1 },
+      },
+    });
+    renderPage(<SessionDetailsPage tabId={TAB} />);
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            session: {
+              ...s.rpc[TAB]!.session,
+              autoCompactionEnabled: true,
+              contextUsage: { tokens: 3600, contextWindow: 100000, percent: 3.6 },
+            },
+          },
+        },
+      }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const contextBlock = document.body.querySelector('[data-session-block="context"]')!;
+    expect(contextBlock.textContent).toContain("3.6K / 100K");
+    expect(contextBlock.textContent).toContain("3.6%");
+    const notch = contextBlock.querySelector<HTMLElement>("span[aria-hidden]");
+    expect(notch?.style.left).toMatch(/\d+%/);
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            session: {
+              ...s.rpc[TAB]!.session,
+              autoCompactionEnabled: false,
+            },
+          },
+        },
+      }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(contextBlock.querySelector('span[aria-hidden][style*="left:"]')).toBeNull();
+  });
+
+  it("Compact now calls compactSession when idle and is disabled while compacting", async () => {
+    const compactSession = vi.fn().mockResolvedValue(undefined);
+    useStore.setState({ compactSession });
+    renderPage(<SessionDetailsPage tabId={TAB} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const compactBtn = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Compact now",
+    )!;
+    expect(compactBtn.disabled).toBe(false);
+    act(() => compactBtn.click());
+    expect(compactSession).toHaveBeenCalledWith(TAB);
+
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: { ...s.rpc[TAB]!, session: { ...s.rpc[TAB]!.session, isCompacting: true } },
+        },
+      }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(compactBtn.disabled).toBe(true);
+
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            compacting: { startedAt: Date.now() },
+            session: { ...s.rpc[TAB]!.session, isCompacting: false },
+          },
+        },
+      }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(compactBtn.disabled).toBe(true);
+  });
+
+  it("Auto-compact switch toggles setAutoCompaction with no duplicate row in queue", async () => {
+    const setAutoCompaction = vi.fn().mockResolvedValue(undefined);
+    useStore.setState({ setAutoCompaction });
+    renderPage(<SessionDetailsPage tabId={TAB} />);
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: { ...s.rpc[TAB]!, session: { ...s.rpc[TAB]!.session, autoCompactionEnabled: true } },
+        },
+      }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const contextBlock = document.body.querySelector('[data-session-block="context"]')!;
+    const sw = contextBlock.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+    expect(sw.getAttribute("aria-checked")).toBe("true");
+    act(() => sw.click());
+    expect(setAutoCompaction).toHaveBeenCalledWith(TAB, false);
+
+    const queueBlock = document.body.querySelector('[data-session-block="queue"]')!;
+    expect(queueBlock.textContent).not.toContain("Auto-compact");
+  });
+
+  it("hides the meter row when contextUsage is null while keeping controls rendered", async () => {
+    renderPage(<SessionDetailsPage tabId={TAB} />);
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: { ...s.rpc[TAB]!, session: { ...s.rpc[TAB]!.session, contextUsage: null } },
+        },
+      }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const contextBlock = document.body.querySelector('[data-session-block="context"]')!;
+    expect(contextBlock).not.toBeNull();
+    expect(contextBlock.textContent).toContain("Compact now");
+    expect(contextBlock.textContent).toContain("Auto-compact");
+    expect(contextBlock.textContent).not.toContain("%");
   });
 });
