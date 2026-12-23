@@ -6,7 +6,6 @@ import type { GoalState, NativeGoal } from "@omp-ui/core/goal";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ASYNC_JOBS_SNAPSHOT_VERSION, type AsyncJob, type AsyncJobsSnapshot } from "@omp-ui/core/async-jobs";
 import type { LimitsView } from "@omp-ui/core/limits";
-import type { SpendTotals } from "@omp-ui/core/session-spend";
 import type { ApprovalMode, BackendState, ExperimentRecord, OmpSettingsSnapshot, ProjectExperiments, ServiceTier } from "@omp-ui/core/types";
 import { emptySessionRuntime, type SessionRuntime } from "../lib/rpc-types";
 import { backendState, remoteInstance, rpcTabState, tabInfo } from "../test/fixtures";
@@ -1085,13 +1084,6 @@ describe("SessionHud hibernated label (issue #246)", () => {
 });
 
 describe("SessionHud compaction threshold notch (issue #249)", () => {
-  const desktop = (): void => {
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
-    });
-  };
-
   const seed = (
     autoCompaction: boolean,
     settings?: Record<string, { thresholdPercent?: number; thresholdTokens?: number; reserveTokens?: number; modelThresholds?: Record<string, { thresholdPercent: number; thresholdTokens: number; fixed?: boolean }>; modelThresholdsEnabled?: boolean } | null>,

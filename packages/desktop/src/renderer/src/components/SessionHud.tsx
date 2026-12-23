@@ -1,14 +1,12 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
-import type { AdvisorStatsView } from "@omp-ui/core/advisor-stats";
 import { formatAdvisorCatchupLabel } from "@omp-ui/core/advisor-catchup";
 import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
 import { PRECISE_MAX_CORRECTIONS } from "@omp-ui/core/precise";
 import type { LimitsView, QuotaLimitedSummary } from "@omp-ui/core/limits";
-import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
 import { ContextBreakdownSection } from "./ContextBreakdown";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
@@ -29,12 +27,11 @@ import { deltaLabel } from "./lab/experiment-state";
 import { projectKey } from "../lib/project-key";
 import { identityWash } from "../lib/project-colors";
 import { ProjectMonogram } from "./ProjectMonogram";
-import { effectiveAdvisorEnabled, type ContextUsage, type RuntimeAdvisorInfo, type SubagentInfo, type UsageLimit } from "../lib/rpc-types";
+import { effectiveAdvisorEnabled, type ContextUsage, type SubagentInfo, type UsageLimit } from "../lib/rpc-types";
 import { JOB_WIDGET_TONE, backgroundWorkInFlight, freshestWidgetJob, jobWidgetFigure, runningJobCount } from "../lib/async-jobs";
 import type { AsyncJob } from "@omp-ui/core/async-jobs";
 import { canSettle, findInstance, findOwner, findRecord, forkSourceOf, isChatTab, sessionCwd, sessionProjectFace, useStore } from "../store";
 import type { RpcTabState } from "../store/types";
-import type { CacheWarmingMethod, SessionSpendSnapshot } from "@omp-ui/core/session-spend";
 import { useDismissal } from "../lib/use-dismissal";
 import { ConsoleToggle } from "./ConsoleDrawer";
 import { BrowserPaneToggle } from "./browser-pane/BrowserPaneToggle";
@@ -1654,9 +1651,6 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // lagging read, not a fact — fall back to the run figure rather than show
   // the pill asserting a smaller whole than its own part.
   const sessionSpend = useStore((s) => s.rpc[tabId]?.sessionSpend ?? null);
-  // How warming refreshed the provider, as the newest frame with a reported
-  // method saw it (issue #1238); null keeps the popover reading as today.
-  const warmingMethod = useStore((s) => s.rpc[tabId]?.cacheWarming ?? null);
   const spawnedSpendKey = useStore((s) => spawnedSpendFingerprint(spawnedSpendForTab(s.state, s.rpc, tabId)));
   const spawnedSpend =
     spawnedSpendKey === "" ? null : spawnedSpendForTab(useStore.getState().state, useStore.getState().rpc, tabId);
