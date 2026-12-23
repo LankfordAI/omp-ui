@@ -140,12 +140,13 @@ export function LoopChip({
                 {state.state === "running" && (
                   <Button
                     size="xs"
+                    title="Abort the current turn and pause the loop"
                     onClick={() => {
                       void abortAgent(tabId);
                       close();
                     }}
                   >
-                    Pause
+                    Abort &amp; pause
                   </Button>
                 )}
                 <Button

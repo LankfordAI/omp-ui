@@ -1577,6 +1577,36 @@ describe("SessionHud provider quota readout (issue #673)", () => {
     expect(document.body.querySelectorAll(".titlebar-limits")).toHaveLength(1);
   });
 
+  it("formats zero, sub-threshold, and integer kWh limits without stripping integer digits", () => {
+    seedLimits({
+      available: true,
+      provider: "neuralwatt",
+      windows: [
+        { id: "nw:zero", label: "Zero", percent: null, resetsAtMs: null, used: 0, limit: 10, unit: "kwh" },
+        { id: "nw:tiny", label: "Tiny", percent: null, resetsAtMs: null, used: 0.00001, unit: "kwh" },
+        { id: "nw:mid", label: "Mid", percent: null, resetsAtMs: null, used: 0.25, limit: 1.5, unit: "kwh" },
+      ],
+      bankedResets: 0,
+      fetchedAtMs: Date.now() - 5_000,
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click());
+
+    const limitsEl = document.body.querySelector(".titlebar-limits");
+    expect(limitsEl).not.toBeNull();
+    const text = limitsEl!.textContent ?? "";
+    expect(text).toContain("Zero 0 kWh");
+    expect(text).toContain("Tiny 0 kWh");
+    expect(text).toContain("Mid 0.25 kWh");
+    const tooltip = limitsEl!.getAttribute("title") ?? "";
+    expect(tooltip).toContain("Zero: 0 / 10 kWh");
+    expect(tooltip).toContain("Tiny: 0 kWh");
+    expect(tooltip).toContain("Mid: 0.25 / 1.5 kWh");
+  });
+
   it("renders no quota-limited chip when quotaLimited is absent", () => {
     seedLimits({
       available: true,
@@ -2544,6 +2574,5 @@ describe("SessionHud omp 19.8.3 status fields (#1838)", () => {
     );
     expect(fastBtn).not.toBeNull();
     expect(fastBtn!.disabled).toBe(true);
-
   });
 });

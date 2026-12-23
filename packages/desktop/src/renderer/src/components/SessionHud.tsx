@@ -666,7 +666,9 @@ function QuotaLimitedChip({
  * provider reports nothing.
  */
 function formatTrimmedDecimal(value: number, maxDecimals = 4): string {
-  return value.toFixed(maxDecimals).replace(/\.?0+$/, "");
+  const fixed = value.toFixed(maxDecimals);
+  const trimmed = fixed.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+  return trimmed === "" || trimmed === "-0" ? "0" : trimmed;
 }
 
 function formatWindowAmount(window: LimitsView["windows"][number]): string | null {
