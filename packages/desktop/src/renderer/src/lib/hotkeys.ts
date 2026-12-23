@@ -116,7 +116,12 @@ export function chordFromEvent(e: KeyboardEvent): string | null {
 
 /** Mod chords and function keys fire from text fields; any other chord stays the field's. */
 function firesInTextFields(combo: string): boolean {
-  return combo.startsWith("mod") || /(^|\+)f\d{1,2}$/.test(combo);
+  return (
+    combo.startsWith("mod") ||
+    /(^|\+)f\d{1,2}$/.test(combo) ||
+    combo === "alt+s" ||
+    combo === "alt+i"
+  );
 }
 
 /** Bare letters belong to whatever the user is typing into. */

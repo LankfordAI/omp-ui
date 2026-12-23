@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
 import {
   LIVE_IDLE_STOP_MINUTES_KEY,
+  LIVE_MODEL_SETTING_KEY,
   LIVE_PROVIDER_SETTING_KEY,
   LIVE_VOICE_SETTING_GROUP,
 } from "@omp-ui/core/omp-settings-keys";
@@ -51,8 +52,14 @@ const previewAudio = new Audio();
  * — no getUserMedia, no autoplay, and omp-ui never touches the realtime API
  * here (the #778 shape).
  */
+const LIVE_MODEL_LABELS: Record<string, string> = {
+  "openai/gpt-live-1.1": "GPT-Live 1.1",
+  "xai/grok-voice-3.0": "Grok Voice 3.0",
+};
+
 export function LiveVoiceSection({
   providerEntry,
+  modelEntry,
   entry,
   speechCloudEntry,
   speechSpeedEntry,
@@ -69,6 +76,8 @@ export function LiveVoiceSection({
 }: {
   /** The live.provider snapshot entry (omp 19.8.2, issue #1827). */
   providerEntry?: OmpSettingEntry;
+  /** The live.model snapshot entry (omp 19.8.9, issue #1878). */
+  modelEntry?: OmpSettingEntry;
   /** The live.voice snapshot entry; undefined when omp predates the key. */
   entry: OmpSettingEntry | undefined;
   /** The speech.cloud snapshot entry; undefined when omp predates the key. */
@@ -109,6 +118,7 @@ export function LiveVoiceSection({
 
   if (
     providerEntry === undefined &&
+    modelEntry === undefined &&
     entry === undefined &&
     speechCloudEntry === undefined &&
     speechSpeedEntry === undefined &&
@@ -156,6 +166,21 @@ export function LiveVoiceSection({
             badge={layerBadge(providerEntry.layer)}
           >
             <SettingControl entry={providerEntry} pendingKey={pendingKey} commit={commit} />
+          </Row>
+        )}
+        {modelEntry !== undefined && (
+          <Row
+            settingId={`omp:${LIVE_MODEL_SETTING_KEY}`}
+            title={modelEntry.key}
+            hint={ROW_HINTS[modelEntry.key] ?? modelEntry.description}
+            badge={layerBadge(modelEntry.layer)}
+          >
+            <SettingControl
+              entry={modelEntry}
+              pendingKey={pendingKey}
+              commit={commit}
+              optionLabels={LIVE_MODEL_LABELS}
+            />
           </Row>
         )}
         {entry !== undefined && (

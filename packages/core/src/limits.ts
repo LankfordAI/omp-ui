@@ -24,10 +24,22 @@ export interface LimitsWindow {
   id: string;
   /** omp's display label for the window ("5 hour", "week", …). */
   label: string;
-  /** 0–100 percent used, null when the provider reported only a reset time. */
+  /** 0–100 percent used, null when the provider reported only a reset time or amount. */
   percent: number | null;
   /** Absolute wall-clock reset, ms epoch; null when unknown. */
   resetsAtMs: number | null;
+  /** Optional metered usage amount (e.g. Neuralwatt kWh or USD). */
+  used?: number;
+  /** Optional metered limit amount. */
+  limit?: number;
+  /** Optional remaining amount (e.g. Neuralwatt API credits in USD). */
+  remaining?: number;
+  /** Optional unit label ("kwh", "usd", etc.). */
+  unit?: string;
+  /** Optional limit status ("ok" | "warning" | "exhausted"). */
+  status?: "ok" | "warning" | "exhausted";
+  /** Optional per-window notes (e.g. Neuralwatt 14-day sparkline strip). */
+  notes?: string[];
 }
 
 /** One quota-limited credential in a provider's retry-after pool (omp >= 19.4.2). */
@@ -75,6 +87,8 @@ export interface LimitsView {
    * synthetic retry-after reports mark one or more accounts exhausted.
    */
   quotaLimited?: QuotaLimitedSummary;
+  /** Optional report-level notes (e.g. Neuralwatt monthly metered cost & kWh). */
+  notes?: string[];
   /** Wall-clock ms of the snapshot; the HUD renders staleness from this. */
   fetchedAtMs: number;
 }
@@ -98,6 +112,7 @@ export function parseLimits(text: string | undefined): LimitsView | null {
     return null;
   }
   const quotaLimited = parseQuotaLimited(record.quotaLimited);
+  const notes = parseNotes(record.notes);
   return {
     available: true,
     provider: typeof record.provider === "string" ? record.provider : null,
@@ -110,6 +125,7 @@ export function parseLimits(text: string | undefined): LimitsView | null {
       ? { subscriptionPlan: record.subscriptionPlan.trim() }
       : {}),
     ...(quotaLimited !== undefined ? { quotaLimited } : {}),
+    ...(notes !== undefined ? { notes } : {}),
     fetchedAtMs:
       typeof record.fetchedAtMs === "number" && Number.isFinite(record.fetchedAtMs)
         ? record.fetchedAtMs
@@ -117,10 +133,22 @@ export function parseLimits(text: string | undefined): LimitsView | null {
   };
 }
 
+function parseNotes(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string" && item.trim() !== "") {
+      out.push(item);
+      if (out.length >= 8) break;
+    }
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 /**
  * One wire entry → zero or one window. Non-finite numbers coerce to null;
- * a window with neither a percent nor a reset time says nothing (omp's own
- * OK() rule) and drops, so the HUD never renders an empty row.
+ * a window with neither a percent, reset time, nor metered amount says nothing
+ * (omp's own OK() rule) and drops, so the HUD never renders an empty row.
  */
 function parseWindow(value: unknown): LimitsWindow[] {
   if (value === null || typeof value !== "object") return [];
@@ -130,13 +158,29 @@ function parseWindow(value: unknown): LimitsWindow[] {
     typeof record.percent === "number" && Number.isFinite(record.percent) ? record.percent : null;
   const resetsAtMs =
     typeof record.resetsAtMs === "number" && Number.isFinite(record.resetsAtMs) ? record.resetsAtMs : null;
-  if (percent === null && resetsAtMs === null) return [];
+  const used = typeof record.used === "number" && Number.isFinite(record.used) ? record.used : undefined;
+  const limit = typeof record.limit === "number" && Number.isFinite(record.limit) ? record.limit : undefined;
+  const remaining =
+    typeof record.remaining === "number" && Number.isFinite(record.remaining) ? record.remaining : undefined;
+  if (percent === null && resetsAtMs === null && remaining === undefined && used === undefined) return [];
+  const unit = typeof record.unit === "string" && record.unit.trim() !== "" ? record.unit.trim() : undefined;
+  const status =
+    record.status === "ok" || record.status === "warning" || record.status === "exhausted"
+      ? record.status
+      : undefined;
+  const notes = parseNotes(record.notes);
   return [
     {
       id: typeof record.id === "string" && record.id !== "" ? record.id : record.label,
       label: record.label,
       percent,
       resetsAtMs,
+      ...(used !== undefined ? { used } : {}),
+      ...(limit !== undefined ? { limit } : {}),
+      ...(remaining !== undefined ? { remaining } : {}),
+      ...(unit !== undefined ? { unit } : {}),
+      ...(status !== undefined ? { status } : {}),
+      ...(notes !== undefined ? { notes } : {}),
     },
   ];
 }

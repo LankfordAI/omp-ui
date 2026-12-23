@@ -118,6 +118,10 @@ export interface AssistantItem {
    *  Absent on older omp and when no block reported one — the work line then keeps its
    *  wall-clock elapsed derivation. */
   thinkingMs?: number;
+  /** True when any thinking block in this message carried `titles: true` (omp 19.8.9, issue #1876). */
+  thinkingTitled?: boolean;
+  /** Latest non-empty trimmed line from a titled thinking block (omp 19.8.9, issue #1876). */
+  thinkingTitle?: string;
   streaming: boolean;
   /** message_end only — absent while streaming. */
   usage?: {
@@ -1211,11 +1215,37 @@ export function userContentFromContent(
 /** Splits thinking blocks into pane text and omp-tagged narration (issue #884); narration joins double-newline.
  *  `thinkingMs` sums the per-block `duration` omp records since 19.4.1 (upstream pi-ai, issue #1513):
  *  the model's own thinking time in ms, carried only when at least one block measured it. */
-function thinkingSplitFromContent(content: unknown): { thinking: string; narration: string; thinkingMs?: number } {
+/** Extracts the latest non-empty trimmed line from a titled thinking block (omp 19.8.9). */
+export function latestThinkingTitle(thinking: string): string | undefined {
+  const trimmed = thinking.trimEnd();
+  if (trimmed === "") return undefined;
+  const lastNl = trimmed.lastIndexOf("\n");
+  const line = (lastNl === -1 ? trimmed : trimmed.slice(lastNl + 1)).replace(/\s+/g, " ").trim();
+  return line === "" ? undefined : line;
+}
+
+function isTitledThinkingEvent(ame: Record<string, unknown>): boolean {
+  const contentIndex = typeof ame.contentIndex === "number" ? ame.contentIndex : -1;
+  if (contentIndex < 0) return false;
+  const partial = isObj(ame.partial) ? ame.partial : null;
+  const content = Array.isArray(partial?.content) ? partial.content : [];
+  const raw = content[contentIndex];
+  return isObj(raw) && raw.type === "thinking" && raw.titles === true;
+}
+
+function thinkingSplitFromContent(content: unknown): {
+  thinking: string;
+  narration: string;
+  thinkingMs?: number;
+  thinkingTitled?: boolean;
+  thinkingTitle?: string;
+} {
   const thinking: string[] = [];
   const narration: string[] = [];
   let thinkingMs = 0;
   let hasThinkingMs = false;
+  let thinkingTitled = false;
+  let thinkingTitle: string | undefined;
   for (const b of contentBlocks(content)) {
     if (b.type !== "thinking" || typeof b.thinking !== "string") continue;
     const duration = numField(b, "duration");
@@ -1223,13 +1253,23 @@ function thinkingSplitFromContent(content: unknown): { thinking: string; narrati
       thinkingMs += duration;
       hasThinkingMs = true;
     }
-    if (b.narration === true) narration.push(b.thinking);
-    else thinking.push(b.thinking);
+    if (b.narration === true) {
+      narration.push(b.thinking);
+    } else {
+      thinking.push(b.thinking);
+      if (b.titles === true) {
+        thinkingTitled = true;
+        const title = latestThinkingTitle(b.thinking);
+        if (title !== undefined) thinkingTitle = title;
+      }
+    }
   }
   return {
     thinking: thinking.join("\n"),
     narration: narration.join("\n\n"),
     ...(hasThinkingMs ? { thinkingMs } : {}),
+    ...(thinkingTitled ? { thinkingTitled: true } : {}),
+    ...(thinkingTitle !== undefined ? { thinkingTitle } : {}),
   };
 }
 
@@ -2024,7 +2064,7 @@ function toolNestingFields(
 
 type CoalescedFrame =
   | { kind: "text_delta"; text: string }
-  | { kind: "thinking_delta"; text: string }
+  | { kind: "thinking_delta"; text: string; titled: boolean }
   | { kind: "toolcall_delta"; contentIndex: number; delta: string }
   | { kind: "raw"; event: unknown };
 
@@ -2037,7 +2077,11 @@ function classifyCoalescableFrame(event: unknown): CoalescedFrame {
         return { kind: "text_delta", text: str(ame.delta) ?? str(ame.text) ?? "" };
       }
       if (type === "thinking_delta") {
-        return { kind: "thinking_delta", text: str(ame.delta) ?? str(ame.text) ?? "" };
+        return {
+          kind: "thinking_delta",
+          text: str(ame.delta) ?? str(ame.text) ?? "",
+          titled: isTitledThinkingEvent(ame),
+        };
       }
       if (type === "toolcall_delta") {
         const contentIndex = typeof ame.contentIndex === "number" ? ame.contentIndex : -1;
@@ -2078,6 +2122,7 @@ export function reduceEventsBatch(
       }
       if (prev.kind === "thinking_delta" && next.kind === "thinking_delta") {
         prev.text += next.text;
+        if (next.titled) prev.titled = true;
         continue;
       }
       if (
@@ -2132,7 +2177,15 @@ export function reduceEventsBatch(
       if (idx !== -1) {
         const item = kindAt(current, idx, "assistant");
         if (item !== null) {
-          ensureWorking()[idx] = { ...item, thinking: item.thinking + entry.text };
+          const nextThinking = item.thinking + entry.text;
+          const titled = item.thinkingTitled === true || entry.titled;
+          const nextTitle = titled ? latestThinkingTitle(nextThinking) : item.thinkingTitle;
+          ensureWorking()[idx] = {
+            ...item,
+            thinking: nextThinking,
+            ...(titled ? { thinkingTitled: true } : {}),
+            ...(nextTitle !== undefined ? { thinkingTitle: nextTitle } : {}),
+          };
         }
       }
       continue;
@@ -2297,12 +2350,28 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         if (item === null) return items;
         return replaceAt(items, idx, { ...item, text: item.text + delta });
       }
+      if (type === "thinking_start") {
+        if (!isTitledThinkingEvent(ame)) return items;
+        const idx = lastStreamingAssistant(items);
+        if (idx === -1) return items;
+        const item = kindAt(items, idx, "assistant");
+        if (item === null) return items;
+        return replaceAt(items, idx, { ...item, thinkingTitled: true });
+      }
       if (type === "thinking_delta") {
         const idx = lastStreamingAssistant(items);
         if (idx === -1) return items;
         const item = kindAt(items, idx, "assistant");
         if (item === null) return items;
-        return replaceAt(items, idx, { ...item, thinking: item.thinking + delta });
+        const nextThinking = item.thinking + delta;
+        const titled = item.thinkingTitled === true || isTitledThinkingEvent(ame);
+        const nextTitle = titled ? latestThinkingTitle(nextThinking) : item.thinkingTitle;
+        return replaceAt(items, idx, {
+          ...item,
+          thinking: nextThinking,
+          ...(titled ? { thinkingTitled: true } : {}),
+          ...(nextTitle !== undefined ? { thinkingTitle: nextTitle } : {}),
+        });
       }
       if (type === "toolcall_start" || type === "toolcall_delta" || type === "toolcall_end") {
         return reduceToolcallStream(items, type, ame);
@@ -2341,8 +2410,11 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
           const text = textFromContent(content);
           // Narration streams as plain thinking_delta, so the streamed
           // item.thinking is contaminated — authoritative narration clears it.
-          const { thinking, narration, thinkingMs } = thinkingSplitFromContent(content);
+          const { thinking, narration, thinkingMs, thinkingTitled, thinkingTitle } =
+            thinkingSplitFromContent(content);
           if (thinkingMs !== undefined) settled = { ...settled, thinkingMs };
+          if (thinkingTitled) settled = { ...settled, thinkingTitled: true };
+          if (thinkingTitle !== undefined) settled = { ...settled, thinkingTitle };
           if (text !== "" && text !== item.text) settled = { ...settled, text };
           if (narration === "") {
             if (thinking !== "" && thinking !== item.thinking) settled = { ...settled, thinking };
@@ -2379,7 +2451,8 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       }
       // No streaming item (resumed mid-stream) — render the final message.
       if (message && str(message.role) === "assistant") {
-        const { thinking, narration, thinkingMs } = thinkingSplitFromContent(message.content);
+        const { thinking, narration, thinkingMs, thinkingTitled, thinkingTitle } =
+          thinkingSplitFromContent(message.content);
         const final: RenderItem = {
           kind: "assistant",
           id: `assistant-${++counter}`,
@@ -2387,6 +2460,8 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
           thinking,
           narration,
           ...(thinkingMs !== undefined ? { thinkingMs } : {}),
+          ...(thinkingTitled ? { thinkingTitled: true } : {}),
+          ...(thinkingTitle !== undefined ? { thinkingTitle } : {}),
           streaming: false,
           ...meta,
         };
@@ -2618,6 +2693,9 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
     case "retry_fallback_succeeded":
     case "retry_succeeded":
       return [...items, markerItem("retry succeeded", "signal")];
+    case "todo_updated":
+    case "loop_updated":
+      return items;
     case "todo_reminder":
       return [...items, markerItem("todo reminder", "copper")];
     case "todo_auto_clear":

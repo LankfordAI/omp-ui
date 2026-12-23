@@ -32,6 +32,8 @@ const ACTION_LABEL: Record<KeybindingActionId, string> = {
   undoSettle: "Undo settle",
   stashDraft: "Stash draft / open stashed drafts",
   sendInBackground: "Start in background",
+  foldAside: "Minimize or expand mid-turn aside",
+  sendBtwSteer: "Send /btw steer to main session",
   holdToTalk: "Hold to talk (dictation and live voice)",
 };
 

@@ -502,7 +502,7 @@ export function parseCommandList(value: unknown): SlashCommandInfo[] {
 export function parseTodoPhases(value: unknown): TodoPhase[] {
   if (!Array.isArray(value)) return [];
   return value.map((raw) => ({
-    phase: strField(raw, "phase"),
+    phase: strField(raw, "phase") ?? strField(raw, "name"),
     tasks: arrField(raw, "tasks").flatMap((task) => {
       const content = strField(task, "content");
       if (content === undefined) return [];

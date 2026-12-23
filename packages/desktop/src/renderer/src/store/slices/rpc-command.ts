@@ -664,6 +664,7 @@ export function disposeTabRuntime(
     // The goal belongs to the dying process too; the successor's get_state
     // reports its own.
     goal: null,
+    loop: null,
     // The vibe roster is the dying process's director state: omp's worker
     // scopes died with it, and the successor republishes its own (#683).
     vibe: null,
@@ -765,6 +766,7 @@ function freshRpcTabState(
     advisorStats: null,
     mcpStatus: null,
     goal: null,
+    loop: null,
     vibe: null,
     precise: null,
     preciseCorrections: null,
@@ -1606,6 +1608,7 @@ export function createRpcCommandSlice(
       // No live process reports it: a tab that had a goal from a process that
       // has since died must not keep showing one.
       if (tab.goal !== null && rec?.live !== "live") m.patchRpc(tabId, { goal: null });
+      if (tab.loop !== null && rec?.live !== "live") m.patchRpc(tabId, { loop: null });
     }
   };
 

@@ -197,6 +197,30 @@ describe("provider-oauth IPC", () => {
         credentials: [],
         accountsUnsupported: false,
       },
+      {
+        id: "sarvam",
+        providerId: "sarvam",
+        label: "Sarvam",
+        hint: "Sarvam Token Factory — models appear as sarvam/…",
+        credentials: [],
+        accountsUnsupported: false,
+      },
+      {
+        id: "neuralwatt",
+        providerId: "neuralwatt",
+        label: "Neuralwatt",
+        hint: "Neuralwatt energy-metered models — models appear as neuralwatt/…",
+        credentials: [],
+        accountsUnsupported: false,
+      },
+      {
+        id: "fireworks-nexus",
+        providerId: "fireworks-nexus",
+        label: "Fireworks Nexus",
+        hint: "Fireworks Nexus plan (Pro, Team, Ultra, Enterprise) — models appear as fireworks-nexus/…",
+        credentials: [],
+        accountsUnsupported: false,
+      },
     ]);
     expect(JSON.stringify(rows)).not.toContain(VALUE);
   });

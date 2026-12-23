@@ -223,6 +223,7 @@ export const Composer = memo(function Composer({
         })),
       },
       { ...UI_GUIDED_GOAL_COMMAND, description: "The agent interviews you, then sets the goal it agrees on" },
+      ...(commands.some((c) => c.name === "loop") ? [UI_LOOP_COMMAND] : []),
       ...(routinesCommandAllowed ? [UI_GUIDED_ROUTINE_COMMAND] : []),
       { ...UI_BTW_COMMAND, description: "Ask a side question without touching the transcript" },
       {
@@ -2648,11 +2649,22 @@ const UI_GOAL_COMMAND: SlashCommandInfo = {
 /** Palette copy for each subcommand, resolved against the locale at build time. */
 const UI_GOAL_SUBCOMMANDS: { name: string; usage?: string; description: string }[] = [
   { name: "set", usage: "[--budget N] <objective>", description: "Set or replace the goal; --budget N caps its total tokens" },
+  { name: "budget", usage: "<N|off>", description: "Set or clear the goal token budget (N or off)" },
   { name: "show", description: "Show the goal, its budget and what it has spent" },
   { name: "pause", description: "Stop starting goal turns; the current one may finish" },
   { name: "resume", description: "Resume the paused goal and continue it" },
   { name: "drop", description: "Remove the goal; its usage stays in the session" },
 ];
+
+const UI_LOOP_COMMAND: SlashCommandInfo = {
+  name: "loop",
+  description: "Repeat a prompt on a count, duration, or --while/--until command",
+  source: "omp-ui",
+  input: { hint: "[off] [count|duration] [--while|--until '<cmd>'] [prompt]" },
+  subcommands: [
+    { name: "off", description: "Stop the active loop" },
+  ],
+};
 
 const UI_GUIDED_GOAL_COMMAND: SlashCommandInfo = {
   name: "guided-goal",

@@ -12,6 +12,7 @@ import {
   LIVE_IDLE_STOP_MINUTES_KEY,
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
+  LIVE_MODEL_SETTING_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
   LIVE_PROVIDER_SETTING_KEY,
   LIVE_SLEEP_PREVENTION_SETTING_KEY,
@@ -179,6 +180,7 @@ function NotificationsVoiceTab({ ctx }: { ctx: DomainViewContext }) {
         <div data-setting-id={`omp:${LIVE_VOICE_SETTING_KEY}`}>
           <LiveVoiceSection
             providerEntry={byKey.get(LIVE_PROVIDER_SETTING_KEY)}
+            modelEntry={byKey.get(LIVE_MODEL_SETTING_KEY)}
             entry={byKey.get(LIVE_VOICE_SETTING_KEY)}
             speechCloudEntry={byKey.get(SPEECH_CLOUD_SETTING_KEY)}
             speechSpeedEntry={byKey.get(SPEECH_SPEED_SETTING_KEY)}

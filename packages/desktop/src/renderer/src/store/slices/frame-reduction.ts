@@ -30,6 +30,7 @@ import {
   parseMcpRuntimeStatus,
 } from "@omp-ui/core/mcp-status";
 import { goalStateFromFrame } from "@omp-ui/core/goal";
+import { loopStateFromFrame } from "@omp-ui/core/loop";
 import { VIBE_STATUS_KEY, parseVibeSnapshot } from "@omp-ui/core/vibe";
 import { PRECISE_STATUS_KEY, parsePreciseSnapshot } from "@omp-ui/core/precise";
 import {
@@ -86,6 +87,7 @@ import {
   parseQueuedMessages,
   parseSessionRuntime,
   parseSessionStats,
+  parseTodoPhases,
 } from "../../lib/rpc-types";
 import { reduceSubagentFrame, SUBAGENT_BUFFER_CAP, subagentKey } from "../../lib/subagent-events";
 import { noteSubagentLifecycle } from "../../lib/subagent-roster";
@@ -633,6 +635,13 @@ export function createFrameReductionSlice(
       case "settle-aside-cards":
         void get().settleAsideCardsOnRunEnd(tabId);
         return;
+      case "note-main-turn-end-for-asides":
+        get().noteMainTurnEndForAsides(tabId, {
+          hasToolCalls: effect.hasToolCalls,
+          hasText: effect.hasText,
+          aborted: effect.aborted,
+        });
+        return;
       default: {
         const exhaustive: never = effect;
         void exhaustive;
@@ -751,6 +760,13 @@ export function createFrameReductionSlice(
         JSON.stringify(goalState) !== JSON.stringify(get().rpc[tabId]?.goal ?? null)
       ) {
         m.patchRpc(tabId, { goal: goalState });
+      }
+      const loopState = loopStateFromFrame(frame);
+      if (
+        loopState !== undefined &&
+        JSON.stringify(loopState) !== JSON.stringify(get().rpc[tabId]?.loop ?? null)
+      ) {
+        m.patchRpc(tabId, { loop: loopState });
       }
       if (control?.kind === "response") {
         if (typeof control.id === "string") {
@@ -963,6 +979,16 @@ export function createFrameReductionSlice(
           // internals (title, statusKey, url) stay unknown into the
           // per-domain parsers below.
           const frameId = control?.kind === "ext_request" ? control.id : undefined;
+          const uiMethod = strField(frame, "method");
+          if (
+            uiMethod === "select" ||
+            uiMethod === "confirm" ||
+            uiMethod === "input" ||
+            uiMethod === "editor" ||
+            uiMethod === "ask"
+          ) {
+            get().retireHeldAside(tabId);
+          }
           const review =
             parsePlanReviewTitle(strField(frame, "title")) ?? parseNativePlanApproval(frame);
           if (review) {
@@ -1207,8 +1233,16 @@ export function createFrameReductionSlice(
           // this frame type is host traffic, never an agent event.
           return;
         case "goal_updated":
+        case "loop_updated":
           // State intake ran above; the HUD chip is the surface, not a marker.
           return;
+        case "todo_updated": {
+          const rawPhases = field(frame, "phases") ?? field(frame, "todoPhases");
+          if (Array.isArray(rawPhases)) {
+            m.patchRpc(tabId, { todos: parseTodoPhases(rawPhases) });
+          }
+          return;
+        }
         case "btw_record": {
           // Side-question state intake (issue #775): the full record on each
           // lifecycle change; last-per-id wins, healing any dropped delta.
@@ -1254,20 +1288,27 @@ export function createFrameReductionSlice(
                     text: resolvedInject,
                   };
                 }
-                nextCards = currentCards.map((c, idx) =>
-                  idx === targetIdx
-                    ? {
-                        ...c,
-                        recordId: record.id,
-                        turnIndex: latestTurnIndex,
-                        answer: latestTurn.answer,
-                        status: c.handBack !== undefined ? c.status : nextStatus,
-                        injectText: resolvedInject ?? c.injectText,
-                        delivery: nextDelivery,
-                        ...(latestTurn.error !== undefined ? { error: latestTurn.error } : {}),
-                      }
-                    : c,
-                );
+                nextCards = currentCards.map((c, idx) => {
+                  if (idx !== targetIdx) return c;
+                  const effectiveStatus = c.handBack !== undefined ? c.status : nextStatus;
+                  const settledAtMs =
+                    c.settledAtMs !== null
+                      ? c.settledAtMs
+                      : effectiveStatus !== "running"
+                        ? Date.now()
+                        : null;
+                  return {
+                    ...c,
+                    recordId: record.id,
+                    turnIndex: latestTurnIndex,
+                    answer: latestTurn.answer,
+                    status: effectiveStatus,
+                    injectText: resolvedInject ?? c.injectText,
+                    delivery: nextDelivery,
+                    settledAtMs,
+                    ...(latestTurn.error !== undefined ? { error: latestTurn.error } : {}),
+                  };
+                });
               }
             }
             m.patchRpc(tabId, {

@@ -181,10 +181,12 @@ export function SettingControl({
   entry,
   pendingKey,
   commit,
+  optionLabels,
 }: {
   entry: OmpSettingEntry;
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
+  optionLabels?: Record<string, string>;
 }) {
   const pending = pendingKey === entry.key;
 
@@ -245,7 +247,7 @@ export function SettingControl({
         )}
         {entry.options.map((option) => (
           <option key={option} value={option}>
-            {option}
+            {optionLabels?.[option] ?? option}
           </option>
         ))}
       </select>

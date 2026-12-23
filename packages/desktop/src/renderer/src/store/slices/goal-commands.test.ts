@@ -129,7 +129,7 @@ describe("native goal commands (ADR-0046)", () => {
       ["/goal --budget 0 ship it", "positive whole number"],
       ["/goal --budget abc ship it", "positive whole number"],
       ["/goal --budget 5000", "positive whole number"],
-      ["/goal budget 10", "set when it is created"],
+      ["/goal budget 10", "requires omp 19.8.7"],
       ["/goal pause now", "takes no arguments"],
       ["/goal set", "Give the goal an objective"],
     ])("refuses %s and sends nothing", async (line, reason) => {

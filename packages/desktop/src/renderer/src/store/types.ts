@@ -138,6 +138,7 @@ import type {
 } from "@omp-ui/core/capabilities";
 import type { CredentialFallback } from "@omp-ui/core/credential-fallback";
 import type { GoalState } from "@omp-ui/core/goal";
+import type { LoopState } from "@omp-ui/core/loop";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import type { PreciseSnapshot } from "@omp-ui/core/precise";
 import type { WebhookInput, WebhookPatch, WebhookSecretReveal, WebhooksState } from "@omp-ui/core/webhook";
@@ -313,7 +314,7 @@ export interface WordPredictionFeedback {
   accepted: boolean;
 }
 
-/** Inline transcript aside card for `steeringTarget: "aside"` (#1828). */
+/** Inline transcript aside card for `steeringTarget: "aside"` (#1828, #1879, #1891). */
 export interface BtwAsideCardState {
   id: string;
   recordId: string | null;
@@ -325,6 +326,18 @@ export interface BtwAsideCardState {
   delivery: "pending" | "sending" | "sent" | "failed";
   handBack?: "agent" | "editor";
   error?: string;
+  /** Transcript item id last present when the aside was sent; null if transcript was empty. */
+  afterItemId: string | null;
+  /** False while held live at bottom of transcript; true once parked at `afterItemId`. */
+  parked: boolean;
+  /** Minimized to a single thin line. */
+  folded: boolean;
+  /** User explicitly reopened this aside: auto-collapse leaves it expanded. */
+  userExpanded: boolean;
+  /** Epoch ms when the aside settled (left "running"), used for long-run staleness. */
+  settledAtMs: number | null;
+  /** Completed main turns observed after `settledAtMs` while held. */
+  mainTurnsSinceSettled: number;
 }
 
 /** Per-tab rpc-ui state (the phase-2 doc's state machine, concretized). */
@@ -448,6 +461,7 @@ export interface RpcTabState {
    * only: omp's runtime in the child owns the goal and its continuation.
    */
   goal: GoalState | null;
+  loop: LoopState | null;
   /**
    * The session's vibe snapshot as the root vibe bridge published it (issue
    * #683): the director's mode flag and worker roster. Display state only —
@@ -929,8 +943,11 @@ export interface SettingsSlice {
   compactionSettings: Record<string, CompactionThresholdSettings | null>;
   /** Effective `steeringTarget` (`"steer"` | `"aside"`) cached per projectCwd (#1828). */
   steeringTargetSettings: Record<string, "steer" | "aside">;
-  /** Effective `live.provider` / `live.endpoint` cached per projectCwd (#1829). */
-  liveProviderSettings: Record<string, { provider: string | null; endpoint: string | null }>;
+  /** Effective `live.provider` / `live.endpoint` / `live.model` cached per projectCwd (#1829, #1878). */
+  liveProviderSettings: Record<
+    string,
+    { provider: string | null; endpoint: string | null; model: string | null }
+  >;
   openSettings(page?: SettingsOpenInput, subTab?: string, focusKey?: string): void;
   setSettingsTarget(target: SettingsTarget): void;
   setSettingsScope(scope: SettingsScope): void;
@@ -2451,6 +2468,13 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   ): Promise<boolean>;
   /** Hands back any in-flight aside card on terminal `agent_end` (#1828). */
   settleAsideCardsOnRunEnd(tabId: string): Promise<void>;
+  toggleAsideFold(tabId: string, cardId?: string): void;
+  retireHeldAside(tabId: string): void;
+  noteMainTurnEndForAsides(
+    tabId: string,
+    info: { hasToolCalls: boolean; hasText: boolean; aborted: boolean },
+  ): void;
+  sendAsideSteer(tabId: string, cardId: string): Promise<boolean>;
   /** btw record id → typed side command; rpc strips omp's title (issue #955). */
   sideQuestionTitles: Readonly<Record<string, string>>;
   /** Renders a `side: true` file command through the bridge and asks the result as a side question (issue #955). */

@@ -2146,7 +2146,7 @@ describe("Composer BuildPlanControl", () => {
     for (const verb of ["set", "show", "pause", "resume", "drop"]) {
       expect(texts.filter((t) => t.startsWith(`/goal ${verb}`))).toHaveLength(1);
     }
-    expect(texts).toHaveLength(6);
+    expect(texts).toHaveLength(7);
     expect(document.body.textContent).toContain(
       "Goal — one objective this session works toward on its own",
     );
@@ -2393,6 +2393,7 @@ describe("Composer slash completion (#382)", () => {
     // goal verbs in advertised order, no parent row, no guided-goal row.
     expect(slashRows()).toEqual([
       "/goal set",
+      "/goal budget",
       "/goal show",
       "/goal pause",
       "/goal resume",
@@ -2446,7 +2447,7 @@ describe("Composer slash completion (#382)", () => {
     seed("ready");
     renderComposer();
     const input = typeDraft("/goal ");
-    expect(slashRows()).toHaveLength(5);
+    expect(slashRows()).toHaveLength(6);
     press(input, "Escape");
     expect(slashRows()).toEqual([]);
     expect(abortAgent).not.toHaveBeenCalled();

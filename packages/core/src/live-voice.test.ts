@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   agentFinalMessageAppends,
   bufferedUserContextAppends,
+  isHostAudioOnlyLiveModel,
   liveContextAppendEvent,
   parseLivePeerDataChannelEvent,
   resolveLiveWireDialect,
+  STENCIL_LIVE_MODEL,
+  STENCIL_VOICE_MODEL,
 } from "./live-voice";
 import { randomUUID } from "node:crypto";
 import {
@@ -715,5 +718,57 @@ describe("Stencil Cloud live voice dialect (#1829)", () => {
       parseLivePeerDataChannelEvent(JSON.stringify({ type: "session.delegation.created" })),
     ).toEqual({ kind: "public_delegation" });
     expect(parseLivePeerDataChannelEvent("not-json")).toBeNull();
+  });
+
+  it("isHostAudioOnlyLiveModel matches only Grok Voice 3.0 on Stencil without a custom endpoint", () => {
+    expect(
+      isHostAudioOnlyLiveModel({
+        liveProvider: "stencil",
+        liveModel: STENCIL_VOICE_MODEL,
+        hasCodexAuth: true,
+        hasStencilAuth: true,
+      }),
+    ).toBe(true);
+    expect(
+      isHostAudioOnlyLiveModel({
+        liveProvider: "auto",
+        liveModel: STENCIL_VOICE_MODEL,
+        hasCodexAuth: false,
+        hasStencilAuth: true,
+      }),
+    ).toBe(true);
+    expect(
+      isHostAudioOnlyLiveModel({
+        liveProvider: "auto",
+        liveModel: STENCIL_VOICE_MODEL,
+        hasCodexAuth: true,
+        hasStencilAuth: true,
+      }),
+    ).toBe(false);
+    expect(
+      isHostAudioOnlyLiveModel({
+        liveProvider: "codex",
+        liveModel: STENCIL_VOICE_MODEL,
+        hasCodexAuth: false,
+        hasStencilAuth: true,
+      }),
+    ).toBe(false);
+    expect(
+      isHostAudioOnlyLiveModel({
+        liveProvider: "stencil",
+        liveModel: STENCIL_LIVE_MODEL,
+        hasCodexAuth: false,
+        hasStencilAuth: true,
+      }),
+    ).toBe(false);
+    expect(
+      isHostAudioOnlyLiveModel({
+        liveEndpoint: "https://custom.live.example",
+        liveProvider: "stencil",
+        liveModel: STENCIL_VOICE_MODEL,
+        hasCodexAuth: false,
+        hasStencilAuth: true,
+      }),
+    ).toBe(false);
   });
 });

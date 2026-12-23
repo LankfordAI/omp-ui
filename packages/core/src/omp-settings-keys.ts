@@ -208,6 +208,7 @@ export const SPEND_CAP_SETTING_GROUP: OmpSettingGroup = {
  *  voice backend (auto uses Codex login else Stencil Cloud; live.endpoint
  *  overrides it). Options ride in from `omp config list` via parseEnumOptions. */
 export const LIVE_PROVIDER_SETTING_KEY = "live.provider";
+export const LIVE_MODEL_SETTING_KEY = "live.model";
 export const LIVE_VOICE_SETTING_KEY = "live.voice";
 /** omp 19.4.1 (issue #1511): vocalize through the cloud speech models in
  *  modelRoles.speech instead of local Phonon. Boolean row in the same
@@ -237,6 +238,7 @@ export const LIVE_VOICE_SETTING_GROUP: OmpSettingGroup = {
   title: "Live voice",
   keys: [
     LIVE_PROVIDER_SETTING_KEY,
+    LIVE_MODEL_SETTING_KEY,
     LIVE_VOICE_SETTING_KEY,
     SPEECH_CLOUD_SETTING_KEY,
     SPEECH_SPEED_SETTING_KEY,
@@ -688,6 +690,9 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // parseEnumOptions. `priority` sends the model's fast lane where it
       // has one — the same switch as /fast on a Devin model.
       "tier.devin",
+      // omp 19.8.10 (issue #1882): serving lane for Fireworks and Fireworks
+      // Nexus requests; enum standard|priority (default standard).
+      "providers.fireworksTier",
       // omp 19.4.2 (issue #1552): whether OpenAI API web search may fetch
       // live pages. Off sends `external_web_access: false`, so search reads
       // only OpenAI's cached index; healthcare models then search only their
@@ -760,6 +765,9 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     keys: [
       DISPLAY_SHOW_TOKEN_USAGE_KEY,
       "hideThinkingBlock",
+      // omp 19.8.9 (issue #1876): show short live work titles instead of
+      // thinking summaries on supported Claude models. Plain boolean row.
+      "thinkingTitles",
       "git.enabled",
       "colorBlindMode",
       // omp 19.3 (issue #1417): replaces the retired display.hideToolActivity
@@ -891,6 +899,9 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // Wayland); never moves the user's pointer and is excluded from
       // screenshots; applies to the next desktop session.
       "computer.agentCursor",
+      // omp 19.8.7 (issue #1869): enum raster|umbra choosing the light vs dark
+      // agent cursor for desktop computer use and the Chrome relay.
+      "tools.agentCursorStyle",
       "find.verifyModel",
       "find.hitThreshold",
       // omp 19.3 (issue #1417): per-call deadline of one find invocation in
@@ -1071,6 +1082,9 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // together on OpenAI GPT-5.6+ share a prompt cache write. Plain boolean
       // row; older binaries: per-key skip rule.
       "task.promptCacheFanout",
+      // omp 19.8.7 (issue #1869): boolean, default true. Caps subagent
+      // reasoning effort at the parent session's level (^model:level tags stay uncapped).
+      "task.capEffortAtParent",
     ],
   },
   GIT_SETTING_GROUP,
@@ -1105,6 +1119,9 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
     ],
   },
 ];
+/** omp 19.8.7 (issue #1869): enum global|project|session controlling where
+ *  in-session /models edits write role changes. Rendered inside ModelRolesSection. */
+export const OMP_MODEL_ROLE_STORAGE_KEY = "modelRoleStorage";
 export const OMP_SETTING_KEYS: readonly string[] = [
   ...OMP_SETTING_GROUPS.flatMap((group) => group.keys),
   ...MEMORY_SETTING_GROUP.keys,
@@ -1152,6 +1169,7 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   // rather than through OMP_SETTING_GROUPS.
   ...TASK_AGENT_CACHE_RETENTION_SETTING_GROUP.keys,
   ...HINDSIGHT_CONVERSATION_TAGS_SETTING_GROUP.keys,
+  OMP_MODEL_ROLE_STORAGE_KEY,
 ];
 /** modelRoles is a record edited per-role, so it is handled apart from the scalar list. */
 export const OMP_MODEL_ROLES_KEY = "modelRoles";

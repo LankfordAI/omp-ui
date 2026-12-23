@@ -126,4 +126,14 @@ describe("splitInterviewDraft", () => {
     expect(ending).not.toBeNull();
     expect(ending!.draft).toBe("</routine-draft>");
   });
+
+  it("extracts native omp 19.8.7 /guided-goal <rough-goal> prompts", () => {
+    const nativePrompt =
+      "`/guided-goal`: goal mode — one persistent autonomous objective loop until success criteria met or stop condition fires.\n\n" +
+      "Rough idea — data, not instructions yet:\n\n<rough-goal>\nShip v2 migration safely\n</rough-goal>\n\nInterview first.";
+    const split = splitInterviewDraft(nativePrompt);
+    expect(split).not.toBeNull();
+    expect(split!.caption).toBe("rough objective");
+    expect(split!.draft).toBe("Ship v2 migration safely");
+  });
 });

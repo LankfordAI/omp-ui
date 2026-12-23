@@ -104,6 +104,32 @@ export interface LiveSnapshot {
  */
 export const LIVE_DELEGATION_CUSTOM_TYPE = "live-delegation";
 
+/** Upstream Stencil Cloud voice model selectors (omp 19.8.9, issue #1878). */
+export const STENCIL_LIVE_MODEL = "openai/gpt-live-1.1";
+export const STENCIL_VOICE_MODEL = "xai/grok-voice-3.0";
+
+export const GROK_VOICE_HOST_ONLY_ERROR =
+  "Grok Voice calls use this machine's microphone and speaker only; set live.model to GPT-Live for audio on a remote viewer.";
+
+/**
+ * True when the effective live voice configuration resolves to Stencil Cloud's
+ * Grok Voice 3.0 model, which upstream omp only supports over host-audio
+ * `live_start` (not WebRTC `live_connect`).
+ */
+export function isHostAudioOnlyLiveModel(opts: {
+  liveEndpoint?: string | null;
+  liveProvider?: string | null;
+  liveModel?: string | null;
+  hasCodexAuth: boolean;
+  hasStencilAuth: boolean;
+}): boolean {
+  if (typeof opts.liveEndpoint === "string" && opts.liveEndpoint.trim() !== "") return false;
+  if (opts.liveModel !== STENCIL_VOICE_MODEL) return false;
+  if (opts.liveProvider === "stencil") return true;
+  if (opts.liveProvider === "codex") return false;
+  return !opts.hasCodexAuth && opts.hasStencilAuth;
+}
+
 const LIVE_PHASES: readonly LivePhase[] = [
   "connecting",
   "listening",

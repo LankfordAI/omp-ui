@@ -41,6 +41,7 @@ import { FastModeControl } from "./FastModeControl";
 import { AdvisorRosterView } from "./AdvisorRoster";
 import { ApprovalModeControl } from "./ApprovalModeControl";
 import { GoalChip } from "./GoalChip";
+import { LoopChip } from "./LoopChip";
 import { WorktreeChip } from "./WorktreeChip";
 import { PullRequestChip } from "./PullRequestChip";
 import { SecretsChip } from "./SecretsChip";
@@ -664,6 +665,55 @@ function QuotaLimitedChip({
  * own row with its reset time. Absent — never a placeholder — when the
  * provider reports nothing.
  */
+function formatTrimmedDecimal(value: number, maxDecimals = 4): string {
+  const fixed = value.toFixed(maxDecimals);
+  const trimmed = fixed.replace(/(\.\d*?[1-9])0+$/, "$1").replace(/\.0+$/, "");
+  return trimmed === "" || trimmed === "-0" ? "0" : trimmed;
+}
+
+function formatWindowAmount(window: LimitsView["windows"][number]): string | null {
+  if (window.unit === "usd") {
+    if (window.remaining !== undefined && window.limit === undefined) {
+      return `$${window.remaining.toFixed(2)} left`;
+    }
+    if (window.used !== undefined && window.limit !== undefined) {
+      return `$${window.used.toFixed(2)} / $${window.limit.toFixed(2)}`;
+    }
+    if (window.remaining !== undefined) {
+      return `$${window.remaining.toFixed(2)} left`;
+    }
+    if (window.used !== undefined) {
+      return `$${window.used.toFixed(2)}`;
+    }
+  }
+  if (window.unit === "kwh") {
+    if (window.used !== undefined && window.limit !== undefined) {
+      return `${formatTrimmedDecimal(window.used)} / ${formatTrimmedDecimal(window.limit)} kWh`;
+    }
+    if (window.used !== undefined) {
+      return `${formatTrimmedDecimal(window.used)} kWh`;
+    }
+    if (window.remaining !== undefined) {
+      return `${formatTrimmedDecimal(window.remaining)} kWh left`;
+    }
+  }
+  if (window.percent !== null) return `${Math.round(window.percent)}%`;
+  return null;
+}
+
+function formatWindowInlineValue(window: LimitsView["windows"][number]): string | null {
+  if (window.percent !== null) return `${Math.round(window.percent)}%`;
+  if (window.unit === "usd") {
+    if (window.remaining !== undefined) return `$${window.remaining.toFixed(2)}`;
+    if (window.used !== undefined) return `$${window.used.toFixed(2)}`;
+  }
+  if (window.unit === "kwh") {
+    if (window.used !== undefined) return `${formatTrimmedDecimal(window.used)} kWh`;
+    if (window.remaining !== undefined) return `${formatTrimmedDecimal(window.remaining)} kWh`;
+  }
+  return null;
+}
+
 function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layout?: "inline" | "list" }) {
   const [, setTick] = useState(0);
   const now = Date.now();
@@ -681,15 +731,25 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
   const stale =
     limits.fetchedAtMs > 0 && now - limits.fetchedAtMs > LIMITS_STALE_MS;
   const windows = limits.windows
-    .map((window) =>
-      `  ${window.label}: ${window.percent !== null
-            ? `${window.percent.toFixed(1)}%`
-            : "usage unknown"} · resets ${window.resetsAtMs === null
-            ? "reset time unknown"
-            : window.resetsAtMs <= now
-              ? "resets now"
-              : new Date(window.resetsAtMs).toLocaleString("en")}`,
-    )
+    .map((window) => {
+      const amountText = formatWindowAmount(window);
+      const valueText =
+        window.percent !== null
+          ? amountText !== null && !amountText.endsWith("%")
+            ? `${window.percent.toFixed(1)}% (${amountText})`
+            : `${window.percent.toFixed(1)}%`
+          : (amountText ?? "usage unknown");
+      const resetPart =
+        window.resetsAtMs === null
+          ? ""
+          : ` · resets ${
+              window.resetsAtMs <= now
+                ? "resets now"
+                : new Date(window.resetsAtMs).toLocaleString("en")
+            }`;
+      const noteLines = (window.notes ?? []).map((n) => `    ${n}`);
+      return [`  ${window.label}: ${valueText}${resetPart}`, ...noteLines].join("\n");
+    })
     .join("\n");
   const quotaLimitedDetails =
     quotaLimited === undefined ? "" : quotaLimitedTooltip(quotaLimited, now);
@@ -701,6 +761,7 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
       ? formatDuration(Math.max(0, now - limits.fetchedAtMs))
       : "?"} ago`,
     ...(windows !== "" ? [windows] : []),
+    ...(limits.notes ?? []).map((note) => `  ${note}`),
     ...(quotaLimitedDetails !== "" ? [quotaLimitedDetails] : []),
     ...(plan !== undefined ? [`plan: ${plan}`] : []),
   ];
@@ -709,16 +770,20 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
     .map((window) => window.resetsAtMs)
     .filter((at): at is number => at !== null && at > now)
     .sort((a, b) => a - b)[0];
-  const tone = (percent: number | null): string =>
+  const tone = (window: LimitsView["windows"][number]): string =>
     stale
       ? "text-ink-faint"
-      : percent === null
-        ? "text-ink-dim"
-        : percent > 90
-          ? "text-rose"
-          : percent > 70
-            ? "text-copper"
-            : "text-ink-dim";
+      : window.status === "exhausted"
+        ? "text-rose"
+        : window.status === "warning"
+          ? "text-copper"
+          : window.percent === null
+            ? "text-ink-dim"
+            : window.percent > 90
+              ? "text-rose"
+              : window.percent > 70
+                ? "text-copper"
+                : "text-ink-dim";
   const banked = limits.bankedResets > 0 && (
     <Chip mono title={`${limits.bankedResets} saved rate-limit reset(s) — spend with /usage reset`}>
       ×{limits.bankedResets}
@@ -726,7 +791,7 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
   );
   const planChip =
     plan === undefined ? null : (
-      <span className="shrink-0 text-ink-faint" title="Claude subscription plan for the account these limits come from">
+      <span className="shrink-0 text-ink-faint" title="Subscription plan for the account these limits come from">
         {plan}
       </span>
     );
@@ -735,22 +800,42 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
   if (layout === "list") {
     const resetText = (at: number | null): string =>
       at === null
-        ? "Reset time unknown"
+        ? ""
         : at <= now
           ? "Resets now"
           : `Resets ${new Date(at).toLocaleString("en")}` +
             (stale ? "" : ` · resets in ${formatDuration(at - now)}`);
     return (
       <div className="titlebar-limits flex flex-col gap-1 font-mono text-xs tabular-nums" title={details}>
-        {limits.windows.map((window) => (
-          <div key={window.id} className="flex items-baseline justify-between gap-3">
-            <span className={cn("min-w-0 truncate", tone(window.percent))}>
-              {window.label}
-              {window.percent !== null ? ` ${Math.round(window.percent)}%` : ""}
-            </span>
-            <span className="shrink-0 text-ink-dim">{resetText(window.resetsAtMs)}</span>
+        {limits.windows.map((window) => {
+          const amountText = formatWindowAmount(window);
+          const resetLabel = resetText(window.resetsAtMs);
+          return (
+            <div key={window.id} className="flex flex-col gap-0.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className={cn("min-w-0 truncate", tone(window))}>
+                  {window.label}
+                  {amountText !== null ? ` ${amountText}` : ""}
+                </span>
+                {resetLabel !== "" && <span className="shrink-0 text-ink-dim">{resetLabel}</span>}
+              </div>
+              {window.notes?.map((note, idx) => (
+                <div key={idx} className="pl-2 font-mono text-[11px] text-ink-dim">
+                  {note}
+                </div>
+              ))}
+            </div>
+          );
+        })}
+        {limits.notes && limits.notes.length > 0 && (
+          <div className="flex flex-col gap-0.5 pt-0.5">
+            {limits.notes.map((note, idx) => (
+              <div key={idx} className="font-mono text-[11px] text-ink-dim">
+                {note}
+              </div>
+            ))}
           </div>
-        ))}
+        )}
         {quotaLimited !== undefined && (
           <div className={cn("flex flex-col gap-1", limits.windows.length > 0 && "pt-1")}>
             <div className="flex items-center justify-between gap-2">
@@ -784,12 +869,15 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
       <span className="tab-label text-ink-faint">
         Quota
       </span>
-      {limits.windows.map((window) => (
-        <span key={window.id} className={cn("tabular-nums", tone(window.percent))}>
-          {window.label}
-          {window.percent !== null ? ` ${Math.round(window.percent)}%` : ""}
-        </span>
-      ))}
+      {limits.windows.map((window) => {
+        const inlineVal = formatWindowInlineValue(window);
+        return (
+          <span key={window.id} className={cn("tabular-nums", tone(window))}>
+            {window.label}
+            {inlineVal !== null ? ` ${inlineVal}` : ""}
+          </span>
+        );
+      })}
       {nextReset !== undefined && !stale && (
         <span className="text-ink-dim">
           {` · resets in ${formatDuration(nextReset - now)}`}
@@ -1787,6 +1875,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const advisorStats = useStore((s) => s.rpc[tabId]?.advisorStats);
   const mcpFailureCount = useStore((s) => s.rpc[tabId]?.mcpStatus?.failedServers.length ?? 0);
   const goal = useStore((s) => s.rpc[tabId]?.goal);
+  const loop = useStore((s) => s.rpc[tabId]?.loop);
   const vibe = useStore((s) => s.rpc[tabId]?.vibe);
   const precise = useStore((s) => s.rpc[tabId]?.precise);
   const preciseCorrections = useStore((s) => s.rpc[tabId]?.preciseCorrections ?? null);
@@ -1975,6 +2064,13 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const goalChip = goal != null && (
     <GoalChip
       state={goal}
+      tabId={tabId}
+      className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
+    />
+  );
+  const loopChip = loop != null && (
+    <LoopChip
+      state={loop}
       tabId={tabId}
       className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
     />
@@ -2174,6 +2270,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {secretsChip}
           {agentParticipationChip}
           {goalChip}
+          {loopChip}
           {vibeChip}
           {preciseChip}
           {jobsChip}
@@ -2351,6 +2448,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {secretsChip}
         {agentParticipationChip}
         {!goalSteady && goalChip}
+        {loopChip}
         {/* Remote sessions retain the informational and finish-capable
             worktree chip; only host-local open rows are suppressed (issue #435). */}
         {/* key: an open popover closes when the HUD switches to another tab. */}

@@ -174,14 +174,14 @@ function InjectBlock({
       {(mark !== undefined || (sendable && text !== "")) && (
         <div className="space-y-0.5">
           {mark === "injected" ? (
-            <span className="text-xs text-signal">{`\u2197 ${"injected into main session"}`}</span>
+            <span className="text-xs text-signal">{`\u2197 Sent to main`}</span>
           ) : mark === "sending" ? (
             <Button size="xs" variant="outline" disabled>
               Sending…
             </Button>
           ) : (
-            <Button size="xs" variant="outline" onClick={send}>
-              Inject into main session
+            <Button size="xs" variant="outline" onClick={send} title="Alt+I">
+              Send as steer
             </Button>
           )}
           {failed && (

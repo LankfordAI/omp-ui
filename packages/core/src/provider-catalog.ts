@@ -144,6 +144,9 @@ export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
     alsoRead: ["CORALBRICKS_SUBSCRIPTION_KEY"],
   },
   { id: "subq", label: "SubQ", group: "models", env: "SUBQ_API_KEY", hint: "console.subq.ai" },
+  { id: "sarvam", label: "Sarvam", group: "models", env: "SARVAM_API_KEY", hint: "api.sarvam.ai" },
+  { id: "neuralwatt", label: "Neuralwatt", group: "models", env: "NEURALWATT_API_KEY", hint: "neuralwatt.com" },
+  { id: "fireworks-nexus", label: "Fireworks Nexus", group: "models", env: "FIREWORKS_NEXUS_API_KEY", hint: "app.fireworks.ai/nexus" },
   { id: "exa", label: "Exa", group: "search", env: "EXA_API_KEY" },
   { id: "brave", label: "Brave", group: "search", env: "BRAVE_API_KEY" },
   { id: "tavily", label: "Tavily", group: "search", env: "TAVILY_API_KEY" },
@@ -339,6 +342,24 @@ export const OAUTH_PROVIDER_SPECS: readonly OAuthProviderSpec[] = [
     providerId: "subq",
     label: "SubQ",
     hint: "SubQ API key — models appear as subq/…",
+  },
+  {
+    id: "sarvam",
+    providerId: "sarvam",
+    label: "Sarvam",
+    hint: "Sarvam Token Factory — models appear as sarvam/…",
+  },
+  {
+    id: "neuralwatt",
+    providerId: "neuralwatt",
+    label: "Neuralwatt",
+    hint: "Neuralwatt energy-metered models — models appear as neuralwatt/…",
+  },
+  {
+    id: "fireworks-nexus",
+    providerId: "fireworks-nexus",
+    label: "Fireworks Nexus",
+    hint: "Fireworks Nexus plan (Pro, Team, Ultra, Enterprise) — models appear as fireworks-nexus/…",
   },
 ];
 

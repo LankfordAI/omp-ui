@@ -5497,6 +5497,7 @@ export class MainBackend {
     // state, so a session with no live process reports none instead of a
     // remembered one (issue #381, ADR-0046).
     const goal = this.sessions.goalState(record.tabId);
+    const loop = this.sessions.loopState(record.tabId);
     // Ephemeral like the goal state: the bridge inside the live child owns
     // vibe state, so a session with no live process reports none (#683).
     const vibe = this.sessions.vibeSnapshot(record.tabId);
@@ -5529,6 +5530,7 @@ export class MainBackend {
         ? { heldSecrets: this.sessions.secretStore.summaries(record.tabId) }
         : {}),
       ...(goal === undefined ? {} : { goal }),
+      ...(loop === undefined ? {} : { loop }),
       ...(autoresearch === undefined ? {} : { autoresearch }),
       ...(vibe === undefined ? {} : { vibe }),
       modelHold: this.sessions.modelHold(record.tabId),

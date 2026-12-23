@@ -82,7 +82,14 @@ type AfterCommitEffect =
   | { phase: "after-commit"; type: "trigger-stall-continue"; repetition?: true }
   | { phase: "after-commit"; type: "store-live-pending-feedback"; callOpen: boolean }
   | { phase: "after-commit"; type: "speak-live-buffered-answer" }
-  | { phase: "after-commit"; type: "settle-aside-cards" };
+  | { phase: "after-commit"; type: "settle-aside-cards" }
+  | {
+      phase: "after-commit";
+      type: "note-main-turn-end-for-asides";
+      hasToolCalls: boolean;
+      hasText: boolean;
+      aborted: boolean;
+    };
 /**
  * Effects are ordered within each phase. The explicit pre-commit phase keeps
  * the advisor cursor's agent_end ordering visible rather than hiding it in the
@@ -488,6 +495,24 @@ export function reduceAgentEvent(
       if (tab.liveRetry !== undefined) rpc.liveRetry = undefined;
       if (tab.requestStartedAt !== undefined) rpc.requestStartedAt = undefined;
       hasRpcPatch = true;
+      if ((tab.asideCards?.length ?? 0) > 0 && tab.asideCards!.some((c) => !c.parked)) {
+        const content = Array.isArray(field(message, "content"))
+          ? (field(message, "content") as unknown[])
+          : [];
+        const hasToolCalls = content.some((b) => strField(b, "type") === "toolCall");
+        const hasText = content.some(
+          (b) => strField(b, "type") === "text" && (strField(b, "text")?.trim() ?? "") !== "",
+        );
+        const stopReason = strField(message, "stopReason");
+        const aborted = stopReason === "aborted" || stopReason === "error";
+        effects.push({
+          phase: "after-commit",
+          type: "note-main-turn-end-for-asides",
+          hasToolCalls,
+          hasText,
+          aborted,
+        });
+      }
       // The delegated shot (issue #803): the first assistant message omp's
       // digest can read is the earliest frame `/rename` can title from.
       if (

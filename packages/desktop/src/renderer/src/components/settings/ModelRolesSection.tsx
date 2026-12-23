@@ -12,7 +12,7 @@ import { Button, Label } from "../ui";
 import { ModelPalette } from "../ModelSelector";
 import { JudgeRoleRow } from "./JudgeRoleRow";
 import { SpeechRoleRow } from "./SpeechRoleRow";
-import { CommitField, layerBadge } from "./rows";
+import { CommitField, Row, SettingControl, layerBadge } from "./rows";
 
 type ChatCatalogLoad =
   | { status: "idle" }
@@ -35,26 +35,34 @@ type ChatCatalogLoad =
  */
 export function ModelRolesSection({
   entry,
+  storageEntry,
   pendingKey,
   commit,
 }: {
   entry: OmpSettingEntry;
+  storageEntry?: OmpSettingEntry;
   pendingKey: string | null;
   commit: (key: string, value: OmpSettingValue) => void;
 }) {
   const readChatModels = useStore((s) => s.readChatModels);
   const [paletteRole, setPaletteRole] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<ChatCatalogLoad>({ status: "idle" });
-  // Merge against the record the page merged against before extraction
-  // (REPLACE-not-merge: a partial post would delete every sibling role).
-  const rolesRecord: Record<string, unknown> =
+  // Display the effective merged values, but merge edits against the GLOBAL
+  // layer record so a project override is never baked into the global file.
+  const effectiveRecord: Record<string, unknown> =
     typeof entry.value === "object" && entry.value !== null && !Array.isArray(entry.value)
       ? (entry.value as Record<string, unknown>)
       : {};
+  const globalRecord: Record<string, unknown> =
+    typeof entry.globalValue === "object" &&
+    entry.globalValue !== null &&
+    !Array.isArray(entry.globalValue)
+      ? (entry.globalValue as Record<string, unknown>)
+      : effectiveRecord;
 
   const commitRole = (role: string, raw: string): void => {
     const next = raw.trim();
-    const merged: Record<string, unknown> = { ...rolesRecord };
+    const merged: Record<string, unknown> = { ...globalRecord };
     if (next === "") delete merged[role];
     else merged[role] = next;
     commit(OMP_MODEL_ROLES_KEY, merged);
@@ -78,6 +86,7 @@ export function ModelRolesSection({
   };
 
   const pending = pendingKey === OMP_MODEL_ROLES_KEY;
+  const storageScope = typeof storageEntry?.value === "string" ? storageEntry.value : null;
 
   return (
     <section className="px-4 pt-3">
@@ -90,6 +99,35 @@ export function ModelRolesSection({
           {entry.description}
         </p>
       )}
+      {storageEntry !== undefined && (
+        <div className="mt-1.5 border-b border-line-soft pb-1">
+          <Row
+            title={storageEntry.key}
+            hint={
+              storageEntry.description !== ""
+                ? storageEntry.description
+                : "Where in-session /models changes save role edits and preset switches."
+            }
+            badge={layerBadge(storageEntry.layer)}
+          >
+            <SettingControl
+              entry={storageEntry}
+              pendingKey={pendingKey}
+              commit={commit}
+            />
+          </Row>
+          {storageScope === "session" && (
+            <p className="pb-1 text-xs text-ink-faint">
+              Session-only storage is active: in-session /models changes stay local to each session; edits here update global defaults for new sessions.
+            </p>
+          )}
+          {storageScope === "project" && (
+            <p className="pb-1 text-xs text-ink-faint">
+              Project storage is active: in-session /models changes save to each project's .omp/config.yml; edits here update global defaults.
+            </p>
+          )}
+        </div>
+      )}
       <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
         browse picks a bare provider/id from omp's chat catalog and drops any :level suffix on that role; the field stays editable for suffixes and values outside the catalog.
       </p>
@@ -101,7 +139,9 @@ export function ModelRolesSection({
             </span>
             <CommitField
               current={
-                typeof rolesRecord[role] === "string" ? (rolesRecord[role] as string) : ""
+                typeof effectiveRecord[role] === "string"
+                  ? (effectiveRecord[role] as string)
+                  : ""
               }
               kind="text"
               label={`Model role ${role}`}
@@ -117,8 +157,8 @@ export function ModelRolesSection({
         ))}
         <JudgeRoleRow
           value={
-            typeof rolesRecord[OMP_JUDGE_ROLE_ID] === "string"
-              ? (rolesRecord[OMP_JUDGE_ROLE_ID] as string)
+            typeof effectiveRecord[OMP_JUDGE_ROLE_ID] === "string"
+              ? (effectiveRecord[OMP_JUDGE_ROLE_ID] as string)
               : ""
           }
           pending={pending}
@@ -126,8 +166,8 @@ export function ModelRolesSection({
         />
         <SpeechRoleRow
           value={
-            typeof rolesRecord[OMP_SPEECH_ROLE_ID] === "string"
-              ? (rolesRecord[OMP_SPEECH_ROLE_ID] as string)
+            typeof effectiveRecord[OMP_SPEECH_ROLE_ID] === "string"
+              ? (effectiveRecord[OMP_SPEECH_ROLE_ID] as string)
               : ""
           }
           pending={pending}
@@ -150,8 +190,8 @@ export function ModelRolesSection({
           instanceId={null}
           models={catalog.snapshot.models}
           current={
-            typeof rolesRecord[paletteRole] === "string"
-              ? (rolesRecord[paletteRole] as string)
+            typeof effectiveRecord[paletteRole] === "string"
+              ? (effectiveRecord[paletteRole] as string)
               : null
           }
           allowInherit={false}

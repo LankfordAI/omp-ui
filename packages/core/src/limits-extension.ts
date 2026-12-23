@@ -227,11 +227,33 @@ export default function (pi: ExtensionApi) {
       const utilization = finiteOrNull(bucket?.utilization);
       const percent = usedFraction !== null ? usedFraction * 100 : utilization;
       const resetsAtMs = finiteOrNull(window?.resetsAt);
-      // omp's own OK() rule: a window must carry a percent or a reset time.
-      if (percent === null && resetsAtMs === null) continue;
+      const used = finiteOrNull(amount?.used);
+      const limitVal = finiteOrNull(amount?.limit);
+      const remaining = finiteOrNull(amount?.remaining);
+      // omp's own OK() rule: a window must carry a percent, reset time, or metered amount.
+      if (percent === null && resetsAtMs === null && remaining === null && used === null) continue;
+      const unit = typeof amount?.unit === "string" && amount.unit.trim() !== "" ? amount.unit.trim() : undefined;
+      const status =
+        limit.status === "ok" || limit.status === "warning" || limit.status === "exhausted"
+          ? limit.status
+          : undefined;
+      const notes = Array.isArray(limit.notes)
+        ? limit.notes.filter((n): n is string => typeof n === "string" && n.trim() !== "").slice(0, 8)
+        : [];
       const scope = asRecord(limit.scope);
       const id = typeof scope?.windowId === "string" && scope.windowId !== "" ? scope.windowId : limit.label;
-      windows.push({ id, label: limit.label, percent, resetsAtMs });
+      windows.push({
+        id,
+        label: limit.label,
+        percent,
+        resetsAtMs,
+        ...(used !== null ? { used } : {}),
+        ...(limitVal !== null ? { limit: limitVal } : {}),
+        ...(remaining !== null ? { remaining } : {}),
+        ...(unit !== undefined ? { unit } : {}),
+        ...(status !== undefined ? { status } : {}),
+        ...(notes.length > 0 ? { notes } : {}),
+      });
     }
     return windows;
   }
@@ -269,6 +291,9 @@ export default function (pi: ExtensionApi) {
       // (usage.ts's usageSubscriptionPlan reads the same field). It belongs to
       // the selected report only — never another account's, never inferred.
       const plan = asRecord(report?.metadata)?.subscriptionPlan;
+      const reportNotes = Array.isArray(report?.notes)
+        ? report.notes.filter((n): n is string => typeof n === "string" && n.trim() !== "").slice(0, 8)
+        : [];
       ui.setStatus(
         STATUS_KEY,
         JSON.stringify({
@@ -278,6 +303,7 @@ export default function (pi: ExtensionApi) {
           bankedResets: banked !== null && banked > 0 ? Math.floor(banked) : 0,
           ...(typeof plan === "string" && plan.trim() !== "" ? { subscriptionPlan: plan.trim() } : {}),
           ...(quotaLimited !== undefined ? { quotaLimited } : {}),
+          ...(reportNotes.length > 0 ? { notes: reportNotes } : {}),
           fetchedAtMs: lastFetchAtMs,
         }),
       );

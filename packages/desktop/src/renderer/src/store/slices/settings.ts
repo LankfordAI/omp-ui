@@ -1235,9 +1235,14 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
             snapshot.error === null
               ? snapshot.entries.find((e) => e.key === "live.endpoint")?.value
               : undefined;
+          const modelRaw =
+            snapshot.error === null
+              ? snapshot.entries.find((e) => e.key === "live.model")?.value
+              : undefined;
           const entry = {
             provider: typeof providerRaw === "string" && providerRaw !== "" ? providerRaw : null,
             endpoint: typeof endpointRaw === "string" && endpointRaw !== "" ? endpointRaw : null,
+            model: typeof modelRaw === "string" && modelRaw !== "" ? modelRaw : null,
           };
           set((s) =>
             generation !== liveProviderGeneration || projectCwd in s.liveProviderSettings
@@ -1273,7 +1278,7 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
           steeringTargetGeneration += 1;
           set({ steeringTargetSettings: {} });
         }
-        if (key === "live.provider" || key === "live.endpoint") {
+        if (key === "live.provider" || key === "live.endpoint" || key === "live.model") {
           liveProviderGeneration += 1;
           set({ liveProviderSettings: {} });
         }

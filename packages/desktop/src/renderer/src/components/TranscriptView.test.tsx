@@ -4964,6 +4964,12 @@ describe("Inline media asset cards integration (#1756/#1757)", () => {
               injectText: "Skip the DB migration step",
               status: "complete",
               delivery: "sent",
+              afterItemId: "bi-1",
+              parked: false,
+              folded: false,
+              userExpanded: false,
+              settledAtMs: 1_000,
+              mainTurnsSinceSettled: 0,
             },
           ],
         },
@@ -4995,7 +5001,7 @@ describe("Inline media asset cards integration (#1756/#1757)", () => {
       expect(asideCard!.textContent).toContain("Yes, the column is nullable.");
       expect(asideCard!.textContent).not.toContain("<inject>");
       expect(asideCard!.textContent).toContain("→ Skip the DB migration step");
-      expect(asideCard!.textContent).toContain("Passed to the agent");
+      expect(asideCard!.textContent).toContain("Sent to main");
     } finally {
       act(() => root.unmount());
       el.remove();

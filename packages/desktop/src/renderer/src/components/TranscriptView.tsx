@@ -137,6 +137,7 @@ import {
   Label,
   type Tone,
   Chevron,
+  Button,
 } from "./ui";
 
 /** Re-entry threshold: this close to the tail still counts as following. */
@@ -794,7 +795,9 @@ function AssistantBlock({
             // judge, Hierarchy nit: the saturated caps label outranked the h2
             // under it, so the accent rides the chevron and the label sits at
             // the same ink-faint as every other section header.
-            <Label className={working ? "thinking-sheen" : undefined}>thinking</Label>
+            <Label className={working ? "thinking-sheen" : undefined}>
+              {item.thinkingTitle ?? "thinking"}
+            </Label>
           }
         >
           <ThinkingPane text={shownThinking} live={working} />
@@ -1322,34 +1325,45 @@ function BtwInjectRow({ item }: { item: BtwInjectItem }) {
   );
 }
 
-/** Inline aside card for `steeringTarget: "aside"` (#1828). */
-function BtwAsideCards({ tabId }: { tabId: string }) {
-  const cards = useStore((s) => s.rpc[tabId]?.asideCards);
-  if (cards === undefined || cards.length === 0) return null;
+/** Inline aside card list for `steeringTarget: "aside"` (#1828, #1879, #1891). */
+function BtwAsideCardList({
+  tabId,
+  cards,
+  newestId,
+  className,
+}: {
+  tabId: string;
+  cards: readonly BtwAsideCardState[];
+  newestId?: string;
+  className?: string;
+}) {
+  const toggleAsideFold = useStore((s) => s.toggleAsideFold);
+  const sendAsideSteer = useStore((s) => s.sendAsideSteer);
+  if (cards.length === 0) return null;
   return (
-    <div className={cn("mt-2 flex flex-col gap-2", PROSE_MEASURE)}>
+    <div className={cn("mt-2 flex flex-col gap-1.5", PROSE_MEASURE, className)}>
       {cards.map((card: BtwAsideCardState) => {
         const split = splitBtwInject(card.answer);
-        const visibleProse = split !== undefined
-          ? `${split.before}${split.after}`.trim()
-          : card.answer.trim();
+        const visibleProse =
+          split !== undefined ? `${split.before}${split.after}`.trim() : card.answer.trim();
         const injectLine =
           card.injectText ??
           (split !== undefined ? formatBtwInjectText(split.inject) : null);
         const injected = card.delivery === "sent";
+        const isNewest = newestId === card.id;
         const statusLabel =
           card.handBack === "agent"
             ? card.delivery === "sent"
-              ? "Sent to the agent as you wrote it"
+              ? "Sent to main"
               : card.delivery === "failed"
-                ? "Could not send to the agent"
-                : "Sending to the agent…"
+                ? "Could not send to main"
+                : "Sending to main…"
             : card.delivery === "sent"
-              ? "Passed to the agent"
+              ? "Sent to main"
               : card.delivery === "sending"
-                ? "Passing to the agent…"
+                ? "Sending…"
                 : card.delivery === "failed"
-                  ? "Could not pass to the agent"
+                  ? "Could not send"
                   : card.status === "running"
                     ? "Answering aside…"
                     : card.status === "error"
@@ -1357,32 +1371,109 @@ function BtwAsideCards({ tabId }: { tabId: string }) {
                       : card.status === "cancelled"
                         ? "Cancelled"
                         : null;
+
+        if (card.folded) {
+          const preview = visibleProse.replace(/\s+/g, " ").trim();
+          return (
+            <button
+              key={card.id}
+              type="button"
+              data-btw-aside={card.id}
+              data-btw-aside-folded="true"
+              onClick={() => toggleAsideFold(tabId, card.id)}
+              title={isNewest ? "Expand aside (Alt+S)" : "Expand aside"}
+              className="flex w-full items-center gap-2 border-y border-line-soft/80 py-1 text-left text-xs text-ink-dim transition-colors hover:text-ink"
+            >
+              <span className="shrink-0 font-mono text-[10px] text-ink-faint">▸</span>
+              <span className="min-w-0 truncate font-medium text-ink-mid">{card.question}</span>
+              {preview !== "" && (
+                <span className="min-w-0 flex-1 truncate text-ink-faint">{preview}</span>
+              )}
+              {statusLabel !== null && (
+                <Chip
+                  tone={
+                    injected
+                      ? "signal"
+                      : card.status === "error" || card.delivery === "failed"
+                        ? "rose"
+                        : "iris"
+                  }
+                >
+                  {statusLabel}
+                </Chip>
+              )}
+            </button>
+          );
+        }
+
+        const canSendSteer =
+          injectLine !== null &&
+          injectLine !== "" &&
+          card.delivery !== "sent" &&
+          card.delivery !== "sending";
+
         return (
           <div
             key={card.id}
             data-btw-aside={card.id}
+            data-btw-aside-folded="false"
             className={cn(
               "animate-rise rounded-r-md border border-l-[3px] border-line bg-raised px-3 py-2 text-xs",
               injected ? "border-l-signal-dim" : "border-l-iris-dim",
             )}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-ink-mid">{card.question}</span>
-              {statusLabel !== null && (
-                <Chip tone={injected ? "signal" : card.status === "error" || card.delivery === "failed" ? "rose" : "iris"}>
-                  {statusLabel}
-                </Chip>
-              )}
+              <span className="min-w-0 flex-1 font-medium text-ink-mid">{card.question}</span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {statusLabel !== null && (
+                  <Chip
+                    tone={
+                      injected
+                        ? "signal"
+                        : card.status === "error" || card.delivery === "failed"
+                          ? "rose"
+                          : "iris"
+                    }
+                  >
+                    {statusLabel}
+                  </Chip>
+                )}
+                <button
+                  type="button"
+                  aria-label="Minimize aside"
+                  title={isNewest ? "Minimize aside (Alt+S)" : "Minimize aside"}
+                  onClick={() => toggleAsideFold(tabId, card.id)}
+                  className="rounded px-1 py-0.5 font-mono text-[11px] text-ink-faint hover:bg-sunken hover:text-ink"
+                >
+                  ▾{isNewest ? " Alt+S" : ""}
+                </button>
+              </div>
             </div>
             {visibleProse !== "" && (
               <div className="mt-1.5 text-ink">
-                <Markdown text={visibleProse} className="text-xs" streaming={card.status === "running"} />
+                <Markdown
+                  text={visibleProse}
+                  className="text-xs"
+                  streaming={card.status === "running"}
+                />
               </div>
             )}
             {injectLine !== null && injectLine !== "" && (
-              <p className="mt-1.5 font-mono text-xs text-signal">
-                {`→ ${injectLine}`}
-              </p>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                <p className="min-w-0 flex-1 font-mono text-xs text-signal">
+                  {`→ ${injectLine}`}
+                </p>
+                {canSendSteer && (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    title="Alt+I"
+                    onClick={() => void sendAsideSteer(tabId, card.id)}
+                  >
+                    Send as steer
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         );
@@ -2890,6 +2981,40 @@ export function TranscriptView({
   // index among user items. The map is rebuilt with the items, but the value
   // handed to each row is a stable primitive, so a stream tick leaves every
   // historical row's props shallow-equal (#187).
+  const asideCards = useStore((s) => (tabId !== undefined ? s.rpc[tabId]?.asideCards : undefined));
+  const asideBuckets = useMemo(() => {
+    const parkedByAnchor = new Map<string | null, BtwAsideCardState[]>();
+    const held: BtwAsideCardState[] = [];
+    if (asideCards === undefined || asideCards.length === 0) {
+      return { parkedByAnchor, held, orphaned: [] as BtwAsideCardState[], newestId: undefined as string | undefined };
+    }
+    const itemIdSet = new Set(items.map((it) => it.id));
+    const orphaned: BtwAsideCardState[] = [];
+    for (const card of asideCards) {
+      if (!card.parked) {
+        held.push(card);
+        continue;
+      }
+      if (card.afterItemId !== null && !itemIdSet.has(card.afterItemId)) {
+        orphaned.push(card);
+        continue;
+      }
+      const list = parkedByAnchor.get(card.afterItemId) ?? [];
+      list.push(card);
+      parkedByAnchor.set(card.afterItemId, list);
+    }
+    const newestHeld = [...held].reverse()[0];
+    const newestId = newestHeld?.id ?? asideCards.at(-1)?.id;
+    return { parkedByAnchor, held, orphaned, newestId };
+  }, [asideCards, items]);
+
+  const renderParkedAfter = (anchorId: string | null) => {
+    if (tabId === undefined) return null;
+    const list = asideBuckets.parkedByAnchor.get(anchorId);
+    if (list === undefined || list.length === 0) return null;
+    return <BtwAsideCardList tabId={tabId} cards={list} newestId={asideBuckets.newestId} />;
+  };
+
   const userPositions = useMemo(() => {
     const positions = new Map<string, number>();
     let n = 0;
@@ -3533,7 +3658,11 @@ export function TranscriptView({
                   autoOpen={live || isAssistantTarget}
                   chevronClassName="text-think-warm"
                   className="rounded-md border border-line-soft bg-sunken px-2 py-1"
-                  summary={<Label className={live ? "thinking-sheen" : undefined}>thinking</Label>}
+                  summary={
+                    <Label className={live ? "thinking-sheen" : undefined}>
+                      {assistant.thinkingTitle ?? "thinking"}
+                    </Label>
+                  }
                 >
                   <ThinkingPane text={shownThinking} live={live} />
                 </Disclosure>
@@ -3672,6 +3801,7 @@ export function TranscriptView({
             { zoom: scale, "--transcript-max": columnCapFor(widthStep, scale) } as CSSProperties
           }
         >
+          {renderParkedAfter(null)}
           {clean && cleanExchanges !== null ? (
             cleanExchanges.map((exchange) => (
               <div
@@ -3681,34 +3811,58 @@ export function TranscriptView({
               >
                 {exchange.userRun !== null && (
                   <div className="speaker-run flex flex-col gap-1.5">
-                    {exchange.userRun.rows.map((row, i) =>
-                      renderCleanRow(row, i, { cleanUser: true }),
-                    )}
+                    {exchange.userRun.rows.map((row, i) => (
+                      <div key={row.item.id}>
+                        {renderCleanRow(row, i, { cleanUser: true })}
+                        {renderParkedAfter(row.item.id)}
+                      </div>
+                    ))}
                   </div>
                 )}
                 {exchange.blocks.map((block) => {
                   switch (block.kind) {
-                    case "work":
+                    case "work": {
+                      const workParked: BtwAsideCardState[] = [];
+                      if (asideBuckets.parkedByAnchor.size > 0) {
+                        for (const id of block.work.containedIds) {
+                          const list = asideBuckets.parkedByAnchor.get(id);
+                          if (list) workParked.push(...list);
+                        }
+                      }
                       return (
-                        <ExchangeWorkDisclosure
-                          key={block.key}
-                          work={block.work}
-                          isWorking={block.isWorking}
-                          liveRetry={block.isWorking ? liveRetry : undefined}
-                          streamStallMs={block.isWorking ? streamStallMs : undefined}
-                          requestStartedAt={block.isWorking ? requestStartedAt : undefined}
-                          findActiveId={find?.activeId}
-                          findNonce={find?.nonce}
-                          revealId={reveal?.id}
-                          revealSeq={reveal?.seq}
-                          hostByChildId={nesting.hostByChildId}
-                          findClassById={findClassById}
-                          renderTurnBody={renderCleanWorkTurn}
-                          renderMetaRow={renderCleanMetaRow}
-                        />
+                        <Fragment key={block.key}>
+                          <ExchangeWorkDisclosure
+                            work={block.work}
+                            isWorking={block.isWorking}
+                            liveRetry={block.isWorking ? liveRetry : undefined}
+                            streamStallMs={block.isWorking ? streamStallMs : undefined}
+                            requestStartedAt={block.isWorking ? requestStartedAt : undefined}
+                            findActiveId={find?.activeId}
+                            findNonce={find?.nonce}
+                            revealId={reveal?.id}
+                            revealSeq={reveal?.seq}
+                            hostByChildId={nesting.hostByChildId}
+                            findClassById={findClassById}
+                            renderTurnBody={renderCleanWorkTurn}
+                            renderMetaRow={renderCleanMetaRow}
+                          />
+                          {tabId !== undefined && workParked.length > 0 && (
+                            <BtwAsideCardList
+                              tabId={tabId}
+                              cards={workParked}
+                              newestId={asideBuckets.newestId}
+                            />
+                          )}
+                        </Fragment>
                       );
+                    }
                     case "pinned":
-                      return renderCleanRow(block.row, 0);
+                      return (
+                        <Fragment key={block.key}>
+                          {renderCleanRow(block.row, 0)}
+                          {renderParkedAfter(block.row.item.id)}
+                        </Fragment>
+                      );
                     case "surfaceReplies":
                       return (
                         <div key={block.key} className="flex flex-col gap-1.5">
@@ -3736,6 +3890,7 @@ export function TranscriptView({
                               exchangeReceipt={block.reply.isLastReply ? exchange.receipt : undefined}
                             />
                           </ErrorBoundary>
+                          {renderParkedAfter(block.reply.item.id)}
                         </div>
                       );
                   }
@@ -3842,6 +3997,7 @@ export function TranscriptView({
                                 }
                               />
                             </ErrorBoundary>
+                            {renderParkedAfter(item.id)}
                           </div>
                         );
                       })}
@@ -3880,8 +4036,14 @@ export function TranscriptView({
               )}
             </>
           )}
-          {/* Inline aside cards for steeringTarget: "aside" (#1828). */}
-          {tabId !== undefined && <BtwAsideCards tabId={tabId} />}
+          {/* Inline aside cards for steeringTarget: "aside" (#1828, #1879, #1891). */}
+          {tabId !== undefined && (
+            <BtwAsideCardList
+              tabId={tabId}
+              cards={[...asideBuckets.orphaned, ...asideBuckets.held]}
+              newestId={asideBuckets.newestId}
+            />
+          )}
           {/* Operator-only agent consultations (never part of rpc.items or model input). */}
           {tabId !== undefined && <SessionConsultations tabId={tabId} />}
           {/* Send at reset (issue #986): the prompt the host holds goes last. */}

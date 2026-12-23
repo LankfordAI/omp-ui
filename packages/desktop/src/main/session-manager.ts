@@ -15,6 +15,7 @@ import {
   projectScopeGuidance,
   projectScopeGuide,
   type GuideSlug,
+  type LoopState,
   type ProjectScopeInput,
   type ProjectScopeRole,
   openUiGuidance,
@@ -296,6 +297,7 @@ import { readConfinedPlanFile } from "./plan-file";
 import { ForeignOmpTracker } from "./foreign-omp-tracker";
 import { PullRequestCreationTracker } from "./pull-request-creation-tracker";
 import { GoalStatusTracker } from "./goal-status-tracker";
+import { LoopStatusTracker } from "./loop-status-tracker";
 import { VibeStatusTracker } from "./vibe-status-tracker";
 import { AutoresearchStatusTracker } from "./autoresearch-status-tracker";
 import { SessionSpendTracker } from "./session-spend-tracker";
@@ -714,6 +716,7 @@ export class SessionManager {
   private readonly pullRequestCreation: PullRequestCreationTracker;
   private readonly toolControl: CapabilityControlTracker;
   private readonly goals: GoalStatusTracker;
+  private readonly loops: LoopStatusTracker;
   private readonly autoresearch: AutoresearchStatusTracker;
   private readonly vibes: VibeStatusTracker;
   private readonly sessionSpends: SessionSpendTracker;
@@ -843,6 +846,7 @@ export class SessionManager {
       runSerialized: (tabId, work) => this.enqueueOp(tabId, "hibernate", work),
       preventsHibernation: (tabId) =>
         this.goals.preventsHibernation(tabId) ||
+        this.loops.preventsHibernation(tabId) ||
         this.vibes.preventsHibernation(tabId) ||
         this.deps.swarm?.()?.preventsSettleHibernation(tabId) === true ||
         this.deps.planReviews?.()?.preventsSettleHibernation(tabId) === true,
@@ -1219,6 +1223,7 @@ export class SessionManager {
       getLive: (tabId) => this.live.get(tabId),
     });
     this.goals = new GoalStatusTracker({ broadcast: () => this.deps.broadcast() });
+    this.loops = new LoopStatusTracker({ broadcast: () => this.deps.broadcast() });
     this.vibes = new VibeStatusTracker({ broadcast: () => this.deps.broadcast() });
     this.autoresearch = new AutoresearchStatusTracker({ broadcast: () => this.deps.broadcast() });
     this.sessionSpends = new SessionSpendTracker({
@@ -1299,6 +1304,7 @@ export class SessionManager {
       this.pullRequestCreation,
       this.toolControl,
       this.goals,
+      this.loops,
       this.vibes,
       this.autoresearch,
       this.sessionSpends,
@@ -5055,6 +5061,11 @@ export class SessionManager {
   /** The live session's goal state; omp's runtime in the live child owns it (ADR-0046). */
   goalState(tabId: string): GoalState | null | undefined {
     return this.goals.state(tabId);
+  }
+
+  /** The live session's `/loop` state; omp's runtime in the live child owns it (issue #1872). */
+  loopState(tabId: string): LoopState | null | undefined {
+    return this.loops.state(tabId);
   }
 
   /** The live session's vibe snapshot, as its own bridge published it (issue #683). */
