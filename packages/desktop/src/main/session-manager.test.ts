@@ -14306,4 +14306,127 @@ describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
     await expect(manager.resumeSwarmWorker(tabId, [forgedAdvice])).rejects.toThrow(/Rejected unauthorized/i);
     expect(rpc.send).not.toHaveBeenCalled();
   });
+
+  it("buffers pre-ready turn and swarm-wake rpcSend commands behind commandsAtReady while passing control frames immediately (#1885)", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+
+    let capturedResolveInitial: (() => object[]) | null = null;
+    RpcClientMock.mockImplementationOnce(function (
+      this: unknown,
+      opts: Core.RpcClientOpts,
+    ) {
+      let deadFlag = false;
+      capturedResolveInitial = () => {
+        if (typeof opts.initialCommands === "function") {
+          const resolved = opts.initialCommands();
+          opts.initialCommands = resolved;
+          return resolved;
+        }
+        return opts.initialCommands ?? [];
+      };
+      const instance = {
+        kill: vi.fn(() => { deadFlag = true; }),
+        send: vi.fn(),
+        arm: vi.fn(),
+        onDeath: () => {},
+        onStderrLine: () => {},
+        stderr: () => {},
+        get armed() { return true; },
+        get dead() { return deadFlag; },
+        exit: (code: number) => opts.onExit(code),
+        frame: (frame: unknown) => {
+          opts.onInputFrame?.(frame as Core.RpcFrame);
+          opts.onFrame(frame as Core.RpcFrame);
+        },
+        inputFrame: (frame: unknown) => opts.onInputFrame?.(frame as Core.RpcFrame),
+        error: (msg: string) => opts.onError(msg),
+      };
+      rpcInstances.push(instance);
+      return instance;
+    } as unknown as typeof Core.RpcClient);
+
+    const briefCmd: Core.RpcFrame = {
+      id: "omp-ui-swarm-brief-1",
+      type: "prompt",
+      message: "Initial worker brief",
+    };
+    const { tabId } = await manager.spawnSwarmWorker({
+      request: {
+        origin: "new",
+        mode: "rpc-ui",
+        projectCwd: project,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+        advisor: false,
+        swarm: {
+          swarmId: "sw-pre-ready",
+          memberId: "m-worker-1",
+          role: "worker",
+          group: "workers",
+          handle: "worker",
+          coordinatorTabId: "coord-tab-1",
+          initialBrief: "Initial worker brief",
+        },
+      },
+      initialCommands: [briefCmd],
+      model: null,
+      thinkingLevel: null,
+      approvalMode: null,
+    });
+    const rpc = rpcInstances.at(-1)!;
+    expect(capturedResolveInitial).not.toBeNull();
+
+    // Before commandsAtReady fires: turn and swarm-wake commands are buffered,
+    // while non-turn control frames pass directly to rpc.send.
+    const steerCmd: Core.RpcFrame = {
+      id: "omp-ui-swarm-steer-4",
+      type: "prompt",
+      message: "Steer worker",
+      streamingBehavior: "steer",
+    };
+    const wakeCmd: Core.RpcFrame = {
+      id: "omp-ui-swarm-wake-3",
+      type: "prompt",
+      message: `${Core.FLEET_WAKE_COMMAND_PREFIX} deliver {"text":"mention"}`,
+    };
+    const controlCmd: Core.RpcFrame = {
+      id: "ctrl-dialog-1",
+      type: "extension_ui_response",
+      confirmed: true,
+    };
+
+    expect(manager.rpcSend(tabId, steerCmd)).toBe(true);
+    expect(manager.rpcSend(tabId, wakeCmd)).toBe(true);
+    expect(manager.rpcSend(tabId, controlCmd)).toBe(true);
+
+    expect(rpc.send).toHaveBeenCalledTimes(1);
+    expect(rpc.send).toHaveBeenCalledWith(controlCmd);
+
+    // Once commandsAtReady fires, set_host_tools and the initial brief precede
+    // the buffered pre-ready commands in FIFO order.
+    const readyCommands = capturedResolveInitial!() as Array<{ type?: string; id?: string }>;
+    const hostToolsIdx = readyCommands.findIndex((c) => c.type === "set_host_tools");
+    const briefIdx = readyCommands.findIndex((c) => c.id === "omp-ui-swarm-brief-1");
+    const steerIdx = readyCommands.findIndex((c) => c.id === "omp-ui-swarm-steer-4");
+    const wakeIdx = readyCommands.findIndex((c) => c.id === "omp-ui-swarm-wake-3");
+    expect(hostToolsIdx).toBeGreaterThanOrEqual(0);
+    expect(briefIdx).toBeGreaterThan(hostToolsIdx);
+    expect(steerIdx).toBeGreaterThan(briefIdx);
+    expect(wakeIdx).toBeGreaterThan(steerIdx);
+
+    // After commandsAtReady, subsequent turn commands write immediately to rpc.send.
+    rpc.send.mockClear();
+    const afterReadyCmd: Core.RpcFrame = {
+      id: "omp-ui-swarm-steer-5",
+      type: "prompt",
+      message: "After ready",
+      streamingBehavior: "steer",
+    };
+    expect(manager.rpcSend(tabId, afterReadyCmd)).toBe(true);
+    expect(rpc.send).toHaveBeenCalledTimes(1);
+    expect(rpc.send).toHaveBeenCalledWith(afterReadyCmd);
+  });
 });

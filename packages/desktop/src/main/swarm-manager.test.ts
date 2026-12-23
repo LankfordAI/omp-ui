@@ -1972,21 +1972,21 @@ describe("SwarmManager", () => {
     });
     const worker = h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker")!;
 
-    // Live + running turn -> steer command
+    // Live + running turn -> atomic prompt + streamingBehavior: "steer" (#1885)
     h.runningTabs.add(worker.tabId);
     h.sentRpc.length = 0;
     await h.mgr.messageMemberFromUi("tab-coord", worker.memberId, "Check nulls");
     expect(h.sentRpc).toHaveLength(1);
-    expect(h.sentRpc[0]!.cmd.type).toBe("steer");
+    expect(h.sentRpc[0]!.cmd).toMatchObject({ type: "prompt", streamingBehavior: "steer" });
     const latest1 = h.mgr.listPostsByTab("tab-coord", 0, 10).posts.at(-1)!;
     expect(latest1).toMatchObject({ kind: "user-steer", to: ["worker"], body: "Check nulls" });
 
-    // Live + idle -> prompt command
+    // Live + idle -> atomic prompt + streamingBehavior: "steer" (#1885)
     h.runningTabs.delete(worker.tabId);
     h.sentRpc.length = 0;
     await h.mgr.messageMemberFromUi("tab-coord", worker.memberId, "Start next step");
     expect(h.sentRpc).toHaveLength(1);
-    expect(h.sentRpc[0]!.cmd.type).toBe("prompt");
+    expect(h.sentRpc[0]!.cmd).toMatchObject({ type: "prompt", streamingBehavior: "steer" });
 
     // Non-live + paused -> unpauses and resumes
     h.mgr.onFrame(worker.tabId, {

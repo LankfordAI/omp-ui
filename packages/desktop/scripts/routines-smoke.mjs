@@ -1081,7 +1081,13 @@ function readZip(file) {
 let exitCode = 1;
 try {
   console.log(`routines-smoke: scratch=${scratch} omp=${ompPath} (${summary.ompVersion})`);
-  launch(process.execPath, [path.join(here, "dev-headless.mjs"), "--pane", ...chromiumArgs], baseEnv, "dev-headless");
+  const webBuilt = fs.existsSync(path.join(desktopDir, "out", "web", "index.html"));
+  launch(
+    process.execPath,
+    [path.join(here, "dev-headless.mjs"), "--pane", ...(webBuilt ? ["--no-web-watch"] : []), ...chromiumArgs],
+    baseEnv,
+    "dev-headless",
+  );
   const portFile = path.join(userData, "dev-cdp-port.txt");
   const port = await waitFor(() => (fs.existsSync(portFile) ? fs.readFileSync(portFile, "utf8").trim() : null), 240_000, "app CDP port file");
   const target = await waitFor(() => pageTarget(port, (u) => !u.startsWith("devtools:")), 120_000, "app page");

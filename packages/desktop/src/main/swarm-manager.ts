@@ -2777,10 +2777,16 @@ export class SwarmManager implements FrameObserver {
     const resumeTargets: SwarmMember[] = [];
     const resumePromises: Promise<void>[] = [];
     for (const target of targets) {
-      const cmd: RpcFrame =
-        this.deps.isLive(target.tabId) && this.deps.isTurnRunning(target.tabId)
-          ? { id: `omp-ui-swarm-steer-${post.seq}`, type: "steer", message }
-          : { id: `omp-ui-swarm-steer-${post.seq}`, type: "prompt", message };
+      // Always use prompt + streamingBehavior: "steer" rather than branching on
+      // isTurnRunning: between omp accepting a prior prompt and emitting agent_start,
+      // isTurnRunning is still false, so a bare prompt is rejected as "Agent is already
+      // processing". streamingBehavior: "steer" steers if busy and starts a turn if idle.
+      const cmd: RpcFrame = {
+        id: `omp-ui-swarm-steer-${post.seq}`,
+        type: "prompt",
+        message,
+        streamingBehavior: "steer",
+      };
       if (this.deps.isLive(target.tabId)) {
         this.sendRpcToMember(target, cmd);
       } else {

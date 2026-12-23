@@ -26,9 +26,10 @@ if (process.platform !== "linux") {
 const env = { ...process.env, OMP_UI_HEADLESS: "1" };
 
 const argv = process.argv.slice(2);
-// --pane is consumed here; it must not reach Chromium.
+// --pane and --no-web-watch are consumed here; they must not reach Chromium.
 const pane = argv.includes("--pane");
-const chromiumArgs = argv.filter((a) => a !== "--pane");
+const noWebWatch = argv.includes("--no-web-watch");
+const chromiumArgs = argv.filter((a) => a !== "--pane" && a !== "--no-web-watch");
 
 /** OS-chosen free loopback port; mirrors availablePort() in remote-server.test.ts. */
 async function freePort() {
@@ -126,7 +127,7 @@ if (pane) {
 // serves out/web, so a watcher keeps that bundle current for the pane.
 const viteBin = fileURLToPath(new URL("../../../node_modules/.bin/vite", import.meta.url));
 let viteChild = null;
-if (pane) {
+if (pane && !noWebWatch) {
   viteChild = spawn(
     viteBin,
     ["build", "--watch", "--config", "vite.web.config.ts"],
@@ -143,6 +144,8 @@ if (pane) {
       `dev:headless: web watcher exited (${code ?? "signal"}); the pane serves the last built bundle`,
     ),
   );
+} else if (pane && noWebWatch) {
+  console.log("dev:headless: --no-web-watch set; serving existing out/web bundle");
 }
 
 // Headless Ozone's default screen is 1x1, which clamps the BrowserWindow to 1x1
