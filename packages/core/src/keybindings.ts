@@ -46,6 +46,8 @@ export const KEYBINDING_ACTIONS = [
   { id: "undoSettle", defaultChord: "mod+z", kind: "press" },
   { id: "stashDraft", defaultChord: "mod+alt+s", kind: "press" },
   { id: "sendInBackground", defaultChord: "mod+alt+enter", kind: "press" },
+  { id: "foldAside", defaultChord: "alt+s", kind: "press" },
+  { id: "sendBtwSteer", defaultChord: "alt+i", kind: "press" },
   { id: "holdToTalk", defaultChord: "r", kind: "hold" },
 ] as const satisfies readonly KeybindingAction[];
 

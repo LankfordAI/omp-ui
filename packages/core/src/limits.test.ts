@@ -204,4 +204,64 @@ describe("parseLimits", () => {
       expect("quotaLimited" in view!).toBe(false);
     }
   });
+
+  it("preserves Neuralwatt metered kWh/USD amounts, status, and notes without percent or reset", () => {
+    const view = parseLimits(
+      JSON.stringify({
+        available: true,
+        provider: "neuralwatt",
+        subscriptionPlan: "Pro",
+        windows: [
+          {
+            id: "nw:energy",
+            label: "Energy",
+            percent: null,
+            resetsAtMs: null,
+            used: 0.25,
+            limit: 1.5,
+            unit: "kwh",
+            status: "warning",
+            notes: ["14d: ▁▂▃▄▅"],
+          },
+          {
+            id: "nw:credits",
+            label: "Credits",
+            percent: null,
+            resetsAtMs: null,
+            remaining: 12.5,
+            unit: "usd",
+            status: "ok",
+          },
+        ],
+        notes: ["Monthly metered: $4.20 (0.84 kWh)"],
+        bankedResets: 0,
+        fetchedAtMs: 500,
+      }),
+    );
+    expect(view).not.toBeNull();
+    expect(view!.subscriptionPlan).toBe("Pro");
+    expect(view!.notes).toEqual(["Monthly metered: $4.20 (0.84 kWh)"]);
+    expect(view!.windows).toEqual([
+      {
+        id: "nw:energy",
+        label: "Energy",
+        percent: null,
+        resetsAtMs: null,
+        used: 0.25,
+        limit: 1.5,
+        unit: "kwh",
+        status: "warning",
+        notes: ["14d: ▁▂▃▄▅"],
+      },
+      {
+        id: "nw:credits",
+        label: "Credits",
+        percent: null,
+        resetsAtMs: null,
+        remaining: 12.5,
+        unit: "usd",
+        status: "ok",
+      },
+    ]);
+  });
 });

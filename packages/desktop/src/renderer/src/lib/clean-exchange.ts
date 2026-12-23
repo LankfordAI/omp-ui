@@ -490,7 +490,10 @@ function finalizeTurn({
     }
   }
 
-  // 2. Explicit line-1 thinking heading (# Heading or standalone **Title**).
+  // 2. Live thinking title (omp 19.8.9) or explicit line-1 thinking heading.
+  if (headline === "" && assistant?.thinkingTitle !== undefined) {
+    headline = capHeadline(assistant.thinkingTitle);
+  }
   if (headline === "") {
     const thinkingText =
       foldedThinking?.text ??
@@ -745,6 +748,7 @@ function computePhaseMetrics(
   let thinkingMs = 0;
   let hasThinkingMs = false;
   let activeTool: ToolItem | undefined;
+  let latestThinkingTitleText: string | undefined;
 
   const recordAssistant = (item: AssistantItem) => {
     const ts = itemTimestamp(item);
@@ -754,6 +758,9 @@ function computePhaseMetrics(
     }
     if (shownThinkingFor(item, narrationEnabled) !== "") {
       hasThinking = true;
+    }
+    if (item.thinkingTitle !== undefined) {
+      latestThinkingTitleText = item.thinkingTitle;
     }
     if (item.durationMs !== undefined && Number.isFinite(item.durationMs) && item.durationMs > 0) {
       sumDurationMs += item.durationMs;
@@ -803,7 +810,7 @@ function computePhaseMetrics(
   const liveStatus = phaseIsWorking
     ? activeTool !== undefined
       ? activeToolLabel(activeTool)
-      : "Thinking…"
+      : (latestThinkingTitleText ?? "Thinking…")
     : undefined;
 
   return {

@@ -3,7 +3,7 @@
 // responses land as snapshots. omp ≥ 18.6.3 owns the run; below the floor the
 // slice dispatches nothing. A `side: true` file slash command (issue #955)
 // renders through the side-commands bridge and asks the same native btw.
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
 import {
   BTW_QUESTION_CHAR_LIMIT,
@@ -592,5 +592,102 @@ describe("native btw inject option gating (omp ≥ 19.4.3, issue #1578)", () => 
     expect(h.useStore.getState().rpc[h.TAB]?.sideQuestions?.topics[0]?.turns[0]?.inject).toBe(
       "Stop.",
     );
+  });
+
+  it("folds, parks, respects userExpanded, retires on final text, and sends aside steers", async () => {
+    setup("rpc-ui", null, "19.8.11");
+    h.useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [h.TAB]: {
+          ...s.rpc[h.TAB]!,
+          items: [{ kind: "user", id: "u-1", text: "hello" }],
+        },
+      },
+    }));
+
+    const askP = h.useStore
+      .getState()
+      .askSideQuestion(h.TAB, "check logs?", undefined, undefined, { aside: true });
+    for (const { tabId, cmd } of [...h.sent]) h.respond(tabId, cmd, {}, true);
+    await askP;
+
+    const firstCard = h.useStore.getState().rpc[h.TAB]?.asideCards?.[0];
+    expect(firstCard).toBeDefined();
+    expect(firstCard!.afterItemId).toBe("u-1");
+    expect(firstCard!.parked).toBe(false);
+    expect(firstCard!.folded).toBe(false);
+
+    // Settle the aside with an actionable steer.
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "btw_record",
+      record: record("r1", {
+        question: "check logs?",
+        answer: "Looks fine.\n<inject>Run lint next.</inject>",
+        status: "complete",
+        updatedAt: 10,
+      }),
+      inject: "Run lint next.",
+    });
+    const settled = h.useStore.getState().rpc[h.TAB]?.asideCards?.[0];
+    expect(settled).toBeDefined();
+    expect(settled?.settledAtMs).not.toBeNull();
+    expect(settled?.injectText).toBe("Run lint next.");
+
+    // Alt+S toggles fold + parks the card; toggling again sets userExpanded = true.
+    h.useStore.getState().toggleAsideFold(h.TAB);
+    expect(h.useStore.getState().rpc[h.TAB]?.asideCards?.[0]).toMatchObject({
+      folded: true,
+      parked: true,
+      userExpanded: false,
+    });
+    h.useStore.getState().toggleAsideFold(h.TAB);
+    expect(h.useStore.getState().rpc[h.TAB]?.asideCards?.[0]).toMatchObject({
+      folded: false,
+      userExpanded: true,
+    });
+
+    // Simulate auto-inject failing first, then user retrying with Send as steer (Alt+I).
+    const beforeAutoCount = h.sent.length;
+    await vi.waitFor(() => {
+      expect(h.sent.length).toBeGreaterThanOrEqual(beforeAutoCount);
+      const last = h.sent.at(-1);
+      expect(last?.cmd.type === "steer" || last?.cmd.type === "prompt").toBe(true);
+    });
+    const failedCmd = h.sent.at(-1)!;
+    h.respond(failedCmd.tabId, failedCmd.cmd, {}, false);
+    await vi.waitFor(() => {
+      expect(h.useStore.getState().rpc[h.TAB]?.asideCards?.[0]?.delivery).toBe("failed");
+    });
+
+    const beforeRetryCount = h.sent.length;
+    const sendP = h.useStore.getState().sendAsideSteer(h.TAB, settled!.id);
+    await vi.waitFor(() => {
+      expect(h.sent.length).toBeGreaterThan(beforeRetryCount);
+    });
+    const retryCmd = h.sent.at(-1)!;
+    h.respond(retryCmd.tabId, retryCmd.cmd, {}, true);
+    expect(await sendP).toBe(true);
+    expect(h.useStore.getState().rpc[h.TAB]?.asideCards?.[0]?.delivery).toBe("sent");
+
+    // A second held settled aside auto-parks + folds on a final text main turn.
+    const ask2 = h.useStore
+      .getState()
+      .askSideQuestion(h.TAB, "second?", undefined, undefined, { aside: true });
+    for (const { tabId, cmd } of [...h.sent]) h.respond(tabId, cmd, {}, true);
+    await ask2;
+    h.useStore.getState().handleRpcFrame(h.TAB, {
+      type: "btw_record",
+      record: record("r2", { question: "second?", answer: "Yes.", status: "complete", updatedAt: 20 }),
+    });
+    h.useStore
+      .getState()
+      .noteMainTurnEndForAsides(h.TAB, { hasToolCalls: false, hasText: true, aborted: false });
+    expect(h.useStore.getState().rpc[h.TAB]?.asideCards?.[1]).toMatchObject({
+      parked: true,
+      folded: true,
+    });
+    // First card had userExpanded = true, so it stays expanded.
+    expect(h.useStore.getState().rpc[h.TAB]?.asideCards?.[0]?.folded).toBe(false);
   });
 });

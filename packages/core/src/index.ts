@@ -424,6 +424,7 @@ export * from "./emulator-proto";
 export * from "./device-tool";
 export * from "./goal";
 export * from "./goal-overlay";
+export * from "./loop";
 export * from "./vibe";
 export * from "./precise";
 export * from "./collab";

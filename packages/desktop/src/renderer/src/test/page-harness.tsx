@@ -111,6 +111,7 @@ export function runtime(patch: Partial<RpcTabState> = {}): RpcTabState {
     status: "ready",
     activeTurnKeywords: [],
     goal: null,
+    loop: null,
     vibe: null,
     precise: null,
     preciseCorrections: null,

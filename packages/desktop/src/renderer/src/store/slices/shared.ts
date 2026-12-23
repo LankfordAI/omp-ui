@@ -247,6 +247,8 @@ export interface TabRuntime {
    *  speaker, meters, data channel. Released at every `live_stop` dispatch,
    *  at `live_end`, on peer failure, and with the runtime. */
   livePeer?: LivePeer;
+  /** True when the active call uses host-audio `live_start` (e.g. Grok Voice 3.0) instead of WebRTC. */
+  liveHostAudio?: boolean;
   /** How many pending entries the in-flight resume instructions carried; the
    *  first final assistant transcript clears exactly this prefix (#811). */
   livePendingIncluded?: number;

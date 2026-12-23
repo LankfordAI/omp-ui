@@ -46,6 +46,7 @@
     "./composer-predictions": "./src/composer-predictions.ts",
     "./step-summaries": "./src/step-summaries.ts",
     "./limits": "./src/limits.ts",
+    "./loop": "./src/loop.ts",
     "./context-breakdown": "./src/context-breakdown.ts",
     "./held-prompt": "./src/held-prompt.ts",
     "./assistant-abort": "./src/assistant-abort.ts",

@@ -70,6 +70,7 @@ export const SESSION_COMMANDS = {
   // live_start/live_connect/btw_cancel/abort_branch_summary) — silence while
   // it connects proves nothing. live_stop and live_mute are NOT listed, so
   // they queue on the serial chain.
+  live_start: { lateAck: false, offChain: true },
   live_connect: { lateAck: false, offChain: true },
   live_stop: { lateAck: false },
   live_mute: { lateAck: false },

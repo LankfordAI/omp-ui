@@ -4,6 +4,7 @@ import {
   historyToItems,
   isAdvisorMessage,
   itemSearchText,
+  latestThinkingTitle,
   markerItem,
   noticeItem,
   parsePartialArgs,
@@ -4061,6 +4062,58 @@ describe("reduceEventsBatch", () => {
     } finally {
       parseSpy.mockRestore();
     }
+  });
+
+  it("tracks thinkingTitles live across thinking_start, thinking_delta, and message_end", () => {
+    expect(latestThinkingTitle("Inspecting auth\nUpdating tests\n")).toBe("Updating tests");
+    expect(latestThinkingTitle("   \n  ")).toBeUndefined();
+
+    let items: RenderItem[] = [];
+    items = reduceEvent(items, {
+      type: "message_start",
+      message: { role: "assistant", content: [] },
+    });
+    items = reduceEvent(items, {
+      type: "message_update",
+      assistantMessageEvent: {
+        type: "thinking_start",
+        contentIndex: 0,
+        partial: { content: [{ type: "thinking", thinking: "", titles: true }] },
+      },
+    });
+    items = reduceEventsBatch(items, [
+      {
+        type: "message_update",
+        assistantMessageEvent: {
+          type: "thinking_delta",
+          contentIndex: 0,
+          delta: "Reading config\nPatching parser",
+          partial: { content: [{ type: "thinking", thinking: "Reading config\nPatching parser", titles: true }] },
+        },
+      },
+    ]);
+    const streaming = items.find((i): i is AssistantItem => i.kind === "assistant");
+    expect(streaming?.thinkingTitled).toBe(true);
+    expect(streaming?.thinkingTitle).toBe("Patching parser");
+
+    items = reduceEvent(items, {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Reading config\nPatching parser\nVerifying build", titles: true },
+          { type: "text", text: "Done." },
+        ],
+      },
+    });
+    const settled = items.find((i): i is AssistantItem => i.kind === "assistant");
+    expect(settled?.thinkingTitled).toBe(true);
+    expect(settled?.thinkingTitle).toBe("Verifying build");
+
+    // todo_updated and loop_updated are state-only frames and append no transcript rows.
+    const before = items;
+    expect(reduceEvent(before, { type: "todo_updated", phases: [] })).toBe(before);
+    expect(reduceEvent(before, { type: "loop_updated", loop: null })).toBe(before);
   });
 });
 

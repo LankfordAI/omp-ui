@@ -306,7 +306,15 @@ describe("refresh", () => {
   it("a failed roster read answers from the static catalog with no accounts", async () => {
     const h = harness({ providers: null });
     const rows = await h.oauth.refresh();
-    expect(rows.map((row) => row.providerId)).toEqual(["stencil", "google-ai-ultra", "openai-codex", "subq"]);
+    expect(rows.map((row) => row.providerId)).toEqual([
+      "stencil",
+      "google-ai-ultra",
+      "openai-codex",
+      "subq",
+      "sarvam",
+      "neuralwatt",
+      "fireworks-nexus",
+    ]);
     expect(rows[0].credentials).toEqual([]);
     expect(rows[0].accountsUnsupported).toBe(false);
     expect(h.oauth.hasModelAccount()).toBe(false);
@@ -856,7 +864,15 @@ describe("discovered sign-ins", () => {
     h.setOmpPath("/other/omp");
     h.setProviders(null);
     const rows = await h.oauth.refresh();
-    expect(rows.map((row) => row.providerId)).toEqual(["stencil", "google-ai-ultra", "openai-codex", "subq"]);
+    expect(rows.map((row) => row.providerId)).toEqual([
+      "stencil",
+      "google-ai-ultra",
+      "openai-codex",
+      "subq",
+      "sarvam",
+      "neuralwatt",
+      "fireworks-nexus",
+    ]);
     expect(() => h.oauth.start(factory.id)).toThrow();
   });
 
@@ -971,7 +987,15 @@ describe("discovered sign-ins", () => {
     expect(h.discoveryKilled()).toBe(true);
     finish([factory]);
     await pending;
-    expect(h.oauth.statuses().map((row) => row.providerId)).toEqual(["stencil", "google-ai-ultra", "openai-codex", "subq"]);
+    expect(h.oauth.statuses().map((row) => row.providerId)).toEqual([
+      "stencil",
+      "google-ai-ultra",
+      "openai-codex",
+      "subq",
+      "sarvam",
+      "neuralwatt",
+      "fireworks-nexus",
+    ]);
 
     await expect(h.oauth.refresh()).rejects.toThrow();
     expect(() => h.oauth.start(factory.id)).toThrow();

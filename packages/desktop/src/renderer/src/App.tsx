@@ -598,6 +598,49 @@ export default function App() {
       if ((rpc?.availableModels?.length ?? 0) === 0) return;
       s.openModelPicker(tab.tabId);
     },
+    foldAside: (e) => {
+      const s = useStore.getState();
+      const tab = activeTab;
+      if (tab?.mode !== "rpc-ui") return;
+      if (s.exited[tab.tabId] !== undefined) return;
+      const rpc = s.rpc[tab.tabId];
+      if (rpc?.selectedSubagent != null) return;
+      if (rpc?.planReview != null && rpc.planDeferred !== true) return;
+      if ((rpc?.asideCards?.length ?? 0) === 0) return;
+      e.preventDefault();
+      s.toggleAsideFold(tab.tabId);
+    },
+    sendBtwSteer: (e) => {
+      const s = useStore.getState();
+      const tab = activeTab;
+      if (tab?.mode !== "rpc-ui") return;
+      if (s.exited[tab.tabId] !== undefined) return;
+      const rpc = s.rpc[tab.tabId];
+      if (rpc?.selectedSubagent != null) return;
+      if (rpc?.planReview != null && rpc.planDeferred !== true) return;
+      const aside = [...(rpc?.asideCards ?? [])]
+        .reverse()
+        .find((c) => c.injectText !== null && c.delivery !== "sent" && c.delivery !== "sending");
+      if (aside !== undefined) {
+        e.preventDefault();
+        void s.sendAsideSteer(tab.tabId, aside.id);
+        return;
+      }
+      const topics = rpc?.sideQuestions?.topics ?? [];
+      const injects = s.sideQuestionInjects[tab.tabId] ?? {};
+      for (let i = topics.length - 1; i >= 0; i--) {
+        const topic = topics[i]!;
+        for (let t = topic.turns.length - 1; t >= 0; t--) {
+          const turn = topic.turns[t]!;
+          const key = `${topic.id}:${t}`;
+          if (turn.status === "complete" && typeof turn.inject === "string" && turn.inject.trim() !== "" && !injects[key]) {
+            e.preventDefault();
+            void s.injectSideQuestion(tab.tabId, key, turn.inject);
+            return;
+          }
+        }
+      }
+    },
   });
 
   useEffect(() => {

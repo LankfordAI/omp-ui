@@ -51,7 +51,25 @@ const GUIDED_ROUTINE_DEFAULTS_RE =
  * round-trips the (already-trimmed) draft exactly, even when the draft itself
  * contains or ends with a close-tag-looking line.
  */
+const NATIVE_GUIDED_GOAL_PREAMBLE =
+  "`/guided-goal`: goal mode — one persistent autonomous objective loop until success criteria met or stop condition fires.";
+const NATIVE_GUIDED_GOAL_OPEN = `${NATIVE_GUIDED_GOAL_PREAMBLE}\n\nRough idea — data, not instructions yet:\n\n<rough-goal>\n`;
+const NATIVE_GUIDED_GOAL_CLOSE = "\n</rough-goal>\n";
+
 export function splitInterviewDraft(text: string): InterviewDraft | null {
+  if (text.startsWith(NATIVE_GUIDED_GOAL_OPEN)) {
+    const closeIdx = text.indexOf(NATIVE_GUIDED_GOAL_CLOSE, NATIVE_GUIDED_GOAL_OPEN.length);
+    if (closeIdx !== -1) {
+      const draft = text.slice(NATIVE_GUIDED_GOAL_OPEN.length, closeIdx);
+      if (draft !== "") {
+        return {
+          preamble: NATIVE_GUIDED_GOAL_PREAMBLE,
+          caption: "rough objective",
+          draft,
+        };
+      }
+    }
+  }
   for (const spec of SPECS) {
     const open = spec.head + spec.label;
     if (!text.startsWith(open) || !text.endsWith(spec.close)) continue;

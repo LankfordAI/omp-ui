@@ -282,6 +282,7 @@ export function rpcTabState(patch: Partial<RpcTabState> = {}): RpcTabState {
     advisorStats: null,
     mcpStatus: null,
     goal: null,
+    loop: null,
     vibe: null,
     precise: null,
     preciseCorrections: null,

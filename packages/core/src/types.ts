@@ -7,6 +7,7 @@ import type { DevicePaneState } from "./device-pane";
 import type { RpcFrame } from "./rpc/codec";
 import type { PlanStatus } from "./plan";
 import type { GoalState } from "./goal";
+import type { LoopState } from "./loop";
 import type { VibeSnapshot } from "./vibe";
 import type { AutoresearchSnapshot } from "./autoresearch";
 import type { SubagentModelMap } from "./subagent-model";
@@ -998,6 +999,8 @@ export interface SessionSummary extends OwnedSessionRecord {
    * reported; null means a live process reports no goal.
    */
   goal?: GoalState | null;
+  /** The live session's `/loop` state as omp last reported it (omp 19.8.7, issue #1872). */
+  loop?: LoopState | null;
   /**
    * The live session's vibe snapshot as its own bridge published it (issue #683).
    * Ephemeral runtime state like `goal`: never persisted, absent for a session

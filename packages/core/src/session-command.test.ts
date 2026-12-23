@@ -6,8 +6,8 @@ describe("live voice session commands (issue #778, ADR-0071)", () => {
     expect(sessionCommandIsOffChain("live_connect")).toBe(true);
     expect(sessionCommandIsOffChain("live_stop")).toBe(false);
     expect(sessionCommandIsOffChain("live_mute")).toBe(false);
-    expect(sessionCommandIsOffChain("live_start")).toBe(false);
-    for (const verb of ["live_connect", "live_stop", "live_mute"] as const)
+    expect(sessionCommandIsOffChain("live_start")).toBe(true);
+    for (const verb of ["live_start", "live_connect", "live_stop", "live_mute"] as const)
       expect(sessionCommandHasLateAck(verb)).toBe(false);
   });
 });

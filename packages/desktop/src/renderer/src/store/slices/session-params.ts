@@ -131,6 +131,12 @@ import {
   type LivePlanReviewContext,
   type LiveWireDialect,
 } from "@omp-ui/core/live-voice";
+import {
+  GROK_VOICE_HOST_ONLY_ERROR,
+  STENCIL_VOICE_MODEL,
+  isHostAudioOnlyLiveModel,
+} from "@omp-ui/core/live-voice";
+import { IS_ELECTRON } from "../../lib/platform";
 import { supportsNativeLive } from "../../lib/live-voice";
 import { canOpenLivePeer, openLivePeer, type LivePeer } from "../../lib/live-peer";
 import { openSttCapture, sttMicErrorMessage } from "../../lib/stt-capture";
@@ -307,7 +313,7 @@ function parseGoalLine(name: string, args: string): GoalIntent {
   const spaceAt = text.search(/\s/);
   const head = (spaceAt === -1 ? text : text.slice(0, spaceAt)).toLowerCase();
   const rest = spaceAt === -1 ? "" : text.slice(spaceAt + 1).trim();
-  if (head === "budget") return { kind: "invalid", error: "A goal's budget is set when it is created: /goal --budget N OBJECTIVE." };
+  if (head === "budget") return { kind: "invalid", error: "Updating a goal budget requires omp 19.8.7 or newer." };
   const sub = GOAL_SUBCOMMANDS.find((candidate) => candidate === head);
   if (sub === undefined) return parseGoalObjective(text, false);
   if (sub === "set") {
@@ -1644,12 +1650,17 @@ export function createSessionParamsSlice(
     opts?: { instructions?: string },
   ): Promise<void> => {
     if (!valid() || !liveAdmitted(tabId) || rt.liveStartInFlight !== undefined) return;
+    const preRec = findRecord(get().state, tabId);
+    const preLiveCfg = get().liveProviderSettings[preRec?.projectCwd ?? ""];
+    const maybeHostAudio =
+      preLiveCfg?.model === STENCIL_VOICE_MODEL &&
+      !(typeof preLiveCfg.endpoint === "string" && preLiveCfg.endpoint.trim() !== "");
     // #968: the peer opens in THIS renderer — desktop, remote web client, or
     // joined remote-instance tab — and `live_connect` reaches the session
     // host over rpc:send. A client with no WebRTC or microphone (a
     // non-secure origin) never dispatches; render gates already hide the
     // control, this closes the store-level path (handoff, hotkeys).
-    if (!canOpenLivePeer()) return;
+    if (!maybeHostAudio && !canOpenLivePeer()) return;
     if (rt.liveStopInFlight !== undefined) {
       const stopped = await rt.liveStopInFlight.catch(() => null);
       if (stopped === null || !valid() || !liveAdmitted(tabId)) return;
@@ -1680,6 +1691,60 @@ export function createSessionParamsSlice(
       const rec = findRecord(get().state, tabId);
       const liveSettingsKey = rec?.projectCwd ?? "";
       const cachedLive = get().liveProviderSettings[liveSettingsKey];
+      if (cachedLive?.model === STENCIL_VOICE_MODEL) {
+        let hasCodexAuth = false;
+        let hasStencilAuth = cachedLive.provider === "stencil";
+        if (cachedLive.provider !== "stencil" && cachedLive.provider !== "codex") {
+          const oauthStatuses = await get()
+            .readProviderOAuth()
+            .catch(() => []);
+          hasCodexAuth = oauthStatuses.some(
+            (p) => p.providerId === "openai-codex" && p.credentials.length > 0,
+          );
+          hasStencilAuth = oauthStatuses.some(
+            (p) => p.providerId === "stencil" && p.credentials.length > 0,
+          );
+        }
+        if (
+          isHostAudioOnlyLiveModel({
+            liveEndpoint: cachedLive.endpoint,
+            liveProvider: cachedLive.provider,
+            liveModel: cachedLive.model,
+            hasCodexAuth,
+            hasStencilAuth,
+          })
+        ) {
+          const tabMeta = get().tabs.find((t) => t.tabId === tabId);
+          const isLocalDesktop = tabMeta?.instanceId == null && IS_ELECTRON;
+          if (!isLocalDesktop) {
+            return { resp: null, failure: GROK_VOICE_HOST_ONLY_ERROR };
+          }
+          if (
+            !valid() ||
+            liveVoiceGeneration(tabId) !== generation ||
+            !liveAdmitted(tabId) ||
+            peekTabRuntime(tabId) !== rt
+          ) {
+            return { resp: null };
+          }
+          rt.liveHostAudio = true;
+          const starting = m.runCommand(
+            tabId,
+            { type: "live_start", instructions: built.instructions },
+            { quiet: true },
+          );
+          void get()
+            .rpcCommand(tabId, { type: "live_mute", muted: true }, { quiet: true })
+            .catch(() => undefined);
+          const resp = await starting;
+          if (resp === null) {
+            rt.liveHostAudio = false;
+            return { resp: null };
+          }
+          return { resp };
+        }
+      }
+      rt.liveHostAudio = false;
       const initialDialect = resolveLiveWireDialect({
         liveEndpoint: cachedLive?.endpoint,
         liveProvider: cachedLive?.provider,
@@ -3000,7 +3065,8 @@ export function createSessionParamsSlice(
       command.name === "plan" ||
       command.name === "extended-context" ||
       command.name === "computer" ||
-      command.name === "advisor"
+      command.name === "advisor" ||
+      command.name === "loop"
     )
       await m.refreshUsage(tabId);
     // `agentInvoked` absent (older runtime): stay running — prompt_result's
@@ -3141,12 +3207,61 @@ export function createSessionParamsSlice(
    * rendered verbatim. Goal state itself arrives through frame intake (the
    * same response, get_state, goal_updated), never patched here.
    */
+  const hasNativeGoalSlashCommand = (
+    tab: RpcTabState | undefined,
+    name: "goal" | "guided-goal",
+  ): boolean => tab?.commands.some((c) => c.name === name) === true;
+
   const runGoalCommand = async (tabId: string, line: string): Promise<void> => {
     const message = line.startsWith("/") ? line : `/${line}`;
     const body = message.slice(1).trim();
     const spaceAt = body.search(/\s/);
     const name = spaceAt === -1 ? body : body.slice(0, spaceAt);
     const args = spaceAt === -1 ? "" : body.slice(spaceAt + 1);
+    const cmdName: "goal" | "guided-goal" = name === "guided-goal" ? "guided-goal" : "goal";
+    const nativeGoal = hasNativeGoalSlashCommand(get().rpc[tabId], cmdName);
+
+    if (nativeGoal) {
+      const trimmedArgs = args.trim();
+      const head = trimmedArgs.split(/\s/, 1)[0]?.toLowerCase() ?? "";
+      const startsWork =
+        cmdName === "guided-goal" ||
+        (trimmedArgs !== "" &&
+          head !== "show" &&
+          head !== "pause" &&
+          head !== "drop" &&
+          head !== "budget");
+      if (!m.acceptsCommands(tabId)) {
+        const item = commandItem(name, args);
+        m.appendItem(tabId, {
+          ...item,
+          status: "failed",
+          error: "The session is not ready for commands yet.",
+        });
+        return;
+      }
+      if (startsWork && get().rpc[tabId]?.vibe?.enabled === true) {
+        const item = commandItem(name, args);
+        m.appendItem(tabId, {
+          ...item,
+          status: "failed",
+          error: "Exit vibe mode before starting a goal.",
+        });
+        return;
+      }
+      if (startsWork && get().rpc[tabId]?.precise?.enabled === true) {
+        const item = commandItem(name, args);
+        m.appendItem(tabId, {
+          ...item,
+          status: "failed",
+          error: "Exit precise mode before starting a goal.",
+        });
+        return;
+      }
+      await forwardSlashCommand(tabId, message);
+      return;
+    }
+
     const item = commandItem(name, args);
     m.appendItem(tabId, item);
     const settle = (patch: Partial<CommandItem>): void => {

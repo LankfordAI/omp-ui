@@ -35,6 +35,9 @@ import type { UiStore } from "../types";
 import type { GetState, SetState, StoreMachinery } from "./shared";
 import { respData } from "./shared";
 
+export const ASIDE_STALE_TURNS = 4;
+export const ASIDE_STALE_MS = 2 * 60_000;
+
 export type SideQuestionsSlice = Pick<
   UiStore,
   | "runSideQuestionCommand"
@@ -48,6 +51,10 @@ export type SideQuestionsSlice = Pick<
   | "runSideCommand"
   | "refreshSideCommands"
   | "settleAsideCardsOnRunEnd"
+  | "toggleAsideFold"
+  | "retireHeldAside"
+  | "noteMainTurnEndForAsides"
+  | "sendAsideSteer"
 >;
 
 /** Whole native commands ride quiet dispatch: allowed while booting, no command row. */
@@ -167,7 +174,13 @@ export function createSideQuestionsSlice(
     const isAside = opts?.aside === true;
     const asideCardId = isAside ? `aside-${randomId()}` : null;
     if (isAside && asideCardId !== null) {
-      const existing = get().rpc[tabId]?.asideCards ?? [];
+      const tab = get().rpc[tabId];
+      const existing = (tab?.asideCards ?? []).map((c) =>
+        !c.parked && c.status !== "running"
+          ? { ...c, parked: true, folded: c.userExpanded ? c.folded : true }
+          : c,
+      );
+      const afterItemId = tab?.items.at(-1)?.id ?? null;
       m.patchRpc(tabId, {
         asideCards: [
           ...existing,
@@ -180,6 +193,12 @@ export function createSideQuestionsSlice(
             injectText: null,
             status: "running",
             delivery: "pending",
+            afterItemId,
+            parked: false,
+            folded: false,
+            userExpanded: false,
+            settledAtMs: null,
+            mainTurnsSinceSettled: 0,
           },
         ],
       });
@@ -405,22 +424,126 @@ export function createSideQuestionsSlice(
    * still running (not yet injected), cancel the side turn and hand the
    * user's original message verbatim to main (matching upstream `#handBack`, #1828).
    */
+  const toggleAsideFold = (tabId: string, cardId?: string): void => {
+    const cards = get().rpc[tabId]?.asideCards;
+    if (cards === undefined || cards.length === 0) return;
+    let targetIdx = -1;
+    if (cardId !== undefined) {
+      targetIdx = cards.findIndex((c) => c.id === cardId);
+    } else {
+      for (let i = cards.length - 1; i >= 0; i--) {
+        if (!cards[i]!.parked) {
+          targetIdx = i;
+          break;
+        }
+      }
+      if (targetIdx === -1) targetIdx = cards.length - 1;
+    }
+    if (targetIdx === -1) return;
+    m.patchRpc(tabId, {
+      asideCards: cards.map((c, idx) => {
+        if (idx !== targetIdx) return c;
+        const nextFolded = !c.folded;
+        return {
+          ...c,
+          folded: nextFolded,
+          userExpanded: !nextFolded,
+          parked: nextFolded ? true : c.parked,
+        };
+      }),
+    });
+  };
+
+  const retireHeldAside = (tabId: string): void => {
+    const cards = get().rpc[tabId]?.asideCards;
+    if (cards === undefined || cards.length === 0) return;
+    let changed = false;
+    const next = cards.map((c) => {
+      if (c.parked || c.status === "running") return c;
+      changed = true;
+      return { ...c, parked: true, folded: c.userExpanded ? c.folded : true };
+    });
+    if (changed) m.patchRpc(tabId, { asideCards: next });
+  };
+
+  const noteMainTurnEndForAsides = (
+    tabId: string,
+    info: { hasToolCalls: boolean; hasText: boolean; aborted: boolean },
+  ): void => {
+    if (info.aborted) return;
+    const cards = get().rpc[tabId]?.asideCards;
+    if (cards === undefined || cards.length === 0) return;
+    if (!info.hasToolCalls && info.hasText) {
+      retireHeldAside(tabId);
+      return;
+    }
+    const now = Date.now();
+    let changed = false;
+    const next = cards.map((c) => {
+      if (c.parked || c.status === "running" || c.userExpanded || c.settledAtMs === null) return c;
+      const turns = c.mainTurnsSinceSettled + 1;
+      changed = true;
+      if (turns >= ASIDE_STALE_TURNS && now - c.settledAtMs >= ASIDE_STALE_MS) {
+        return { ...c, mainTurnsSinceSettled: turns, parked: true, folded: true };
+      }
+      return { ...c, mainTurnsSinceSettled: turns };
+    });
+    if (changed) m.patchRpc(tabId, { asideCards: next });
+  };
+
+  const sendAsideSteer = async (tabId: string, cardId: string): Promise<boolean> => {
+    const cards = get().rpc[tabId]?.asideCards;
+    const card = cards?.find((c) => c.id === cardId);
+    if (
+      card === undefined ||
+      card.injectText === null ||
+      card.injectText.trim() === "" ||
+      card.delivery === "sent" ||
+      card.delivery === "sending"
+    ) {
+      return false;
+    }
+    const turnKey = `${card.recordId ?? card.id}:${card.turnIndex}`;
+    m.patchRpc(tabId, {
+      asideCards: (get().rpc[tabId]?.asideCards ?? []).map((c) =>
+        c.id === cardId ? { ...c, delivery: "sending" } : c,
+      ),
+    });
+    const ok = await injectSideQuestion(tabId, turnKey, card.injectText);
+    m.patchRpc(tabId, {
+      asideCards: (get().rpc[tabId]?.asideCards ?? []).map((c) =>
+        c.id === cardId ? { ...c, delivery: ok ? "sent" : "failed" } : c,
+      ),
+    });
+    return ok;
+  };
+
   const settleAsideCardsOnRunEnd = async (tabId: string): Promise<void> => {
     const cards = get().rpc[tabId]?.asideCards;
     if (cards === undefined || cards.length === 0) return;
     const pending = cards.filter(
       (c) => c.status === "running" && c.delivery === "pending" && c.handBack === undefined,
     );
-    if (pending.length === 0) return;
-    // Mark handing-back immediately so a second agent_end cannot double-send.
     const pendingIds = new Set(pending.map((c) => c.id));
+    const now = Date.now();
     m.patchRpc(tabId, {
-      asideCards: cards.map((c) =>
-        pendingIds.has(c.id)
-          ? { ...c, status: "cancelled", delivery: "sending", handBack: "agent" }
-          : c,
-      ),
+      asideCards: cards.map((c) => {
+        if (pendingIds.has(c.id)) {
+          return {
+            ...c,
+            status: "cancelled",
+            delivery: "sending",
+            handBack: "agent",
+            settledAtMs: c.settledAtMs ?? now,
+          };
+        }
+        if (!c.parked && c.delivery !== "sending" && c.delivery !== "failed") {
+          return { ...c, parked: true, folded: c.userExpanded ? c.folded : true };
+        }
+        return c;
+      }),
     });
+    if (pending.length === 0) return;
     await cancelSideQuestion(tabId).catch(() => {});
     for (const card of pending) {
       const ok = await get().sendPrompt(tabId, card.question, "prompt");
@@ -445,5 +568,9 @@ export function createSideQuestionsSlice(
     runSideCommand,
     refreshSideCommands,
     settleAsideCardsOnRunEnd,
+    toggleAsideFold,
+    retireHeldAside,
+    noteMainTurnEndForAsides,
+    sendAsideSteer,
   };
 }

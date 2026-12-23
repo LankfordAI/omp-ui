@@ -1,5 +1,6 @@
 import {
   OMP_MAX_CONCURRENCY_KEY,
+  OMP_MODEL_ROLE_STORAGE_KEY,
   OMP_MODEL_ROLES_KEY,
   OMP_SUBAGENT_MODELS_KEY,
   SESSION_MAX_COST_KEY,
@@ -159,6 +160,7 @@ export function ModelsDomain({ ctx }: { ctx: DomainViewContext }) {
                 <div data-setting-id={`omp:${OMP_MODEL_ROLES_KEY}`}>
                   <ModelRolesSection
                     entry={rolesEntry}
+                    storageEntry={byKey.get(OMP_MODEL_ROLE_STORAGE_KEY)}
                     pendingKey={ctx.pendingKey}
                     commit={ctx.commit}
                   />

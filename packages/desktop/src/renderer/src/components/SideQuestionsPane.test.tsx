@@ -199,7 +199,7 @@ describe("Side questions pane (issue #775)", () => {
       });
     const injectButton = (): HTMLButtonElement | undefined =>
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-        (b) => b.textContent === "Inject into main session",
+        (b) => b.textContent === "Send as steer",
       );
     function expandTopic(question: string): void {
       const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find(
@@ -239,7 +239,7 @@ describe("Side questions pane (issue #775)", () => {
       expect(frames[0]).toMatchObject({ message: "Stop retrying the build.", streamingBehavior: "steer" });
       ackPrompt(frames[0]!, true);
       await flush();
-      expect(document.body.textContent).toContain("injected into main session");
+      expect(document.body.textContent).toContain("Sent to main");
       expect(injectButton()).toBeUndefined();
       // Once per answer at the store level too: a direct re-send is refused.
       let ok = true;
@@ -332,7 +332,7 @@ describe("Side questions pane (issue #775)", () => {
       });
       ackPrompt(promptFrames()[0]!, true);
       await flush();
-      expect(document.body.textContent).toContain("injected into main session");
+      expect(document.body.textContent).toContain("Sent to main");
 
       // Case 2: answer has no <inject> tags (e.g. server-stripped), only structured turn.inject.
       backendMock.rpcSend.mockReset();

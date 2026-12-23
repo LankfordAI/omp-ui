@@ -1,5 +1,9 @@
 import type { OmpSettingEntry, OmpSettingValue } from "@omp-ui/core/types";
-import { OMP_MODEL_ROLES_KEY, OMP_SETTING_GROUPS } from "@omp-ui/core/omp-settings-keys";
+import {
+  OMP_MODEL_ROLE_STORAGE_KEY,
+  OMP_MODEL_ROLES_KEY,
+  OMP_SETTING_GROUPS,
+} from "@omp-ui/core/omp-settings-keys";
 import { findRecord, sessionCwd, useStore } from "../../store";
 import { Button, Empty, Label } from "../ui";
 import { Row, SettingControl, layerBadge } from "./rows";
@@ -25,6 +29,7 @@ import {
   LIVE_INPUT_DEVICE_KEY,
   LIVE_NOISE_SUPPRESSION_KEY,
   LIVE_OUTPUT_DEVICE_KEY,
+  LIVE_MODEL_SETTING_KEY,
   LIVE_PROVIDER_SETTING_KEY,
   LIVE_SLEEP_PREVENTION_SETTING_KEY,
   LIVE_VOICE_SETTING_KEY,
@@ -171,9 +176,21 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp 19.8.3 (issue #1836)
   "spotlight.experiment.enabled":
     "Turns the Spotlight experiment on for new and resumed sessions (default off). Every Spotlight request — tool-output shaping, find ranking, spotlight compaction, omp spot — checks it when sent, so turning it off stops them mid-session. A Stencil sign-in alone no longer enables Spotlight. PI_SPOTLIGHT_EXPERIMENT overrides it.",
-  // omp 19.8.3 (issue #1836)
+  // omp 19.8.11 (issue #1891)
   "btw.inject":
-    "When on, /btw answers wrap a steering prompt you ask for in <inject>…</inject> (default off); Alt+I (app.btw.inject) sends it to the main session — a steer while it runs, else a new turn. RPC btw follows this setting when inject is omitted. Changes apply to sessions started afterwards.",
+    "When on (default), /btw answers can include an actionable steer you can send with Send as steer or Alt+I — a steer while the main session runs, else a new turn. RPC btw follows this setting when inject is omitted. Changes apply to sessions started afterwards.",
+  // omp 19.8.10 (issue #1882)
+  "providers.fireworksTier":
+    "Serving lane for Fireworks and Fireworks Nexus requests: standard (default) or priority (higher reliability at peak traffic, higher price). Models without a Priority lane ignore this. Changes apply to sessions started afterwards.",
+  // omp 19.8.7 (issue #1869)
+  "task.capEffortAtParent":
+    "Caps subagent reasoning effort at the parent session's level (default on). Disabling lets subagents exceed the parent's effort; explicit ^model:level tags stay uncapped.",
+  // omp 19.8.7 (issue #1869)
+  "tools.agentCursorStyle":
+    "Animated cursor style for desktop computer use and the Chrome relay: raster (light arrow, default) or umbra (dark arrow).",
+  // omp 19.8.9 (issue #1876)
+  thinkingTitles:
+    "Shows short live work titles instead of thinking summaries on supported Claude models (default off). Wins over thinkingProgressUpdates; hideThinkingBlock wins over both.",
   // omp 19.8.3 (issue #1836)
   "tools.artifactSpillThreshold":
     "KB of tool output above which output spills to a saved artifact instead of staying inline (default 50). Applies to bash/eval inline output. Changes apply to sessions started afterwards.",
@@ -186,6 +203,9 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp 19.8.2 (issue #1827): live voice backend selector.
   "live.provider":
     "Backend for /live voice calls: auto (default) uses your Codex login when available and falls back to Stencil Cloud; codex or stencil forces that backend. A configured live.endpoint overrides this setting.",
+  // omp 19.8.9 (issue #1878): live voice model selector on Stencil Cloud.
+  "live.model":
+    "Voice model on Stencil Cloud: GPT-Live 1.1 (default) or Grok Voice 3.0. Grok Voice uses this machine's microphone and speaker only and is unavailable for remote viewers.",
   // omp 19.4.1 / 19.8.0 (issue #1816): cross-reference modelRoles.speech.
   "speech.cloud":
     "Vocalize through cloud TTS models configured under Models → Model roles (modelRoles.speech) instead of local Phonon.",
@@ -323,7 +343,12 @@ export function OmpPage({
       />
 
       {rolesEntry !== undefined && (
-        <ModelRolesSection entry={rolesEntry} pendingKey={pendingKey} commit={commit} />
+        <ModelRolesSection
+          entry={rolesEntry}
+          storageEntry={byKey.get(OMP_MODEL_ROLE_STORAGE_KEY)}
+          pendingKey={pendingKey}
+          commit={commit}
+        />
       )}
 
       <SubagentModelsSection
@@ -398,6 +423,7 @@ export function OmpPage({
 
       <LiveVoiceSection
         providerEntry={byKey.get(LIVE_PROVIDER_SETTING_KEY)}
+        modelEntry={byKey.get(LIVE_MODEL_SETTING_KEY)}
         entry={byKey.get(LIVE_VOICE_SETTING_KEY)}
         speechCloudEntry={byKey.get(SPEECH_CLOUD_SETTING_KEY)}
         speechSpeedEntry={byKey.get(SPEECH_SPEED_SETTING_KEY)}
