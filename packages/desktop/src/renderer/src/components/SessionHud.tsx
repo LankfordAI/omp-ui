@@ -7,7 +7,8 @@ import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
 import { PRECISE_MAX_CORRECTIONS } from "@omp-ui/core/precise";
 import type { LimitsView, QuotaLimitedSummary } from "@omp-ui/core/limits";
-import { ContextBreakdownSection } from "./ContextBreakdown";
+import { ContextBreakdownSection, ServerOccupancyChip } from "./ContextBreakdown";
+import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
 import { supportsClearContext } from "@omp-ui/core/clear-context";
@@ -560,12 +561,15 @@ function ContextCluster({
   markerTokens,
   extendedContext = false,
   showExtendedBadge = false,
+  occupancy,
 }: {
   usage: ContextUsage;
   /** Token count where omp auto-compacts; null/undefined = no notch. */
   markerTokens?: number | null;
   extendedContext?: boolean;
   showExtendedBadge?: boolean;
+  /** Separate server occupancy report; never attached to the local gauge's tooltip. */
+  occupancy?: ContextBreakdownView;
 }) {
   const { window, fraction, percent, marker, exact } = contextReadout(
     usage,
@@ -586,6 +590,7 @@ function ContextCluster({
           Extended
         </Chip>
       )}
+      {occupancy !== undefined && <ServerOccupancyChip breakdown={occupancy} />}
     </div>
   );
 }
@@ -2279,7 +2284,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {computerChip}
           {approvalChip}
           <span className="min-w-0 flex-1" />
-          {usage && <ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} />}
+          {usage && <ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} occupancy={breakdownReady ?? undefined} />}
           {!remoteSurface && <ConsoleToggle tabId={tabId} className="size-11" />}
           {!remoteSurface && <BrowserPaneToggle tabId={tabId} className="size-11" />}
           {!remoteSurface && <DevicePaneToggle tabId={tabId} className="size-11" />}

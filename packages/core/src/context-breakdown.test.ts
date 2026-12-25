@@ -81,4 +81,32 @@ describe("parseContextBreakdown", () => {
     );
     expect(parsed?.categories).toEqual([{ id: "Legacy", label: "Legacy", tokens: 0 }]);
   });
+
+  it("parses occupancySource and serverMeasuredTokens only for valid values", () => {
+    const server = parseContextBreakdown(
+      JSON.stringify({ ...SNAPSHOT, occupancySource: "server", serverMeasuredTokens: 82_123.9 }),
+    );
+    expect(server).toMatchObject({ occupancySource: "server", serverMeasuredTokens: 82_123 });
+    const estimate = parseContextBreakdown(
+      JSON.stringify({ ...SNAPSHOT, occupancySource: "estimate", serverMeasuredTokens: 9_999 }),
+    );
+    expect(estimate).toMatchObject({ occupancySource: "estimate" });
+    expect(estimate).not.toHaveProperty("serverMeasuredTokens");
+  });
+
+  it("drops invalid occupancy sources and clamps or drops invalid anchor tokens", () => {
+    const badSource = parseContextBreakdown(
+      JSON.stringify({ ...SNAPSHOT, occupancySource: "local", serverMeasuredTokens: 1_000 }),
+    );
+    expect(badSource).not.toHaveProperty("occupancySource");
+    expect(badSource).not.toHaveProperty("serverMeasuredTokens");
+    const negative = parseContextBreakdown(
+      JSON.stringify({ ...SNAPSHOT, occupancySource: "server", serverMeasuredTokens: -5 }),
+    );
+    expect(negative).not.toHaveProperty("serverMeasuredTokens");
+    const fractional = parseContextBreakdown(
+      JSON.stringify({ ...SNAPSHOT, occupancySource: "server", serverMeasuredTokens: 12.8 }),
+    );
+    expect(fractional?.serverMeasuredTokens).toBe(12);
+  });
 });

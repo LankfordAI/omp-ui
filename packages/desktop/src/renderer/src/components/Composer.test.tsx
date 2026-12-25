@@ -6375,3 +6375,128 @@ describe("omp 19.8.3 fastModeSupported & computerActive (#1838)", () => {
     expect(document.body.textContent ?? "").not.toContain("Loaded");
   });
 });
+
+describe("Composer /dose preset picker (issue #1905)", () => {
+  const doseRun = vi.fn(async () => {});
+  const DOSE_MODEL = {
+    id: "dose-model",
+    name: "Dose model",
+    provider: "stencil",
+    supportsDoses: true,
+    dosePresets: { cheese: "L43N1087+0.2", zen: "L12N3-0.1" },
+  };
+
+  function seedDose(overrides: Partial<typeof DOSE_MODEL> = {}, advertise = true): void {
+    seed("ready");
+    useStore.setState({ runSlashCommand: doseRun });
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          commands: advertise ? [{ name: "dose", description: "", source: "builtin" }] : [],
+          model: { ...DOSE_MODEL, ...overrides },
+        },
+      },
+    }));
+  }
+
+  const doseRows = (): HTMLButtonElement[] =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")].filter((b) =>
+      b.textContent?.includes("/dose"),
+    );
+
+  const menuButton = (label: string): HTMLButtonElement => {
+    const found = [...document.body.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]')].find(
+      (b) => b.textContent?.trim() === label,
+    );
+    if (!found) throw new Error(`menu item ${label} not found`);
+    return found;
+  };
+
+  beforeEach(() => doseRun.mockClear());
+
+  it("keeps the plain advertised /dose row when the model lacks dose support, and hides it when unadvertised", () => {
+    for (const overrides of [{ supportsDoses: false }, { supportsDoses: undefined }, { dosePresets: undefined }]) {
+      seedDose(overrides);
+      renderComposer();
+      typeDraft("/");
+      expect(doseRows()).toHaveLength(1);
+      expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).toBeNull();
+      act(() => doseRows()[0]!.click());
+      expect(doseRun).toHaveBeenCalledWith(TAB, "/dose");
+      doseRun.mockClear();
+      act(() => root!.unmount());
+      document.body.replaceChildren();
+    }
+    seedDose({}, false);
+    renderComposer();
+    typeDraft("/");
+    expect(doseRows()).toHaveLength(0);
+  });
+
+  it("shows exactly one /dose row when supported and opens the preset menu", () => {
+    seedDose();
+    renderComposer();
+    typeDraft("/dose");
+    expect(doseRows()).toHaveLength(1);
+    act(() => doseRows()[0]!.click());
+    expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).not.toBeNull();
+    expect(doseRun).not.toHaveBeenCalled();
+  });
+
+  it("sends a scaled preset and mixes multiple presets", async () => {
+    seedDose();
+    renderComposer();
+    typeDraft("/dose");
+    act(() => doseRows()[0]!.click());
+
+    await act(async () => menuButton("cheese").click());
+    await act(async () => menuButton("0.5×").click());
+    await act(async () => menuButton("Apply").click());
+    expect(doseRun).toHaveBeenCalledWith(TAB, "/dose cheese*0.5");
+
+    doseRun.mockClear();
+    typeDraft("/dose");
+    act(() => doseRows()[0]!.click());
+    await act(async () => menuButton("cheese").click());
+    await act(async () => menuButton("zen").click());
+    await act(async () => menuButton("Apply").click());
+    expect(doseRun).toHaveBeenCalledWith(TAB, "/dose cheese zen");
+  });
+
+  it("sends status and off commands, and Escape closes without sending", async () => {
+    seedDose();
+    renderComposer();
+    typeDraft("/dose");
+    act(() => doseRows()[0]!.click());
+    await act(async () => menuButton("Show status").click());
+    expect(doseRun).toHaveBeenCalledWith(TAB, "/dose");
+
+    doseRun.mockClear();
+    typeDraft("/dose");
+    act(() => doseRows()[0]!.click());
+    await act(async () => menuButton("Off").click());
+    expect(doseRun).toHaveBeenCalledWith(TAB, "/dose off");
+
+    doseRun.mockClear();
+    typeDraft("/dose");
+    act(() => doseRows()[0]!.click());
+    const menu = document.body.querySelector<HTMLElement>('[role="menu"][aria-label="Dose presets"]')!;
+    press(menu, "Escape");
+    expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).toBeNull();
+    expect(doseRun).not.toHaveBeenCalled();
+  });
+
+  it("closes the menu on Escape from the focused editor", () => {
+    seedDose();
+    renderComposer();
+    typeDraft("/dose");
+    act(() => doseRows()[0]!.click());
+    expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).not.toBeNull();
+    const editor = document.body.querySelector<HTMLElement>('[contenteditable="true"]')!;
+    press(editor, "Escape");
+    expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).toBeNull();
+    expect(doseRun).not.toHaveBeenCalled();
+  });
+});

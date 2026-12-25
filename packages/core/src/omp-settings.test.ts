@@ -1,4 +1,6 @@
+import * as fs from "node:fs";
 import * as os from "node:os";
+import * as path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { resolveOmpBinary } from "./paths";
 import { readInstalledOmpVersion } from "./omp-update";
@@ -52,6 +54,7 @@ import {
   HINDSIGHT_CONVERSATION_TAGS_KEY,
   TASK_AGENT_CACHE_RETENTION_KEY,
   TASK_AGENT_MCP_KEY,
+  TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY,
   TASK_MAX_EFFORT_BY_MODEL_KEY,
   UNPAUSED_PROVIDERS_KEY,
 } from "./omp-settings-keys";
@@ -3322,6 +3325,82 @@ describe("readWebSearchProviders", () => {
         type: "boolean",
         value: false,
       });
+      expect(snapshot.entries.find((e) => e.key === "auth.broker.extensions")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === "auth.gateway.extensions")).toMatchObject({
+        type: "boolean",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.8.13") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "spotlight.experiment.find")).toMatchObject({
+        type: "boolean",
+      });
+      expect(snapshot.entries.find((e) => e.key === TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY)).toMatchObject({
+        type: "record",
+      });
+      // Pristine defaults under an isolated HOME so developer config cannot
+      // change the expected value.
+      const pristineHome = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-pristine-"));
+      let pristine: Record<string, { value?: unknown }>;
+      try {
+        pristine = JSON.parse(
+          await execOmpConfigRunner(ompPath)(["config", "list", "--json"], {
+            cwd: os.tmpdir(),
+            env: pristineEnvironment(pristineHome),
+          }),
+        ) as Record<string, { value?: unknown }>;
+      } finally {
+        fs.rmSync(pristineHome, { recursive: true, force: true });
+      }
+      expect(pristine["auth.broker.extensions"]?.value).toBe(false);
+      expect(pristine["auth.gateway.extensions"]?.value).toBe(false);
+      expect(pristine["spotlight.experiment.find"]?.value).toBe(true);
+      expect(pristine[TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY]?.value).toEqual({});
     }
   }, 30_000);
+
+  it("omits the 19.8.12–19.8.13 keys on older binaries and writes boolean rows", async () => {
+    const schema = {
+      "auth.broker.extensions": { type: "boolean", value: false, description: "" },
+      "auth.gateway.extensions": { type: "boolean", value: false, description: "" },
+      "spotlight.experiment.find": { type: "boolean", value: true, description: "" },
+      [TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY]: { type: "record", value: {}, description: "" },
+    };
+    const calls: (readonly string[])[] = [];
+    const runner: OmpConfigRunner = async (args) => {
+      calls.push(args);
+      if (args[0] === "config" && args[1] === "list") return JSON.stringify(schema);
+      if (args[0] === "config" && args[1] === "set") return "";
+      throw new Error(`unexpected: ${args.join(" ")}`);
+    };
+    const snapshot = await readOmpSettings({ ompPath: OMP, projectCwd: null }, runner);
+    for (const key of [
+      "auth.broker.extensions",
+      "auth.gateway.extensions",
+      "spotlight.experiment.find",
+      TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY,
+    ]) {
+      expect(snapshot.entries.find((e) => e.key === key)).toBeDefined();
+    }
+    await writeOmpSetting({ ompPath: OMP, key: "auth.broker.extensions", value: true }, runner);
+    await writeOmpSetting({ ompPath: OMP, key: "auth.gateway.extensions", value: true }, runner);
+    await writeOmpSetting({ ompPath: OMP, key: "spotlight.experiment.find", value: false }, runner);
+    expect(calls).toContainEqual(["config", "set", "auth.broker.extensions", "true", "--json"]);
+    expect(calls).toContainEqual(["config", "set", "auth.gateway.extensions", "true", "--json"]);
+    expect(calls).toContainEqual(["config", "set", "spotlight.experiment.find", "false", "--json"]);
+
+    const older = await readOmpSettings(
+      { ompPath: OMP, projectCwd: null },
+      async () => JSON.stringify({}),
+    );
+    for (const key of [
+      "auth.broker.extensions",
+      "auth.gateway.extensions",
+      "spotlight.experiment.find",
+      TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY,
+    ]) {
+      expect(older.entries.find((e) => e.key === key)).toBeUndefined();
+    }
+  });
 });

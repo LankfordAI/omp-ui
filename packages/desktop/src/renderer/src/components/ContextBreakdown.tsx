@@ -76,8 +76,54 @@ export function ContextBreakdownCluster({
           <span className="text-signal">−{compactNum(breakdown.snapcompactSavedTokens)}</span>
         </div>
       )}
+      {breakdown.occupancySource === "server" && breakdown.serverMeasuredTokens !== undefined && (
+        <div
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 border-t border-line pt-1"
+          title="The server's occupancy figure at the last reply, anchored to usage.contextTokens (not a live total). On omp 19.8.12+, omp does not compact on local transcript size alone when the server reports headroom."
+        >
+          <span className="min-w-0 truncate text-ink-faint">Server-reported at last reply</span>
+          <span className="text-ink-mid">{compactNum(breakdown.serverMeasuredTokens)}</span>
+        </div>
+      )}
+      {breakdown.occupancySource === "estimate" && (
+        <div
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 border-t border-line pt-1"
+          title="Local estimate from the last reply's usage — the server did not report context occupancy"
+        >
+          <span className="min-w-0 truncate text-ink-faint">Local estimate</span>
+        </div>
+      )}
     </div>
   );
+}
+
+/**
+ * The separate server-occupancy report beside the RPC-driven local gauge. The
+ * local gauge is computed from RPC contextUsage and stays untouched; this chip
+ * shows the server's anchored figure (or its explicit estimate source) only.
+ */
+export function ServerOccupancyChip({ breakdown }: { breakdown: ContextBreakdownView }) {
+  if (breakdown.occupancySource === "server" && breakdown.serverMeasuredTokens !== undefined) {
+    return (
+      <span
+        className="font-mono text-xs tabular-nums text-ink-faint"
+        title="The server's occupancy figure at the last reply, anchored to usage.contextTokens (not a live total). On omp 19.8.12+, omp does not compact on local transcript size alone when the server reports headroom."
+      >
+        Server-reported at last reply: {compactNum(breakdown.serverMeasuredTokens)}
+      </span>
+    );
+  }
+  if (breakdown.occupancySource === "estimate") {
+    return (
+      <span
+        className="font-mono text-xs tabular-nums text-ink-faint"
+        title="Local estimate from the last reply's usage — the server did not report context occupancy"
+      >
+        Local estimate
+      </span>
+    );
+  }
+  return null;
 }
 
 /** The labeled popover/sheet row wrapper the HUD's gauge sections share. */

@@ -646,7 +646,7 @@ const DEFAULT_RPC_BRIDGE_WRITERS: RpcBridgeWriters = {
   standingGuidance: writeStandingGuidanceExtension,
   autoresearch: writeAutoresearchExtension,
   limits: writeLimitsExtension,
-  contextBreakdown: writeContextBreakdownExtension,
+  contextBreakdown: (dir, flags) => writeContextBreakdownExtension(dir, flags.ompVersion ?? null),
   asyncJobs: writeAsyncJobsExtension,
   sessionSpend: writeSessionSpendExtension,
   tree: writeTreeExtension,
@@ -668,6 +668,8 @@ export interface RpcBridgeFlags {
   capabilityOverrideMcpServers?: readonly string[];
   /** omp ≥ 19.8.3: native plan mode replaces the plan bridge. */
   nativePlan?: boolean;
+  /** Host binary version, baked into bridges whose extension context lacks ompVersion. */
+  ompVersion?: string | null;
 }
 
 const RPC_BRIDGES: ReadonlyArray<{

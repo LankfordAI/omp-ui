@@ -2684,8 +2684,10 @@ export class SessionManager {
     // Worktree/Fresh/Compacted contexts, branch checkout, HTML plans, or
     // Launch setup staging (ADR-0111 amendment).
     const nativePlan = false;
+    const ompVersion = await readInstalledOmpVersionCached(ompPath);
     const { paths: extensions, loaded: bridgeLoaded } = writeRpcExtensions(absLineageDir, {
       nativePlan,
+      ompVersion,
       autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
       routineDeniedBuiltins: record.routine?.deniedBuiltins,
       capabilityOverrideMcpServers: Object.entries(record.capabilityOverrides?.mcpServers ?? {})

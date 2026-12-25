@@ -4,6 +4,11 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- Server-reported context occupancy (#1900): the context breakdown now distinguishes omp 19.8.12+ server-measured occupancy from local estimates, showing "Server-reported at last reply" as a separate report beside the RPC gauge on compact and desktop surfaces.
+- Allowlisted `auth.broker.extensions` and `auth.gateway.extensions` (#1901) and `spotlight.experiment.find` (#1904); added the per-agent Spotlight overrides editor (#1904).
+- Capability-gated `/dose` preset picker (#1905) for models advertising neuron-dose support and presets.
+- Raised the minimum supported omp harness to 19.8.14 (#1900, #1901, #1904, #1905).
+
 Nothing since [v0.46.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.46.0). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 
 ## Choose a download
@@ -139,7 +144,7 @@ After migration, updates use the supported in-place AppImage path. The skipped b
 
 omp-ui updates its managed `omp` binary separately from the desktop application. It checks the npm registry at launch when that check is enabled, or on demand from `Check for omp updates`. A missing binary offers `Install`; an older binary offers `Update now`.
 
-An optional update never downloads without that click. The one exception is the harness floor: when the installed binary is older than the version omp-ui requires (`MIN_SUPPORTED_OMP`, 19.8.11), the launch check downloads and installs the latest release automatically. **Auto-upgrade** on Settings → Updates opts out, and a binary pinned with `OMP_UI_OMP_PATH` is never touched. omp-ui downloads to a temporary path, verifies that the candidate runs as `omp --version`, and atomically replaces the managed copy. A failure leaves the previous binary in place. Live sessions keep the binary they already started with; only new sessions use the installed version. The omp and omp-ui launch checks have separate switches.
+An optional update never downloads without that click. The one exception is the harness floor: when the installed binary is older than the version omp-ui requires (`MIN_SUPPORTED_OMP`, 19.8.14), the launch check downloads and installs the latest release automatically. **Auto-upgrade** on Settings → Updates opts out, and a binary pinned with `OMP_UI_OMP_PATH` is never touched. omp-ui downloads to a temporary path, verifies that the candidate runs as `omp --version`, and atomically replaces the managed copy. A failure leaves the previous binary in place. Live sessions keep the binary they already started with; only new sessions use the installed version. The omp and omp-ui launch checks have separate switches.
 
 The managed-install root's `manager.json` declares omp-ui ownership so OMP 18.16 and newer refuse their own automatic and manual self-update paths (#1062). Pins are never stamped. An existing manifest naming a different installer, or one that cannot be read or parsed safely, is preserved and reported rather than overwritten. If a fleet download has already replaced the binary, a subsequent stamping failure is a warning on the successful installation; the owning host still refreshes its binary state.
 

@@ -5,6 +5,7 @@ import * as os from "node:os";
 import {
   RpcClient,
   ensureSessionTempDir,
+  readInstalledOmpVersionCached,
   mintLineageDirName,
   removeSessionTempDir,
   sessionTempChildEnv,
@@ -339,6 +340,7 @@ export class WarmRpcPool {
       }
       const { paths: extensions } = writeRpcExtensions(dir, {
         nativePlan: false,
+        ompVersion: await readInstalledOmpVersionCached(plan.ompPath),
         autoresearchEnabled: this.deps.registry.getSetting("autoresearchEnabled"),
       });
       if (council.extensionPath !== null) extensions.push(council.extensionPath);

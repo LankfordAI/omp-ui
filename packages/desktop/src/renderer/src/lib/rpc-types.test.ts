@@ -72,6 +72,34 @@ describe("parseModelInfo service tiers", () => {
     expect(parseModelInfo({ id: "m", pricingStatus: "bogus" })?.pricingStatus).toBeUndefined();
     expect(parseModelInfo({ id: "m" })).not.toHaveProperty("pricingStatus");
   });
+
+  it("parses supportsDoses and compat.dosePresets, omitting malformed or empty maps", () => {
+    expect(
+      parseModelInfo({
+        id: "m",
+        supportsDoses: true,
+        compat: { dosePresets: { cheese: "L43N1087+0.2", zen: "L12N3-0.1" } },
+      }),
+    ).toMatchObject({
+      supportsDoses: true,
+      dosePresets: { cheese: "L43N1087+0.2", zen: "L12N3-0.1" },
+    });
+    expect(
+      parseModelInfo({ id: "m", supportsDoses: true, dosePresets: { cheese: "L43N1087+0.2" } })
+        ?.dosePresets,
+    ).toEqual({ cheese: "L43N1087+0.2" });
+    for (const bad of [
+      { compat: { dosePresets: {} } },
+      { compat: { dosePresets: { cheese: 42 } } },
+      { compat: { dosePresets: { "": "L43N1087+0.2" } } },
+      { compat: { dosePresets: ["cheese"] } },
+    ]) {
+      expect(parseModelInfo({ id: "m", ...bad })).not.toHaveProperty("dosePresets");
+    }
+    const older = parseModelInfo({ id: "m", name: "M", provider: "openai" });
+    expect(older).not.toHaveProperty("supportsDoses");
+    expect(older).not.toHaveProperty("dosePresets");
+  });
 });
 
 describe("modelFastTier", () => {

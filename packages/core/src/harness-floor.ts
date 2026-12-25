@@ -9,10 +9,8 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.8.11 is adopted with the omp v19.8.7–v19.8.11 feature ports (#1895):
- * Sarvam, Neuralwatt, and Fireworks Nexus providers, `task.capEffortAtParent`,
- * `tools.agentCursorStyle`, `thinkingTitles`, `modelRoleStorage`, Grok Voice
- * 3.0 (`live.model`), RPC `todo_updated`, `/loop`, RPC-native `/goal`, and
- * mid-turn aside folding, parking, and actionable `/btw` steers.
+ * 19.8.14 is adopted with the omp v19.8.12–v19.8.14 feature ports (#1900,
+ * #1901, #1904, #1905): auth-broker/gateway extension settings, the Spotlight
+ * split, server-measured context occupancy, and `/dose` presets.
  */
-export const MIN_SUPPORTED_OMP = "19.8.11";
+export const MIN_SUPPORTED_OMP = "19.8.14";
