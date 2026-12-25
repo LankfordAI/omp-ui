@@ -2824,6 +2824,7 @@ describe("readWebSearchProviders", () => {
             "live.provider": entry("stencil", "enum"),
             steeringTarget: entry("aside", "enum"),
             "tools.textToolCalls": entry(false),
+            "tools.textToolCallModels": entry({ "ollama/deepseek-v4": true }, "record"),
             "edit.recoverInlineEdits": entry(false),
             "mcp.namespaceThreshold": entry(20, "number"),
             extendedContext: entry(true),
@@ -2840,6 +2841,7 @@ describe("readWebSearchProviders", () => {
             "live.provider": entry("auto", "enum"),
             steeringTarget: entry("steer", "enum"),
             "tools.textToolCalls": entry(true),
+            "tools.textToolCallModels": entry({}, "record"),
             "edit.recoverInlineEdits": entry(true),
             "mcp.namespaceThreshold": entry(12, "number"),
             extendedContext: entry(false),
@@ -2879,6 +2881,11 @@ describe("readWebSearchProviders", () => {
     expect(snapshot.entries.find((e) => e.key === "tools.textToolCalls")).toMatchObject({
       type: "boolean",
       value: false,
+      layer: "global",
+    });
+    expect(snapshot.entries.find((e) => e.key === "tools.textToolCallModels")).toMatchObject({
+      type: "record",
+      value: { "ollama/deepseek-v4": true },
       layer: "global",
     });
     expect(snapshot.entries.find((e) => e.key === "edit.recoverInlineEdits")).toMatchObject({
@@ -2944,6 +2951,14 @@ describe("readWebSearchProviders", () => {
     await writeOmpSetting({ ompPath: OMP, key: "steeringTarget", value: "aside" }, writeRunner);
     await writeOmpSetting({ ompPath: OMP, key: "tools.textToolCalls", value: false }, writeRunner);
     await writeOmpSetting(
+      {
+        ompPath: OMP,
+        key: "tools.textToolCallModels",
+        value: { "ollama/deepseek-v4": true },
+      },
+      writeRunner,
+    );
+    await writeOmpSetting(
       { ompPath: OMP, key: "edit.recoverInlineEdits", value: false },
       writeRunner,
     );
@@ -2976,6 +2991,7 @@ describe("readWebSearchProviders", () => {
       ["config", "set", "live.provider", "stencil", "--json"],
       ["config", "set", "steeringTarget", "aside", "--json"],
       ["config", "set", "tools.textToolCalls", "false", "--json"],
+      ["config", "set", "tools.textToolCallModels", '{"ollama/deepseek-v4":true}', "--json"],
       ["config", "set", "edit.recoverInlineEdits", "false", "--json"],
       ["config", "set", "mcp.namespaceThreshold", "20", "--json"],
       ["config", "set", "extendedContext", "true", "--json"],
@@ -2997,6 +3013,7 @@ describe("readWebSearchProviders", () => {
       "live.provider",
       "steeringTarget",
       "tools.textToolCalls",
+      "tools.textToolCallModels",
       "edit.recoverInlineEdits",
       "mcp.namespaceThreshold",
       "extendedContext",
@@ -3295,6 +3312,15 @@ describe("readWebSearchProviders", () => {
         snapshot.entries.find((e) => e.key === "display.requestStatusDelaySeconds"),
       ).toMatchObject({
         type: "number",
+      });
+    }
+    if (version !== null && compareVersions(version, "19.8.12") >= 0) {
+      expect(snapshot.entries.find((e) => e.key === "tools.textToolCallModels")).toMatchObject({
+        type: "record",
+      });
+      expect(snapshot.entries.find((e) => e.key === "tools.textToolCalls")).toMatchObject({
+        type: "boolean",
+        value: false,
       });
     }
   }, 30_000);

@@ -6446,4 +6446,43 @@ describe("Settings omp 19.7.0 rows (#1765)", () => {
       subTab: "notifications",
     });
   });
+
+  it("renders the corrected text tool calls hint and per-model editor in Tools & Runtime (#1899)", async () => {
+    function recordEntry(key: string, value: OmpSettingValue): OmpSettingsSnapshot["entries"][number] {
+      return {
+        key,
+        type: "record",
+        description: "",
+        value,
+        globalValue: value,
+        options: null,
+        layer: "global",
+      };
+    }
+    seedTarget("safety", "runtime", [
+      boolEntry("tools.textToolCalls", false),
+      recordEntry("tools.textToolCallModels", { "ollama/deepseek-v4": true }),
+    ]);
+    await renderSettings();
+
+    expect(document.body.textContent).toContain("Default off in omp 19.8.12+");
+    expect(document.body.textContent).toContain("/text-tools on|off|reset|status");
+    expect(
+      document.body.querySelector('[data-setting-id="omp:tools.textToolCallModels"]'),
+    ).not.toBeNull();
+    const select = document.body.querySelector<HTMLSelectElement>(
+      'select[aria-label="tools.textToolCallModels ollama/deepseek-v4"]',
+    );
+    expect(select).not.toBeNull();
+    expect(select!.value).toBe("true");
+
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+    await act(async () => {
+      setter.call(select!, "false");
+      select!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("tools.textToolCallModels", {
+      "ollama/deepseek-v4": false,
+    });
+  });
 });
