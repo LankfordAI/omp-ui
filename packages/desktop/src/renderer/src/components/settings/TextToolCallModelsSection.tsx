@@ -7,13 +7,15 @@ import {
 import { Button, Label } from "../ui";
 import { CommitField, FIELD, layerBadge } from "./rows";
 
-/** omp expects `provider/model-id` keys: two non-empty, whitespace-free sides. */
+/** omp expects `provider/model-id` keys: split on the first slash so model IDs
+ *  containing slashes (e.g. `openrouter/anthropic/claude-3.5-sonnet`) work. */
 function isValidModelKey(key: string): boolean {
-  const parts = key.split("/");
+  const slash = key.indexOf("/");
   return (
-    parts.length === 2 &&
-    parts[0] !== "" &&
-    parts[1] !== "" &&
+    slash > 0 &&
+    slash < key.length - 1 &&
+    !key.startsWith("/") &&
+    !key.endsWith("/") &&
     !/\s/.test(key)
   );
 }
@@ -117,7 +119,7 @@ export function TextToolCallModelsSection({
           current=""
           kind="text"
           label="Add model (provider/model-id)"
-          placeholder="ollama/deepseek-v4"
+          placeholder="Ollama/DeepSeek-V4"
           disabled={pendingWrite}
           className="w-56 font-mono"
           onCommit={add}

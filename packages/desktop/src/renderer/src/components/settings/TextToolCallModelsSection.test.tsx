@@ -196,7 +196,19 @@ describe("TextToolCallModelsSection (issue #1899)", () => {
     });
   });
 
-  it("rejects empty, whitespace, slashless, multi-slash, and duplicate keys without committing", async () => {
+  it("accepts model IDs that contain slashes (openrouter/anthropic/claude-3.5-sonnet)", async () => {
+    const commit = vi.fn();
+    mount(modelsEntry({ "ollama/deepseek-v4": true }), commit);
+    const field = modelField();
+    await typeInto(field, "openrouter/anthropic/claude-3.5-sonnet");
+    await pressEnter(field);
+    expect(commit).toHaveBeenCalledWith(TOOL_TEXT_TOOL_CALL_MODELS_KEY, {
+      "ollama/deepseek-v4": true,
+      "openrouter/anthropic/claude-3.5-sonnet": false,
+    });
+  });
+
+  it("rejects empty, whitespace, slashless, edge-slash, and duplicate keys without committing", async () => {
     const commit = vi.fn();
     mount(modelsEntry({ "ollama/deepseek-v4": true }), commit);
     for (const bad of [
@@ -206,7 +218,6 @@ describe("TextToolCallModelsSection (issue #1899)", () => {
       "/model",
       "ollama/",
       "ollama/a b",
-      "ollama/a/b",
       "ollama/deepseek-v4",
     ]) {
       const field = modelField();
