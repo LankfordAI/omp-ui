@@ -210,14 +210,14 @@ export const Composer = memo(function Composer({
   // composer intercepts it and drives omp's native goal command, so omp's own
   // advertised `goal` can never produce a second row for the same action.
   const paletteCommands = useMemo(() => {
-    // Advertised only on omp 19.8.13+; gated further on the active model's
-    // supportsDoses and non-empty dosePresets (issue #1905).
-    const doseCommand =
+    // Advertised only on omp 19.8.13+; the picker replaces the plain row only
+    // when the active model supports doses, so otherwise the advertised row
+    // stays available (issue #1905).
+    const dosePickerAvailable =
       commands.some((c) => c.name === "dose") &&
       activeModel?.supportsDoses === true &&
-      activeModel.dosePresets !== undefined
-        ? [UI_DOSE_COMMAND]
-        : [];
+      activeModel.dosePresets !== undefined;
+    const doseCommand = dosePickerAvailable ? [UI_DOSE_COMMAND] : [];
     const uiEntries: SlashCommandInfo[] = [
       // omp-ui's own entries get their palette copy from the catalog (issue #363).
       { ...UI_NEW_COMMAND, description: "New live session in a new tab" },
@@ -296,7 +296,7 @@ export const Composer = memo(function Composer({
           c.name !== VIBE_COMMAND &&
           c.name !== PRECISE_COMMAND &&
           c.name !== "precise" &&
-          c.name !== "dose" &&
+          !(dosePickerAvailable && c.name === "dose") &&
           c.name !== AUTORESEARCH_COMMAND &&
           c.name !== ASYNC_JOBS_COMMAND &&
           c.name !== SESSION_SPEND_COMMAND &&

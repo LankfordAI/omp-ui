@@ -380,6 +380,26 @@ describe("server-measured occupancy source (issue #1900)", () => {
     expect(h.latest().occupancySource).toBe("estimate");
   });
 
+  it("keeps the pi receiver on a prototype on() method", async () => {
+    const file = writeContextBreakdownExtension(tempLineage());
+    const source = fs.readFileSync(file, "utf8");
+    typecheckGeneratedExtension(file);
+    const output = transpileGeneratedExtension(source, "cjs");
+    const loaded = { exports: {} as { default?: (api: unknown) => void } };
+    Function("module", "exports", output)(loaded, loaded.exports);
+    const handlers = new Map<string, (event: unknown, ctx: Record<string, unknown>) => void>();
+    class Api {
+      constructor(private readonly sink: Map<string, (event: unknown, ctx: Record<string, unknown>) => void>) {}
+      on(event: string, fn: (event: unknown, ctx: Record<string, unknown>) => void): void {
+        this.sink.set(event, fn);
+      }
+      registerCommand(): void {}
+    }
+    loaded.exports.default!(new Api(handlers));
+    expect(handlers.has("turn_end")).toBe(true);
+    expect(handlers.has("session_after_compact")).toBe(true);
+  });
+
   it("uses the baked host version when the extension context has no ompVersion", async () => {
     const file = writeContextBreakdownExtension(tempLineage(), "19.8.14");
     const source = fs.readFileSync(file, "utf8");

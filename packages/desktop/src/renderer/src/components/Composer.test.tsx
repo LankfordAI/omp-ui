@@ -6416,12 +6416,13 @@ describe("Composer /dose preset picker (issue #1905)", () => {
 
   beforeEach(() => doseRun.mockClear());
 
-  it("hides the dose row when supportsDoses is false/absent or the builtin is not advertised", () => {
+  it("keeps the plain advertised /dose row when the model lacks dose support, and hides it when unadvertised", () => {
     for (const overrides of [{ supportsDoses: false }, { supportsDoses: undefined }, { dosePresets: undefined }]) {
       seedDose(overrides);
       renderComposer();
       typeDraft("/");
-      expect(doseRows()).toHaveLength(0);
+      expect(doseRows()).toHaveLength(1);
+      expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).toBeNull();
       act(() => root!.unmount());
       document.body.replaceChildren();
     }

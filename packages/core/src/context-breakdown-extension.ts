@@ -238,7 +238,7 @@ export default function (pi: ExtensionApi) {
   // needed. A runner without event hooks relies on the armed command alone.
   // Session and context boundaries force a fresh snapshot (forced: true) so a
   // previous "server" label never lingers on a new session or after compaction.
-  const on = pi.on;
+  const on = pi.on?.bind(pi);
   if (typeof on === "function") {
     // Register each hook independently: a host that rejects one event name
     // must not disable the remaining boundary republishes.
