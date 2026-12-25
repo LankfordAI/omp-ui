@@ -9,6 +9,8 @@ import { OmpUpdater, type OmpUpdaterDeps } from "./omp-update";
 // No vi.mock("electron") here: omp-update.ts imports only @omp-ui/core and
 // Node — that absence is the structural proof the dialogs are gone (issue #19).
 
+const INSTALLED = MIN_SUPPORTED_OMP;
+
 const tmpDirs: string[] = [];
 function mkTmp(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-omp-updater-"));
@@ -74,7 +76,7 @@ function makeUpdater(overrides: Partial<OmpUpdaterDeps> = {}): MadeUpdater {
     installPath: "/managed/omp",
     autoUpgrade: () => true,
     fetchImpl: registryFetch({ version: "19.9.0" }),
-    runner: async () => "omp/19.8.11",
+    runner: async () => `omp/${INSTALLED}`,
     targetPath: "/managed/bin/omp",
     stampManager: (p) => stamped.push(p),
     ...overrides,
@@ -138,7 +140,7 @@ describe("OmpUpdater.checkNow", () => {
     const pushes = sent.filter((s) => s.state.status === "available");
     expect(pushes).toHaveLength(1);
     expect(pushes[0].channel).toBe("omp:updateState");
-    expect(pushes[0].state.installedVersion).toBe("19.8.11");
+    expect(pushes[0].state.installedVersion).toBe(INSTALLED);
     expect(pushes[0].state.latestVersion).toBe("19.9.0");
     expect(pushes[0].state.installPath).toBe("/managed/omp");
   });
@@ -155,24 +157,24 @@ describe("OmpUpdater.checkNow", () => {
   });
 
   it("stays silent in the background when already current", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.11" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: INSTALLED }) });
     await updater.checkNow(false);
     expect(updater.state.status).toBe("idle");
     expect(statuses()).toEqual(["checking", "idle"]);
   });
 
   it("records the resolved install facts when no update is offered (issue #76)", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.11" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: INSTALLED }) });
     await updater.checkNow(false);
     expect(updater.state.installPath).toBe("/managed/omp");
-    expect(updater.state.installedVersion).toBe("19.8.11");
+    expect(updater.state.installedVersion).toBe(INSTALLED);
   });
 
   it("answers a manual same-version check with up-to-date", async () => {
-    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: "19.8.11" }) });
+    const { updater } = makeUpdater({ fetchImpl: registryFetch({ version: INSTALLED }) });
     await updater.checkNow(true);
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.8.11");
+    expect(updater.state.installedVersion).toBe(INSTALLED);
   });
 
   it("keeps the locally read version when the registry is unreachable", async () => {
@@ -318,7 +320,7 @@ describe("OmpUpdater.download", () => {
       installPath,
       targetPath: target,
       // The installed binary reads fine; the downloaded body is garbage.
-      runner: async (p) => (p === installPath ? "omp/19.8.11" : "garbage"),
+      runner: async (p) => (p === installPath ? `omp/${INSTALLED}` : "garbage"),
       downloadFetchImpl: streamFetch([Buffer.from("captive-portal-html")]),
     });
     await updater.checkNow(false);
@@ -335,7 +337,7 @@ describe("OmpUpdater.download", () => {
 describe("OmpUpdater dismissal reaping (issue #88)", () => {
   it("drops a dismissal the installed omp has caught up to", async () => {
     const { updater, dismissed } = makeUpdater();
-    dismissed.value = MIN_SUPPORTED_OMP; // the runner reports omp/19.8.11
+    dismissed.value = INSTALLED;
     await updater.checkNow(false);
     expect(dismissed.value).toBeNull();
   });
@@ -363,10 +365,11 @@ describe("OmpUpdater dismissal reaping (issue #88)", () => {
       targetPath: target,
       downloadFetchImpl: streamFetch([Buffer.from("#!/bin/sh\n")]),
     });
-    // Newer than the installed 19.8.11 (survives the check), older than the 19.9.0 offer.
-    dismissed.value = "19.8.12";
+    // Newer than the installed floor (survives the check), older than the 19.9.0 offer.
+    const betweenFloorAndOffer = `${INSTALLED.split(".").slice(0, 2).join(".")}.${Number(INSTALLED.split(".")[2]) + 1}`;
+    dismissed.value = betweenFloorAndOffer;
     await updater.checkNow(false);
-    expect(dismissed.value).toBe("19.8.12");
+    expect(dismissed.value).toBe(betweenFloorAndOffer);
     await updater.download();
     expect(updater.state.status).toBe("installed");
     expect(dismissed.value).toBeNull();
@@ -504,24 +507,24 @@ describe("OmpUpdater.probeInstalled and stale-op guards", () => {
     let runnerCalls = 0;
     const { updater } = makeUpdater({
       installPath: "/managed/omp",
-      fetchImpl: registryFetch({ version: "19.8.11" }),
+      fetchImpl: registryFetch({ version: INSTALLED }),
       runner: () => {
         runnerCalls++;
-        return runnerCalls === 1 ? probeGate.promise : Promise.resolve("omp/19.8.11");
+        return runnerCalls === 1 ? probeGate.promise : Promise.resolve(`omp/${INSTALLED}`);
       },
     });
 
     const probe = updater.probeInstalled();
     await updater.checkNow(true);
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.8.11");
+    expect(updater.state.installedVersion).toBe(INSTALLED);
     const pushCountAfterManual = sent.length;
 
     probeGate.resolve("omp/18.0.0");
     await probe;
 
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.8.11");
+    expect(updater.state.installedVersion).toBe(INSTALLED);
     expect(updater.state.belowMinimum).toBe(false);
     expect(sent).toHaveLength(pushCountAfterManual);
   });
@@ -531,21 +534,21 @@ describe("OmpUpdater.probeInstalled and stale-op guards", () => {
     let fetchCalls = 0;
     const { updater } = makeUpdater({
       installPath: "/managed/omp",
-      runner: async () => "omp/19.8.11",
+      runner: async () => `omp/${INSTALLED}`,
       fetchImpl: async (url) => {
         fetchCalls++;
         if (fetchCalls === 1) {
           await bgGate.promise;
           return registryFetch({ version: "19.9.0" })(url);
         }
-        return registryFetch({ version: "19.8.11" })(url);
+        return registryFetch({ version: INSTALLED })(url);
       },
     });
 
     const bg = updater.checkNow(false);
     await updater.checkNow(true);
     expect(updater.state.status).toBe("up-to-date");
-    expect(updater.state.installedVersion).toBe("19.8.11");
+    expect(updater.state.installedVersion).toBe(INSTALLED);
     const pushCountAfterManual = sent.length;
 
     bgGate.resolve();

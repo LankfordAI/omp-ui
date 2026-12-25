@@ -13,6 +13,7 @@ import type {
   PythonCheckSnapshot,
   SessionSummary,
 } from "@omp-ui/core/types";
+import { MIN_SUPPORTED_OMP } from "@omp-ui/core/harness-floor";
 import { backendState } from "../test/fixtures";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -280,7 +281,7 @@ describe("Getting started checklist rows (issue #623)", () => {
     // The live broadcast is the only writer: the row flips without a remount.
     act(() => {
       useStore.setState({
-        ompUpdate: ompUpdateState({ status: "up-to-date", installedVersion: "19.8.11" }),
+        ompUpdate: ompUpdateState({ status: "up-to-date", installedVersion: MIN_SUPPORTED_OMP }),
       });
     });
     expect(buttonWithText("Install")).toBeNull();
@@ -425,7 +426,7 @@ describe("Getting started checklist rows (issue #623)", () => {
 describe("Getting started Python readiness row (issue #671)", () => {
   // The binary row is pinned done so "Check" belongs to the Python row alone.
   const binaryInstalled = {
-    ompUpdate: ompUpdateState({ status: "up-to-date", installedVersion: "19.8.11" }),
+    ompUpdate: ompUpdateState({ status: "up-to-date", installedVersion: MIN_SUPPORTED_OMP }),
   };
 
   it("reads done and names the version on a passing probe", async () => {

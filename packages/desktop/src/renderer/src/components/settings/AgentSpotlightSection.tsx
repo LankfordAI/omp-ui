@@ -82,17 +82,30 @@ export function AgentSpotlightSection({
               {agent}
             </span>
             {isChoice(record[agent]) || !(agent in record) ? (
-              <select
-                aria-label={`Spotlight for ${agent}`}
-                value={record[agent] === true ? "true" : record[agent] === false ? "false" : ""}
-                disabled={pendingWrite}
-                onChange={(event) => pick(agent, event.target.value as SpotlightChoice)}
-                className={FIELD}
-              >
-                <option value="">Inherit</option>
-                <option value="true">On (Spotlight)</option>
-                <option value="false">Off (plain results)</option>
-              </select>
+              <>
+                <select
+                  aria-label={`Spotlight for ${agent}`}
+                  value={record[agent] === true ? "true" : record[agent] === false ? "false" : ""}
+                  disabled={pendingWrite}
+                  onChange={(event) => pick(agent, event.target.value as SpotlightChoice)}
+                  className={FIELD}
+                >
+                  <option value="">Inherit</option>
+                  <option value="true">On (Spotlight)</option>
+                  <option value="false">Off (plain results)</option>
+                </select>
+                {record[agent] === null && (
+                  <button
+                    type="button"
+                    className="font-mono text-xs text-ink-faint underline decoration-dotted"
+                    disabled={pendingWrite}
+                    title={`Click to clear ${agent}'s null clearing marker`}
+                    onClick={() => pick(agent, "")}
+                  >
+                    Clear marker ✕
+                  </button>
+                )}
+              </>
             ) : (
               // A stored value outside boolean|null: remove-only so the bad
               // entry can be cleared in memory. Upstream rejects non-boolean

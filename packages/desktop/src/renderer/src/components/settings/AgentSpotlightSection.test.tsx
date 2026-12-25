@@ -126,11 +126,17 @@ describe("AgentSpotlightSection (issue #1904)", () => {
     });
   });
 
-  it("treats a null clearing marker as Inherit and removes it on Inherit select", async () => {
+  it("treats a null clearing marker as Inherit and clears it with the explicit null button", async () => {
     const commit = vi.fn();
-    mount(spotlightEntry({ reviewer: null, scout: true }), commit);
+    const host = mount(spotlightEntry({ reviewer: null, scout: true }), commit);
     expect(selectFor("reviewer").value).toBe("");
-    await choose(selectFor("reviewer"), "");
+    const clear = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Clear marker ✕",
+    );
+    expect(clear).toBeDefined();
+    await act(async () => {
+      clear!.click();
+    });
     expect(commit).toHaveBeenCalledWith(TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY, { scout: true });
   });
 });
