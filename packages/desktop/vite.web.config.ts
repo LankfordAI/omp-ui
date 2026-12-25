@@ -1,5 +1,5 @@
 import { readdirSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
@@ -28,23 +28,30 @@ function keepWebBundleLiveInWatch(): Plugin {
     },
     writeBundle(_options, bundle) {
       if (!isWatch) return;
-      const assetsDir = join(outDir, "assets");
-      const current = new Set(Object.keys(bundle));
-      let entries: string[];
-      try {
-        entries = readdirSync(assetsDir);
-      } catch {
-        return;
-      }
-      for (const name of entries) {
-        if (!current.has(`assets/${name}`)) {
-          try {
-            rmSync(join(assetsDir, name), { force: true });
-          } catch {
-            // ignore concurrent removal
+      // Vite keys are relative-to-outDir POSIX paths; normalize on both sides.
+      const current = new Set(Object.keys(bundle).map((key) => key.split(sep).join("/")));
+      const prune = (dir: string): void => {
+        let entries;
+        try {
+          entries = readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const full = join(dir, entry.name);
+          const rel = relative(outDir, full).split(sep).join("/");
+          if (entry.isDirectory()) {
+            prune(full);
+          } else if (!current.has(rel)) {
+            try {
+              rmSync(full, { force: true });
+            } catch {
+              // ignore concurrent removal
+            }
           }
         }
-      }
+      };
+      prune(outDir);
     },
   };
 }

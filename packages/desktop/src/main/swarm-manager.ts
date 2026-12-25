@@ -2777,21 +2777,29 @@ export class SwarmManager implements FrameObserver {
     const resumeTargets: SwarmMember[] = [];
     const resumePromises: Promise<void>[] = [];
     for (const target of targets) {
-      // Always use prompt + streamingBehavior: "steer" rather than branching on
-      // isTurnRunning: between omp accepting a prior prompt and emitting agent_start,
-      // isTurnRunning is still false, so a bare prompt is rejected as "Agent is already
-      // processing". streamingBehavior: "steer" steers if busy and starts a turn if idle.
-      const cmd: RpcFrame = {
-        id: `omp-ui-swarm-steer-${post.seq}`,
-        type: "prompt",
-        message,
-        streamingBehavior: "steer",
-      };
+      // For live members, always use prompt + streamingBehavior: "steer" rather than
+      // branching on isTurnRunning: between omp accepting a prior prompt and emitting
+      // agent_start, isTurnRunning is still false, so a bare prompt is rejected as
+      // "Agent is already processing". streamingBehavior: "steer" steers if busy and
+      // starts a turn if idle.
       if (this.deps.isLive(target.tabId)) {
+        const cmd: RpcFrame = {
+          id: `omp-ui-swarm-steer-${post.seq}`,
+          type: "prompt",
+          message,
+          streamingBehavior: "steer",
+        };
         this.sendRpcToMember(target, cmd);
       } else {
+        // A resumed member starts from a cold turn, so it needs a plain prompt
+        // rather than the atomic steer used for live members (#1889 follow-up).
+        const resumeCmd: RpcFrame = {
+          id: `omp-ui-swarm-steer-${post.seq}`,
+          type: "prompt",
+          message,
+        };
         resumeTargets.push(target);
-        resumePromises.push(this.resumeMemberSession(target, [cmd]));
+        resumePromises.push(this.resumeMemberSession(target, [resumeCmd]));
       }
     }
     if (resumePromises.length > 0) {

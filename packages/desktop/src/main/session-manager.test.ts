@@ -11,6 +11,7 @@ import type { KeyCipher, PtyHandle } from "@omp-ui/core";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { CH } from "@omp-ui/core";
 import { SessionManager, type SessionManagerDependencies } from "./session-manager";
+import { MAX_PRE_READY_COMMANDS } from "./live-entry";
 import { resetGoalContinuationModesCache } from "./spawn-config";
 import { WorktreeOps } from "./worktree-ops";
 import * as WarmPool from "./warm-pool";
@@ -14428,5 +14429,129 @@ describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
     expect(manager.rpcSend(tabId, afterReadyCmd)).toBe(true);
     expect(rpc.send).toHaveBeenCalledTimes(1);
     expect(rpc.send).toHaveBeenCalledWith(afterReadyCmd);
+  });
+
+  /** Captures the `initialCommands` resolver for the next spawned RpcClient mock, as #1885's test does. */
+  async function spawnWithCapturedResolver(manager: SessionManager, project: string) {
+    let capturedResolveInitial: (() => object[]) | null = null;
+    RpcClientMock.mockImplementationOnce(function (
+      this: unknown,
+      opts: Core.RpcClientOpts,
+    ) {
+      let deadFlag = false;
+      capturedResolveInitial = () => {
+        if (typeof opts.initialCommands === "function") {
+          const resolved = opts.initialCommands();
+          opts.initialCommands = resolved;
+          return resolved;
+        }
+        return opts.initialCommands ?? [];
+      };
+      const instance = {
+        kill: vi.fn(() => { deadFlag = true; }),
+        send: vi.fn(),
+        arm: vi.fn(),
+        onDeath: () => {},
+        onStderrLine: () => {},
+        stderr: () => {},
+        get armed() { return true; },
+        get dead() { return deadFlag; },
+        exit: (code: number) => opts.onExit(code),
+        frame: (frame: unknown) => {
+          opts.onInputFrame?.(frame as Core.RpcFrame);
+          opts.onFrame(frame as Core.RpcFrame);
+        },
+        inputFrame: (frame: unknown) => opts.onInputFrame?.(frame as Core.RpcFrame),
+        error: (msg: string) => opts.onError(msg),
+      };
+      rpcInstances.push(instance);
+      return instance;
+    } as unknown as typeof Core.RpcClient);
+
+    const { tabId } = await manager.spawn({
+      origin: "new",
+      mode: "rpc-ui",
+      projectCwd: project,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+      advisor: false,
+    });
+    expect(capturedResolveInitial).not.toBeNull();
+    return { tabId, rpc: rpcInstances.at(-1)!, resolveInitial: () => capturedResolveInitial!() };
+  }
+
+  it("keeps commandRailStarted false and preReadyCommands intact when commandsAtReady throws", async () => {
+    const { manager, registry } = setup({ mode: "rpc-ui" });
+    const project = await gitProject(base);
+    registry.addProject(project);
+    const { tabId, resolveInitial } = await spawnWithCapturedResolver(manager, project);
+    const entry = manager["live"].get(tabId)!;
+    expect(entry.kind).toBe("rpc-ui");
+    if (entry.kind !== "rpc-ui") throw new Error("expected rpc-ui entry");
+
+    const steerCmd: Core.RpcFrame = {
+      id: "omp-ui-steer-throws",
+      type: "prompt",
+      message: "Steer before rail",
+      streamingBehavior: "steer",
+    };
+    expect(manager.rpcSend(tabId, steerCmd)).toBe(true);
+    expect(entry.preReadyCommands).toEqual([steerCmd]);
+
+    const spy = vi.spyOn(manager as unknown as { resolveHostToolsFor: (s: unknown) => unknown }, "resolveHostToolsFor")
+      .mockImplementation(() => { throw new Error("host tools exploded"); });
+    try {
+      expect(() => resolveInitial()).toThrow("host tools exploded");
+      expect(entry.commandRailStarted).toBe(false);
+      expect(entry.preReadyCommands).toEqual([steerCmd]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("logs and clears buffered pre-ready commands when the rpc child exits (#1889 follow-up)", async () => {
+    const logs: string[] = [];
+    const { manager, registry } = setup({ mode: "rpc-ui", mainLog: (line) => logs.push(line) });
+    const project = await gitProject(base);
+    registry.addProject(project);
+    const { tabId, rpc } = await spawnWithCapturedResolver(manager, project);
+    const entry = manager["live"].get(tabId)!;
+    expect(entry.kind).toBe("rpc-ui");
+    if (entry.kind !== "rpc-ui") throw new Error("expected rpc-ui entry");
+
+    expect(manager.rpcSend(tabId, {
+      id: "omp-ui-steer-death",
+      type: "prompt",
+      message: "Steer before death",
+      streamingBehavior: "steer",
+    })).toBe(true);
+
+    rpc.exit(1);
+    expect(entry.preReadyCommands).toHaveLength(0);
+    expect(logs.some((line) => line.includes("pre-ready"))).toBe(true);
+  });
+
+  it("caps pre-ready commands at MAX_PRE_READY_COMMANDS and warns once on overflow (#1889 follow-up)", async () => {
+    const logs: string[] = [];
+    const { manager, registry } = setup({ mode: "rpc-ui", mainLog: (line) => logs.push(line) });
+    const project = await gitProject(base);
+    registry.addProject(project);
+    const { tabId } = await spawnWithCapturedResolver(manager, project);
+    const entry = manager["live"].get(tabId)!;
+    expect(entry.kind).toBe("rpc-ui");
+    if (entry.kind !== "rpc-ui") throw new Error("expected rpc-ui entry");
+
+    for (let i = 0; i < MAX_PRE_READY_COMMANDS + 1; i++) {
+      expect(manager.rpcSend(tabId, {
+        id: `omp-ui-steer-${i}`,
+        type: "prompt",
+        message: `Steer ${i}`,
+        streamingBehavior: "steer",
+      })).toBe(true);
+    }
+    expect(entry.preReadyCommands).toHaveLength(MAX_PRE_READY_COMMANDS);
+    expect((entry.preReadyCommands[0] as Core.RpcFrame).id).toBe("omp-ui-steer-1");
+    expect(logs.filter((line) => line.includes("overflow"))).toHaveLength(1);
   });
 });
