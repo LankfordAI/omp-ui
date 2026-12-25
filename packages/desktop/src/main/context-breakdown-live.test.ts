@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
-import { RpcClient, resolveOmpBinary, writeContextBreakdownExtension } from "@omp-ui/core";
+import { RpcClient, readInstalledOmpVersion, resolveOmpBinary, writeContextBreakdownExtension } from "@omp-ui/core";
 import { CONTEXT_BREAKDOWN_COMMAND, CONTEXT_BREAKDOWN_STATUS_KEY, parseContextBreakdown } from "@omp-ui/core/context-breakdown";
 
 /**
@@ -71,7 +71,7 @@ async function waitFor<T>(probe: () => T | undefined, timeoutMs: number, what: s
   }
 }
 
-function spawnScope(): Scope {
+async function spawnScope(): Promise<Scope> {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-breakdown-live-"));
   const project = path.join(base, "proj");
   const lineage = path.join(base, "lin");
@@ -97,7 +97,7 @@ function spawnScope(): Scope {
     lineageDir: lineage,
     ompPath: ompPath!,
     model: "bdprobe/inert",
-    extensions: [writeContextBreakdownExtension(lineage)],
+    extensions: [writeContextBreakdownExtension(lineage, await readInstalledOmpVersion(ompPath!))],
     spawnProcess: (bin, args, extra) => {
       const proc = spawn(bin, args, {
         stdio: ["pipe", "pipe", "pipe"],
@@ -133,7 +133,7 @@ afterEach(async () => {
 
 describe.skipIf(!ompPath)("context-breakdown bridge live (real omp)", () => {
   it("loads the extension, dispatches the command, and publishes a parseable snapshot", { timeout: 180_000 }, async () => {
-    const scope = spawnScope();
+    const scope = await spawnScope();
     disposers.push(() => kill(scope));
     await waitFor(
       () => (scope.frames.some((f) => f.type === "response") ? true : undefined),

@@ -380,6 +380,31 @@ describe("server-measured occupancy source (issue #1900)", () => {
     expect(h.latest().occupancySource).toBe("estimate");
   });
 
+  it("uses the baked host version when the extension context has no ompVersion", async () => {
+    const file = writeContextBreakdownExtension(tempLineage(), "19.8.14");
+    const source = fs.readFileSync(file, "utf8");
+    typecheckGeneratedExtension(file);
+    const output = transpileGeneratedExtension(source, "cjs");
+    const loaded = { exports: {} as { default?: (api: unknown) => void } };
+    Function("module", "exports", output)(loaded, loaded.exports);
+    const handlers = new Map<string, (event: unknown, ctx: Record<string, unknown>) => void>();
+    let command: ((args: string, ctx: Record<string, unknown>) => Promise<void>) | undefined;
+    loaded.exports.default!({
+      on: (event: string, fn: (event: unknown, ctx: Record<string, unknown>) => void) => handlers.set(event, fn),
+      registerCommand: (_name: string, options: { handler: typeof command }) => { command = options.handler; },
+    });
+    const published: PublishedBreakdown[] = [];
+    const ctx = {
+      ui: { setStatus: (key: string, text: string | undefined) => { if (text) published.push(JSON.parse(text) as PublishedBreakdown); } },
+      getContextBreakdown: async () => BREAKDOWN,
+      model: MODEL,
+      sessionManager: { getBranch: () => [assistant({ contextTokens: 70_000, contextTokensSource: "server" })] },
+    };
+    await command!("", ctx);
+    expect(published.at(-1)?.occupancySource).toBe("server");
+    expect(published.at(-1)?.serverMeasuredTokens).toBe(70_000);
+  });
+
   it("registers the remaining boundary handlers when a host rejects one event name", async () => {
     const h = executableExtension(
       { getContextBreakdown: async () => BREAKDOWN, model: MODEL, ompVersion: "19.8.11" },
