@@ -246,10 +246,14 @@ export default function (pi: ExtensionApi) {
   if (typeof on === "function") {
     // Register each hook independently: a host that rejects one event name
     // must not disable the remaining boundary republishes.
-    const safeOn = (event: string, forced: boolean): void => {
+    const safeOn = (event: string, boundary: boolean): void => {
       try {
         on(event, (_event: unknown, ctx: BreakdownContext) => {
-          void publish(ctx, forced).catch(() => {});
+          // Event contexts carry only the ui channel. A session or compaction boundary
+          // invalidates the cached branch, so drop it before the forced
+          // republish; turn_end keeps the cached context for occupancy.
+          if (boundary) lastFullContext = null;
+          void publish(ctx, boundary).catch(() => {});
         });
       } catch {
         /* this host does not advertise this event */

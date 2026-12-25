@@ -411,6 +411,37 @@ describe("server-measured occupancy source (issue #1900)", () => {
     expect(published.at(-1)?.occupancySource).toBe("estimate");
   });
 
+  it("drops the cached context on a ui-only boundary event so a stale server label cannot linger", async () => {
+    const file = writeContextBreakdownExtension(tempLineage(), "19.8.14");
+    const source = fs.readFileSync(file, "utf8");
+    typecheckGeneratedExtension(file);
+    const output = transpileGeneratedExtension(source, "cjs");
+    const loaded = { exports: {} as { default?: (api: unknown) => void } };
+    Function("module", "exports", output)(loaded, loaded.exports);
+    const handlers = new Map<string, (event: unknown, ctx: Record<string, unknown>) => void>();
+    let command: ((args: string, ctx: Record<string, unknown>) => Promise<void>) | undefined;
+    loaded.exports.default!({
+      on: (event: string, fn: (event: unknown, ctx: Record<string, unknown>) => void) => handlers.set(event, fn),
+      registerCommand: (_name: string, options: { handler: typeof command }) => { command = options.handler; },
+    });
+    const published: PublishedBreakdown[] = [];
+    const ui = {
+      setStatus: (key: string, text: string | undefined) => {
+        if (text) published.push(JSON.parse(text) as PublishedBreakdown);
+      },
+    };
+    await command!("", {
+      ui,
+      getContextBreakdown: async () => BREAKDOWN,
+      model: MODEL,
+      sessionManager: { getBranch: () => [assistant({ contextTokens: 70_000, contextTokensSource: "server" })] },
+    });
+    expect(published.at(-1)?.occupancySource).toBe("server");
+    handlers.get("session.compacting")!({}, { ui });
+    for (let i = 0; i < 12; i += 1) await Promise.resolve();
+    expect(published.at(-1)).not.toHaveProperty("occupancySource");
+  });
+
   it("keeps the pi receiver on a prototype on() method", async () => {
     const file = writeContextBreakdownExtension(tempLineage());
     const source = fs.readFileSync(file, "utf8");
