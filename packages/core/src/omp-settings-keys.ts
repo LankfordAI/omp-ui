@@ -582,6 +582,20 @@ export const TASK_AGENT_CACHE_RETENTION_SETTING_GROUP: OmpSettingGroup = {
 };
 
 /**
+ * The omp 19.8.13 per-agent Spotlight overrides record (issue #1904, upstream
+ * #24102): exact spawned-agent name → `true` / `false` (`null` clears a lower
+ * layer). Allowlisted but NOT in OMP_SETTING_GROUPS: a record renders as a
+ * read-only JSON span there (rows.tsx) and is REPLACE-not-merge, so
+ * AgentSpotlightSection owns the editable rows with the whole-record spread
+ * discipline (ADR-0031). An older binary publishes no key, hiding the section.
+ */
+export const TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY = "task.agentSpotlightOverrides";
+export const TASK_AGENT_SPOTLIGHT_OVERRIDES_SETTING_GROUP: OmpSettingGroup = {
+  title: "Per-agent Spotlight",
+  keys: [TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY],
+};
+
+/**
  * The omp 19.4.10 Hindsight conversation tags (issue #1666, upstream #22282):
  * labels synced onto Hindsight conversations; they change neither manual
  * memory writes nor recall. Allowlisted but NOT in MEMORY_SETTING_GROUPS: a
@@ -773,6 +787,12 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // transport: pi-native auth gateways. An older binary publishes the
       // retired key only, so the per-key skip rule hides the row there.
       "providers.deltaTunnel",
+      // omp 19.8.12 (issue #1901, upstream #23405): opt-in extension provider
+      // discovery for omp auth-broker and omp auth-gateway serve. Both are
+      // booleans, default false. Older binaries publish neither key, so the
+      // per-key skip rule hides the rows.
+      "auth.broker.extensions",
+      "auth.gateway.extensions",
     ],
   },
   {
@@ -970,6 +990,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // omp spot run; a Stencil sign-in alone no longer enables them.
       // Plain boolean row; older binaries: per-key skip rule.
       "spotlight.experiment.enabled",
+      // omp 19.8.13 (issue #1904, upstream #24102): keep judge-based `find`
+      // ranking while Spotlight still shapes tool output. Boolean, default
+      // true; PI_SPOTLIGHT_FIND overrides it. Per-key skip rule on older omp.
+      "spotlight.experiment.find",
       // omp 19.8.3 (issue #1836): artifact spill/tail inline windows for
       // bash/eval output (KB, KB, lines; defaults 50 / 20 / 500). Plain
       // number rows; older binaries: per-key skip rule.
@@ -1186,6 +1210,7 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   // page's StringListSettingSection) — both ride the write boundary here
   // rather than through OMP_SETTING_GROUPS.
   ...TASK_AGENT_CACHE_RETENTION_SETTING_GROUP.keys,
+  ...TASK_AGENT_SPOTLIGHT_OVERRIDES_SETTING_GROUP.keys,
   ...HINDSIGHT_CONVERSATION_TAGS_SETTING_GROUP.keys,
   OMP_MODEL_ROLE_STORAGE_KEY,
 ];

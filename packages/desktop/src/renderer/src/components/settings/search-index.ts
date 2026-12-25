@@ -41,6 +41,7 @@ import {
   TOOL_TEXT_TOOL_CALL_MODELS_KEY,
   TOOL_INTERCEPTOR_ENABLED_KEY,
   TOOL_INTERCEPTOR_RULES_KEY,
+  TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY,
   TTS_LOCAL_SPEED_SETTING_KEY,
   UNPAUSED_PROVIDERS_KEY,
 } from "@omp-ui/core/omp-settings-keys";
@@ -199,6 +200,12 @@ const CUSTOM_OMP_KEY_ROUTE: Record<
     subTab: "runtime",
     title: "Text tool call models (tools.textToolCallModels)",
     keywords: ["text", "tools", "in-band", "dangerous", "model", "allowlist", "text-tools"],
+  },
+  [TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY]: {
+    domain: "safety",
+    subTab: "runtime",
+    title: "Per-agent Spotlight (task.agentSpotlightOverrides)",
+    keywords: ["spotlight", "subagent", "override", "agent", "find"],
   },
   [TOOL_INTERCEPTOR_ENABLED_KEY]: {
     domain: "safety",

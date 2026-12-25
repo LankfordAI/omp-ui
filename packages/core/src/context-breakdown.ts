@@ -54,6 +54,13 @@ export interface ContextBreakdownView {
   thresholdTokens: number | null;
   /** Estimated snapcompact wire savings; null while the feature is off. */
   snapcompactSavedTokens: number | null;
+  /** "server" when the last reply's usage reports authoritative server-measured
+   *  occupancy on omp >= 19.8.12, "estimate" when it explicitly reports a
+   *  local estimate, absent when the harness exposes no source information. */
+  occupancySource?: "server" | "estimate";
+  /** Anchored server occupancy from the last reply; present only when
+   *  occupancySource === "server". Not a live total. */
+  serverMeasuredTokens?: number;
   /** Wall-clock ms of the snapshot; the HUD renders staleness from this. */
   fetchedAtMs: number;
 }
@@ -102,6 +109,16 @@ export function parseContextBreakdown(text: string | undefined): ContextBreakdow
           : 0,
     });
   }
+  const occupancySource =
+    record.occupancySource === "server" || record.occupancySource === "estimate"
+      ? record.occupancySource
+      : undefined;
+  const serverMeasuredTokens =
+    typeof record.serverMeasuredTokens === "number" &&
+    Number.isFinite(record.serverMeasuredTokens) &&
+    record.serverMeasuredTokens > 0
+      ? Math.floor(record.serverMeasuredTokens)
+      : undefined;
   return {
     available: true,
     categories,
@@ -117,6 +134,8 @@ export function parseContextBreakdown(text: string | undefined): ContextBreakdow
       typeof record.snapcompactSavedTokens === "number" && Number.isFinite(record.snapcompactSavedTokens)
         ? Math.max(0, Math.floor(record.snapcompactSavedTokens))
         : null,
+    ...(occupancySource !== undefined ? { occupancySource } : {}),
+    ...(occupancySource === "server" && serverMeasuredTokens !== undefined ? { serverMeasuredTokens } : {}),
     fetchedAtMs: num(record.fetchedAtMs),
   };
 }

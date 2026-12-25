@@ -2576,3 +2576,92 @@ describe("SessionHud omp 19.8.3 status fields (#1838)", () => {
     expect(fastBtn!.disabled).toBe(true);
   });
 });
+
+describe("SessionHud server-reported occupancy source (#1900)", () => {
+  const breakdown = (source?: "server" | "estimate"): import("@omp-ui/core/context-breakdown").ContextBreakdownView => ({
+    available: true,
+    categories: [{ id: "messages", label: "Messages", tokens: 40_000 }],
+    usedTokens: 40_000,
+    freeTokens: 160_000,
+    autoCompactBufferTokens: 13_500,
+    contextWindow: 200_000,
+    thresholdTokens: null,
+    snapcompactSavedTokens: null,
+    ...(source === "server" ? { occupancySource: "server" as const, serverMeasuredTokens: 82_000 } : {}),
+    ...(source === "estimate" ? { occupancySource: "estimate" as const } : {}),
+    fetchedAtMs: 0,
+  });
+
+  const compactMedia = (): void => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+  };
+
+  it("shows the server report beside the local gauge, never on the gauge tooltip", () => {
+    compactMedia();
+    useStore.setState({
+      state,
+      tabs: [tabInfo({ tabId: TAB, mode: "rpc-ui", projectCwd: "/p" })],
+      activeTabId: TAB,
+      rpc: {
+        [TAB]: rpcTabState({
+          status: "ready",
+          contextBreakdown: breakdown("server"),
+          session: {
+            ...rpcTabState().session,
+            contextUsage: { tokens: 12_000, contextWindow: 200_000, percent: 6 },
+          },
+        }),
+      },
+      compactSurface: "session-actions",
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    expect(document.body.textContent).toContain("Server-reported at last reply");
+    expect(document.body.textContent).toContain("82K");
+    const meter = host.querySelector<HTMLElement>(".titlebar-context-meter")!;
+    expect(meter.getAttribute("title")).not.toContain("server-measured");
+    expect(meter.getAttribute("title")).not.toContain("Server-reported");
+  });
+
+  it("shows Local estimate only for estimate and no new label when absent", () => {
+    compactMedia();
+    useStore.setState({
+      state,
+      tabs: [tabInfo({ tabId: TAB, mode: "rpc-ui", projectCwd: "/p" })],
+      activeTabId: TAB,
+      rpc: {
+        [TAB]: rpcTabState({
+          status: "ready",
+          contextBreakdown: breakdown("estimate"),
+          session: {
+            ...rpcTabState().session,
+            contextUsage: { tokens: 12_000, contextWindow: 200_000, percent: 6 },
+          },
+        }),
+      },
+      compactSurface: "session-actions",
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+    expect(document.body.textContent).toContain("Local estimate");
+    expect(document.body.textContent).not.toContain("Server-reported at last reply");
+
+    act(() => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: { ...s.rpc[TAB]!, contextBreakdown: breakdown() },
+        },
+      }));
+    });
+    expect(document.body.textContent).not.toContain("Local estimate");
+    expect(document.body.textContent).not.toContain("Server-reported at last reply");
+  });
+});

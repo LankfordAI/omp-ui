@@ -152,6 +152,9 @@ describe.skipIf(!ompPath)("context-breakdown bridge live (real omp)", () => {
     );
     const view = parseContextBreakdown(frame.statusText);
     expect(view, `unparseable snapshot: ${frame.statusText}`).not.toBeNull();
+    // The inert probe model never sends a reply, so no server-measured anchor
+    // exists: the bridge must not claim occupancySource "server" (issue #1900).
+    expect(view!.occupancySource, `unexpected source in ${frame.statusText}`).not.toBe("server");
     if (view!.available) {
       // omp ≥ 19.4.7: the coarse split with a usable window.
       expect(Array.isArray(view!.categories)).toBe(true);

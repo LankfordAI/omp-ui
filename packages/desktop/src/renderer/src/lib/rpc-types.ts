@@ -36,6 +36,10 @@ export interface ModelInfo {
    *  `["priority","ultrafast"]`). Catalog truth; absent on rows omp sends
    *  no tiers for (issue #719). */
   serviceTiers?: string[];
+  /** omp 19.8.13+: host accepts neuron doses (get_available_models Model.supportsDoses). */
+  supportsDoses?: boolean;
+  /** omp 19.8.13+: named presets resolved from catalog compat.dosePresets. */
+  dosePresets?: Record<string, string>;
 }
 
 /** Providers whose models reach a priority-serving tier the session setting
@@ -426,6 +430,15 @@ export function parseModelInfo(value: unknown): ModelInfo | null {
       ? { mode: strField(thinkingRaw, "mode"), efforts: strList(field(thinkingRaw, "efforts")) }
       : null;
   const serviceTiers = strList(field(value, "serviceTiers"));
+  const supportsDoses = boolField(value, "supportsDoses");
+  const compatRaw = field(value, "compat");
+  const dosePresetsRaw =
+    compatRaw !== null && typeof compatRaw === "object"
+      ? field(compatRaw, "dosePresets")
+      : undefined;
+  const dosePresets = parseDosePresets(
+    dosePresetsRaw !== undefined ? dosePresetsRaw : field(value, "dosePresets"),
+  );
   const rawPricingStatus = strField(value, "pricingStatus");
   const pricingStatus =
     rawPricingStatus !== undefined && Object.hasOwn(NON_FIXED_PRICING_STATUSES, rawPricingStatus)
@@ -448,7 +461,20 @@ export function parseModelInfo(value: unknown): ModelInfo | null {
     // Mirror parseCommandList's empty-`aliases` omission: a row without
     // tiers stays byte-identical to a pre-#719 parse.
     serviceTiers: serviceTiers.length > 0 ? serviceTiers : undefined,
+    ...(supportsDoses !== undefined ? { supportsDoses } : {}),
+    ...(dosePresets !== undefined ? { dosePresets } : {}),
   };
+}
+
+/** Accepts only a non-empty string→string record with non-empty keys/values. */
+function parseDosePresets(value: unknown): Record<string, string> | undefined {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.trim() === "" || typeof entry !== "string" || entry.trim() === "") return undefined;
+    out[key] = entry;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** `get_available_models.data.models` — 414 entries, so unparseable rows drop silently. */

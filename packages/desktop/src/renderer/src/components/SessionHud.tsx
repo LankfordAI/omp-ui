@@ -7,7 +7,8 @@ import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
 import { PRECISE_MAX_CORRECTIONS } from "@omp-ui/core/precise";
 import type { LimitsView, QuotaLimitedSummary } from "@omp-ui/core/limits";
-import { ContextBreakdownSection } from "./ContextBreakdown";
+import { ContextBreakdownSection, ServerOccupancyChip } from "./ContextBreakdown";
+import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
 import { supportsClearContext } from "@omp-ui/core/clear-context";
@@ -560,12 +561,15 @@ function ContextCluster({
   markerTokens,
   extendedContext = false,
   showExtendedBadge = false,
+  occupancy,
 }: {
   usage: ContextUsage;
   /** Token count where omp auto-compacts; null/undefined = no notch. */
   markerTokens?: number | null;
   extendedContext?: boolean;
   showExtendedBadge?: boolean;
+  /** Separate server occupancy report; never attached to the local gauge's tooltip. */
+  occupancy?: ContextBreakdownView;
 }) {
   const { window, fraction, percent, marker, exact } = contextReadout(
     usage,
@@ -586,6 +590,7 @@ function ContextCluster({
           Extended
         </Chip>
       )}
+      {occupancy !== undefined && <ServerOccupancyChip breakdown={occupancy} />}
     </div>
   );
 }
@@ -2279,7 +2284,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {computerChip}
           {approvalChip}
           <span className="min-w-0 flex-1" />
-          {usage && <ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} />}
+          {usage && <ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} occupancy={breakdownReady ?? undefined} />}
           {!remoteSurface && <ConsoleToggle tabId={tabId} className="size-11" />}
           {!remoteSurface && <BrowserPaneToggle tabId={tabId} className="size-11" />}
           {!remoteSurface && <DevicePaneToggle tabId={tabId} className="size-11" />}
@@ -2301,7 +2306,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="Private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
                 {computerActive && <div className="flex items-center justify-between gap-3"><Label>Computer</Label><Chip tone="signal" title="Computer use is loaded in this session (/computer)">Active</Chip></div>}
                 {usage ? (
-                  <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} showExtendedBadge /></div>
+                  <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} showExtendedBadge occupancy={breakdownReady ?? undefined} /></div>
                 ) : extendedContext ? (
                   <div className="flex items-center justify-between gap-3"><Label>context</Label><Chip tone="iris" title="Extended context enabled — larger context window active (/extended-context)">Extended</Chip></div>
                 ) : null}

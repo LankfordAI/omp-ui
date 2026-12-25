@@ -6,12 +6,14 @@ import {
   TOOL_TEXT_TOOL_CALL_MODELS_KEY,
   TOOL_INTERCEPTOR_ENABLED_KEY,
   TOOL_INTERCEPTOR_RULES_KEY,
+  TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY,
 } from "@omp-ui/core/omp-settings-keys";
 import { IS_ELECTRON } from "../../lib/platform";
 import { findRecord, sessionCwd, useStore } from "../../store";
 import { CHAT_SCOPE_CWD } from "./catalog";
 import { SkillsScopePanel, ToolsScopePanel } from "../CapabilitiesViewer";
 import { Button, Label, Switch } from "../ui";
+import { AgentSpotlightSection } from "./AgentSpotlightSection";
 import { ApprovalModeSection } from "./ApprovalModeSection";
 import { AuthEncryptSection } from "./AuthEncryptSection";
 import { ComputerControlSection } from "./ComputerControlSection";
@@ -243,6 +245,15 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
             <div data-setting-id={`omp:${TOOL_TEXT_TOOL_CALL_MODELS_KEY}`}>
               <TextToolCallModelsSection
                 entry={byKey.get(TOOL_TEXT_TOOL_CALL_MODELS_KEY)}
+                pendingKey={ctx.pendingKey}
+                commit={ctx.commit}
+              />
+            </div>
+          )}
+          {ompReady && (
+            <div data-setting-id={`omp:${TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY}`}>
+              <AgentSpotlightSection
+                entry={byKey.get(TASK_AGENT_SPOTLIGHT_OVERRIDES_KEY)}
                 pendingKey={ctx.pendingKey}
                 commit={ctx.commit}
               />

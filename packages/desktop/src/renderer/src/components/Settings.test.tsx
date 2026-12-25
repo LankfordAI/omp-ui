@@ -6485,4 +6485,78 @@ describe("Settings omp 19.7.0 rows (#1765)", () => {
       "ollama/deepseek-v4": false,
     });
   });
+
+  it("renders the 19.8.12 auth extension rows and their hints in Providers → Transport (#1901)", async () => {
+    seedTarget("models", "transport", [
+      boolEntry("auth.broker.extensions", false),
+      boolEntry("auth.gateway.extensions", false),
+    ]);
+    await renderSettings();
+
+    expect(document.body.textContent).toContain(
+      "omp auth-broker (serve, login, list) discovers installed plugin",
+    );
+    expect(document.body.textContent).toContain("omp auth-gateway serve loads extension providers");
+    for (const key of ["auth.broker.extensions", "auth.gateway.extensions"]) {
+      const toggle = document.body.querySelector<HTMLElement>(
+        `[role="switch"][aria-label="${key}"]`,
+      );
+      expect(toggle).not.toBeNull();
+      await act(async () => toggle!.click());
+    }
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("auth.broker.extensions", true);
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("auth.gateway.extensions", true);
+  });
+
+  it("renders spotlight.experiment.find in Safety → Runtime and mounts the search-routed per-agent editor (#1904)", async () => {
+    seedTarget("safety", "runtime", [
+      boolEntry("spotlight.experiment.find", true),
+      {
+        key: "task.agentSpotlightOverrides",
+        type: "record",
+        description: "",
+        value: { reviewer: true },
+        globalValue: { reviewer: true },
+        options: null,
+        layer: "global",
+      },
+    ]);
+    await renderSettings();
+
+    expect(document.body.textContent).toContain("PI_SPOTLIGHT_FIND overrides it");
+    const toggle = document.body.querySelector<HTMLElement>(
+      '[role="switch"][aria-label="spotlight.experiment.find"]',
+    );
+    expect(toggle).not.toBeNull();
+    await act(async () => toggle!.click());
+    expect(backendMock.writeOmpSetting).toHaveBeenCalledWith("spotlight.experiment.find", false);
+
+    expect(
+      document.body.querySelector('[data-setting-id="omp:task.agentSpotlightOverrides"]'),
+    ).not.toBeNull();
+    const items = buildSearchIndex("global", {
+      state: backendState(),
+      snapshot: { ...emptyOmpSettings, entries: [
+        boolEntry("spotlight.experiment.find", true),
+        {
+          key: "task.agentSpotlightOverrides",
+          type: "record",
+          description: "",
+          value: {},
+          globalValue: {},
+          options: null,
+          layer: "global",
+        },
+      ] },
+      project: null,
+      isRemote: false,
+      councilEnabled: false,
+      swarmEnabled: false,
+      transcriptScale: 1,
+    });
+    expect(items.find((i) => i.id === "omp:task.agentSpotlightOverrides")).toMatchObject({
+      domain: "safety",
+      subTab: "runtime",
+    });
+  });
 });

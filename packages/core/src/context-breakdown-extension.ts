@@ -52,6 +52,9 @@ interface BreakdownUi {
 interface BreakdownContext {
   ui?: BreakdownUi;
   getContextBreakdown?: () => Promise<unknown> | unknown;
+  model?: unknown;
+  sessionManager?: { getBranch?: () => unknown[] };
+  ompVersion?: unknown;
 }
 
 interface ExtensionApi {
@@ -76,6 +79,76 @@ export default function (pi: ExtensionApi) {
 
   function finite(value: unknown): number | null {
     return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+
+  /** Semver major.minor.patch parse; null when unparseable. */
+  function versionTuple(value: unknown): [number, number, number] | null {
+    if (typeof value !== "string") return null;
+    const parts = value.trim().split(".");
+    if (parts.length < 3) return null;
+    const nums = parts.slice(0, 3).map((part) => Number(part.split("").filter((ch) => ch >= "0" && ch <= "9").join("")));
+    if (nums.some((n) => !Number.isInteger(n) || n < 0)) return null;
+    return [nums[0]!, nums[1]!, nums[2]!];
+  }
+
+  /** omp >= 19.8.12 introduced usage.contextTokensSource and server compaction.
+   *  An unknown version omits the marker rather than claiming 19.8.12 semantics
+   *  on an older binary. */
+  function supportsOccupancySource(ctx: BreakdownContext): boolean {
+    const version = versionTuple(ctx.ompVersion);
+    if (version === null) return false;
+    if (version[0]! > 19) return true;
+    if (version[0]! < 19) return false;
+    if (version[1]! > 8) return true;
+    if (version[1]! < 8) return false;
+    return version[2]! >= 12;
+  }
+
+  /** The authoritative occupancy signal lives on assistant messages in the
+   *  transcript (usage.contextTokens + usage.contextTokensSource), not on
+   *  getContextBreakdown() or fetchUsageReports(). The anchor's contextTokens is
+   *  the server's figure at the last reply, not a live total: the extension
+   *  cannot see omp's private compactionEpoch nor compute post-anchor tail
+   *  additions without omp's tokenizer. */
+  function serverOccupancyOf(
+    ctx: BreakdownContext,
+  ): { source: "server" | "estimate"; tokens?: number } | undefined {
+    if (!supportsOccupancySource(ctx)) return undefined;
+    const model = asRecord(ctx.model);
+    if (typeof model?.provider !== "string" || typeof model?.id !== "string") return undefined;
+    const getBranch = ctx.sessionManager?.getBranch;
+    if (typeof getBranch !== "function") return undefined;
+    let branch: unknown[];
+    try {
+      branch = getBranch();
+    } catch {
+      return undefined;
+    }
+    if (!Array.isArray(branch)) return undefined;
+    // Walk the branch newest-to-oldest. Compaction, reset_boundary, error and
+    // aborted replies all invalidate any older anchor; upstream rejects error
+    // replies unless errorRequiresCompaction === true, which extensions cannot
+    // compute without omp's tokenizer. Only the newest qualifying assistant
+    // message can anchor the occupancy report.
+    for (let i = branch.length - 1; i >= 0; i -= 1) {
+      const entry = asRecord(branch[i]);
+      if (entry === null) continue;
+      if (entry.type === "compaction" || entry.type === "reset_boundary") return undefined;
+      if (entry.type !== "message") continue;
+      const msg = asRecord(entry.message);
+      if (msg === null || msg.role !== "assistant") continue;
+      if (msg.stopReason === "error" || msg.stopReason === "aborted") return undefined;
+      if (msg.provider !== model.provider || msg.model !== model.id) return undefined;
+      const usage = asRecord(msg.usage);
+      const tokens = finite(usage?.contextTokens);
+      const source = usage?.contextTokensSource;
+      if (source === "estimate") return { source: "estimate" };
+      if (source === "server" && tokens !== null && tokens > 0) {
+        return { source: "server", tokens: Math.floor(tokens) };
+      }
+      return undefined;
+    }
+    return undefined;
   }
 
   function publishUnavailable(ui: BreakdownUi | null | undefined, reason: string): void {
@@ -126,20 +199,23 @@ export default function (pi: ExtensionApi) {
       const threshold = finite(breakdown.thresholdTokens);
       const savings = asRecord(breakdown.snapcompact);
       const savedTokens = savings === null ? null : finite(savings.savedTokens);
-      ui.setStatus(
-        STATUS_KEY,
-        JSON.stringify({
-          available: true,
-          categories: categoriesOf(breakdown.categories),
-          usedTokens: finite(breakdown.usedTokens) ?? 0,
-          freeTokens: finite(breakdown.freeTokens) ?? 0,
-          autoCompactBufferTokens: finite(breakdown.autoCompactBufferTokens) ?? 0,
-          contextWindow: finite(breakdown.contextWindow) ?? 0,
-          ...(threshold !== null ? { thresholdTokens: threshold } : {}),
-          ...(savedTokens !== null ? { snapcompactSavedTokens: savedTokens } : {}),
-          fetchedAtMs: lastPublishAtMs,
-        }),
-      );
+      const occupancy = serverOccupancyOf(ctx);
+      const snapshot: Record<string, unknown> = {
+        available: true,
+        categories: categoriesOf(breakdown.categories),
+        usedTokens: finite(breakdown.usedTokens) ?? 0,
+        freeTokens: finite(breakdown.freeTokens) ?? 0,
+        autoCompactBufferTokens: finite(breakdown.autoCompactBufferTokens) ?? 0,
+        contextWindow: finite(breakdown.contextWindow) ?? 0,
+        fetchedAtMs: lastPublishAtMs,
+      };
+      if (threshold !== null) snapshot.thresholdTokens = threshold;
+      if (savedTokens !== null) snapshot.snapcompactSavedTokens = savedTokens;
+      if (occupancy !== undefined) {
+        snapshot.occupancySource = occupancy.source;
+        if (occupancy.tokens !== undefined) snapshot.serverMeasuredTokens = occupancy.tokens;
+      }
+      ui.setStatus(STATUS_KEY, JSON.stringify(snapshot));
     } catch (err) {
       publishUnavailable(ui, "context breakdown read failed: " + String(err));
     } finally {
@@ -155,11 +231,25 @@ export default function (pi: ExtensionApi) {
   // Turn ends republish the gauge readout; the handler's own context carries
   // both the ui channel and the breakdown reader, so no session capture is
   // needed. A runner without event hooks relies on the armed command alone.
+  // Session and context boundaries force a fresh snapshot (forced: true) so a
+  // previous "server" label never lingers on a new session or after compaction.
   if (typeof pi.on === "function") {
     try {
       pi.on("turn_end", (_event: unknown, ctx: BreakdownContext) => {
         void publish(ctx, false).catch(() => {});
       });
+      for (const event of [
+        "session_start",
+        "session_switch",
+        "session_branch",
+        "session.compacting",
+        "session_before_compact",
+        "session_after_compact",
+      ]) {
+        pi.on(event, (_event: unknown, ctx: BreakdownContext) => {
+          void publish(ctx, true).catch(() => {});
+        });
+      }
     } catch {
       /* an event-less runner just keeps the command path */
     }

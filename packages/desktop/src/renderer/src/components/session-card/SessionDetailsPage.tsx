@@ -25,7 +25,7 @@ import {
   type SpendBucket,
 } from "../../lib/spawned-spend";
 import { findRecord, useStore } from "../../store";
-import { ContextBreakdownCluster } from "../ContextBreakdown";
+import { ContextBreakdownCluster, ServerOccupancyChip } from "../ContextBreakdown";
 import { ReorderGrip, Section, type SectionGrip } from "../RailSection";
 import { VaultNotesSection } from "../VaultNotesSection";
 import { Button, Chip, CopyButton, Disclosure, Empty, IconButton, IconPause, IconPlay, IconRefresh, Meter, Switch } from "../ui";
@@ -740,6 +740,7 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
                 </span>
               </div>
             )}
+            {breakdownReady !== null && <ServerOccupancyChip breakdown={breakdownReady} />}
             {extendedContext && (
               <dl className="mt-1">
                 <Row label="Window">

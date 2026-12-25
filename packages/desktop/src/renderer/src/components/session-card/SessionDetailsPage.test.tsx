@@ -724,3 +724,54 @@ describe("Session details context meter and compaction controls", () => {
     expect(contextBlock.textContent).not.toContain("%");
   });
 });
+
+describe("Session details server-reported occupancy source (#1900)", () => {
+  const breakdown = (
+    source?: "server" | "estimate",
+  ): import("@omp-ui/core/context-breakdown").ContextBreakdownView => ({
+    available: true,
+    categories: [{ id: "messages", label: "Messages", tokens: 40_000 }],
+    usedTokens: 40_000,
+    freeTokens: 160_000,
+    autoCompactBufferTokens: 13_500,
+    contextWindow: 200_000,
+    thresholdTokens: null,
+    snapcompactSavedTokens: null,
+    ...(source === "server" ? { occupancySource: "server" as const, serverMeasuredTokens: 82_000 } : {}),
+    ...(source === "estimate" ? { occupancySource: "estimate" as const } : {}),
+    fetchedAtMs: 0,
+  });
+
+  function seed(source?: "server" | "estimate"): void {
+    useStore.setState({
+      state,
+      rpc: {
+        [TAB]: runtime({
+          contextBreakdown: breakdown(source),
+          session: {
+            ...emptySessionRuntime(),
+            contextUsage: { tokens: 12_000, contextWindow: 200_000, percent: 6 },
+          },
+        }),
+      },
+    });
+  }
+
+  it("renders the server report beside the local gauge with distinct token counts", () => {
+    seed("server");
+    renderPage(<SessionDetailsPage tabId={TAB} />);
+    const context = document.body.querySelector('[data-session-block="context"]')!;
+    expect(context.textContent).toContain("12K / 200K");
+    expect(context.textContent).toContain("82K");
+    expect(context.textContent).toContain("Server-reported at last reply");
+    expect(context.textContent).not.toContain("Local estimate");
+  });
+
+  it("renders Local estimate for an explicit estimate and no new label when absent", () => {
+    seed("estimate");
+    renderPage(<SessionDetailsPage tabId={TAB} />);
+    const context = document.body.querySelector('[data-session-block="context"]')!;
+    expect(context.textContent).toContain("Local estimate");
+    expect(context.textContent).not.toContain("Server-reported at last reply");
+  });
+});

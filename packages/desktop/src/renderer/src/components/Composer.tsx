@@ -100,7 +100,7 @@ import { SlashPalette, type SlashPaletteHandle } from "./SlashPalette";
 import type { WorkspaceSelection } from "./WorktreeBranchFields";
 import { QueuedMessageList } from "./QueuedMessageList";
 import { HostRunControls } from "./HostRunControls";
-import { AttachmentButton, Button, Chevron, Chip, Dot, IconButton, IconClose, Label, PerimeterGlow, PerimeterSweep } from "./ui";
+import { AttachmentButton, Button, Chevron, Chip, Dot, IconButton, IconClose, Label, Menu, MenuGroup, MenuItem, PerimeterGlow, PerimeterSweep } from "./ui";
 import { DictationControl, DictationStrip } from "./ComposerDictation";
 import { useDictation } from "../lib/use-dictation";
 import { useDictationHotkey } from "../lib/use-dictation-hotkey";
@@ -160,6 +160,7 @@ export const Composer = memo(function Composer({
   const busy = useStore((s) => s.rpc[tabId]?.busy ?? false);
   const activeTurnKeywords = useStore((s) => s.rpc[tabId]?.activeTurnKeywords ?? NO_KEYWORDS);
   const commands = useStore((s) => s.rpc[tabId]?.commands ?? NO_COMMANDS);
+  const activeModel = useStore((s) => s.rpc[tabId]?.model ?? null);
   // The send button's context ring: same source and math as the gauge chip.
   const contextUsage = useStore((s) => {
     const rpc = s.rpc[tabId];
@@ -209,6 +210,14 @@ export const Composer = memo(function Composer({
   // composer intercepts it and drives omp's native goal command, so omp's own
   // advertised `goal` can never produce a second row for the same action.
   const paletteCommands = useMemo(() => {
+    // Advertised only on omp 19.8.13+; gated further on the active model's
+    // supportsDoses and non-empty dosePresets (issue #1905).
+    const doseCommand =
+      commands.some((c) => c.name === "dose") &&
+      activeModel?.supportsDoses === true &&
+      activeModel.dosePresets !== undefined
+        ? [UI_DOSE_COMMAND]
+        : [];
     const uiEntries: SlashCommandInfo[] = [
       // omp-ui's own entries get their palette copy from the catalog (issue #363).
       { ...UI_NEW_COMMAND, description: "New live session in a new tab" },
@@ -271,6 +280,7 @@ export const Composer = memo(function Composer({
       ...(swarmEnabled && !chat && !isRoutine && !isSwarmWorker
         ? [{ ...UI_SWARM_COMMAND, description: "Start a multi-agent swarm coordinated from this session" }]
         : []),
+      ...doseCommand,
     ];
     const owned = new Set(uiEntries.map((entry) => entry.name));
     return [
@@ -286,6 +296,7 @@ export const Composer = memo(function Composer({
           c.name !== VIBE_COMMAND &&
           c.name !== PRECISE_COMMAND &&
           c.name !== "precise" &&
+          c.name !== "dose" &&
           c.name !== AUTORESEARCH_COMMAND &&
           c.name !== ASYNC_JOBS_COMMAND &&
           c.name !== SESSION_SPEND_COMMAND &&
@@ -295,7 +306,7 @@ export const Composer = memo(function Composer({
           !owned.has(c.name),
       ),
     ];
-  }, [chat, commands, councilEnabled, experimentsEnabled, isRoutine, isSwarmWorker, precise?.available, routinesCommandAllowed, swarmEnabled]);
+  }, [activeModel?.supportsDoses, activeModel?.dosePresets, chat, commands, councilEnabled, experimentsEnabled, isRoutine, isSwarmWorker, precise?.available, routinesCommandAllowed, swarmEnabled]);
   const queued = useStore((s) => {
     const session = s.rpc[tabId]?.session;
     return session ? queueChipCount(session) : 0;
@@ -479,6 +490,9 @@ export const Composer = memo(function Composer({
    */
   const [files, setFiles] = useState<{ list: string[]; truncated: boolean } | null>(null);
   const [queueMenu, setQueueMenu] = useState(false);
+  const [doseMenuOpen, setDoseMenuOpen] = useState(false);
+  const [doseSelected, setDoseSelected] = useState<readonly string[]>([]);
+  const [doseScale, setDoseScale] = useState<"1" | "0.5" | "2">("1");
   /** The draft stash picker (issue #989); shown only over an empty draft. */
   const [stashOpen, setStashOpen] = useState(false);
   /** A stash is reading documents back and persisting; a second chord waits. */
@@ -2078,6 +2092,14 @@ export const Composer = memo(function Composer({
             completion={completion}
             onClose={() => setDismissedFor(paletteKey)}
             onPick={(command, subcommand) => {
+              if (command.name === "dose") {
+                setText("");
+                setDismissedFor(null);
+                setDoseSelected([]);
+                setDoseScale("1");
+                setDoseMenuOpen(true);
+                return;
+              }
               if (subcommand !== undefined) {
                 // `usage` is the subcommand's own argument hint; a required one
                 // (`<name>`) must be typed, an optional one (`[raw]`) can run.
@@ -2273,6 +2295,77 @@ export const Composer = memo(function Composer({
             />
           </div>
 
+          {doseMenuOpen && activeModel?.dosePresets !== undefined && (
+            <div
+              className="animate-pop-up edge-lit absolute bottom-full right-0 z-30 mb-1 max-h-80 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-line-strong bg-overlay p-1"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  setDoseMenuOpen(false);
+                  editor.current?.focus({ preventScroll: true });
+                }
+              }}
+            >
+              <Menu label="Dose presets">
+                <MenuGroup heading="Presets (mix by selecting several)">
+                  {Object.keys(activeModel.dosePresets).map((preset) => (
+                    <MenuItem
+                      key={preset}
+                      checked={doseSelected.includes(preset)}
+                      onSelect={() => {
+                        setDoseSelected((selected) =>
+                          selected.includes(preset) ? selected.filter((name) => name !== preset) : [...selected, preset],
+                        );
+                      }}
+                    >
+                      {preset}
+                    </MenuItem>
+                  ))}
+                </MenuGroup>
+                <MenuGroup heading="Scale">
+                  {(["1", "0.5", "2"] as const).map((scale) => (
+                    <MenuItem
+                      key={scale}
+                      checked={doseScale === scale}
+                      onSelect={() => setDoseScale(scale)}
+                    >
+                      {scale}×
+                    </MenuItem>
+                  ))}
+                </MenuGroup>
+                <MenuItem
+                  onSelect={() => {
+                    setDoseMenuOpen(false);
+                    void runSlashCommand(tabId, "/dose");
+                    editor.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  Show status
+                </MenuItem>
+                <MenuItem
+                  onSelect={() => {
+                    setDoseMenuOpen(false);
+                    void runSlashCommand(tabId, "/dose off");
+                    editor.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  Off
+                </MenuItem>
+                <MenuItem
+                  onSelect={() => {
+                    const args = doseSelected
+                      .map((name) => (doseScale === "1" ? name : `${name}*${doseScale}`))
+                      .join(" ");
+                    setDoseMenuOpen(false);
+                    void runSlashCommand(tabId, args === "" ? "/dose" : `/dose ${args}`);
+                    editor.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  Apply
+                </MenuItem>
+              </Menu>
+            </div>
+          )}
           {!compact && (
           <div className="flex items-center gap-1.5 px-2 pb-1.5 text-xs">
             <ComposerPlusMenu
@@ -2768,6 +2861,14 @@ const UI_COUNCIL_COMMAND: SlashCommandInfo = {
 const UI_COUNCIL_SUBCOMMANDS: { name: string; usage?: string; description: string }[] = [
   { name: "review", usage: "[pr N | REF | FROM..TO]", description: "Council code review with a score per member" },
 ];
+
+/** omp 19.8.13+: visible only when the advertised `dose` builtin and the
+ *  active model's supportsDoses/dosePresets both hold (issue #1905). */
+const UI_DOSE_COMMAND: SlashCommandInfo = {
+  name: "dose",
+  description: "Adjust neuron doses for this model (presets)",
+  source: "omp-ui",
+};
 
 const UI_SWARM_COMMAND: SlashCommandInfo = {
   name: "swarm",
