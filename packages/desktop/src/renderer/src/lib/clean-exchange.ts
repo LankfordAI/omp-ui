@@ -963,7 +963,8 @@ export function buildCleanExchanges({
       pinnedToolItemId,
     );
 
-    const exchangeKey = userRun?.key ?? nonUserRows[0]?.item.id ?? `exchange-${segIndex}`;
+    const exchangeKey =
+      fullBucket[0]?.id ?? userRun?.key ?? nonUserRows[0]?.item.id ?? `exchange-${segIndex}`;
     const blocks: CleanExchangeBlock[] = [];
 
     let pendingEntries: CleanWorkEntry[] = [];

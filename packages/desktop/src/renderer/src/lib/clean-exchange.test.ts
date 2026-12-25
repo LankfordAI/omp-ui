@@ -1467,4 +1467,57 @@ describe("completed assistant replies preserved across continuations (issue #187
     expect(reconciled[0]!.blocks).toBe(prev[0]!.blocks);
     expect(reconciled[0]!.receipt).toBe(prev[0]!.receipt);
   });
+
+  it("keeps truncated leading exchangeKey and pinned block identity stable as tail window slides and on loadOlder", () => {
+    const u1 = user("u1", "Build chart", 1_000);
+    const t1 = tool("t1", "read", { path: "a.ts" }, { timestamp: 2_000 });
+    const t2 = tool("t2", "read", { path: "b.ts" }, { timestamp: 3_000 });
+    const t3 = tool("t3", "read", { path: "c.ts" }, { timestamp: 4_000 });
+    const ui1 = tool(
+      "ui1",
+      "omp-ui_render_ui",
+      { title: "Chart", ui: 'root = Card([TextContent("ok")])' },
+      { timestamp: 5_000 },
+    );
+    const a1 = assistant("a1", "Rendered chart.", { stopReason: "stop", timestamp: 6_000 });
+    const u2 = user("u2", "Follow up", 7_000);
+    const a2 = assistant("a2", "Working...", { streaming: true, timestamp: 8_000 });
+
+    const fullItems: RenderItem[] = [u1, t1, t2, t3, ui1, a1, u2, a2];
+    const buildWindow = (visible: RenderItem[]) =>
+      buildCleanExchanges({
+        items: fullItems,
+        runs: simpleRuns(visible),
+        nestedItems: new Map(),
+        exchangeChanges: new Map(),
+        exchangeAnchors: anchorsFor(visible),
+        turnActive: true,
+        replyWrites: true,
+        narrationEnabled: false,
+        toolCardFollows: new Set(),
+      });
+
+    const slice2 = buildWindow(fullItems.slice(2));
+    const slice3 = buildWindow(fullItems.slice(3));
+    const restored = buildWindow(fullItems);
+
+    expect(slice2[0]!.key).toBe("u1");
+    expect(slice3[0]!.key).toBe("u1");
+    expect(restored[0]!.key).toBe("u1");
+
+    expect(slice2[0]!.blocks[0]!.kind).toBe("work");
+    expect(slice2[0]!.blocks[0]!.key).toBe("u1");
+    expect(slice3[0]!.blocks[0]!.key).toBe("u1");
+    expect(restored[0]!.blocks[0]!.key).toBe("u1");
+
+    const reconciled = reconcileCleanExchanges(slice2, slice3);
+    const prevUi = slice2[0]!.blocks.find((b) => b.kind === "pinned");
+    const nextUi = reconciled[0]!.blocks.find((b) => b.kind === "pinned");
+    const prevReply = slice2[0]!.blocks.find((b) => b.kind === "reply");
+    const nextReply = reconciled[0]!.blocks.find((b) => b.kind === "reply");
+    expect(prevUi).toBeDefined();
+    expect(nextUi).toBe(prevUi);
+    expect(prevReply).toBeDefined();
+    expect(nextReply).toBe(prevReply);
+  });
 });
