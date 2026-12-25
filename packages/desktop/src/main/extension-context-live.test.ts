@@ -139,9 +139,9 @@ describe.skipIf(!ompPath)("extension context contract live (real omp)", () => {
       expect(typeof context.model?.id).toBe("string");
       expect(context.hasGetBranch).toBe(true);
       expect(context.branchIsArray).toBe(true);
-      // omp 19.8.14 does not expose ompVersion on the extension context;
-      // the generated extension receives the host version at spawn time.
-      expect(context.ompVersion).toBeNull();
+      // ompVersion is informational: 19.8.14 omits it, and the generated
+      // extension prefers the host version baked in at spawn time if a future
+      // omp starts advertising the field.
     } finally {
       client.kill();
       await Promise.race([exited.promise, sleep(5_000)]);

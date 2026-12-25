@@ -73,7 +73,7 @@ export function AgentSpotlightSection({
         {layerBadge(entry.layer)}
       </div>
       <p className="mt-0.5 text-sm leading-relaxed text-ink-faint">
-        Per-agent entries for task.agentSpotlightOverrides (omp 19.8.13+): exact subagent name matching only — On (Spotlight) or Off (plain results, judge-based find ranking, no Spotlight compaction) outranks PI_SPOTLIGHT_EXPERIMENT and is not inherited by the agent&apos;s own children. Inherit clears the agent&apos;s entry, including a null lower-layer clearing marker. Edits write the global layer; changes apply to sessions started afterwards.
+        Per-agent entries for task.agentSpotlightOverrides (omp 19.8.13+): exact subagent name matching only — On (Spotlight) or Off (plain results, judge-based find ranking, no Spotlight compaction) outranks PI_SPOTLIGHT_EXPERIMENT and is not inherited by the agent&apos;s own children. Inherit clears the agent&apos;s entry, including a null lower-layer clearing marker. This editor shows and writes the global layer only; a project-layer setting for this key still outranks it and is not editable here. Changes apply to sessions started afterwards.
       </p>
       <div className="mt-1.5 divide-y divide-line-soft">
         {agents.map((agent) => (

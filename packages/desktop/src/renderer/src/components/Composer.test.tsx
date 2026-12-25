@@ -6483,4 +6483,16 @@ describe("Composer /dose preset picker (issue #1905)", () => {
     expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).toBeNull();
     expect(doseRun).not.toHaveBeenCalled();
   });
+
+  it("closes the menu on Escape from the focused editor", () => {
+    seedDose();
+    renderComposer();
+    typeDraft("/dose");
+    act(() => doseRows()[0]!.click());
+    expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).not.toBeNull();
+    const editor = document.body.querySelector<HTMLElement>('[contenteditable="true"]')!;
+    press(editor, "Escape");
+    expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).toBeNull();
+    expect(doseRun).not.toHaveBeenCalled();
+  });
 });

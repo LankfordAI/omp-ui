@@ -1776,6 +1776,12 @@ export const Composer = memo(function Composer({
     }
 
     if (e.key === "Escape") {
+      if (doseMenuOpen) {
+        e.preventDefault();
+        setDoseMenuOpen(false);
+        editor.current?.focus({ preventScroll: true });
+        return;
+      }
       // While recording, Escape discards the take before it means anything
       // else (issue #647).
       if (voice.phase === "recording" || voice.phase === "requesting") {
