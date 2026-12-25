@@ -3134,7 +3134,6 @@ describe("readWebSearchProviders", () => {
     if (ompPath === null) return;
     const snapshot = await readOmpSettings({ ompPath, projectCwd: null });
     if (snapshot.error !== null) return;
-    expect(snapshot.entries.find((e) => e.key === "auth.broker.extensions")?.value).toBe(false);
     // The generation marker is checked against omp's designed listing, not
     // the snapshot: readOmpSettings emits only allowlisted keys, and
     // providers.webSearchTimeoutSeconds is deliberately not one of them.

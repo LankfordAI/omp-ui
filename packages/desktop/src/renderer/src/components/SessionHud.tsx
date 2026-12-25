@@ -2306,7 +2306,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="Private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
                 {computerActive && <div className="flex items-center justify-between gap-3"><Label>Computer</Label><Chip tone="signal" title="Computer use is loaded in this session (/computer)">Active</Chip></div>}
                 {usage ? (
-                  <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} showExtendedBadge occupancy={breakdownReady ?? undefined} /></div>
+                  <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} showExtendedBadge /></div>
                 ) : extendedContext ? (
                   <div className="flex items-center justify-between gap-3"><Label>context</Label><Chip tone="iris" title="Extended context enabled — larger context window active (/extended-context)">Extended</Chip></div>
                 ) : null}

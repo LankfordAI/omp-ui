@@ -327,6 +327,18 @@ describe("server-measured occupancy source (issue #1900)", () => {
     }
   });
 
+  it("calls a prototype getBranch method with its sessionManager receiver intact", async () => {
+    class Manager {
+      readonly branch = [assistant({ contextTokens: 70_000, contextTokensSource: "server" })];
+      getBranch(): unknown[] {
+        return this.branch;
+      }
+    }
+    const h = executableExtension(baseFields(new Manager()));
+    await h.arm();
+    expect(h.latest().occupancySource).toBe("server");
+  });
+
   it("omits the marker on pre-19.8.12 versions and when the version, model, or getBranch is absent", async () => {
     const anchor = branchOf(assistant({ contextTokens: 70_000, contextTokensSource: "server" }));
     for (const fields of [

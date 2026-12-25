@@ -116,22 +116,24 @@ export default function (pi: ExtensionApi) {
     if (!supportsOccupancySource(ctx)) return undefined;
     const model = asRecord(ctx.model);
     if (typeof model?.provider !== "string" || typeof model?.id !== "string") return undefined;
-    const getBranch = ctx.sessionManager?.getBranch;
-    if (typeof getBranch !== "function") return undefined;
-    let branch: unknown[];
+    const manager = ctx.sessionManager;
+    if (manager === null || typeof manager !== "object" || typeof manager.getBranch !== "function") {
+      return undefined;
+    }
+    let entries: unknown[];
     try {
-      branch = getBranch();
+      entries = manager.getBranch();
     } catch {
       return undefined;
     }
-    if (!Array.isArray(branch)) return undefined;
+    if (!Array.isArray(entries)) return undefined;
     // Walk the branch newest-to-oldest. Compaction, reset_boundary, error and
     // aborted replies all invalidate any older anchor; upstream rejects error
     // replies unless errorRequiresCompaction === true, which extensions cannot
     // compute without omp's tokenizer. Only the newest qualifying assistant
     // message can anchor the occupancy report.
-    for (let i = branch.length - 1; i >= 0; i -= 1) {
-      const entry = asRecord(branch[i]);
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = asRecord(entries[i]);
       if (entry === null) continue;
       if (entry.type === "compaction" || entry.type === "reset_boundary") return undefined;
       if (entry.type !== "message") continue;
