@@ -893,35 +893,40 @@ export function createFrameReductionSlice(
           // types for one agent, which keyed the old consecutive-only dedupe
           // wrong and flooded the transcript (issue #62).
           const key = subagentKey(frame);
-          const name =
-            strField(payload, "agent") ??
-            strField(progress, "agent") ??
-            strField(payload, "id") ??
-            "subagent";
-          const status =
-            strField(payload, "status") ?? strField(progress, "status");
-          const label = status
-            ? `subagent ${name}: ${status}`
-            : `subagent ${name}`;
-          // Per-agent marker coalescing: a heartbeat repeats its label
-          // forever, so only a genuine transition stamps a marker — no
-          // matter how several agents' frames interleave. Suppress generic
-          // council markers when a live CouncilChamberCard owns the wave.
-          const markers = new Map(tab.subagentMarkers);
-          if (markers.get(key) !== label) {
-            markers.set(key, label);
-            m.patchRpc(tabId, { subagentMarkers: markers });
-            const suppressCouncilMarker =
-              name === COUNCIL_AGENT &&
-              m.effectiveItems(tabId).some((item) => isCouncilTaskItem(item));
-            if (!suppressCouncilMarker) {
-              m.appendItem(tabId, markerItem(label, "copper"));
+          // subagent_event streams a subagent's own session events ({ id, event })
+          // with no agent/status fields; only lifecycle and progress frames carry
+          // transitions worth stamping into the main transcript.
+          if (type !== "subagent_event") {
+            const name =
+              strField(payload, "agent") ??
+              strField(progress, "agent") ??
+              strField(payload, "id") ??
+              "subagent";
+            const status =
+              strField(payload, "status") ?? strField(progress, "status");
+            const label = status
+              ? `subagent ${name}: ${status}`
+              : `subagent ${name}`;
+            // Per-agent marker coalescing: a heartbeat repeats its label
+            // forever, so only a genuine transition stamps a marker — no
+            // matter how several agents' frames interleave. Suppress generic
+            // council markers when a live CouncilChamberCard owns the wave.
+            const markers = new Map(tab.subagentMarkers);
+            if (markers.get(key) !== label) {
+              markers.set(key, label);
+              m.patchRpc(tabId, { subagentMarkers: markers });
+              const suppressCouncilMarker =
+                name === COUNCIL_AGENT &&
+                m.effectiveItems(tabId).some((item) => isCouncilTaskItem(item));
+              if (!suppressCouncilMarker) {
+                m.appendItem(tabId, markerItem(label, "copper"));
+              }
             }
-          }
-          if (type === "subagent_lifecycle" && status !== undefined) {
-            m.patchRpc(tabId, {
-              subagentRuns: noteSubagentLifecycle(tab.subagentRuns, key, status, Date.now()),
-            });
+            if (type === "subagent_lifecycle" && status !== undefined) {
+              m.patchRpc(tabId, {
+                subagentRuns: noteSubagentLifecycle(tab.subagentRuns, key, status, Date.now()),
+              });
+            }
           }
           // Per-agent buffer for the subagent view and the Agents pane
           // roster (issue #63). Identity return means the frame added

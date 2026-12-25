@@ -5103,4 +5103,67 @@ describe("TranscriptView docked session card right padding", () => {
       el.remove();
     }
   });
+
+  it("keeps the leading truncated exchange and its reply mounted when the Clean-mode tail window slides forward", () => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    const prevState = useStore.getState().state;
+    applyTranscriptStyle("clean");
+    useStore.setState({ state: backendState({ transcriptStyle: "clean" }) });
+
+    const makeTool = (id: string, ts: number): ToolItem => ({
+      kind: "tool",
+      id,
+      toolCallId: id,
+      name: "read",
+      args: { path: `${id}.ts` },
+      status: "done",
+      timestamp: ts,
+    });
+
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "First prompt", timestamp: 1_000 },
+      ...Array.from({ length: 10 }, (_, i) => makeTool(`ex0-t${i}`, 2_000 + i)),
+      {
+        kind: "assistant",
+        id: "a1",
+        text: "First exchange reply",
+        thinking: "",
+        narration: "",
+        streaming: false,
+        stopReason: "stop",
+        timestamp: 3_000,
+      },
+      { kind: "user", id: "u2", text: "Second prompt", timestamp: 4_000 },
+      ...Array.from({ length: 145 }, (_, i) => makeTool(`ex1-t${i}`, 5_000 + i)),
+    ];
+
+    try {
+      act(() => {
+        root.render(<TranscriptView items={items} tabId="tab-window-slide" />);
+      });
+      const exchangeNode = el.querySelector<HTMLElement>('[data-clean-exchange="u1"]');
+      expect(exchangeNode).not.toBeNull();
+      const replyNode = exchangeNode!.querySelector<HTMLElement>('[data-item-id="a1"]');
+      expect(replyNode).not.toBeNull();
+
+      // Append items to slide windowStart forward across Exchange 0's leading tools.
+      const nextItems: RenderItem[] = [
+        ...items,
+        makeTool("ex1-t145", 6_000),
+        makeTool("ex1-t146", 6_001),
+      ];
+      act(() => {
+        root.render(<TranscriptView items={nextItems} tabId="tab-window-slide" />);
+      });
+      expect(el.querySelector<HTMLElement>('[data-clean-exchange="u1"]')).toBe(exchangeNode);
+      expect(exchangeNode!.querySelector<HTMLElement>('[data-item-id="a1"]')).toBe(replyNode);
+    } finally {
+      applyTranscriptStyle(DEFAULT_TRANSCRIPT_STYLE_ID);
+      useStore.setState({ state: prevState });
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
 });

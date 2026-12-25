@@ -8121,4 +8121,97 @@ describe("council subagent subscription escalation and marker suppression", () =
       ),
     ).toBe(true);
   });
+
+  it("does not flip-flop subagentMarkers or append markers on subagent_event while still updating subagentItems", () => {
+    const councilCard: ToolItem = {
+      kind: "tool",
+      id: "council-call-3",
+      toolCallId: "council-call-3",
+      name: "task",
+      args: {
+        context: "omp-ui council review.",
+        tasks: [{ name: "council-gemini", agent: COUNCIL_AGENT, model: "google/gemini-3", task: "review" }],
+      },
+      status: "done",
+      taskAsync: true,
+    };
+    setTab([councilCard]);
+
+    const dispatch = (frame: Record<string, unknown>) =>
+      h.useStore.getState().handleRpcFrame(TAB, frame);
+
+    dispatch({
+      type: "subagent_lifecycle",
+      payload: { id: "council-gemini", agent: COUNCIL_AGENT, status: "started" },
+    });
+    for (let i = 0; i < 3; i += 1) {
+      dispatch({
+        type: "subagent_progress",
+        payload: {
+          index: 0,
+          agent: COUNCIL_AGENT,
+          progress: { id: "council-gemini", status: "running" },
+        },
+      });
+      dispatch({
+        type: "subagent_event",
+        payload: {
+          id: "council-gemini",
+          event: {
+            type: "tool_execution_start",
+            toolCallId: `cg-tool-${i}`,
+            toolName: "read",
+            args: { path: `file-${i}.ts` },
+          },
+        },
+      });
+    }
+
+    const councilTab = h.useStore.getState().rpc[TAB]!;
+    expect(councilTab.items.filter((i) => i.kind === "marker")).toEqual([]);
+    expect(councilTab.subagentMarkers.get("council-gemini")).toBe(
+      `subagent ${COUNCIL_AGENT}: running`,
+    );
+    expect(
+      councilTab.subagentItems["council-gemini"]?.some(
+        (i) => i.kind === "tool" && i.name === "read",
+      ),
+    ).toBe(true);
+
+    // Non-council subagent: genuine lifecycle/progress transitions still stamp
+    // once per state, and interleaved subagent_event never clears the coalescing key.
+    dispatch({
+      type: "subagent_lifecycle",
+      payload: { id: "s1", agent: "scout", status: "started" },
+    });
+    dispatch({
+      type: "subagent_progress",
+      payload: { index: 0, agent: "scout", progress: { id: "s1", status: "running" } },
+    });
+    dispatch({
+      type: "subagent_event",
+      payload: {
+        id: "s1",
+        event: {
+          type: "tool_execution_start",
+          toolCallId: "s1-tool-1",
+          toolName: "read",
+          args: { path: "scout.ts" },
+        },
+      },
+    });
+    dispatch({
+      type: "subagent_progress",
+      payload: { index: 0, agent: "scout", progress: { id: "s1", status: "running" } },
+    });
+
+    const tab = h.useStore.getState().rpc[TAB]!;
+    expect(
+      tab.items.filter((i) => i.kind === "marker").map((i) => (i.kind === "marker" ? i.label : "")),
+    ).toEqual(["subagent scout: started", "subagent scout: running"]);
+    expect(tab.subagentMarkers.get("s1")).toBe("subagent scout: running");
+    expect(
+      tab.subagentItems["s1"]?.some((i) => i.kind === "tool" && i.name === "read"),
+    ).toBe(true);
+  });
 });
