@@ -2000,6 +2000,8 @@ describe("SwarmManager", () => {
     await h.mgr.messageMemberFromUi("tab-coord", worker.memberId, "Try again");
     expect(h.resumed).toHaveLength(1);
     expect(h.resumed[0]!.tabId).toBe(worker.tabId);
+    expect(h.resumed[0]!.initialCommands[0]).toMatchObject({ type: "prompt", message: "Try again" });
+    expect(h.resumed[0]!.initialCommands[0]).not.toHaveProperty("streamingBehavior");
     expect(h.mgr.getDetailByTab("tab-coord")!.meta.members.find((m) => m.handle === "worker")!.state).toBe("waiting");
   });
 

@@ -268,6 +268,7 @@ import type { FrameObserver } from "./frame-observer";
 import {
   createPtyLiveEntry,
   createRpcLiveEntry,
+  MAX_PRE_READY_COMMANDS,
   type LiveEntry,
   type RpcLiveEntry,
   wirePtyData,
@@ -1582,8 +1583,17 @@ export class SessionManager {
     }
   }
 
+  #abandonPreReadyCommands(tabId: string, entry: RpcLiveEntry, reason: string): void {
+    if (entry.preReadyCommands.length === 0 || entry.commandRailStarted) return;
+    this.deps.mainLog?.(
+      `rpcSend: dropping ${entry.preReadyCommands.length} pre-ready command(s) for ${tabId} (${reason})`,
+    );
+    entry.preReadyCommands.length = 0;
+  }
+
   private handleExit(tabId: string, entry: LiveEntry, exitCode: number): void {
     entry.markExited();
+    if (entry.kind === "rpc-ui") this.#abandonPreReadyCommands(tabId, entry, `rpc exit ${exitCode}`);
     if (entry.kind === "rpc-ui") this.hostToolController.forget(entry);
     if (entry.kind === "rpc-ui" && this.live.get(tabId) === entry) {
       try { this.deps.artifacts?.sourceExited({lineageDir: path.resolve(this.deps.getSessionsRoot(), entry.record.lineageDir), runtimeKey: entry.runtimeKey}); }
@@ -3294,9 +3304,10 @@ export class SessionManager {
     }
     const commandsAtReady = (): object[] => {
       const current = this.deps.registry.sessions.find(session => session.tabId === record.tabId);
-      if (current === undefined || this.live.get(record.tabId) !== entry)
+      if (current === undefined || this.live.get(record.tabId) !== entry) {
+        this.#abandonPreReadyCommands(record.tabId, entry, "session replaced or deleted");
         throw new Error("session was replaced or deleted before protocol readiness");
-      entry.commandRailStarted = true;
+      }
       const resolved = this.resolveHostToolsFor(current);
       entry.sessionToolAccess = resolved.sessionAccess;
       entry.projectToolAccess = resolved.projectAccess;
@@ -3332,14 +3343,6 @@ export class SessionManager {
           commands.push(...queuedAfterReap);
         } else {
           for (const deferred of queuedAfterReap) this.holdModelCommand(record.tabId, entry, deferred);
-        }
-      }
-      const preReady = entry.preReadyCommands.splice(0);
-      if (preReady.length > 0) {
-        if (entry.modelHold === null) {
-          commands.push(...preReady);
-        } else {
-          for (const deferred of preReady) this.holdModelCommand(record.tabId, entry, deferred);
         }
       }
       const artifactsOn =
@@ -3408,6 +3411,18 @@ export class SessionManager {
       for (const command of commands) {
         if (isObject(command) && MODEL_HOLD_COMMANDS.has(String(command.type)) && typeof command.message === "string")
           this.admitArtifactPrompt(record.tabId, command.message);
+      }
+      // Only after the entire boot rail resolved: RpcClient.#startCommandRail calls
+      // #fatal if anything above throws, so the command rail never starts on that
+      // path and buffered frames must remain parked rather than be stranded.
+      entry.commandRailStarted = true;
+      const preReady = entry.preReadyCommands.splice(0);
+      if (preReady.length > 0) {
+        if (entry.modelHold === null) {
+          commands.push(...preReady);
+        } else {
+          for (const deferred of preReady) this.holdModelCommand(record.tabId, entry, deferred);
+        }
       }
       return commands;
     };
@@ -5862,6 +5877,15 @@ export class SessionManager {
           typeof cmd.message === "string" &&
           cmd.message.startsWith(FLEET_WAKE_COMMAND_PREFIX);
         if ((isTurnCommand || isSwarmWakeCommand) && !entry.rpc.dead && !entry.commandRailStarted) {
+          if (entry.preReadyCommands.length >= MAX_PRE_READY_COMMANDS) {
+            entry.preReadyCommands.shift();
+            if (!entry.preReadyOverflowWarned) {
+              entry.preReadyOverflowWarned = true;
+              this.deps.mainLog?.(
+                `rpcSend: pre-ready command buffer overflow for ${tabId} (cap ${MAX_PRE_READY_COMMANDS}, dropping oldest)`,
+              );
+            }
+          }
           entry.preReadyCommands.push(cmd);
           return true;
         }

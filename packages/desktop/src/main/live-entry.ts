@@ -13,6 +13,9 @@ import type {
 
 const NOOP_DETACH_PTY_DATA = (): void => {};
 
+/** Ceiling on turn/wake frames parked in `RpcLiveEntry.preReadyCommands` before protocol readiness (#1889 follow-up). */
+export const MAX_PRE_READY_COMMANDS = 4096;
+
 export interface LiveEntryBase {
   record: OwnedSessionRecord;
   /** Suppresses this process's exit — set for a mode-switch kill, a delete, a hibernation, and the quit-time killAll. */
@@ -92,6 +95,8 @@ export interface RpcLiveEntry extends LiveEntryBase {
   commandRailStarted: boolean;
   /** Turn/wake commands sent via `rpcSend` before `commandsAtReady`; drained after `#pendingResumeCommands`. */
   readonly preReadyCommands: RpcFrame[];
+  /** True once `preReadyCommands` has overflowed and emitted its one warning for this incarnation. */
+  preReadyOverflowWarned: boolean;
 }
 
 export type LiveEntry = PtyLiveEntry | RpcLiveEntry;
@@ -161,6 +166,7 @@ export function createRpcLiveEntry(
     launchedMcpDisabledKey: "",
     commandRailStarted: false,
     preReadyCommands: [],
+    preReadyOverflowWarned: false,
   };
 }
 
