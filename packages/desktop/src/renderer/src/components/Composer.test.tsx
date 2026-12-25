@@ -6423,6 +6423,9 @@ describe("Composer /dose preset picker (issue #1905)", () => {
       typeDraft("/");
       expect(doseRows()).toHaveLength(1);
       expect(document.body.querySelector('[role="menu"][aria-label="Dose presets"]')).toBeNull();
+      act(() => doseRows()[0]!.click());
+      expect(doseRun).toHaveBeenCalledWith(TAB, "/dose");
+      doseRun.mockClear();
       act(() => root!.unmount());
       document.body.replaceChildren();
     }

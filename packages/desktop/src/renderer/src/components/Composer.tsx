@@ -209,14 +209,14 @@ export const Composer = memo(function Composer({
   // The goal family is UI-owned the same way (issue #381, ADR-0046): the
   // composer intercepts it and drives omp's native goal command, so omp's own
   // advertised `goal` can never produce a second row for the same action.
+  // Advertised only on omp 19.8.13+; the picker replaces the plain row only
+  // when the active model supports doses, so otherwise the advertised row
+  // stays available (issue #1905).
+  const dosePickerAvailable =
+    commands.some((c) => c.name === "dose") &&
+    activeModel?.supportsDoses === true &&
+    activeModel.dosePresets !== undefined;
   const paletteCommands = useMemo(() => {
-    // Advertised only on omp 19.8.13+; the picker replaces the plain row only
-    // when the active model supports doses, so otherwise the advertised row
-    // stays available (issue #1905).
-    const dosePickerAvailable =
-      commands.some((c) => c.name === "dose") &&
-      activeModel?.supportsDoses === true &&
-      activeModel.dosePresets !== undefined;
     const doseCommand = dosePickerAvailable ? [UI_DOSE_COMMAND] : [];
     const uiEntries: SlashCommandInfo[] = [
       // omp-ui's own entries get their palette copy from the catalog (issue #363).
@@ -306,7 +306,7 @@ export const Composer = memo(function Composer({
           !owned.has(c.name),
       ),
     ];
-  }, [activeModel?.supportsDoses, activeModel?.dosePresets, chat, commands, councilEnabled, experimentsEnabled, isRoutine, isSwarmWorker, precise?.available, routinesCommandAllowed, swarmEnabled]);
+  }, [dosePickerAvailable, chat, commands, councilEnabled, experimentsEnabled, isRoutine, isSwarmWorker, precise?.available, routinesCommandAllowed, swarmEnabled]);
   const queued = useStore((s) => {
     const session = s.rpc[tabId]?.session;
     return session ? queueChipCount(session) : 0;
@@ -2098,7 +2098,7 @@ export const Composer = memo(function Composer({
             completion={completion}
             onClose={() => setDismissedFor(paletteKey)}
             onPick={(command, subcommand) => {
-              if (command.name === "dose") {
+              if (command.name === "dose" && dosePickerAvailable) {
                 setText("");
                 setDismissedFor(null);
                 setDoseSelected([]);

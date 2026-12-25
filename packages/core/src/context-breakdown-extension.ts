@@ -73,6 +73,9 @@ export default function (pi: ExtensionApi) {
   let publishing = false;
   let pending = false;
   let lastPublishAtMs = 0;
+  /** omp's event contexts carry only the ui channel; cache the last full
+   *  command context so turn-end republishes can still compute occupancy. */
+  let lastFullContext: BreakdownContext | null = null;
 
   function asRecord(value: unknown): Record<string, unknown> | null {
     return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -181,6 +184,7 @@ export default function (pi: ExtensionApi) {
   }
 
   async function publish(ctx: BreakdownContext, forced: boolean): Promise<void> {
+    if (ctx.model !== undefined || ctx.sessionManager !== undefined) lastFullContext = ctx;
     const ui = ctx.ui;
     if (ui === null || ui === undefined) return;
     if (publishing) {
@@ -204,7 +208,7 @@ export default function (pi: ExtensionApi) {
       const threshold = finite(breakdown.thresholdTokens);
       const savings = asRecord(breakdown.snapcompact);
       const savedTokens = savings === null ? null : finite(savings.savedTokens);
-      const occupancy = serverOccupancyOf(ctx);
+      const occupancy = serverOccupancyOf(lastFullContext ?? ctx);
       const snapshot: Record<string, unknown> = {
         available: true,
         categories: categoriesOf(breakdown.categories),
