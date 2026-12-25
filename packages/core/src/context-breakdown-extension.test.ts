@@ -41,7 +41,10 @@ interface Harness {
   latest: () => PublishedBreakdown;
 }
 
-function executableExtension(ctxFields: Record<string, unknown>): Harness {
+function executableExtension(
+  ctxFields: Record<string, unknown>,
+  options: { rejectEvents?: readonly string[] } = {},
+): Harness {
   const file = writeContextBreakdownExtension(tempLineage());
   const source = fs.readFileSync(file, "utf8");
   typecheckGeneratedExtension(file);
@@ -64,6 +67,7 @@ function executableExtension(ctxFields: Record<string, unknown>): Harness {
   };
   factory({
     on: (event: string, fn: (event: unknown, ctx: Record<string, unknown>) => void): void => {
+      if (options.rejectEvents?.includes(event)) throw new Error("unknown event: " + event);
       handlers.set(event, fn);
     },
     registerCommand: (name: string, options: { handler: typeof handler }): void => {
@@ -374,5 +378,15 @@ describe("server-measured occupancy source (issue #1900)", () => {
       sessionManager: { getBranch: () => branch },
     });
     expect(h.latest().occupancySource).toBe("estimate");
+  });
+
+  it("registers the remaining boundary handlers when a host rejects one event name", async () => {
+    const h = executableExtension(
+      { getContextBreakdown: async () => BREAKDOWN, model: MODEL, ompVersion: "19.8.11" },
+      { rejectEvents: ["session_start", "session_switch", "session_branch"] },
+    );
+    await h.arm();
+    await h.fireEvent("session_after_compact", { ompVersion: "19.8.11" });
+    expect(h.latest().available).toBe(true);
   });
 });

@@ -235,25 +235,29 @@ export default function (pi: ExtensionApi) {
   // needed. A runner without event hooks relies on the armed command alone.
   // Session and context boundaries force a fresh snapshot (forced: true) so a
   // previous "server" label never lingers on a new session or after compaction.
-  if (typeof pi.on === "function") {
-    try {
-      pi.on("turn_end", (_event: unknown, ctx: BreakdownContext) => {
-        void publish(ctx, false).catch(() => {});
-      });
-      for (const event of [
-        "session_start",
-        "session_switch",
-        "session_branch",
-        "session.compacting",
-        "session_before_compact",
-        "session_after_compact",
-      ]) {
-        pi.on(event, (_event: unknown, ctx: BreakdownContext) => {
-          void publish(ctx, true).catch(() => {});
+  const on = pi.on;
+  if (typeof on === "function") {
+    // Register each hook independently: a host that rejects one event name
+    // must not disable the remaining boundary republishes.
+    const safeOn = (event: string, forced: boolean): void => {
+      try {
+        on(event, (_event: unknown, ctx: BreakdownContext) => {
+          void publish(ctx, forced).catch(() => {});
         });
+      } catch {
+        /* this host does not advertise this event */
       }
-    } catch {
-      /* an event-less runner just keeps the command path */
+    };
+    safeOn("turn_end", false);
+    for (const event of [
+      "session_start",
+      "session_switch",
+      "session_branch",
+      "session.compacting",
+      "session_before_compact",
+      "session_after_compact",
+    ]) {
+      safeOn(event, true);
     }
   }
 
