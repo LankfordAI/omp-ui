@@ -48,6 +48,7 @@ import {
   TTS_LOCAL_SPEED_SETTING_KEY,
   STATUS_LINE_SEGMENT_OPTIONS_KEY,
   TOOL_APPROVAL_POLICIES_KEY,
+  TOOL_TEXT_TOOL_CALL_MODELS_KEY,
   TOOL_INTERCEPTOR_ENABLED_KEY,
   TOOL_INTERCEPTOR_RULES_KEY,
   UNPAUSED_PROVIDERS_KEY,
@@ -74,6 +75,7 @@ import { ToolInterceptorSection } from "./ToolInterceptorSection";
 import { StringListSettingSection } from "./StringListSettingSection";
 import { ContinueShortcutsSection } from "./ContinueShortcutsSection";
 import { EffortCeilingsSection } from "./EffortCeilingsSection";
+import { TextToolCallModelsSection } from "./TextToolCallModelsSection";
 import { AgentMcpSection } from "./AgentMcpSection";
 import { AgentCacheRetentionSection } from "./AgentCacheRetentionSection";
 
@@ -212,12 +214,12 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp 19.8.2 (issue #1827, #1828): mid-run message target.
   steeringTarget:
     "Where messages sent while the agent is working go: steer (default) delivers them directly to the main agent; aside routes them to a /btw side turn that answers beside the transcript and passes any refocus instruction to main. Applies to both terminal tabs and native transcript sessions (explicit Steer/Queue controls still override per message).",
-  // omp 19.8.2 (issue #1827): text-based tool call parsing gate.
+  // omp 19.8.2 (issue #1827), flipped in omp 19.8.12 (issue #1899): text-based tool call parsing gate.
   "tools.textToolCalls":
-    "When off, reports every text-based tool call as failed without running it and automatically disables inline edit recovery. Changes apply to sessions started afterwards.",
+    "Default off in omp 19.8.12+: reports every text-written tool call as failed without running it, and the first attempt asks whether to dangerously enable text tool calls for that model for good. tools.textToolCallModels overrides this per provider/model-id, and /text-tools on|off|reset|status manages the current model. true allows text tool calls for every model on hosts without known native tool calls; false refuses silently without asking. Project settings cannot turn them on, and hosts with known native tool calls never allow them. Changes apply to sessions started afterwards.",
   // omp 19.8.2 (issue #1827): inline edit recovery for text-tool-call models.
   "edit.recoverInlineEdits":
-    "Recovers inline edits emitted in text by models that use text tool calls (default on). Automatically disabled when tools.textToolCalls is off. Changes apply to sessions started afterwards.",
+    "Recovers inline edits emitted in text by models that use text tool calls (default on). Follows tools.textToolCalls and the per-model allowlist: inline edit payloads written as text only run when the model's text tool calls are allowed. Changes apply to sessions started afterwards.",
   // omp 19.8.2 (issue #1827): MCP server namespacing threshold.
   "mcp.namespaceThreshold":
     "MCP servers exposing more tools than this threshold (default 12) present as one mcp-<server> Bash command with subcommands and an eval namespace instead of one command per tool. Changes apply to sessions started afterwards.",
@@ -514,6 +516,12 @@ export function OmpPage({
 
       <EffortCeilingsSection
         entry={byKey.get(TASK_MAX_EFFORT_BY_MODEL_KEY)}
+        pendingKey={pendingKey}
+        commit={commit}
+      />
+
+      <TextToolCallModelsSection
+        entry={byKey.get(TOOL_TEXT_TOOL_CALL_MODELS_KEY)}
         pendingKey={pendingKey}
         commit={commit}
       />

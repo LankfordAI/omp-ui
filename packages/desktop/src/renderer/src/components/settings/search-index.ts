@@ -38,6 +38,7 @@ import {
   SPEECH_SPEED_SETTING_KEY,
   STATUS_LINE_SEGMENT_OPTIONS_KEY,
   TOOL_APPROVAL_POLICIES_KEY,
+  TOOL_TEXT_TOOL_CALL_MODELS_KEY,
   TOOL_INTERCEPTOR_ENABLED_KEY,
   TOOL_INTERCEPTOR_RULES_KEY,
   TTS_LOCAL_SPEED_SETTING_KEY,
@@ -192,6 +193,12 @@ const CUSTOM_OMP_KEY_ROUTE: Record<
     subTab: "approvals",
     title: "Restricted folders (tools.restrictedFolders)",
     keywords: ["restricted", "folders", "directories", "guard", "safety"],
+  },
+  [TOOL_TEXT_TOOL_CALL_MODELS_KEY]: {
+    domain: "safety",
+    subTab: "runtime",
+    title: "Text tool call models (tools.textToolCallModels)",
+    keywords: ["text", "tools", "in-band", "dangerous", "model", "allowlist", "text-tools"],
   },
   [TOOL_INTERCEPTOR_ENABLED_KEY]: {
     domain: "safety",

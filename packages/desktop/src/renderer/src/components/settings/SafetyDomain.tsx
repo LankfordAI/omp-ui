@@ -3,6 +3,7 @@ import {
   AUTH_ENCRYPT_KEY,
   RESTRICTED_FOLDERS_KEY,
   TOOL_APPROVAL_POLICIES_KEY,
+  TOOL_TEXT_TOOL_CALL_MODELS_KEY,
   TOOL_INTERCEPTOR_ENABLED_KEY,
   TOOL_INTERCEPTOR_RULES_KEY,
 } from "@omp-ui/core/omp-settings-keys";
@@ -24,6 +25,7 @@ import {
 } from "./omp-helpers";
 import { RestrictedFoldersSection } from "./RestrictedFoldersSection";
 import { Row } from "./rows";
+import { TextToolCallModelsSection } from "./TextToolCallModelsSection";
 import { ToolInterceptorSection } from "./ToolInterceptorSection";
 
 export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
@@ -236,6 +238,15 @@ export function SafetyDomain({ ctx }: { ctx: DomainViewContext }) {
               pendingKey={ctx.pendingKey}
               commit={ctx.commit}
             />
+          )}
+          {ompReady && (
+            <div data-setting-id={`omp:${TOOL_TEXT_TOOL_CALL_MODELS_KEY}`}>
+              <TextToolCallModelsSection
+                entry={byKey.get(TOOL_TEXT_TOOL_CALL_MODELS_KEY)}
+                pendingKey={ctx.pendingKey}
+                commit={ctx.commit}
+              />
+            </div>
           )}
           <div className="mt-1 flex flex-wrap items-center justify-between gap-3 px-4 py-3">
             <p className="text-xs text-ink-faint">

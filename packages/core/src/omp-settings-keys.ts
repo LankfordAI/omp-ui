@@ -513,6 +513,21 @@ export const TASK_EFFORT_CEILINGS_SETTING_GROUP: OmpSettingGroup = {
 };
 
 /**
+ * The omp 19.8.12 per-model text tool call allowlist (issue #1899):
+ * `tools.textToolCallModels`, a global/overlay/runtime-authority-only record
+ * of `provider/model-id` → boolean allow/refuse overriding `tools.textToolCalls`
+ * (project settings cannot enable it). Allowlisted but NOT in
+ * OMP_SETTING_GROUPS: a record renders as a read-only JSON span there and is
+ * REPLACE-not-merge (ADR-0031), so TextToolCallModelsSection owns the editable
+ * rows with whole-record spread writes from `globalValue`.
+ */
+export const TOOL_TEXT_TOOL_CALL_MODELS_KEY = "tools.textToolCallModels";
+export const TEXT_TOOL_CALL_MODELS_SETTING_GROUP: OmpSettingGroup = {
+  title: "Text tool call models",
+  keys: [TOOL_TEXT_TOOL_CALL_MODELS_KEY],
+};
+
+/**
  * The omp 19.4.8 continue shortcuts (issue #1616, upstream #22034): which of
  * the `.` and `c` submitted texts resume the agent instead of sending a
  * message (`[".", "c"]` by default; `[]` sends both as normal messages).
@@ -879,12 +894,14 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       "edit.mode",
       EDIT_MAGIC_MODEL_KEY,
       // omp 19.8.2 (issue #1827): boolean, default true. Recovers inline edits
-      // emitted in text by models using text tool calls; disabled automatically
-      // when tools.textToolCalls is off.
+      // emitted in text by models using text tool calls; follows
+      // tools.textToolCalls and the per-model allowlist below.
       "edit.recoverInlineEdits",
-      // omp 19.8.2 (issue #1827): boolean, default true. Off reports every
-      // text-based tool call as failed without running it and disables inline
-      // edit recovery.
+      // omp 19.8.2 (issue #1827), flipped in omp 19.8.12 (issue #1899):
+      // boolean, default false. Off reports every text-based tool call as
+      // failed without running it; per-model overrides in
+      // tools.textToolCallModels win when present, and both keys are
+      // global/overlay/runtime authority only (no project layer).
       "tools.textToolCalls",
       "todo.midRunNudges",
       "todo.backend",
@@ -1155,6 +1172,7 @@ export const OMP_SETTING_KEYS: readonly string[] = [
   ...MCP_SERVER_ROSTER_SETTING_GROUP.keys,
   ...EVAL_ENV_PASSTHROUGH_SETTING_GROUP.keys,
   ...TASK_EFFORT_CEILINGS_SETTING_GROUP.keys,
+  ...TEXT_TOOL_CALL_MODELS_SETTING_GROUP.keys,
   // omp 19.4.8 (issue #1616): the continue-shortcut roster — a dedicated
   // section, so it rides the write boundary here rather than through
   // OMP_SETTING_GROUPS.
