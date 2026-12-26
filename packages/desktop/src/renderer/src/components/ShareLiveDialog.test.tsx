@@ -224,4 +224,24 @@ describe("ShareLiveDialog native share routing", () => {
     expect(useStore.getState().nativeShareDialogTab).toBeNull();
     expect(useStore.getState().shareLiveTab).toBeNull();
   });
+
+  it("shows native eligibility reason instead of PTY-only copy when a native tab is private", async () => {
+    const privState = eligibleState();
+    privState.projects[0]!.sessions[0]!.private = true;
+    useStore.setState({
+      state: privState,
+      remote: {
+        status: "listening", enabled: true, bind: "localhost", port: 1234,
+        tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "t",
+        hasPassword: false, urls: ["http://127.0.0.1:1234/"], tokenUrls: [],
+        webBundleMissing: false, error: null,
+      },
+      tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
+      nativeShares: [],
+    });
+    await render();
+    expect(text()).toContain("Share live session");
+    expect(text()).not.toContain("Live sharing needs a terminal tab");
+    expect(text()).toContain("non-private");
+  });
 });

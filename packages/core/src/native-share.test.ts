@@ -1,199 +1,351 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { CH } from "./backend-channels";
 import {
+  GUEST_ALLOWED_EVENTS,
+  GUEST_CONTROL_NOTIFIES,
+  GUEST_MAX_MESSAGE_CHARS,
+  GUEST_READ_CHANNELS,
   authorizeGuestChannelTable,
   parseGuestDisplayName,
   projectStateForGuest,
+  sanitizeGuestRpcCommand,
+  toGuestView,
+  type ChannelTableShape,
   type GuestSessionResolver,
   type NativeShareGuestAuth,
 } from "./native-share";
-import type { BackendState } from "./types";
+import type { BackendState, ProjectRecord, SessionSummary } from "./types";
 
 const GUEST: NativeShareGuestAuth = {
   kind: "guest",
-  guestId: "guest-1",
-  shareId: "share-1",
-  tabId: "tab-1",
+  guestId: "g-1",
+  shareId: "s-1",
+  tabId: "tab-shared",
   role: "viewer",
   displayName: "Alex",
-  hostLabel: "devbox",
-  credentialDigest: "digest",
+  hostLabel: "workstation",
+  credentialDigest: "deadbeef",
 };
 
-const ELIGIBLE: GuestSessionResolver = () => ({
-  live: true,
-  owned: true,
-  local: true,
-  private: false,
-  chat: false,
-  mode: "rpc",
-});
+const ELIGIBLE: GuestSessionResolver = (tabId) =>
+  tabId === "tab-shared"
+    ? { live: true, owned: true, local: true, private: false, chat: false, mode: "rpc" }
+    : null;
 
-function table() {
-  const calls: Array<{ side: "request" | "notify"; channel: string; args: unknown[] }> = [];
-  const request: Record<string, (...args: unknown[]) => unknown> = {};
-  const notify: Record<string, (...args: unknown[]) => void> = {};
-  for (const channel of [
-    "state:get", "rpc:getState", "rpc:getMessages", "plan:read", "session:readDiff",
-    "session:readDiffStat", "session:readFileLines", "settings:setNativeSharingEnabled",
-    "session:delete", "agents:get", "fleet:discoverPeers",
-  ]) {
-    request[channel] = (...args: unknown[]) => {
-      calls.push({ side: "request", channel, args });
-      return channel === "state:get" ? { full: true } : { ok: channel };
-    };
-  }
-  for (const channel of [
-    "rpc:send", "tab:viewed", "browser-pane:subscribe", "pty:write", "browser-pane:input",
-  ]) {
-    notify[channel] = (...args: unknown[]) => {
-      calls.push({ side: "notify", channel, args });
-    };
-  }
-  return { table: { request, notify }, calls };
+function fakeTable() {
+  const calls: string[] = [];
+  const table: ChannelTableShape = {
+    request: {
+      "state:get": () => { calls.push("state:get"); return { ok: true }; },
+      "plan:read": (tabId: unknown) => { calls.push(`plan:read:${String(tabId)}`); return "plan"; },
+      "session:spawn": () => { calls.push("session:spawn"); return "spawned"; },
+      "project:add": () => { calls.push("project:add"); return "added"; },
+      "settings:setNativeSharingEnabled": () => { calls.push("settings:setNativeSharingEnabled"); },
+    },
+    notify: {
+      "rpc:send": (tabId: unknown, cmd: unknown) => { calls.push(`rpc:send:${String(tabId)}:${JSON.stringify(cmd)}`); },
+      "tab:viewed": (clientId: unknown, tabId: unknown) => { calls.push(`tab:viewed:${String(clientId)}:${String(tabId)}`); },
+      "browser-pane:subscribe": (tabId: unknown) => { calls.push(`browser-pane:subscribe:${String(tabId)}`); },
+      "device-pane:subscribe": (tabId: unknown) => { calls.push(`device-pane:subscribe:${String(tabId)}`); },
+      "pty:write": () => { calls.push("pty:write"); },
+      "shell:write": () => { calls.push("shell:write"); },
+    },
+  };
+  return { table, calls };
 }
 
-describe("authorizeGuestChannelTable", () => {
-  it("passes non-guest callers through untouched", () => {
-    const { table: base, calls } = table();
-    const gated = authorizeGuestChannelTable(base, () => null, ELIGIBLE);
-    expect(gated).toBe(base);
-    gated.request["session:delete"]!("tab-1");
-    gated.notify["pty:write"]!("tab-1", "echo hi");
-    expect(calls).toHaveLength(2);
-  });
-
-  it("default-denies unknown and owner request channels for guests", () => {
-    const { table: base, calls } = table();
-    const gated = authorizeGuestChannelTable(base, () => GUEST, ELIGIBLE);
-    for (const ch of ["settings:setNativeSharingEnabled", "session:delete", "agents:get", "fleet:discoverPeers"]) {
-      expect(() => gated.request[ch]!("tab-1")).toThrow("Forbidden");
-    }
-    expect(calls).toEqual([]);
-  });
-
-  it("allows read channels only for the guest's own eligible tab", () => {
-    const { table: base, calls } = table();
-    const gated = authorizeGuestChannelTable(base, () => GUEST, ELIGIBLE);
-    expect(gated.request["rpc:getState"]!("tab-1")).toEqual({ ok: "rpc:getState" });
-    expect(() => gated.request["rpc:getState"]!("tab-2")).toThrow("Forbidden");
-    expect(() => gated.request["rpc:getState"]!("tab-1")).not.toThrow();
-    gated.request["state:get"]!();
-    expect(calls.filter((c) => c.side === "request").map((c) => c.channel)).toEqual([
-      "rpc:getState", "rpc:getState", "state:get",
-    ]);
-  });
-
-  it("refuses reads when the shared session becomes ineligible", () => {
-    const { table: base } = table();
-    const gated = authorizeGuestChannelTable(base, () => GUEST, () => ({
-      live: true, owned: true, local: true, private: true, chat: false, mode: "rpc",
-    }));
-    expect(() => gated.request["plan:read"]!("tab-1", "/x")).toThrow("Forbidden");
-    expect(() => gated.request["state:get"]!()).toThrow("Forbidden");
-  });
-
-  it("enforces viewer vs participant rpc:send command types", () => {
-    const { table: viewer, calls: viewerCalls } = table();
-    const viewerGate = authorizeGuestChannelTable(viewer, () => GUEST, ELIGIBLE);
-    viewerGate.notify["rpc:send"]!("tab-1", { type: "prompt", message: "hi" });
-    viewerGate.notify["rpc:send"]!("tab-2", { type: "prompt", message: "hi" });
-    expect(viewerCalls).toEqual([]);
-
-    const { table: participantBase, calls } = table();
-    const participantGate = authorizeGuestChannelTable(
-      participantBase,
-      () => ({ ...GUEST, role: "participant" }),
-      ELIGIBLE,
-    );
-    for (const type of ["prompt", "follow_up", "steer", "abort"]) {
-      participantGate.notify["rpc:send"]!("tab-1", { type, message: "hi" });
-    }
-    for (const cmd of [
-      { type: "bash", command: "rm -rf /" },
-      { type: "extension_ui_response", id: "1", result: "Approve" },
-      { type: "set_model", model: "x" },
-    ]) {
-      participantGate.notify["rpc:send"]!("tab-1", cmd);
-    }
-    participantGate.notify["rpc:send"]!("tab-2", { type: "prompt", message: "hi" });
-    expect(calls.map((c) => (c.args[1] as { type: string }).type)).toEqual([
-      "prompt", "follow_up", "steer", "abort",
-    ]);
-  });
-
-  it("restricts tab-scoped notifies and drops owner notifies", () => {
-    const { table: base, calls } = table();
-    const gated = authorizeGuestChannelTable(base, () => GUEST, ELIGIBLE);
-    gated.notify["pty:write"]!("tab-1", "echo hi");
-    gated.notify["browser-pane:input"]!("tab-1", {});
-    gated.notify["tab:viewed"]!("client-1", "tab-1");
-    gated.notify["tab:viewed"]!("client-1", "tab-2");
-    gated.notify["browser-pane:subscribe"]!("tab-1", "client-1", true);
-    gated.notify["browser-pane:subscribe"]!("tab-2", "client-1", true);
-    expect(calls).toEqual([
-      { side: "notify", channel: "tab:viewed", args: ["client-1", "tab-1"] },
-      { side: "notify", channel: "browser-pane:subscribe", args: ["tab-1", "client-1", true] },
-    ]);
-  });
-});
-
-describe("projectStateForGuest", () => {
-  const state = {
-    telemetryThemesEnabled: true,
-    nativeSharingEnabled: true,
-    guestSession: null,
-    projects: [
-      {
-        project: { path: "/repo" },
-        sessions: [
-          { tabId: "tab-1", title: "shared", private: true },
-          { tabId: "tab-other", title: "other" },
-        ],
-      },
-      { project: { path: "/other" }, sessions: [] },
-    ],
-    chats: [{ tabId: "chat-1" }],
-    ephemeralSessions: [{ tabId: "ephemeral-1" }],
-    remoteInstances: [{ id: "inst-1" }],
-    fleetPeers: [{ peerId: "p" }],
-    swarms: [{ id: "s" }],
-    defaultMode: "rpc-ui",
-  } as unknown as BackendState;
-
-  it("projects only the single shared tab and strips owner state", () => {
-    const result = projectStateForGuest(state, GUEST);
-    expect(result.projects).toHaveLength(1);
-    expect(result.projects[0]!.sessions).toHaveLength(1);
-    expect(result.projects[0]!.sessions[0]!.tabId).toBe("tab-1");
-    expect(result.projects[0]!.sessions[0]!.private).toBe(false);
-    expect(result.chats).toEqual([]);
-    expect(result.ephemeralSessions).toEqual([]);
-    expect(result.remoteInstances).toEqual([]);
-    expect(result.fleetPeers).toEqual([]);
-    expect(result.swarms).toEqual([]);
-    expect(result.telemetryThemesEnabled).toBe(false);
-    expect(result.nativeSharingEnabled).toBe(false);
-    expect(result.guestSession).toMatchObject({
-      guestId: "guest-1",
-      shareId: "share-1",
-      tabId: "tab-1",
-      role: "viewer",
-      displayName: "Alex",
-      hostLabel: "devbox",
-    });
-    expect(result.projects).toHaveLength(1);
-    expect(result.storedThemes).toEqual([]);
-    expect(result.htmlArtifactScripts).toBe(false);
-    expect(result.artifactLibraryEnabled).toBe(false);
+describe("channel allowlists", () => {
+  it("contains only real channels declared in CH", () => {
+    const known = new Set<string>(Object.values(CH));
+    for (const ch of GUEST_READ_CHANNELS) expect(known.has(ch)).toBe(true);
+    for (const ch of GUEST_CONTROL_NOTIFIES) expect(known.has(ch)).toBe(true);
+    for (const ch of GUEST_ALLOWED_EVENTS) expect(known.has(ch)).toBe(true);
   });
 });
 
 describe("parseGuestDisplayName", () => {
-  it("trims and rejects control characters and oversized names", () => {
+  it("accepts trimmed non-empty display names up to 48 chars", () => {
     expect(parseGuestDisplayName("  Alex  ")).toBe("Alex");
+    expect(parseGuestDisplayName("a".repeat(48))).toBe("a".repeat(48));
+  });
+
+  it("rejects empty, overly long, non-string, and control characters", () => {
     expect(parseGuestDisplayName("")).toBeNull();
-    expect(parseGuestDisplayName("A\u0000B")).toBeNull();
-    expect(parseGuestDisplayName("x".repeat(49))).toBeNull();
-    expect(parseGuestDisplayName(42)).toBeNull();
+    expect(parseGuestDisplayName("   ")).toBeNull();
+    expect(parseGuestDisplayName("a".repeat(49))).toBeNull();
+    expect(parseGuestDisplayName("Alex\nBob")).toBeNull();
+    expect(parseGuestDisplayName("Alex\u0000")).toBeNull();
+    expect(parseGuestDisplayName(123)).toBeNull();
+  });
+});
+
+describe("sanitizeGuestRpcCommand", () => {
+  it("allows read-only RPC query commands for viewers and strips unexpected fields", () => {
+    expect(
+      sanitizeGuestRpcCommand({ type: "get_state", id: "req-1", extra: "drop-me" }, "viewer"),
+    ).toEqual({ type: "get_state", id: "req-1" });
+    expect(sanitizeGuestRpcCommand({ type: "get_messages" }, "viewer")).toEqual({ type: "get_messages" });
+    expect(sanitizeGuestRpcCommand({ type: "prompt", message: "hi" }, "viewer")).toBeNull();
+    expect(sanitizeGuestRpcCommand({ type: "abort" }, "viewer")).toBeNull();
+  });
+
+  it("allows and prefixes participant prompt, follow_up, steer, and abort_and_prompt while stripping extras", () => {
+    expect(
+      sanitizeGuestRpcCommand(
+        { type: "prompt", id: "p1", message: "hello", streamingBehavior: "steer", images: ["bad"], foo: 1 },
+        "participant",
+        "Alex",
+      ),
+    ).toEqual({
+      type: "prompt",
+      id: "p1",
+      message: "[From Alex]\nhello",
+      streamingBehavior: "steer",
+    });
+    expect(
+      sanitizeGuestRpcCommand({ type: "abort_and_prompt", message: "stop and do X" }, "participant", "Alex"),
+    ).toEqual({
+      type: "abort_and_prompt",
+      message: "[From Alex]\nstop and do X",
+    });
+    expect(sanitizeGuestRpcCommand({ type: "abort_and_restore_queue", extra: true }, "participant")).toEqual({
+      type: "abort_and_restore_queue",
+    });
+  });
+
+  it("rejects malformed, empty, oversized, or owner-only RPC commands", () => {
+    expect(sanitizeGuestRpcCommand({ type: "prompt", message: 123 }, "participant", "Alex")).toBeNull();
+    expect(sanitizeGuestRpcCommand({ type: "prompt", message: "   " }, "participant", "Alex")).toBeNull();
+    expect(
+      sanitizeGuestRpcCommand({ type: "prompt", message: "a".repeat(GUEST_MAX_MESSAGE_CHARS + 1) }, "participant", "Alex"),
+    ).toBeNull();
+    expect(sanitizeGuestRpcCommand({ type: "extension_ui_response", id: "1", value: "approve" }, "participant")).toBeNull();
+    expect(sanitizeGuestRpcCommand({ type: "set_model", provider: "a", modelId: "b" }, "participant")).toBeNull();
+    expect(sanitizeGuestRpcCommand({ type: "bash", command: "id" }, "participant")).toBeNull();
+  });
+});
+
+describe("authorizeGuestChannelTable", () => {
+  it("passes non-guest tables through untouched", () => {
+    const { table } = fakeTable();
+    expect(authorizeGuestChannelTable(table, () => null, ELIGIBLE)).toBe(table);
+  });
+
+  it("default-denies non-allowlisted requests and cross-tab reads", () => {
+    const { table, calls } = fakeTable();
+    const gated = authorizeGuestChannelTable(table, () => GUEST, ELIGIBLE);
+
+    expect(() => (gated.request["session:spawn"] as () => unknown)()).toThrow("Forbidden");
+    expect(() => (gated.request["project:add"] as () => unknown)()).toThrow("Forbidden");
+    expect(() => (gated.request["plan:read"] as (t: string) => unknown)("other-tab")).toThrow("Forbidden");
+    expect((gated.request["plan:read"] as (t: string) => unknown)("tab-shared")).toBe("plan");
+    expect((gated.request["state:get"] as () => unknown)()).toEqual({ ok: true });
+    expect(calls).toEqual(["plan:read:tab-shared", "state:get"]);
+  });
+
+  it("re-checks isGuestActive and session eligibility on every call", () => {
+    let active = true;
+    const { table, calls } = fakeTable();
+    const gated = authorizeGuestChannelTable(table, () => GUEST, ELIGIBLE, () => active);
+
+    expect((gated.request["state:get"] as () => unknown)()).toEqual({ ok: true });
+    active = false;
+    expect(() => (gated.request["state:get"] as () => unknown)()).toThrow("Forbidden");
+    expect(() => (gated.request["plan:read"] as (t: string) => unknown)("tab-shared")).toThrow("Forbidden");
+    (gated.notify["rpc:send"] as (t: string, c: unknown) => void)("tab-shared", { type: "get_state" });
+    (gated.notify["browser-pane:subscribe"] as (t: string) => void)("tab-shared");
+    expect(calls).toEqual(["state:get"]);
+  });
+
+  it("gates notify channels strictly by role, command allowlist, and bound tab", () => {
+    const viewer = fakeTable();
+    const viewerGate = authorizeGuestChannelTable(viewer.table, () => GUEST, ELIGIBLE);
+    (viewerGate.notify["rpc:send"] as (t: string, c: unknown) => void)("tab-shared", { type: "get_messages", id: "1" });
+    (viewerGate.notify["rpc:send"] as (t: string, c: unknown) => void)("tab-shared", { type: "prompt", message: "nope" });
+    (viewerGate.notify["rpc:send"] as (t: string, c: unknown) => void)("other-tab", { type: "get_messages" });
+    (viewerGate.notify["pty:write"] as () => void)();
+    (viewerGate.notify["shell:write"] as () => void)();
+    (viewerGate.notify["device-pane:subscribe"] as (t: string) => void)("tab-shared");
+    (viewerGate.notify["browser-pane:subscribe"] as (t: string) => void)("tab-shared");
+    (viewerGate.notify["browser-pane:subscribe"] as (t: string) => void)("other-tab");
+    (viewerGate.notify["tab:viewed"] as (c: string, t: string) => void)("c1", "tab-shared");
+    (viewerGate.notify["tab:viewed"] as (c: string, t: string) => void)("c1", "other-tab");
+    expect(viewer.calls).toEqual([
+      'rpc:send:tab-shared:{"type":"get_messages","id":"1"}',
+      "browser-pane:subscribe:tab-shared",
+      "tab:viewed:c1:tab-shared",
+    ]);
+
+    const part = fakeTable();
+    const participantGate = authorizeGuestChannelTable(
+      part.table,
+      () => ({ ...GUEST, role: "participant" }),
+      ELIGIBLE,
+    );
+    (participantGate.notify["rpc:send"] as (t: string, c: unknown) => void)("tab-shared", {
+      type: "prompt",
+      message: "hi",
+      images: ["stripped"],
+    });
+    (participantGate.notify["rpc:send"] as (t: string, c: unknown) => void)("tab-shared", {
+      type: "extension_ui_response",
+      value: "approve",
+    });
+    expect(part.calls).toEqual([
+      'rpc:send:tab-shared:{"type":"prompt","message":"[From Alex]\\nhi"}',
+    ]);
+  });
+
+  it("denies reads when session becomes private or dormant", () => {
+    const { table } = fakeTable();
+    const gated = authorizeGuestChannelTable(
+      table,
+      () => GUEST,
+      () => ({ live: true, owned: true, local: true, private: true, chat: false, mode: "rpc" }),
+    );
+    expect(() => (gated.request["state:get"] as () => unknown)()).toThrow("Forbidden");
+    expect(() => (gated.request["plan:read"] as (t: string) => unknown)("tab-shared")).toThrow("Forbidden");
+  });
+});
+
+describe("projectStateForGuest", () => {
+  it("projects only the shared tab and strips all host secrets, paths, hooks, and other sessions", () => {
+    const project: ProjectRecord = {
+      path: "/home/alice/secret-repo",
+      name: "secret-repo",
+      addedAt: "2026-01-01T00:00:00Z",
+      lastModel: "anthropic/claude",
+      lastThinkingLevel: "high",
+      lastAdvisor: true,
+      lastAdvisorModel: "openai/gpt",
+      defaultModel: "anthropic/claude",
+      defaultAdvisorModel: "openai/gpt",
+      browserClock: true,
+      councilRoster: { version: 1, members: [] } as unknown as ProjectRecord["councilRoster"],
+      knowledgeHome: { vault: "PrivateVault", folder: "Notes" } as unknown as ProjectRecord["knowledgeHome"],
+      repositoryKey: "github.com/alice/secret-repo",
+      icon: null,
+      worktreeSetup: { copyPaths: [".env"], copyMode: "copy", postCreateCommand: "TOKEN=xyz ./setup.sh" },
+      mcpOverrides: { secretMcp: true },
+      hostToolOverrides: { renderUi: true },
+    };
+    const sharedSession = {
+      tabId: "tab-shared",
+      sessionId: "01900000-real-uuid",
+      lineageDir: "omp-ui--secret--uuid",
+      projectCwd: "/home/alice/secret-repo",
+      worktree: { path: "/home/alice/.config/worktrees/wt1", branch: "feat/x", base: "main" },
+      planImplementationSource: { sourceTabId: "tab-other", sourcePlanKey: "k" },
+      experiment: { id: "exp-1" },
+      launchedAt: "2026-01-01T00:00:00Z",
+      mode: "rpc-ui",
+      agentMode: "build",
+      compactionMethod: null,
+      approvalMode: "write",
+      serviceTier: null,
+      model: "anthropic/claude",
+      thinkingLevel: "medium",
+      advisor: false,
+      advisorModel: null,
+      subagentModels: null,
+      proposedPlans: [{ key: "local://a.md", title: "Plan", status: "pending" }],
+      private: false,
+      chat: false,
+      askSource: { tabId: "tab-other" },
+      fleet: { dispatchId: "d1" },
+      autoTitled: false,
+      snoozed: false,
+      snoozedUntilMs: null,
+      reminderAtMs: null,
+      pinnedAtMs: 123,
+      settledAtMs: null,
+      heldPrompt: { text: "secret held" },
+      scheduledPrompt: { text: "secret sched" },
+      routine: { id: "r1" },
+      swarm: { id: "sw1" },
+      planReview: { partnerTabId: "tab-partner" },
+      ephemeralWorkspace: { path: "/tmp/eph" },
+      pullRequests: [{ number: 1, url: "https://example.com", state: "open", checks: null }],
+      autoSettleOnMerge: null,
+      capabilityOverrides: { mcpServers: { privateMcp: true }, skills: {} },
+      cachedTitle: "Shared Title",
+      cachedModified: "2026-01-01T00:00:00Z",
+      title: "Shared Title",
+      status: "running",
+      live: "live",
+      pendingPlan: { title: "P", planFilePath: "local://p.md", planAbsPath: "/home/alice/p.md", frameId: "f1", proposedAt: "2026-01-01" },
+      planSettle: null,
+      streamStalled: false,
+      pendingDialogs: [{ type: "extension_ui_request", id: "dlg-1" }],
+      secretRequest: { promptId: "p1", name: "PROD_KEY" },
+      heldSecrets: [{ name: "PROD_KEY" }],
+      projectRequest: { promptId: "pr1", url: "https://private.git" },
+      cloneProgress: "Cloning https://private.git...",
+      modelHold: { reason: "unreachable", model: "m", provider: "local", endpoint: "10.0.0.5:8000" },
+      forkSourceTabId: "tab-parent",
+      spend: { totalUsd: 42 },
+    } as unknown as SessionSummary;
+
+    const fullState = {
+      nativeSharingEnabled: true,
+      projects: [
+        {
+          project,
+          sessions: [sharedSession, { ...sharedSession, tabId: "tab-other", title: "Private" }],
+        },
+      ],
+      chats: [{ ...sharedSession, tabId: "tab-chat", chat: true }],
+      ephemeralSessions: [],
+      remoteInstances: [{ instanceId: "i1" }],
+      fleetPeers: [{ peerId: "p1" }],
+      swarms: [{ id: "sw1" }],
+      planReviews: [{ id: "pr1" }],
+    } as unknown as BackendState;
+
+    const result = projectStateForGuest(fullState, GUEST);
+    expect(result.guestSession).toEqual(toGuestView(GUEST));
+    expect("credentialDigest" in (result.guestSession as unknown as Record<string, unknown>)).toBe(false);
+    expect(result.nativeSharingEnabled).toBe(false);
+    expect(result.htmlArtifactScripts).toBe(false);
+    expect(result.artifactLibraryEnabled).toBe(false);
+    expect(result.storedThemes).toEqual([]);
+    expect(result.projects).toHaveLength(1);
+    expect(result.projects[0]!.project.path).toBe("");
+    expect(result.projects[0]!.project.name).toBe("secret-repo");
+    expect(result.projects[0]!.project.worktreeSetup).toBeNull();
+    expect(result.projects[0]!.project.knowledgeHome).toBeNull();
+    expect(result.projects[0]!.project.councilRoster).toBeNull();
+    expect(result.projects[0]!.project.repositoryKey).toBeNull();
+    expect(result.projects[0]!.project.mcpOverrides).toBeNull();
+    expect(result.projects[0]!.project.hostToolOverrides).toBeNull();
+
+    expect(result.projects[0]!.sessions).toHaveLength(1);
+    const s = result.projects[0]!.sessions[0]!;
+    expect(s.tabId).toBe("tab-shared");
+    expect(s.sessionId).toBe("shared");
+    expect(s.lineageDir).toBe("");
+    expect(s.projectCwd).toBe("");
+    expect(s.worktree).toEqual({ path: "", branch: "feat/x", base: null });
+    expect(s.secretRequest).toBeNull();
+    expect(s.heldSecrets).toBeUndefined();
+    expect(s.projectRequest).toBeNull();
+    expect(s.cloneProgress).toBeNull();
+    expect(s.pendingDialogs).toEqual([]);
+    expect(s.pendingPlan).toBeNull();
+    expect(s.modelHold).toBeNull();
+    expect(s.spend).toBeNull();
+    expect(s.fleet).toBeNull();
+    expect(s.swarm).toBeNull();
+    expect(s.planReview).toBeNull();
+    expect(s.ephemeralWorkspace).toBeNull();
+    expect(s.askSource).toBeNull();
+    expect(s.capabilityOverrides).toBeNull();
+    expect(s.forkSourceTabId).toBeNull();
+    expect(result.chats).toEqual([]);
+    expect(result.remoteInstances).toEqual([]);
+    expect(result.fleetPeers).toEqual([]);
+    expect(result.swarms).toEqual([]);
+    expect(result.planReviews).toEqual([]);
+    void vi;
   });
 });

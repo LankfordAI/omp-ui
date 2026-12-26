@@ -345,23 +345,27 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const setTabPainting = useStore((s) => s.setTabPainting);
   const title = useStore((s) => tabTitle(s.state, tabId));
   const presence = useStore((s) => s.nativeSharePresence[tabId]) ?? EMPTY_PRESENCE;
-  const pendingApproval = useStore((s) =>
-    (s.rpc[tabId]?.asideCards ?? []).some((card) => card.injectText === null),
-  );
+  const pendingApproval = useStore((s) => s.rpc[tabId]?.approvalPrompt !== null && s.rpc[tabId]?.approvalPrompt !== undefined);
 
   useEffect(() => {
     setTabPainting(tabId, true);
     return () => setTabPainting(tabId, false);
   }, [tabId, setTabPainting]);
 
-  // Auto-open the one shared tab: the guest renderer never shows a sidebar or
-  // project picker. Guest state projects only the shared session, so no local
-  // tab exists yet when this shell first mounts.
+  // Attach the one shared tab directly into local renderer state without
+  // calling openSession (session:spawn is owner-only and Forbidden for guests).
+  // RpcTab calls bootRpcTab(tabId) on mount to hydrate transcript history.
   useEffect(() => {
     const s = useStore.getState();
     const tab = s.tabs.find((t) => t.tabId === tabId);
     if (tab === undefined || tab.hidden) {
-      void s.openSession(tabId, { forkCheck: false });
+      useStore.setState((prev) => ({
+        tabs: [
+          ...prev.tabs.filter((t) => t.tabId !== tabId),
+          { tabId, mode: "rpc-ui", projectCwd: "", hidden: false, instanceId: null },
+        ],
+        activeTabId: tabId,
+      }));
     } else if (s.activeTabId !== tabId) {
       useStore.setState({ activeTabId: tabId });
     }
@@ -402,6 +406,20 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
 
 export default function App() {
   const init = useStore((s) => s.init);
+  const guestSession = useStore((s) => s.state?.guestSession ?? null);
+  useAppViewport();
+
+  useEffect(() => {
+    void init();
+  }, [init]);
+
+  if (guestSession !== null) {
+    return <GuestShell guest={guestSession} />;
+  }
+  return <OwnerShell />;
+}
+
+function OwnerShell() {
   const tabs = useStore((s) => s.tabs);
   const restoringTabs = useStore((s) => s.restoringTabs);
   const activeTabId = useStore((s) => s.activeTabId);
@@ -466,10 +484,8 @@ export default function App() {
   const compact = useCompactShell();
   const docked = useDockedSidebar();
   const remoteSurface = useRemoteSurface();
-  const guestSession = useStore((s) => s.state?.guestSession ?? null);
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = useStore((s) => s.toggleSidebarCollapsed);
-  useAppViewport();
 
   // The viewer is pinned to the record it captured: a focus change never
   // retargets it, but deleting the pinned session closes it (the same
@@ -710,10 +726,6 @@ export default function App() {
     },
   });
 
-  useEffect(() => {
-    void init();
-  }, [init]);
-
   // Warm every lazy view's chunk once the window is idle, so a first open
   // rarely waits on a load.
   useEffect(() => {
@@ -778,10 +790,6 @@ export default function App() {
           : lab !== null
             ? "Lab"
             : activeTitle ?? "Sessions";
-
-  if (guestSession !== null) {
-    return <GuestShell guest={guestSession} />;
-  }
 
   if (remoteSurface) {
     const rpcSessionStack = (

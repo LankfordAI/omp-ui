@@ -1,10 +1,11 @@
 /**
  * Experimental single-session native sharing, owned by MainBackend.
  *
- * Shares and redeemed guest sessions live in memory only: invite secrets and
- * guest tokens are retained solely as SHA-256 digests. Disabling the flag,
- * quitting, or disabling Remote access drops every share and disconnects every
- * guest socket immediately.
+ * Shares and redeemed guest sessions live in memory only: guest tokens and
+ * invite verification secrets are stored as SHA-256 digests (the active share's
+ * copyable link lives in memory only while the share is active and is never
+ * broadcast to remote WS sinks). Disabling the flag, quitting, or disabling
+ * Remote access drops every share and disconnects every guest socket immediately.
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -97,6 +98,14 @@ export class NativeShareManager {
   now: () => number = () => Date.now();
   readonly #guests = new Map<string, GuestRecord>();
   readonly #tokens = new Map<string, string>(); // tokenHashHex -> guestId
+  /** Per-tab creation lock: serialize the async write-approval pin before rotating a share. */
+  readonly #creating = new Map<string, Promise<unknown>>();
+  /** Per-tab stop/clear generation to cancel an in-flight createShare across async pinWriteApproval. */
+  readonly #tabGeneration = new Map<string, number>();
+  #globalGeneration = 0;
+  /** Tracks tabs whose presence was last published as non-empty so stop/expiry clears them. */
+  readonly #publishedPresenceTabs = new Set<string>();
+  #expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly deps: NativeShareManagerDeps) {}
 
@@ -121,6 +130,36 @@ export class NativeShareManager {
     return session;
   };
 
+  /** True when a share is still active, unexpired, and its session/approval posture remains valid. */
+  #isShareValid(share: ShareRecord): boolean {
+    if (share.expiresAtMs <= this.now()) return false;
+    if (this.isEligibleSession(share.tabId) === null) return false;
+    if (share.role === "participant" && this.deps.needsWriteApprovalPin(share.tabId)) return false;
+    return true;
+  }
+
+  /** implements NativeShareAuth.isGuestActive — re-checks share expiry, guest record, and eligibility. */
+  isGuestActive(auth: NativeShareGuestAuth): boolean {
+    if (!this.enabled()) return false;
+    const guest = this.#guests.get(auth.guestId);
+    if (guest === undefined || guest.shareId !== auth.shareId || guest.tabId !== auth.tabId) return false;
+    const share = this.#shares.get(guest.shareId);
+    if (share === undefined || !this.#isShareValid(share)) return false;
+    return true;
+  }
+
+  /** implements NativeShareAuth.canConnectGuest — enforces per-tab connected guest cap on WS upgrade. */
+  canConnectGuest(guestId: string): boolean {
+    if (!this.enabled()) return false;
+    const guest = this.#guests.get(guestId);
+    if (guest === undefined) return false;
+    const share = this.#shares.get(guest.shareId);
+    if (share === undefined || !this.#isShareValid(share)) return false;
+    if (guest.connected) return true;
+    const connected = [...share.guestIds].filter((id) => this.#guests.get(id)?.connected === true).length;
+    return connected < NATIVE_SHARE_MAX_GUESTS_PER_TAB;
+  }
+
   /** implements NativeShareAuth.lookupShare — read-only, safe for unfurlers. */
   lookupShare(shareId: string): {
     shareId: string;
@@ -130,8 +169,7 @@ export class NativeShareManager {
   } | null {
     if (!this.enabled()) return null;
     const share = this.#shares.get(shareId);
-    if (share === undefined || share.expiresAtMs <= this.now()) return null;
-    if (this.isEligibleSession(share.tabId) === null) return null;
+    if (share === undefined || !this.#isShareValid(share)) return null;
     return {
       shareId,
       hostLabel: this.deps.hostLabel(),
@@ -155,7 +193,7 @@ export class NativeShareManager {
     if (share.role !== req.role) {
       return { status: 403, error: "This link grants a different access level." };
     }
-    if (this.isEligibleSession(share.tabId) === null) {
+    if (!this.#isShareValid(share)) {
       return { status: 404, error: "This session is no longer shareable." };
     }
     const connected = [...share.guestIds].filter((id) => this.#guests.get(id)?.connected === true).length;
@@ -198,7 +236,7 @@ export class NativeShareManager {
     return { token, auth: this.guestAuth(guest) };
   }
 
-  /** implements NativeShareAuth.resolveGuestToken; always re-checks session eligibility. */
+  /** implements NativeShareAuth.resolveGuestToken; always re-checks share and session eligibility. */
   resolveGuestToken(token: string): NativeShareGuestAuth | null {
     if (!this.enabled()) return null;
     const guestId = this.#tokens.get(digestHex(token));
@@ -206,7 +244,7 @@ export class NativeShareManager {
     const guest = this.#guests.get(guestId);
     if (guest === undefined) return null;
     const share = this.#shares.get(guest.shareId);
-    if (share === undefined || share.expiresAtMs <= this.now() || this.isEligibleSession(guest.tabId) === null) {
+    if (share === undefined || !this.#isShareValid(share)) {
       this.revokeGuest(guestId);
       return null;
     }
@@ -228,9 +266,6 @@ export class NativeShareManager {
     guest.connected = false;
     this.publishAll();
   }
-
-  /** Per-tab creation lock: serialize the async write-approval pin before rotating a share. */
-  readonly #creating = new Map<string, Promise<unknown>>();
 
   /** Owner channel: create a share for one eligible native Owned session. */
   async createShare(tabId: string, role: NativeShareRole, ttlMs: number): Promise<NativeShareSummary> {
@@ -258,16 +293,27 @@ export class NativeShareManager {
     if (effectiveTtl < NATIVE_SHARE_MIN_TTL_MS || effectiveTtl > NATIVE_SHARE_MAX_TTL_MS) {
       throw new Error("Expiry must be between 1 minute and 24 hours.");
     }
-    const origin = this.deps.resolveShareOrigin(this.deps.remoteState());
-    if (origin === null) throw new Error("No shareable Remote access URL is available.");
+    if (this.deps.resolveShareOrigin(this.deps.remoteState()) === null) {
+      throw new Error("No shareable Remote access URL is available.");
+    }
+    const tabGen = this.#tabGeneration.get(tabId) ?? 0;
+    const globalGen = this.#globalGeneration;
     if (role === "participant" && this.deps.needsWriteApprovalPin(tabId)) {
       await this.deps.pinWriteApproval(tabId);
     }
-    // The flag or Remote access may have been disabled while pinning (clearAll
-    // ran); never resurrect a share after that.
-    if (!this.enabled() || this.isEligibleSession(tabId) === null) {
+    // The flag, Remote access, stopShare, or eligibility may have changed while
+    // pinning; never resurrect a cancelled share or embed a stale origin.
+    if (
+      !this.enabled() ||
+      this.#globalGeneration !== globalGen ||
+      (this.#tabGeneration.get(tabId) ?? 0) !== tabGen ||
+      this.isEligibleSession(tabId) === null ||
+      (role === "participant" && this.deps.needsWriteApprovalPin(tabId))
+    ) {
       throw new Error("Native sharing was disabled while creating the share.");
     }
+    const origin = this.deps.resolveShareOrigin(this.deps.remoteState());
+    if (origin === null) throw new Error("No shareable Remote access URL is available.");
     // One active share per tab: re-sharing rotates the secret and drops old guests.
     this.stopShare(tabId);
     const now = this.now();
@@ -284,12 +330,14 @@ export class NativeShareManager {
       guestIds: new Set(),
     };
     this.#shares.set(shareId, share);
+    this.#scheduleExpiryTimer();
     this.publishAll();
     return this.summary(share);
   }
 
   /** Owner channel: stop all shares on one tab. */
   stopShare(tabId: string): void {
+    this.#tabGeneration.set(tabId, (this.#tabGeneration.get(tabId) ?? 0) + 1);
     let changed = false;
     const revokedShares: string[] = [];
     const revokedGuests: string[] = [];
@@ -303,8 +351,10 @@ export class NativeShareManager {
       }
       changed = true;
     }
-    this.deps.onRevoked?.(revokedGuests, revokedShares);
-    if (changed) this.publishAll();
+    if (!changed) return;
+    this.#scheduleExpiryTimer();
+    this.#notifyRevoked(revokedGuests, revokedShares);
+    this.publishAll();
   }
 
   /** Owner channel: revoke one guest and close its sockets. */
@@ -321,21 +371,23 @@ export class NativeShareManager {
 
   /** Called when the flag is turned off, Remote access stops, or the app quits. */
   clearAll(): void {
-    if (this.#shares.size === 0 && this.#guests.size === 0) return;
-    this.deps.disconnectAllGuests();
+    this.#globalGeneration += 1;
+    this.#clearExpiryTimer();
+    const hadAny = this.#shares.size > 0 || this.#guests.size > 0 || this.#publishedPresenceTabs.size > 0;
     this.#shares.clear();
     this.#guests.clear();
     this.#tokens.clear();
-    this.publishAll();
+    this.deps.disconnectAllGuests();
+    if (hadAny) this.publishAll();
   }
 
-  /** Revokes any share whose session became ineligible or expired. */
+  /** Revokes any share whose session became ineligible, unpinned, or expired. */
   revokeIneligible(): void {
     let changed = false;
     const revokedShares: string[] = [];
     const revokedGuests: string[] = [];
     for (const share of [...this.#shares.values()]) {
-      if (share.expiresAtMs > this.now() && this.isEligibleSession(share.tabId) !== null) continue;
+      if (this.#isShareValid(share)) continue;
       revokedShares.push(share.shareId);
       this.#shares.delete(share.shareId);
       for (const guestId of share.guestIds) {
@@ -350,8 +402,10 @@ export class NativeShareManager {
       this.deleteGuest(guest.guestId);
       changed = true;
     }
-    this.deps.onRevoked?.(revokedGuests, revokedShares);
-    if (changed) this.publishAll();
+    if (!changed) return;
+    this.#scheduleExpiryTimer();
+    this.#notifyRevoked(revokedGuests, revokedShares);
+    this.publishAll();
   }
 
   private pruneExpired(): void {
@@ -366,9 +420,42 @@ export class NativeShareManager {
         this.deleteGuest(guestId);
       }
     }
+    this.#scheduleExpiryTimer();
     if (revokedShares.length === 0) return;
-    this.deps.onRevoked?.(revokedGuests, revokedShares);
+    this.#notifyRevoked(revokedGuests, revokedShares);
     this.publishAll();
+  }
+
+  #notifyRevoked(guestIds: string[], shareIds: string[]): void {
+    if (guestIds.length === 0 && shareIds.length === 0) return;
+    if (this.deps.onRevoked !== undefined) {
+      this.deps.onRevoked(guestIds, shareIds);
+      return;
+    }
+    for (const guestId of guestIds) this.deps.disconnectGuest(guestId);
+    for (const shareId of shareIds) this.deps.disconnectShare(shareId);
+  }
+
+  #clearExpiryTimer(): void {
+    if (this.#expiryTimer !== null) {
+      clearTimeout(this.#expiryTimer);
+      this.#expiryTimer = null;
+    }
+  }
+
+  #scheduleExpiryTimer(): void {
+    this.#clearExpiryTimer();
+    let soonest = Infinity;
+    for (const share of this.#shares.values()) {
+      if (share.expiresAtMs < soonest) soonest = share.expiresAtMs;
+    }
+    if (!Number.isFinite(soonest)) return;
+    const delay = Math.max(0, soonest - this.now());
+    this.#expiryTimer = setTimeout(() => {
+      this.#expiryTimer = null;
+      this.pruneExpired();
+    }, delay);
+    this.#expiryTimer.unref?.();
   }
 
   private deleteGuest(guestId: string): void {
@@ -380,8 +467,8 @@ export class NativeShareManager {
   }
 
   private revokeGuest(guestId: string): void {
-    this.deps.disconnectGuest(guestId);
     this.deleteGuest(guestId);
+    this.deps.disconnectGuest(guestId);
     this.publishAll();
   }
 
@@ -419,34 +506,48 @@ export class NativeShareManager {
   }
 
   private publishAll(): void {
-    const shares = this.list();
+    const shares = [...this.#shares.values()]
+      .filter((share) => share.expiresAtMs > this.now())
+      .map((share) => this.summary(share));
     this.deps.publishState(shares);
     const byTab = new Map<string, NativeSharePresenceEntry[]>();
     for (const share of shares) {
-      byTab.set(
-        share.tabId,
-        share.guests.map((g) => ({
+      const connected = share.guests
+        .filter((g) => g.connected)
+        .map((g) => ({
           guestId: g.guestId,
           displayName: g.displayName,
           role: share.role,
-        })),
-      );
+        }));
+      byTab.set(share.tabId, connected);
     }
-    for (const [tabId, guests] of byTab) this.deps.publishPresence(tabId, guests);
+    for (const tabId of [...this.#publishedPresenceTabs]) {
+      if (!byTab.has(tabId)) {
+        this.#publishedPresenceTabs.delete(tabId);
+        this.deps.publishPresence(tabId, []);
+      }
+    }
+    for (const [tabId, guests] of byTab) {
+      if (guests.length > 0) this.#publishedPresenceTabs.add(tabId);
+      else this.#publishedPresenceTabs.delete(tabId);
+      this.deps.publishPresence(tabId, guests);
+    }
   }
 
-  /** Sends current presence for one tab (used on WS connect/disconnect). */
+  /** Sends current connected presence for one tab (used on WS connect/disconnect). */
   publishTabPresence(tabId: string): void {
     const entries: NativeSharePresenceEntry[] = [];
     for (const share of this.#shares.values()) {
-      if (share.tabId !== tabId) continue;
+      if (share.tabId !== tabId || share.expiresAtMs <= this.now()) continue;
       for (const guestId of share.guestIds) {
         const guest = this.#guests.get(guestId);
-        if (guest !== undefined) {
+        if (guest !== undefined && guest.connected) {
           entries.push({ guestId, displayName: guest.displayName, role: share.role });
         }
       }
     }
+    if (entries.length > 0) this.#publishedPresenceTabs.add(tabId);
+    else this.#publishedPresenceTabs.delete(tabId);
     this.deps.publishPresence(tabId, entries);
   }
 }

@@ -995,12 +995,52 @@ describe("guest shell (experimental native sharing)", () => {
     expect(document.body.textContent).toContain("Collaborating as Alex");
     expect(document.querySelector("[data-rpc-tab='rpc']")).not.toBeNull();
   });
+
+  it("attaches the shared tab directly without calling openSession and suppresses owner hotkeys", async () => {
+    const { openSession, openProjectQuickOpen } = useStore.getState();
+    const openSessionSpy = vi.fn(async () => {});
+    const quickOpenSpy = vi.fn();
+    useStore.setState({
+      state: backendState({ guestSession: guest }),
+      tabs: [],
+      activeTabId: null,
+      openSession: openSessionSpy,
+      openProjectQuickOpen: quickOpenSpy,
+    });
+    try {
+      renderApp();
+      await settleLazy();
+      expect(openSessionSpy).not.toHaveBeenCalled();
+      expect(useStore.getState().tabs.some((t) => t.tabId === "rpc")).toBe(true);
+      expect(useStore.getState().activeTabId).toBe("rpc");
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "N", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      });
+      expect(quickOpenSpy).not.toHaveBeenCalled();
+    } finally {
+      act(() => useStore.setState({ openSession, openProjectQuickOpen }));
+    }
+  });
 });
 
 describe("native share dialog dismissal in the full App", () => {
   it("closes via the Close button when Remote access is off", async () => {
     useStore.setState({
-      state: backendState({ nativeSharingEnabled: true }),
+      state: backendState({
+        nativeSharingEnabled: true,
+        projects: [{
+          project: {
+            path: "/p", name: "p", addedAt: "", lastModel: null, lastThinkingLevel: null,
+            lastAdvisor: null, lastAdvisorModel: null, defaultModel: null, defaultAdvisorModel: null,
+            browserClock: false, councilRoster: null, knowledgeHome: null, repositoryKey: null, icon: null,
+          },
+          sessions: [{
+            tabId: "rpc", projectCwd: "/p", mode: "rpc-ui", cachedTitle: "T", cachedModified: "",
+            title: "T", status: null, live: "live", pendingPlan: null, planSettle: null,
+            streamStalled: false, private: false, chat: false,
+          } as never],
+        }],
+      }),
       remote: {
         status: "stopped", enabled: false, bind: "localhost", port: 0,
         tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "",

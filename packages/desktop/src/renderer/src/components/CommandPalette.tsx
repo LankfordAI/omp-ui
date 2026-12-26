@@ -1,4 +1,4 @@
-import { nativeShareEligibility } from "../lib/native-share-eligibility";
+import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSummary } from "@omp-ui/core/types";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
@@ -550,9 +550,11 @@ function CommandPaletteModal({
         name: "Share live",
         desc: tab.mode === "pty"
           ? `${title} — a live Collab room from this terminal`
-          : nativeGate.kind !== "flag-off"
+          : nativeGate.kind === "ready"
             ? `${title} — share this native session in a browser`
-            : `${title} — live sharing needs a terminal tab`,
+            : nativeGate.kind !== "flag-off"
+              ? `${title} — ${nativeShareUnavailableReason(nativeGate)}`
+              : `${title} — live sharing needs a terminal tab`,
         run: () => openShareLive(tab.tabId),
       });
       // The session-pinned viewer (#379's door): live roster, session-local

@@ -831,14 +831,14 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onCollabChanged((tabId, state) => get().applyCollabState(tabId, state));
       backend.onNativeShareState?.((shares) => get().replaceNativeShares(shares));
       backend.onNativeSharePresence?.((tabId, guests) => get().replaceNativeSharePresence(tabId, guests));
-      void backend.nativeShareList?.()
-        .then((shares) => get().replaceNativeShares(shares))
-        .catch((error: unknown) => {
-          // Guest sockets fail closed on owner-only channels; any other
-          // failure deserves a visible report.
-          if (error instanceof Error && error.message === "Forbidden") return;
-          get().reportError(new Error(`Native share list hydration failed: ${displayMessage(error)}`));
-        });
+      if (IS_ELECTRON) {
+        void backend.nativeShareList?.()
+          .then((shares) => get().replaceNativeShares(shares))
+          .catch((error: unknown) => {
+            if (error instanceof Error && error.message === "Forbidden") return;
+            get().reportError(new Error(`Native share list hydration failed: ${displayMessage(error)}`));
+          });
+      }
       // The GPU process died (performance plan Phase 4): one dismissible
       // notice; recovery is relaunch and the card says so.
       backend.onGpuProcessCrashed((detail) => get().noteGpuCrash(detail));
@@ -863,6 +863,8 @@ export const useStore = create<UiStore>()((set, get, api) => {
       let webhooks: WebhooksState;
       let mcpEndpoint: McpEndpointState;
       let providerOAuth: ProviderOAuthState;
+      // Share one state:get promise across init + any guest optionalDesktop fallback.
+      const stateRead = backend.getState();
       // Host Lite deliberately omits desktop services. Only that precise
       // refusal keeps the initial disabled state. Never mask network failures,
       // or make the authoritative state and remote reads optional (#1768).
@@ -872,13 +874,13 @@ export const useStore = create<UiStore>()((set, get, api) => {
           // Guest sockets fail closed to the shared tab: owner-only desktop
           // hydration channels are Forbidden, not a broken connection.
           if (error instanceof Error && error.message === "Forbidden" &&
-              (pushedState ?? await backend.getState()).guestSession !== null) return initial;
+              (pushedState ?? await stateRead).guestSession !== null) return initial;
           throw error;
         });
       }
       try {
         [state, appUpdate, ompUpdate, remote, webhooks, mcpEndpoint, providerOAuth] = await Promise.all([
-          backend.getState(),
+          stateRead,
           optionalDesktop(backend.getAppUpdateState(), "app:updateGetState", get().appUpdate),
           optionalDesktop(backend.getOmpUpdateState(), "omp:updateGetState", get().ompUpdate),
           optionalDesktop(backend.getRemoteState(), "remote:getState", get().remote),

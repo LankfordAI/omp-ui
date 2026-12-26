@@ -322,7 +322,11 @@ import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
 import { NativeShareManager, resolveShareOrigin } from "./native-share-manager";
-import type { NativeSharePresenceEntry, NativeShareSummary } from "@omp-ui/core/native-share";
+import {
+  sanitizeGuestRpcCommand,
+  type NativeSharePresenceEntry,
+  type NativeShareSummary,
+} from "@omp-ui/core/native-share";
 import { normalizeProjectIconRaster } from "./project-icon-raster";
 import { HeadWatcherHub } from "./git-head-watchers";
 import { OmpUpdater } from "./omp-update";
@@ -1195,8 +1199,10 @@ export class MainBackend {
       sessionEligibility: (tabId) => {
         const entry = this.sessions.liveEntry(tabId);
         if (entry === undefined || entry.kind !== "rpc-ui") return null;
-        const record = entry.record;
-        if (this.registry.findSession(tabId) === undefined) return null;
+        // Read the live registry record (entry.record is a spawn-time snapshot)
+        // so toggling private/chat revokes immediately.
+        const record = this.registry.findSession(tabId);
+        if (record === undefined) return null;
         return {
           live: true,
           owned: true,
@@ -1220,9 +1226,12 @@ export class MainBackend {
         for (const guestId of guestIds) this.remote.disconnectGuest(guestId);
         for (const shareId of shareIds) this.remote.disconnectShare(shareId);
       },
-      publishState: (shares: NativeShareSummary[]) => this.send(CH.onNativeShareState, [shares]),
+      // Active share summaries carry copyable `#secret` URLs: send only to the
+      // local desktop renderer, never to remote/peer WS sinks.
+      publishState: (shares: NativeShareSummary[]) =>
+        this.sendToRenderers(CH.onNativeShareState, [shares]),
       publishPresence: (tabId: string, guests: NativeSharePresenceEntry[]) =>
-        this.send(CH.onNativeSharePresence, [tabId, guests]),
+        this.send(CH.onNativeSharePresence, tabId, guests),
     });
     this.remote = new RemoteServerManager({
       webhooks: this.webhooks,
@@ -2473,6 +2482,11 @@ export class MainBackend {
           onNativeSharingEnabledChanged: (on) => {
             if (!on) this.nativeShare.clearAll();
           },
+          desktopNativeSharing: () => {
+            if (scope !== "desktop" || currentRemoteAuth() !== null) {
+              throw new Error("Native session sharing can only be changed in the desktop app.");
+            }
+          },
           desktopAgents: () => {
             if (scope !== "desktop" || currentRemoteAuth() !== null) {
               throw new Error("Persistent Agents can only be changed in the desktop app.");
@@ -2715,8 +2729,10 @@ export class MainBackend {
           advisor: boolean,
           advisorModel: string | null,
         ) => this.sessions.setSessionAdvisor(tabId, advisor, advisorModel),
-        [CH.setSessionApprovalMode]: (tabId: string, mode: ApprovalMode | null) =>
-          this.sessions.setSessionApprovalMode(tabId, mode),
+        [CH.setSessionApprovalMode]: async (tabId: string, mode: ApprovalMode | null) => {
+          await this.sessions.setSessionApprovalMode(tabId, mode);
+          this.nativeShare.revokeIneligible();
+        },
         [CH.setSessionServiceTier]: (tabId: string, tier: ServiceTier | null) =>
           this.sessions.setSessionServiceTier(tabId, tier),
         [CH.getAdvisorDefaults]: (projectCwd: string): AdvisorDefaults =>
@@ -3604,6 +3620,18 @@ export class MainBackend {
           [CH.fleetPickProjectRoot]: () => {
             throw new Error("Picking a Fleet project root folder is only available in the desktop app.");
           },
+          [CH.nativeShareCreate]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareStop]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareKick]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareList]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
         } : {}),
       },
       notify: {
@@ -3632,10 +3660,10 @@ export class MainBackend {
           this.sessions.devicePaneSetOpen(tabId, open),
         [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => {
           const auth = currentRemoteAuth();
-          if (auth?.kind === "guest" && auth.role === "participant" &&
-              (cmd.type === "prompt" || cmd.type === "follow_up" || cmd.type === "steer") &&
-              typeof cmd.message === "string") {
-            cmd = { ...cmd, message: `[From ${auth.displayName}]\n${cmd.message}` };
+          if (auth?.kind === "guest") {
+            const sanitized = sanitizeGuestRpcCommand(cmd, auth.role, auth.displayName);
+            if (sanitized === null) return;
+            cmd = sanitized as RpcFrame;
           }
           this.sessions.clientRpcSend(tabId, cmd);
         },

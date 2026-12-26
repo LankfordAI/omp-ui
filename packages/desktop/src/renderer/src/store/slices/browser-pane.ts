@@ -64,7 +64,14 @@ export function createBrowserPaneSlice(
   };
 
   const ensureBrowserPane = async (tabId: string): Promise<void> => {
-    if (get().rpc[tabId] === undefined) return;
+    const tab = get().rpc[tabId];
+    if (tab === undefined) return;
+    // Guests cannot invoke mutating browser-pane:ensure on the host; adopt
+    // availability directly from host-pushed browser-pane:state instead.
+    if (get().state?.guestSession !== null && get().state?.guestSession !== undefined) {
+      if (tab.browserPane.state?.alive) patchPane(tabId, { ensure: "available", unavailableReason: null });
+      return;
+    }
     const generation = ++nextEnsureGeneration;
     // Take the runtime slot first: `patchRuntime` never invents an owner.
     m.runtime(tabId);
@@ -121,7 +128,9 @@ export function createBrowserPaneSlice(
     patchPane(tabId, { open: true, agentOpened });
     if (isCompactShell()) get().showCompactSurface("browser-pane");
     if ((tab.browserPane.source ?? "embedded") === "embedded") {
-      backend.browserPaneSetOpen(tabId, true);
+      if (get().state?.guestSession === null || get().state?.guestSession === undefined) {
+        backend.browserPaneSetOpen(tabId, true);
+      }
       void ensureBrowserPane(tabId);
     }
   };
@@ -143,7 +152,7 @@ export function createBrowserPaneSlice(
     const prev = get().rpc[tabId]?.browserPane;
     patchPane(tabId, { open: false, fullscreen: false, agentOpened: false });
     if (isCompactShell()) get().closeCompactSurface();
-    if (prev?.source !== "firefox") {
+    if (prev?.source !== "firefox" && (get().state?.guestSession === null || get().state?.guestSession === undefined)) {
       backend.browserPaneSetOpen(tabId, false);
     }
   };
@@ -176,7 +185,10 @@ export function createBrowserPaneSlice(
       // A destroyed page (crash, data clear, hibernation) takes its answer with
       // it: back to idle so a mounted pane re-asks main, which recreates the
       // page or reports that the session is no longer live.
-      const ensure = !state.alive && previous.ensure === "available" ? "idle" : previous.ensure;
+      const isGuest = get().state?.guestSession !== null && get().state?.guestSession !== undefined;
+      const ensure = !state.alive
+        ? previous.ensure === "available" ? "idle" : previous.ensure
+        : isGuest ? "available" : previous.ensure;
       // A host predating this field sends no `open` (ADR-0028 version skew):
       // keep the local posture rather than closing a pane that is genuinely
       // open. Main's flag is authoritative whenever it is present (#556).

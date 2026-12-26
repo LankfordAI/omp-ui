@@ -8,6 +8,7 @@ const NATIVE_SHARE_TTL_CHOICES = {
   "24h": NATIVE_SHARE_MAX_TTL_MS,
 } as const;
 import { useStore } from "../store";
+import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
 import { Button, ChoiceCapsule, CopyButton, Label, Modal } from "./ui";
 
 type TtlChoice = keyof typeof NATIVE_SHARE_TTL_CHOICES;
@@ -29,7 +30,7 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
     close();
   };
   const share = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId) ?? null);
-  const remote = useStore((s) => s.remote);
+  const gateKind = useStore((s) => nativeShareEligibility(s, tabId).kind);
   const enabled = useStore((s) => s.state?.nativeSharingEnabled === true);
   const createNativeShare = useStore((s) => s.createNativeShare);
   const stopNativeShare = useStore((s) => s.stopNativeShare);
@@ -56,25 +57,29 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
             Coworkers join in any browser over Remote access. The link carries the invite secret — treat it like a password.
           </p>
         </div>
-        {!enabled || remote.status !== "listening" ? (
+        {gateKind !== "ready" ? (
           <>
             <p role="alert" className="rounded border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
-              {!enabled
+              {gateKind === "flag-off"
                 ? "Native session sharing is off. Turn it on in Settings → Experimental."
-                : "Remote access is off. Turn it on in Settings → Remote access so coworkers can reach this host."}
+                : gateKind === "remote-off"
+                  ? "Remote access is off. Turn it on in Settings → Remote access so coworkers can reach this host."
+                  : nativeShareUnavailableReason({ kind: gateKind })}
             </p>
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={closeBoth}>Close</Button>
-              <Button
-                variant="solid"
-                onClick={() => {
-                  closeBoth();
-                  if (enabled) openSettings("remote");
-                  else openSettings("experimental");
-                }}
-              >
-                {!enabled ? "Open Experimental settings" : "Open Remote access settings"}
-              </Button>
+              {gateKind !== "ineligible" && (
+                <Button
+                  variant="solid"
+                  onClick={() => {
+                    closeBoth();
+                    if (enabled) openSettings("remote");
+                    else openSettings("experimental");
+                  }}
+                >
+                  {!enabled ? "Open Experimental settings" : "Open Remote access settings"}
+                </Button>
+              )}
             </div>
           </>
         ) : share ? (
@@ -139,7 +144,7 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
               />
               <p className="text-xs text-ink-faint">
                 {role === "participant"
-                  ? "Pins approval mode to write: every tool action raises an Approval card that only you can answer. Guests can prompt, steer, and abort."
+                  ? "Pins approval mode to write: mutating and shell tool actions raise an Approval card only you can answer. Read tools and subagents remain subject to your omp policy. Guests can prompt, steer, and abort."
                   : "Guests watch the transcript and browser pane; they cannot send prompts."}
               </p>
             </div>

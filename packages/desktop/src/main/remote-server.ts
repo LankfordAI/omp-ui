@@ -193,7 +193,12 @@ export class RemoteServerManager {
     const handle = this.#handle;
     this.#handle = null;
     this.#running = null;
-    if (handle) await handle.close();
+    if (handle) {
+      // Revoke guest sockets with 4001 before graceful 1001 server shutdown so
+      // guest browsers see terminal revocation rather than looping reconnect.
+      handle.disconnectAllGuests();
+      await handle.close();
+    }
   }
 
   #loadTls(mode: RemoteTlsMode): { cert: string; key: string } | null {

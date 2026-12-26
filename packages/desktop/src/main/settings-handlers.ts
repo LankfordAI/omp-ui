@@ -143,6 +143,8 @@ interface SettingsHandlerDependencies {
   onAgentsDisabled?: () => void;
   /** Experimental native sharing disabled: drop all in-memory shares and guest sockets. */
   onNativeSharingEnabledChanged?: (enabled: boolean) => void;
+  /** Desktop-local gate for toggling experimental native sharing. */
+  desktopNativeSharing?: () => void;
   /** Experimental /swarm gate moved (ADR-0103): pause active swarms and fence timers on disable. */
   onSwarmEnabledChanged?: (enabled: boolean) => void;
   /** Default routine spend caps moved: republish `routines:state`. */
@@ -241,13 +243,18 @@ export function registerSettingsHandlers(
       }
     },
     [CH.setNativeSharingEnabled]: async (value: boolean) => {
-      if (value) {
-        deps.registry.setSetting("nativeSharingEnabled", true);
-      } else {
-        deps.onNativeSharingEnabledChanged?.(false);
-        deps.registry.setSetting("nativeSharingEnabled", false);
+      if (!deps.desktopNativeSharing) {
+        throw new Error("Native session sharing can only be changed in the desktop app.");
       }
-      await deps.broadcast();
+      deps.desktopNativeSharing();
+      // Persist false BEFORE clearing shares so no concurrent redeem/create
+      // sees enabled() === true during teardown.
+      deps.registry.setSetting("nativeSharingEnabled", value);
+      try {
+        if (!value) deps.onNativeSharingEnabledChanged?.(false);
+      } finally {
+        await deps.broadcast();
+      }
     },
     [CH.setSwarmEnabled]: async (value: boolean) => {
       deps.registry.setSetting("swarmEnabled", value);

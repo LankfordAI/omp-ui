@@ -1,21 +1,37 @@
 import { escapeHtml } from "@omp-ui/core/html";
 import { NATIVE_SHARE_REDEEM_PATH } from "@omp-ui/core/native-share";
 
+/** Serializes JSON safely for embedding inside an HTML `<script>` element. */
+function safeScriptJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(">", "\\u003e")
+    .replaceAll("&", "\\u0026")
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
 /**
  * Scanner-safe join page for one native share. GET is read-only: the invite
  * secret rides in the URL fragment (`#secret`), which browsers never send to
  * the server, so link unfurlers cannot consume or redeem a share.
  */
-export function sharePage(info: {
-  shareId: string;
-  hostLabel: string;
-  sessionTitle: string;
-  role: "viewer" | "participant";
-}): string {
+export function sharePage(
+  info: {
+    shareId: string;
+    hostLabel: string;
+    sessionTitle: string;
+    role: "viewer" | "participant";
+  },
+  nonce: string,
+): string {
   const title = escapeHtml(info.sessionTitle || "Shared session");
   const host = escapeHtml(info.hostLabel);
-  const shareId = JSON.stringify(info.shareId);
-  const role = JSON.stringify(info.role);
+  const badge = info.role === "participant" ? "Collaborate" : "View-only";
+  const shareId = safeScriptJson(info.shareId);
+  const role = safeScriptJson(info.role);
+  const redeemPath = safeScriptJson(NATIVE_SHARE_REDEEM_PATH);
+  const nonceAttr = escapeHtml(nonce);
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -44,7 +60,7 @@ export function sharePage(info: {
 </head>
 <body>
 <div class="card">
-  <span class="badge">${role === "participant" ? "Collaborate" : "View-only"}</span>
+  <span class="badge">${badge}</span>
   <h1>${title}</h1>
   <p class="sub">Shared live by ${host}</p>
   <form id="join">
@@ -55,8 +71,12 @@ export function sharePage(info: {
   <p class="err" id="err" role="alert"></p>
   <p class="hint">Your name is visible to the host and other guests.</p>
 </div>
-<script>
+<script nonce="${nonceAttr}">
 (function () {
+  var secret = window.location.hash.slice(1);
+  if (window.location.hash && window.history && window.history.replaceState) {
+    window.history.replaceState(null, "", window.location.pathname);
+  }
   var form = document.getElementById("join");
   var err = document.getElementById("err");
   var submit = document.getElementById("submit");
@@ -64,13 +84,13 @@ export function sharePage(info: {
     e.preventDefault();
     err.textContent = "";
     submit.disabled = true;
-    fetch(${JSON.stringify(NATIVE_SHARE_REDEEM_PATH)}, {
+    fetch(${redeemPath}, {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         shareId: ${shareId},
-        secret: window.location.hash.slice(1),
+        secret: secret,
         displayName: document.getElementById("name").value,
         role: ${role}
       })

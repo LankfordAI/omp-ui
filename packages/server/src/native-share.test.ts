@@ -17,6 +17,7 @@ import {
   type RemoteHost,
   type RemoteServerHandle,
 } from "./index";
+import { REMOTE_FRAME_KEY_PARAM, REMOTE_FRAME_WS_PATH } from "./protocol";
 import { mintRemoteToken } from "./token";
 
 const TOKEN = mintRemoteToken();
@@ -42,10 +43,17 @@ afterEach(async () => {
   for (const h of handles.splice(0)) await h.close();
 });
 
-function makeNativeShare(): NativeShareAuth & { lookups: number; redemptions: number } {
+function makeNativeShare(): NativeShareAuth & {
+  lookups: number;
+  redemptions: number;
+  active: boolean;
+  allowConnect: boolean;
+} {
   return {
     lookups: 0,
     redemptions: 0,
+    active: true,
+    allowConnect: true,
     enabled: () => true,
     lookupShare(shareId) {
       this.lookups += 1;
@@ -62,6 +70,12 @@ function makeNativeShare(): NativeShareAuth & { lookups: number; redemptions: nu
     resolveGuestToken(token) {
       return token === GUEST_TOKEN ? GUEST : null;
     },
+    isGuestActive() {
+      return this.active;
+    },
+    canConnectGuest() {
+      return this.allowConnect;
+    },
     isEligibleSession: (tabId) =>
       tabId === "tab-1"
         ? { live: true, owned: true, local: true, private: false, chat: false, mode: "rpc" }
@@ -71,6 +85,7 @@ function makeNativeShare(): NativeShareAuth & { lookups: number; redemptions: nu
 
 function fakeHost() {
   const sinks = new Set<(channel: string, args: unknown[]) => void>();
+  const notifies: Array<{ ch: string; args: unknown[] }> = [];
   const table = {
     request: {
       [CH.getState]: () => ({
@@ -78,10 +93,10 @@ function fakeHost() {
         nativeSharingEnabled: true,
         guestSession: null,
         projects: [{
-          project: { path: "/repo" },
+          project: { path: "/repo", name: "repo" },
           sessions: [
-            { tabId: "tab-1", title: "shared", private: true },
-            { tabId: "tab-2", title: "secret" },
+            { tabId: "tab-1", sessionId: "real-uuid", worktree: null, title: "shared", private: true },
+            { tabId: "tab-2", sessionId: "real-uuid-2", worktree: null, title: "secret" },
           ],
         }],
         chats: [{ tabId: "chat-1" }],
@@ -92,12 +107,15 @@ function fakeHost() {
       [CH.settleSession]: () => "deleted",
     },
     notify: {
-      [CH.rpcSend]: () => {},
-      [CH.ptyWrite]: () => {},
-      [CH.browserPaneSubscribe]: () => {},
+      [CH.rpcSend]: (...args: unknown[]) => { notifies.push({ ch: CH.rpcSend, args }); },
+      [CH.ptyWrite]: (...args: unknown[]) => { notifies.push({ ch: CH.ptyWrite, args }); },
+      [CH.shellWrite]: (...args: unknown[]) => { notifies.push({ ch: CH.shellWrite, args }); },
+      [CH.browserPaneSubscribe]: (...args: unknown[]) => { notifies.push({ ch: CH.browserPaneSubscribe, args }); },
+      [CH.devicePaneSubscribe]: (...args: unknown[]) => { notifies.push({ ch: CH.devicePaneSubscribe, args }); },
     },
   } as unknown as ChannelTable;
   return {
+    notifies,
     handlers: () => table,
     addSink(sink: (channel: string, args: unknown[]) => void) {
       sinks.add(sink);
@@ -106,7 +124,7 @@ function fakeHost() {
     emit(channel: string, args: unknown[]) {
       for (const sink of sinks) sink(channel, args);
     },
-  } satisfies RemoteHost & { emit(channel: string, args: unknown[]): void };
+  } satisfies RemoteHost & { notifies: Array<{ ch: string; args: unknown[] }>; emit(channel: string, args: unknown[]): void };
 }
 
 async function serve() {
@@ -124,8 +142,9 @@ async function serve() {
   return { handle, host, nativeShare, base: `http://127.0.0.1:${handle.port}` };
 }
 
-function connectWs(url: string, cookie?: string): Promise<WebSocket> {
-  const ws = new WebSocket(url, { headers: cookie ? { Cookie: cookie } : undefined });
+function connectWs(url: string, cookie?: string, extraHeaders?: Record<string, string>): Promise<WebSocket> {
+  const headers: Record<string, string> = { ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders };
+  const ws = new WebSocket(url, { headers: Object.keys(headers).length > 0 ? headers : undefined });
   sockets.push(ws);
   trackMessages(ws);
   return new Promise((resolve, reject) => {
@@ -169,10 +188,16 @@ describe("native share transport", () => {
     const getRes = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`);
     expect(getRes.status).toBe(200);
     expect(getRes.headers.get("content-type")).toContain("text/html");
+    expect(getRes.headers.get("cache-control")).toBe("no-store");
+    expect(getRes.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(getRes.headers.get("x-frame-options")).toBe("DENY");
+    expect(getRes.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     const html = await getRes.text();
     expect(html).toContain("Fix bug");
+    expect(html).toContain(">Collaborate<");
     expect(html).toContain(NATIVE_SHARE_REDEEM_PATH);
     expect(html).toContain("window.location.hash.slice(1)");
+    expect(html).toContain("history.replaceState");
     expect(nativeShare.lookups).toBe(1);
     expect(nativeShare.redemptions).toBe(0);
 
@@ -190,6 +215,9 @@ describe("native share transport", () => {
       body: JSON.stringify({ shareId: SHARE_ID, secret: SECRET, displayName: " Alex ", role: "participant" }),
     });
     expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { guest: Record<string, unknown> };
+    expect(body.guest).not.toHaveProperty("credentialDigest");
+    expect(body.guest).toMatchObject({ guestId: "guest-1", tabId: "tab-1", role: "participant" });
     const setCookie = ok.headers.get("set-cookie") ?? "";
     expect(setCookie).toContain(`${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`);
     expect(setCookie).toContain("HttpOnly");
@@ -210,7 +238,7 @@ describe("native share transport", () => {
     const state = sendRequest(ws, 1, CH.getState);
     host.emit(CH.onStateChanged, [{
       projects: [
-        { project: { path: "/repo" }, sessions: [{ tabId: "tab-1", private: true }, { tabId: "tab-2" }] },
+        { project: { path: "/repo", name: "repo" }, sessions: [{ tabId: "tab-1", sessionId: "u1", worktree: null, private: true }, { tabId: "tab-2", sessionId: "u2", worktree: null }] },
       ],
       chats: [{ tabId: "chat" }],
       remoteInstances: [{ id: "inst" }],
@@ -281,7 +309,7 @@ describe("native share transport", () => {
     await waitForFrame(ws, (f) => f.t === "frames");
     const reply = sendRequest(ws, 42, CH.getState);
     host.emit(CH.onStateChanged, [{
-      projects: [{ project: { path: "/repo" }, sessions: [{ tabId: "tab-1" }] }],
+      projects: [{ project: { path: "/repo", name: "repo" }, sessions: [{ tabId: "tab-1", sessionId: "u1", worktree: null }] }],
       chats: [], remoteInstances: [],
     }]);
     expect((await reply).ok).toBe(true);
@@ -328,6 +356,81 @@ describe("native share transport", () => {
     expect(res.status).toBe(401);
     expect(res.headers.get("set-cookie")).toContain("omp_ui_guest_probe=;");
     expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+
+  it("gates guest WS notify frames, pane subscriptions, and mid-connection revocation", async () => {
+    const { base, host, nativeShare } = await serve();
+    const ws = await connectWs(`ws://${base.slice(7)}${REMOTE_WS_PATH}`, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`);
+    await waitForFrame(ws, (f) => f.t === "frames");
+
+    // Forbidden notifies must never reach host handlers.
+    ws.send(JSON.stringify({ t: "notify", ch: CH.ptyWrite, args: ["tab-1", "rm -rf /\n"] }));
+    ws.send(JSON.stringify({ t: "notify", ch: CH.shellWrite, args: ["tab-1", "id\n"] }));
+    ws.send(JSON.stringify({ t: "notify", ch: CH.devicePaneSubscribe, args: ["tab-1", "c1", true] }));
+    ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-2", { type: "prompt", message: "cross-tab" }] }));
+    ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-1", { type: "extension_ui_response", id: "1", value: "approve" }] }));
+    // Allowed notifies: read query, sanitized participant prompt, and own-tab browser-pane:subscribe.
+    ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-1", { type: "get_state", id: "s1", extra: "drop" }] }));
+    ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-1", { type: "prompt", message: "hi", images: ["strip"] }] }));
+    ws.send(JSON.stringify({ t: "notify", ch: CH.browserPaneSubscribe, args: ["tab-1", "spoofed-client", true] }));
+
+    // Flush with a request round-trip so all preceding notifies have processed.
+    expect((await sendRequest(ws, 10, CH.readPlanFile, ["tab-1", "/plan.md"])).ok).toBe(true);
+    expect(host.notifies.map((n) => n.ch)).toEqual([CH.rpcSend, CH.rpcSend, CH.browserPaneSubscribe]);
+    expect(host.notifies[0]!.args).toEqual(["tab-1", { type: "get_state", id: "s1" }]);
+    expect(host.notifies[1]!.args).toEqual(["tab-1", { type: "prompt", message: "[From Alex]\nhi" }]);
+    expect(host.notifies[2]!.args[0]).toBe("tab-1");
+    expect(String(host.notifies[2]!.args[1])).toMatch(/^guest:guest-1:/);
+
+    // Once isGuestActive flips false (e.g. expiry), requests and notifies fail closed immediately.
+    nativeShare.active = false;
+    ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-1", { type: "prompt", message: "after-expiry" }] }));
+    expect((await sendRequest(ws, 11, CH.readPlanFile, ["tab-1", "/plan.md"])).ok).toBe(false);
+    expect(host.notifies).toHaveLength(3);
+  });
+
+  it("blocks CSWSH cross-origin WS upgrades, cross-principal frame sockets, and excess guest caps", async () => {
+    const { base, nativeShare } = await serve();
+    await expect(
+      connectWs(`ws://${base.slice(7)}${REMOTE_WS_PATH}`, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`, {
+        Origin: "http://evil.example:3000",
+      }),
+    ).rejects.toThrow(/403/);
+
+    const ws = await connectWs(`ws://${base.slice(7)}${REMOTE_WS_PATH}`, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`, {
+      Origin: base,
+    });
+    const frameMsg = await waitForFrame(ws, (f) => f.t === "frames");
+    const key = frameMsg.key as string;
+    // Owner credential must not attach to a guest's frame socket.
+    await expect(
+      connectWs(`ws://${base.slice(7)}${REMOTE_FRAME_WS_PATH}?${REMOTE_FRAME_KEY_PARAM}=${key}`, `${REMOTE_COOKIE}=${TOKEN}`),
+    ).rejects.toThrow(/401/);
+
+    // Close the existing socket so the next connect is a fresh guest admission check.
+    const closed = new Promise<void>((resolve) => ws.once("close", () => resolve()));
+    ws.close();
+    await closed;
+    nativeShare.allowConnect = false;
+    await expect(
+      connectWs(`ws://${base.slice(7)}${REMOTE_WS_PATH}`, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`),
+    ).rejects.toThrow(/429/);
+  });
+
+  it("keeps owner HTTP credentials ahead of guest cookies and enforces JSON content-type on redeem", async () => {
+    const { base } = await serve();
+    // Valid owner ?t= pairing link wins over a guest cookie and sets the owner cookie.
+    const pair = await fetch(`${base}/?t=${TOKEN}`, {
+      headers: { Cookie: `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}` },
+    });
+    expect(pair.headers.get("set-cookie") ?? "").toContain(`${REMOTE_COOKIE}=${TOKEN}`);
+
+    const wrongCt = await fetch(`${base}${NATIVE_SHARE_REDEEM_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ shareId: SHARE_ID, secret: SECRET, displayName: "Alex", role: "participant" }),
+    });
+    expect(wrongCt.status).toBe(415);
   });
 
   it("does not mount share routes when nativeShare is absent", async () => {

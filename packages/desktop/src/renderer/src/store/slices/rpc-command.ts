@@ -933,17 +933,20 @@ export function createRpcCommandSlice(
       }
       const initialState = get().state;
       if (initialState !== null) deps.reconcileBridgeAvailability(initialState);
+      const isGuest = get().state?.guestSession !== null && get().state?.guestSession !== undefined;
       // Subscribe first, but do not serialize boot behind this optional bus.
-      // The ack field records only what this process has actually accepted.
-      const subagentSubscription = get()
-        .rpcCommand(tabId, {
-          type: "set_subagent_subscription",
-          level: "progress",
-        })
-        .then(
-          () => m.patchRpc(tabId, { subagentAckLevel: "progress" }),
-          () => {},
-        );
+      // Guests cannot arm owner-only extensions or subagent subscriptions.
+      const subagentSubscription = isGuest
+        ? Promise.resolve()
+        : get()
+            .rpcCommand(tabId, {
+              type: "set_subagent_subscription",
+              level: "progress",
+            })
+            .then(
+              () => m.patchRpc(tabId, { subagentAckLevel: "progress" }),
+              () => {},
+            );
       // The record decides history (get_messages) and the auto-thinking seed.
       // ready can beat both init()'s first getState and the spawn's own
       // state broadcast, so a missing record is read from the backend — the
@@ -1008,47 +1011,49 @@ export function createRpcCommandSlice(
       ];
       if (rec?.sessionId) boots.push(loadHistory(tabId));
       await Promise.allSettled(boots);
-      // Re-escalate only when a detail view survived the process restart.
-      if (get().rpc[tabId]?.selectedSubagent)
-        m.syncSubagentSubscription(tabId);
-      // Arm the advisor-stats extension (its first slash run sets its `ui`
-      // channel, after which it auto-publishes at each turn end). Armed for
-      // every session, not just advisor-on ones: the extension is always loaded,
-      // this one shot is cheap and idempotent, and it publishes `available:false`
-      // for an advisor-off session that the HUD simply hides. Gating on the
-      // record flag would let a stale `advisor` (race with the broadcast after the
-      // advisor-toggle relaunch) skip the arm and starve the readout forever.
-      void get().refreshAdvisorStats(tabId);
-      // Arm the limits bridge for the same reason (issue #673): one cheap,
-      // idempotent shot at ready; the bridge then auto-refreshes at turn ends
-      // past omp's five-minute usage-probe cooldown.
-      void get().refreshLimits(tabId);
-      // Arm the context-breakdown bridge (issue #1611): same shape — one
-      // quiet shot at ready binds its ui channel, the bridge then republishes
-      // at turn ends past its floor. An omp older than 19.4.7 answers
-      // `available: false` and both surfaces render nothing.
-      void get().refreshContextBreakdown(tabId);
-      // Arm the background-jobs bridge (issue #835): binds its ui channel and
-      // starts its digest-gated poll; every renderer that boots the tab
-      // force-republishes.
-      void get().refreshAsyncJobs(tabId);
-      // Arm the session-spend bridge (issue #866): its first scan reproduces
-      // the whole-session total from the transcripts on disk.
-      void get().refreshSessionSpend(tabId);
-      // Arm the composer-predictions bridge (issue #1239): one cheap shot
-      // binds its ui channel and publishes availability; every billed request
-      // comes later, only from an idle tab with an empty composer.
-      void get().refreshComposerPredictions(tabId);
-      // Arm the step-summaries bridge (issue #1689): binds its ui channel,
-      // replays saved captions for the current branch, and enables live captioning.
-      void get().refreshStepSummaries(tabId);
-      // Arm the side-commands bridge (issue #955): publishes the live
-      // session's side: true file commands.
-      void get().refreshSideCommands(tabId);
-      // The roster is a backend read, not a command: boot takes one whether
-      // or not the session ever publishes, so an open viewer is never stuck
-      // on "idle" for want of a turn (issue #374).
-      void get().refreshCapabilities(tabId);
+      if (!isGuest) {
+        // Re-escalate only when a detail view survived the process restart.
+        if (get().rpc[tabId]?.selectedSubagent)
+          m.syncSubagentSubscription(tabId);
+        // Arm the advisor-stats extension (its first slash run sets its `ui`
+        // channel, after which it auto-publishes at each turn end). Armed for
+        // every session, not just advisor-on ones: the extension is always loaded,
+        // this one shot is cheap and idempotent, and it publishes `available:false`
+        // for an advisor-off session that the HUD simply hides. Gating on the
+        // record flag would let a stale `advisor` (race with the broadcast after the
+        // advisor-toggle relaunch) skip the arm and starve the readout forever.
+        void get().refreshAdvisorStats(tabId);
+        // Arm the limits bridge for the same reason (issue #673): one cheap,
+        // idempotent shot at ready; the bridge then auto-refreshes at turn ends
+        // past omp's five-minute usage-probe cooldown.
+        void get().refreshLimits(tabId);
+        // Arm the context-breakdown bridge (issue #1611): same shape — one
+        // quiet shot at ready binds its ui channel, the bridge then republishes
+        // at turn ends past its floor. An omp older than 19.4.7 answers
+        // `available: false` and both surfaces render nothing.
+        void get().refreshContextBreakdown(tabId);
+        // Arm the background-jobs bridge (issue #835): binds its ui channel and
+        // starts its digest-gated poll; every renderer that boots the tab
+        // force-republishes.
+        void get().refreshAsyncJobs(tabId);
+        // Arm the session-spend bridge (issue #866): its first scan reproduces
+        // the whole-session total from the transcripts on disk.
+        void get().refreshSessionSpend(tabId);
+        // Arm the composer-predictions bridge (issue #1239): one cheap shot
+        // binds its ui channel and publishes availability; every billed request
+        // comes later, only from an idle tab with an empty composer.
+        void get().refreshComposerPredictions(tabId);
+        // Arm the step-summaries bridge (issue #1689): binds its ui channel,
+        // replays saved captions for the current branch, and enables live captioning.
+        void get().refreshStepSummaries(tabId);
+        // Arm the side-commands bridge (issue #955): publishes the live
+        // session's side: true file commands.
+        void get().refreshSideCommands(tabId);
+        // The roster is a backend read, not a command: boot takes one whether
+        // or not the session ever publishes, so an open viewer is never stuck
+        // on "idle" for want of a turn (issue #374).
+        void get().refreshCapabilities(tabId);
+      }
       if (stateFailure) {
         m.patchRpc(tabId, {
           status: "error",
