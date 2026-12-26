@@ -975,6 +975,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
        url.pathname === "/manifest.webmanifest")
     ) {
       if (url.pathname === "/healthz") {
+        // Non-HttpOnly marker so the web boot can distinguish a revoked guest
+        // from an owner whose password/token changed (HttpOnly guest cookies
+        // are never readable from document.cookie).
+        res.setHeader("Set-Cookie", "omp_ui_guest_probe=1; Path=/; SameSite=Lax");
         send(res, 200, "ok");
         return;
       }
@@ -1058,8 +1062,11 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   let guestStateTick: unknown = null;
   const guestEventAllowed = (channel: string, args: unknown[], auth: NativeShareGuestAuth): boolean => {
     if (!GUEST_ALLOWED_EVENTS.has(channel)) return false;
-    if (channel === "state:changed" || channel === "native-share:presence") return true;
-    return args[0] === auth.tabId;
+    if (channel === "native-share:presence") return args[0] === auth.tabId;
+    if (channel === "state:changed") {
+      return (nativeShare?.isEligibleSession?.(auth.tabId) !== false);
+    }
+    return args[0] === auth.tabId && (nativeShare?.isEligibleSession?.(auth.tabId) !== false);
   };
   const disconnectGuests = (predicate: (auth: NativeShareGuestAuth) => boolean, reason: string): void => {
     for (const [guestId, sockets] of [...guestSockets]) {

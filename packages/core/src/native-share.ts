@@ -192,7 +192,11 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
   for (const channel of Object.keys(request)) {
     const local = request[channel]!;
     if (channel === "state:get") {
-      request[channel] = () => local();
+      request[channel] = () => {
+        const session = resolveSession(auth.tabId);
+        if (session === null || !isEligibleSession(auth.tabId, session)) throw new Error("Forbidden");
+        return local();
+      };
       continue;
     }
     if (GUEST_READ_CHANNELS.has(channel)) {

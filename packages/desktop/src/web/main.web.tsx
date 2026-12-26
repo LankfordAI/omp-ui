@@ -83,7 +83,9 @@ function mountReconnectBanner(
           // recovery through onStatus, and reload stays out of the picture entirely.
           // A guest cookie keeps /healthz alive to hold the guest shell open;
           // only an owner session is offered the password login page.
-          if (res.status === 401 && !document.cookie.includes("omp_ui_guest=")) {
+          // omp_ui_guest_probe is a readable marker set by /healthz for valid
+          // guests (the guest session cookie itself is HttpOnly).
+          if (res.status === 401 && !document.cookie.includes("omp_ui_guest_probe=")) {
   strip.textContent = WEB_COPY.sessionEnded;
             strip.style.cursor = "pointer";
             strip.addEventListener(
