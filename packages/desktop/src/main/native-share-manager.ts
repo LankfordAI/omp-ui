@@ -373,11 +373,16 @@ export class NativeShareManager {
   clearAll(): void {
     this.#globalGeneration += 1;
     this.#clearExpiryTimer();
-    const hadAny = this.#shares.size > 0 || this.#guests.size > 0 || this.#publishedPresenceTabs.size > 0;
+    const revokedGuests = [...this.#guests.keys()];
+    const revokedShares = [...this.#shares.keys()];
+    const hadAny = revokedShares.length > 0 || revokedGuests.length > 0 || this.#publishedPresenceTabs.size > 0;
     this.#shares.clear();
     this.#guests.clear();
     this.#tokens.clear();
     this.deps.disconnectAllGuests();
+    if (revokedGuests.length > 0 || revokedShares.length > 0) {
+      this.deps.onRevoked?.(revokedGuests, revokedShares);
+    }
     if (hadAny) this.publishAll();
   }
 

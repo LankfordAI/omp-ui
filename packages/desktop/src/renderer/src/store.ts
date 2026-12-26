@@ -873,8 +873,10 @@ export const useStore = create<UiStore>()((set, get, api) => {
           if (!IS_ELECTRON && error instanceof Error && error.message === `unknown channel ${channel}`) return initial;
           // Guest sockets fail closed to the shared tab: owner-only desktop
           // hydration channels are Forbidden, not a broken connection.
-          if (error instanceof Error && error.message === "Forbidden" &&
-              (pushedState ?? await stateRead).guestSession !== null) return initial;
+          if (error instanceof Error && error.message === "Forbidden") {
+            const resolved = pushedState ?? await stateRead.catch(() => null);
+            if (resolved?.guestSession != null) return initial;
+          }
           throw error;
         });
       }
