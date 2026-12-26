@@ -11,7 +11,7 @@ import type {
 import type { McpEndpointState } from "@omp-ui/core/mcp-endpoint";
 import type { WebhooksState } from "@omp-ui/core/webhook";
 // (core/plan, advisor-stats, mcp-status imports moved to the frame-reduction slice for #295)
-import { backend } from "./backend";
+import { backend, displayMessage } from "./backend";
 import type { PlanExecutionOptions } from "./lib/plan-concerns";
 import type { AdvisorNote } from "./lib/transcript";
 import { projectKey } from "./lib/project-key";
@@ -833,7 +833,12 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onNativeSharePresence?.((tabId, guests) => get().replaceNativeSharePresence(tabId, guests));
       void backend.nativeShareList?.()
         .then((shares) => get().replaceNativeShares(shares))
-        .catch(() => {});
+        .catch((error: unknown) => {
+          // Guest sockets fail closed on owner-only channels; any other
+          // failure deserves a visible report.
+          if (error instanceof Error && error.message === "Forbidden") return;
+          get().reportError(new Error(`Native share list hydration failed: ${displayMessage(error)}`));
+        });
       // The GPU process died (performance plan Phase 4): one dismissible
       // notice; recovery is relaunch and the card says so.
       backend.onGpuProcessCrashed((detail) => get().noteGpuCrash(detail));
