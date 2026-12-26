@@ -639,6 +639,19 @@ export interface SessionManagerDependencies {
 /** `tool`: a session-local tool enable/disable holding the tab while it waits. */
 type OpKind = "spawn" | "delete" | "hibernate" | "relaunch" | "settle" | "tool" | "fork";
 
+/** True when `<timestamp>_<sessionId>.jsonl` exists as a regular file in `absLineageDir`. */
+function hasMaterializedSessionFile(absLineageDir: string, sessionId: string): boolean {
+  const needle = `_${sessionId}.jsonl`;
+  try {
+    for (const entry of fs.readdirSync(absLineageDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.endsWith(needle)) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export class SessionManager {
   private readonly live = new Map<string, LiveEntry>();
   private readonly turns = new TurnTracker((tabId, running) => {
@@ -1385,6 +1398,12 @@ export class SessionManager {
   private adoptObservedSessionId(tabId: string, sessionId: string): void {
     const record = this.deps.registry.findSession(tabId);
     if (!record || record.sessionId === sessionId) return;
+    // omp allocates an in-memory sessionId at boot before writing a .jsonl
+    // transcript lazily on the first turn. Persisting an unmaterialized id
+    // breaks relaunch/resume (`prepareResumeRecord` treats sessionId !== null
+    // with missing files as deleted; #1915). Adopt only once materialized.
+    const absLineageDir = path.join(this.deps.getSessionsRoot(), record.lineageDir);
+    if (!hasMaterializedSessionFile(absLineageDir, sessionId)) return;
     this.deps.registry.updateSessionEphemeral(tabId, { sessionId });
     this.noteSessionIdentityObserved(tabId, sessionId);
   }
