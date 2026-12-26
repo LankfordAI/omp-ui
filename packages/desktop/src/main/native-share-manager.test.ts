@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   NATIVE_SHARE_DEFAULT_TTL_MS,
   NATIVE_SHARE_MAX_GUESTS_PER_TAB,
+  NATIVE_SHARE_MIN_TTL_MS,
 } from "@omp-ui/core/native-share";
 import type { RemoteState } from "@omp-ui/core/types";
 import { NativeShareManager, resolveShareOrigin, type NativeShareManagerDeps } from "./native-share-manager";
@@ -45,6 +46,25 @@ function harness(patch: Partial<NativeShareManagerDeps> = {}) {
 }
 
 describe("NativeShareManager", () => {
+  it("publishes and notifies revocation when a share expires", async () => {
+    const { deps, manager } = harness();
+    const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_MIN_TTL_MS);
+    const onRevoked = vi.fn();
+    deps.onRevoked = onRevoked;
+    const publishState = vi.fn();
+    deps.publishState = publishState;
+    const secret = share.url.split("#")[1]!;
+    const redeemed = manager.redeem({ shareId: share.shareId, secret, displayName: "Alex", role: "viewer" });
+    if (!("token" in redeemed)) throw new Error("expected redemption");
+    manager.resolveGuestToken(redeemed.token);
+    const guestId = manager.list()[0]!.guests[0]!.guestId;
+    manager.onGuestConnected(guestId);
+    manager.now = () => share.expiresAtMs + 1;
+    expect(manager.list()).toEqual([]);
+    expect(onRevoked).toHaveBeenCalledWith([guestId], [share.shareId]);
+    expect(publishState).toHaveBeenCalledWith([]);
+  });
+
   it("serializes concurrent createShare calls so only the last share stays active", async () => {
     const { deps, manager } = harness();
     let release!: () => void;
@@ -123,12 +143,22 @@ describe("NativeShareManager", () => {
     const { manager } = harness();
     const first = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
     const secret = first.url.split("#")[1]!;
+    const guestIds: string[] = [];
     for (let i = 0; i < NATIVE_SHARE_MAX_GUESTS_PER_TAB; i++) {
       const result = manager.redeem({ shareId: first.shareId, secret, displayName: `Guest ${i}`, role: "viewer" });
       expect("token" in result).toBe(true);
+      if ("token" in result) {
+        const auth = manager.resolveGuestToken(result.token)!;
+        guestIds.push(auth.guestId);
+        manager.onGuestConnected(auth.guestId);
+      }
     }
     const overflow = manager.redeem({ shareId: first.shareId, secret, displayName: "Extra", role: "viewer" });
     expect("status" in overflow && overflow.status).toBe(429);
+    // A disconnected guest frees a slot rather than consuming it forever.
+    manager.onGuestDisconnected(guestIds[0]!);
+    const replacement = manager.redeem({ shareId: first.shareId, secret, displayName: "Replacement", role: "viewer" });
+    expect("token" in replacement).toBe(true);
 
     const rotated = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
     expect(rotated.shareId).not.toBe(first.shareId);

@@ -10,6 +10,7 @@ import {
 } from "@omp-ui/core/native-share";
 import {
   REMOTE_CLOSE_REVOKED,
+  REMOTE_COOKIE,
   REMOTE_WS_PATH,
   startRemoteServer,
   type NativeShareAuth,
@@ -308,6 +309,15 @@ describe("native share transport", () => {
     expect(throttled.status).toBe(429);
     const owner = await fetch(`${base}/healthz`, { headers: { Authorization: `Bearer ${TOKEN}` } });
     expect(owner.status).toBe(200);
+  });
+
+  it("a stale owner cookie does not shadow a valid guest cookie", async () => {
+    const { base } = await serve();
+    const res = await fetch(`${base}/healthz`, {
+      headers: { Cookie: `${REMOTE_COOKIE}=stale-owner; ${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("omp_ui_guest_probe=1");
   });
 
   it("does not mount share routes when nativeShare is absent", async () => {

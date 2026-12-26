@@ -92,6 +92,8 @@ export interface NativeShareManagerDeps {
 
 export class NativeShareManager {
   readonly #shares = new Map<string, ShareRecord>();
+  /** Injectable clock for deterministic expiry tests; defaults to wall time. */
+  now: () => number = () => Date.now();
   readonly #guests = new Map<string, GuestRecord>();
   readonly #tokens = new Map<string, string>(); // tokenHashHex -> guestId
 
@@ -127,7 +129,7 @@ export class NativeShareManager {
   } | null {
     if (!this.enabled()) return null;
     const share = this.#shares.get(shareId);
-    if (share === undefined || share.expiresAtMs <= Date.now()) return null;
+    if (share === undefined || share.expiresAtMs <= this.now()) return null;
     if (this.isEligibleSession(share.tabId) === null) return null;
     return {
       shareId,
@@ -146,7 +148,7 @@ export class NativeShareManager {
   }): NativeShareRedeemResult {
     if (!this.enabled()) return { status: 404, error: "Sharing is not available" };
     const share = this.#shares.get(req.shareId);
-    if (share === undefined || share.expiresAtMs <= Date.now() || !safeEqual(digestHex(req.secret), share.secretHash.toString("hex"))) {
+    if (share === undefined || share.expiresAtMs <= this.now() || !safeEqual(digestHex(req.secret), share.secretHash.toString("hex"))) {
       return { status: 401, error: "This share link is invalid or expired." };
     }
     if (share.role !== req.role) {
@@ -155,7 +157,7 @@ export class NativeShareManager {
     if (this.isEligibleSession(share.tabId) === null) {
       return { status: 404, error: "This session is no longer shareable." };
     }
-    const connected = share.guestIds.size;
+    const connected = [...share.guestIds].filter((id) => this.#guests.get(id)?.connected === true).length;
     if (connected >= NATIVE_SHARE_MAX_GUESTS_PER_TAB) {
       return { status: 429, error: "This session has reached its guest limit." };
     }
@@ -171,7 +173,7 @@ export class NativeShareManager {
       hostLabel: this.deps.hostLabel(),
       tokenHash,
       connected: false,
-      joinedAtMs: Date.now(),
+      joinedAtMs: this.now(),
     };
     this.#guests.set(guestId, guest);
     this.#tokens.set(tokenHash.toString("hex"), guestId);
@@ -188,7 +190,7 @@ export class NativeShareManager {
     const guest = this.#guests.get(guestId);
     if (guest === undefined) return null;
     const share = this.#shares.get(guest.shareId);
-    if (share === undefined || share.expiresAtMs <= Date.now() || this.isEligibleSession(guest.tabId) === null) {
+    if (share === undefined || share.expiresAtMs <= this.now() || this.isEligibleSession(guest.tabId) === null) {
       this.revokeGuest(guestId);
       return null;
     }
@@ -247,7 +249,7 @@ export class NativeShareManager {
     }
     // One active share per tab: re-sharing rotates the secret and drops old guests.
     this.stopShare(tabId);
-    const now = Date.now();
+    const now = this.now();
     const shareId = randomBytes(16).toString("base64url");
     const secret = randomSecret("ompui_shr_");
     const share: ShareRecord = {
@@ -317,7 +319,7 @@ export class NativeShareManager {
     const revokedShares: string[] = [];
     const revokedGuests: string[] = [];
     for (const share of [...this.#shares.values()]) {
-      if (share.expiresAtMs > Date.now() && this.isEligibleSession(share.tabId) !== null) continue;
+      if (share.expiresAtMs > this.now() && this.isEligibleSession(share.tabId) !== null) continue;
       revokedShares.push(share.shareId);
       this.#shares.delete(share.shareId);
       for (const guestId of share.guestIds) {
@@ -339,12 +341,21 @@ export class NativeShareManager {
   }
 
   private pruneExpired(): void {
+    const revokedShares: string[] = [];
+    const revokedGuests: string[] = [];
     for (const share of [...this.#shares.values()]) {
-      if (share.expiresAtMs > Date.now()) continue;
+      if (share.expiresAtMs > this.now()) continue;
+      revokedShares.push(share.shareId);
       this.deps.disconnectShare(share.shareId);
       this.#shares.delete(share.shareId);
-      for (const guestId of share.guestIds) this.deleteGuest(guestId);
+      for (const guestId of share.guestIds) {
+        revokedGuests.push(guestId);
+        this.deleteGuest(guestId);
+      }
     }
+    if (revokedShares.length === 0) return;
+    this.deps.onRevoked?.(revokedGuests, revokedShares);
+    this.publishAll();
   }
 
   private deleteGuest(guestId: string): void {
