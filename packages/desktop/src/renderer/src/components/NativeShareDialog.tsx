@@ -20,6 +20,7 @@ type TtlChoice = keyof typeof NATIVE_SHARE_TTL_CHOICES;
 export function NativeShareDialog({ tabId }: { tabId: string }) {
   const titleId = useId();
   const close = useStore((s) => s.closeNativeShareDialog);
+  const openSettings = useStore((s) => s.openSettings);
   const share = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId) ?? null);
   const remote = useStore((s) => s.remote);
   const enabled = useStore((s) => s.state?.nativeSharingEnabled === true);
@@ -49,9 +50,26 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
           </p>
         </div>
         {!enabled || remote.status !== "listening" ? (
-          <p role="alert" className="rounded border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
-            Enable both Native session sharing (Settings → Experimental) and Remote access before sharing.
-          </p>
+          <>
+            <p role="alert" className="rounded border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
+              {!enabled
+                ? "Native session sharing is off. Turn it on in Settings → Experimental."
+                : "Remote access is off. Turn it on in Settings → Remote access so coworkers can reach this host."}
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={close}>Close</Button>
+              <Button
+                variant="solid"
+                onClick={() => {
+                  close();
+                  if (enabled) openSettings("remote");
+                  else openSettings("experimental");
+                }}
+              >
+                {!enabled ? "Open Experimental settings" : "Open Remote access settings"}
+              </Button>
+            </div>
+          </>
         ) : share ? (
           <>
             <div className="flex flex-col gap-1.5">

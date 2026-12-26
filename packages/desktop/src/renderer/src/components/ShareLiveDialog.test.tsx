@@ -182,6 +182,8 @@ describe("ShareLiveDialog native share routing", () => {
       },
       tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
       nativeShares: [],
+      shareLiveTab: null,
+      nativeShareDialogTab: TAB,
     });
     await render();
     expect(text()).toContain("Share live session");
@@ -197,6 +199,11 @@ describe("ShareLiveDialog native share routing", () => {
     });
     await render();
     expect(text()).toContain("Share live session");
-    expect(text()).toContain("Enable both Native session sharing");
+    expect(text()).toContain("Remote access is off");
+    expect(text()).toContain("Open Remote access settings");
+    const closeButton = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Close")!;
+    expect(closeButton).toBeDefined();
+    act(() => closeButton.click());
+    expect(useStore.getState().nativeShareDialogTab).toBeNull();
   });
 });
