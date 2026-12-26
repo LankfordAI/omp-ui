@@ -1021,16 +1021,24 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       return;
     }
     // --- Unauthenticated ---
+    // /healthz stays a bare 401 so the reconnect probe in main.web.tsx can distinguish
+    // "server down" from "credential revoked". Clear the guest probe marker on 401 so a
+    // revoked guest sees the session-ended strip rather than looping reconnect.
+    const clearProbeOn401 = (): void => {
+      if (url.pathname === "/healthz") {
+        res.setHeader("Set-Cookie", "omp_ui_guest_probe=; Path=/; Max-Age=0; SameSite=Lax");
+      }
+    };
     if (password === null) {
       // Token-only mode: an unauthenticated caller learns nothing beyond the fact that
       // something listens here.
+      clearProbeOn401();
       send(res, 401, "unauthorized");
       return;
     }
 
-    // /healthz stays a bare 401 so the reconnect probe in main.web.tsx can distinguish
-    // "server down" from "credential revoked".
     if (url.pathname === "/healthz") {
+      clearProbeOn401();
       send(res, 401, "unauthorized");
       return;
     }
