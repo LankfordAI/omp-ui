@@ -155,6 +155,25 @@ export function parseGuestDisplayName(value: unknown): string | null {
   return trimmed;
 }
 
+/**
+ * Peels a leading `[From <displayName>]\n` guest attribution prefix injected by
+ * `sanitizeGuestRpcCommand`. Returns `{ sender: null, text }` when the text does
+ * not begin with a canonical guest attribution line followed by non-empty body text.
+ */
+export function splitGuestPromptPrefix(text: string): { sender: string | null; text: string } {
+  if (!text.startsWith("[From ")) return { sender: null, text };
+  const nl = text.indexOf("\n");
+  if (nl === -1 || text.charCodeAt(nl - 1) !== 0x5d) {
+    return { sender: null, text };
+  }
+  const rawName = text.slice(6, nl - 1);
+  const parsed = parseGuestDisplayName(rawName);
+  if (parsed === null || parsed !== rawName) return { sender: null, text };
+  const body = text.slice(nl + 1);
+  if (body.trim().length === 0) return { sender: null, text };
+  return { sender: parsed, text: body };
+}
+
 /** Internal omp-ui extension bridge slash commands — owner-only, never valid guest prompts. */
 const GUEST_FORBIDDEN_BRIDGE_COMMAND_RE = /^\/omp-ui-[a-z0-9-]+(?:\s|$)/i;
 

@@ -961,6 +961,7 @@ function UserBubble({
     [item.images],
   );
   const rewindTitle = rewindBusy ? "Rewind is available when the session is idle." : undefined;
+  const guestSender = item.guestSender;
   const fileMentions = item.fileMentions ?? [];
   const documents = item.documents ?? [];
   const annotations = item.annotations ?? [];
@@ -988,19 +989,37 @@ function UserBubble({
           ink-dim so a new exchange announces itself without a turn marker;
           the fill behind it drops to 70% so in Light the bubble stops being
           the loudest surface next to the answer it prompted. */}
-      {first && !clean && <span className="tab-label speaker-label speaker-label-right text-ink-dim">you</span>}
+      {guestSender !== undefined ? (
+        <span
+          data-guest-sender={guestSender}
+          title={`Guest · ${guestSender}`}
+          className={cn(
+            "inline-flex max-w-[20rem] items-center gap-1.5 text-[11px] font-medium text-ink-dim",
+            clean && isSingleLinePill ? "pr-2.5" : "pr-1",
+          )}
+        >
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-signal/80" aria-hidden="true" />
+          <span className="truncate">{guestSender}</span>
+        </span>
+      ) : (
+        first && !clean && <span className="tab-label speaker-label speaker-label-right text-ink-dim">you</span>
+      )}
       <div
         className={cn(
           clean
             ? cn(
-                "group relative min-w-0 space-y-2 border border-line-soft/70 bg-raised/90 px-4 py-2 text-ink",
+                "group relative min-w-0 space-y-2 border bg-raised/90 px-4 py-2 text-ink",
+                guestSender !== undefined ? "border-signal-dim/45" : "border-line-soft/70",
                 isSingleLinePill ? "user-bubble-pill rounded-full" : "rounded-2xl",
               )
             : // Round-5 judge, Hierarchy 1: the bubble is a neutral raised card
               // with an iris left rule, not a saturated lavender plane — in Light
               // the wash was the loudest surface in the view, outranking the
               // answer it prompted. The rule keeps user identity without the hue.
-              "group relative min-w-0 space-y-2 rounded-md border border-line border-l-2 border-l-iris-dim/70 bg-raised/70 px-3 py-2 text-ink",
+              cn(
+                "group relative min-w-0 space-y-2 rounded-md border border-line border-l-2 bg-raised/70 px-3 py-2 text-ink",
+                guestSender !== undefined ? "border-l-signal-dim/80" : "border-l-iris-dim/70",
+              ),
           PROSE_MEASURE,
           "has-[.md-plan]:w-full has-[.md-plan]:max-w-full",
         )}

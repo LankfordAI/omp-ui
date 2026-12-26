@@ -7,6 +7,7 @@ import {
   GUEST_READ_CHANNELS,
   authorizeGuestChannelTable,
   parseGuestDisplayName,
+  splitGuestPromptPrefix,
   projectStateForGuest,
   sanitizeGuestRpcCommand,
   toGuestView,
@@ -76,6 +77,32 @@ describe("parseGuestDisplayName", () => {
     expect(parseGuestDisplayName("Alex\nBob")).toBeNull();
     expect(parseGuestDisplayName("Alex\u0000")).toBeNull();
     expect(parseGuestDisplayName(123)).toBeNull();
+  });
+});
+
+describe("splitGuestPromptPrefix", () => {
+  it("peels canonical [From <displayName>]\\n prefixes including brackets and multi-line bodies", () => {
+    expect(splitGuestPromptPrefix("[From Test]\nCan you tell me a story?")).toEqual({
+      sender: "Test",
+      text: "Can you tell me a story?",
+    });
+    expect(splitGuestPromptPrefix("[From Alex [dev]]\nLine 1\nLine 2")).toEqual({
+      sender: "Alex [dev]",
+      text: "Line 1\nLine 2",
+    });
+  });
+
+  it("leaves plain prompts and malformed prefixes untouched", () => {
+    for (const raw of [
+      "Can you tell me a story?",
+      "[From Test]",
+      "[From Test]\n   ",
+      "[From  Test ]\nHi",
+      `[From ${"a".repeat(49)}]\nHi`,
+      "[From ]\nHi",
+    ]) {
+      expect(splitGuestPromptPrefix(raw)).toEqual({ sender: null, text: raw });
+    }
   });
 });
 
