@@ -61,6 +61,20 @@ import {
   type FleetPairRedeemResponse,
 } from "@omp-ui/core/fleet-peers";
 import { computeSpkiFingerprint } from "./tls";
+import { sharePage } from "./share-page";
+import {
+  authorizeGuestChannelTable,
+  GUEST_ALLOWED_EVENTS,
+  NATIVE_SHARE_COOKIE,
+  NATIVE_SHARE_PATH_PREFIX,
+  NATIVE_SHARE_REDEEM_PATH,
+  NATIVE_SHARE_TOKEN_PREFIX,
+  parseGuestDisplayName,
+  projectStateForGuest,
+  type GuestSessionResolver,
+  type NativeShareGuestAuth,
+  type NativeShareRole,
+} from "@omp-ui/core/native-share";
 
 /** What the transport needs from MainBackend — nothing about sessions, Electron, or the registry. */
 export interface RemoteHost {
@@ -108,7 +122,41 @@ export interface RemoteServerOptions {
   tls?: { cert: string; key: string } | null;
   /** Host instance identifier; only its 8-char prefix is exposed via `/healthz?discover=1`. */
   instanceId?: string;
+  /** Experimental single-session guest access; absent means `/share/…` is not mounted. */
+  nativeShare?: NativeShareAuth | null;
 }
+
+export interface NativeShareLookupInfo {
+  shareId: string;
+  hostLabel: string;
+  sessionTitle: string;
+  role: NativeShareRole;
+}
+
+export interface NativeShareRedeemRequest {
+  shareId: string;
+  secret: string;
+  displayName: string;
+  role: NativeShareRole;
+}
+
+export type NativeShareRedeemResult =
+  | { token: string; auth: NativeShareGuestAuth }
+  | { status: 400 | 401 | 403 | 404 | 409 | 429; error: string };
+
+/** Host-side hooks for invite lookup, redemption, and revocation. */
+export interface NativeShareAuth {
+  enabled(): boolean;
+  lookupShare(shareId: string): NativeShareLookupInfo | null;
+  redeem(req: NativeShareRedeemRequest): NativeShareRedeemResult;
+  resolveGuestToken(token: string): NativeShareGuestAuth | null;
+  isEligibleSession?: GuestSessionResolver;
+  onGuestConnected?(guestId: string): void;
+  onGuestDisconnected?(guestId: string): void;
+}
+
+/** Descriptor the server passes to `projectStateForGuest` (matches BackendState's used fields). */
+export type GuestStateProjector = Parameters<typeof projectStateForGuest>[0];
 
 /** What the route learns about one webhook id; null for an unknown id. */
 export interface WebhookLookup {
@@ -149,7 +197,8 @@ export interface WebhookIntake {
 /** Identity carried across async WS request/notify dispatch. */
 export type RemoteAuthContext =
   | { kind: "shared"; credentialDigest: string }
-  | { kind: "peer"; peerId: string; instanceId: string; label: string; credentialDigest: string };
+  | { kind: "peer"; peerId: string; instanceId: string; label: string; credentialDigest: string }
+  | NativeShareGuestAuth;
 
 /** Host-side callbacks for per-peer tokens and one-time Fleet pairing redemption. */
 export interface FleetPeerAuth {
@@ -173,6 +222,12 @@ export interface RemoteServerHandle {
   close(): Promise<void>;
   /** Immediately closes every WS authenticated by `peerId` with REMOTE_CLOSE_REVOKED (4001). */
   disconnectPeer(peerId: string): void;
+  /** Closes every WS belonging to one guest with REMOTE_CLOSE_REVOKED (4001). */
+  disconnectGuest(guestId: string): void;
+  /** Closes every WS belonging to one share with REMOTE_CLOSE_REVOKED (4001). */
+  disconnectShare(shareId: string): void;
+  /** Closes every guest WS with REMOTE_CLOSE_REVOKED (4001). */
+  disconnectAllGuests(): void;
 }
 
 /** Matches core/rpc's maximum reassembled logical frame. */
@@ -225,11 +280,15 @@ const MIME: Readonly<Record<string, string>> = {
 };
 
 function cookieToken(header: string | undefined): string | null {
+  return namedCookie(header, REMOTE_COOKIE);
+}
+
+function namedCookie(header: string | undefined, name: string): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
-    if (part.slice(0, eq).trim() !== REMOTE_COOKIE) continue;
+    if (part.slice(0, eq).trim() !== name) continue;
     // A malformed escape in the cookie is a failed credential, not a crash.
     return safeDecode(part.slice(eq + 1).trim());
   }
@@ -248,10 +307,18 @@ function cookieAttributes(sessionCred: string, req: IncomingMessage, tlsEnabled:
   return `${REMOTE_COOKIE}=${encodeURIComponent(sessionCred)}; Path=/; HttpOnly; SameSite=Strict${secure}; Max-Age=${COOKIE_MAX_AGE}`;
 }
 
+/** One builder for the guest cookie; never promotes a guest to owner access. */
+function guestCookieAttributes(token: string, req: IncomingMessage, tlsEnabled: boolean): string {
+  const forwardedProto = singleHeader(req, "x-forwarded-proto");
+  const secure = tlsEnabled || forwardedProto === "https" ? "; Secure" : "";
+  return `${NATIVE_SHARE_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secure}`;
+}
+
 function presentedToken(
   req: IncomingMessage,
   url: URL,
   allowQuery: boolean,
+  nativeShare: NativeShareAuth | null,
 ): { value: string | null; from: TokenSource } {
   const auth = req.headers.authorization;
   if (auth?.startsWith("Bearer ")) return { value: auth.slice("Bearer ".length).trim(), from: "header" };
@@ -266,6 +333,10 @@ function presentedToken(
   }
   const cookie = cookieToken(req.headers.cookie);
   if (cookie !== null) return { value: cookie, from: "cookie" };
+  if (nativeShare !== null && nativeShare.enabled()) {
+    const guest = namedCookie(req.headers.cookie, NATIVE_SHARE_COOKIE);
+    if (guest !== null) return { value: guest, from: "cookie" };
+  }
   return { value: null, from: null };
 }
 
@@ -363,13 +434,34 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     return null;
   };
   const fleetPeers = opts.fleetPeers ?? null;
-  /** Resolves a presented WS credential to a shared or per-peer auth context. */
+  const nativeShare = opts.nativeShare ?? null;
+  /** Resolves a presented WS credential to a shared, per-peer, or guest auth context. */
   const resolveWsAuth = (value: string | null, machine: boolean): RemoteAuthContext | null => {
+    if (machine) {
+      // Machine-credential sockets are gated below to AGENT_PEER_CHANNEL and
+      // instance:identity; a peer token authenticates the peer identity here.
+      if (fleetPeers !== null && value !== null && value.startsWith(FLEET_PEER_TOKEN_PREFIX)) {
+        const peer = fleetPeers.verifyPeerToken(value);
+        if (peer !== null) {
+          return {
+            kind: "peer",
+            peerId: peer.peerId,
+            instanceId: peer.instanceId,
+            label: peer.label,
+            credentialDigest: credentialDigest(value),
+          };
+        }
+      }
+      return null;
+    }
     const shared = acceptedCredentialDigest(value);
-    if (shared !== null) return machine ? null : { kind: "shared", credentialDigest: shared };
+    if (shared !== null) return { kind: "shared", credentialDigest: shared };
+    if (nativeShare !== null && nativeShare.enabled() && value !== null && value.startsWith(NATIVE_SHARE_TOKEN_PREFIX)) {
+      return nativeShare.resolveGuestToken(value);
+    }
     if (fleetPeers !== null && value !== null && value.startsWith(FLEET_PEER_TOKEN_PREFIX)) {
       const peer = fleetPeers.verifyPeerToken(value);
-      if (peer !== null && (!peer.agentOnly || machine)) {
+      if (peer !== null && !peer.agentOnly) {
         return {
           kind: "peer",
           peerId: peer.peerId,
@@ -685,6 +777,132 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     });
   };
 
+  // --- Native share join (scanner-safe) ---
+  // Mounted before the owner credential gate. GET never mutates state or touches
+  // the login throttle, so chat unfurlers cannot consume an invite; the secret
+  // rides in the client-side fragment and only POST /share/redeem exchanges it.
+  const handleShareGet = (res: ServerResponse, shareId: string): void => {
+    if (nativeShare === null || !nativeShare.enabled()) {
+      send(res, 404, "not found");
+      return;
+    }
+    const info = shareId === "" ? null : nativeShare.lookupShare(shareId);
+    if (info === null) {
+      send(res, 404, "not found");
+      return;
+    }
+    send(res, 200, sharePage(info), "text/html; charset=utf-8");
+  };
+
+  const handleShareRedeem = (req: IncomingMessage, res: ServerResponse): void => {
+    const json = (code: number, body: unknown, extra: Record<string, string> = {}): void => {
+      const text = JSON.stringify(body);
+      res.writeHead(code, {
+        "Content-Type": "application/json; charset=utf-8",
+        "Content-Length": Buffer.byteLength(text),
+        ...extra,
+      });
+      res.end(text);
+    };
+    if (nativeShare === null || !nativeShare.enabled()) {
+      json(404, { error: "not found" });
+      return;
+    }
+    if (req.method !== "POST") {
+      json(405, { error: "method not allowed" }, { Allow: "POST" });
+      return;
+    }
+    const origin = req.headers.origin;
+    if (origin !== undefined) {
+      let sameOrigin: boolean;
+      try {
+        const rawHost = req.headers.host;
+        sameOrigin =
+          typeof rawHost === "string" &&
+          rawHost !== "" &&
+          new URL(origin).host === new URL(`http://${rawHost}`).host;
+      } catch {
+        sameOrigin = false;
+      }
+      if (!sameOrigin) {
+        json(403, { error: "forbidden origin" });
+        return;
+      }
+    } else if (req.headers["sec-fetch-site"] === "cross-site") {
+      json(403, { error: "forbidden origin" });
+      return;
+    }
+    const ip = req.socket.remoteAddress ?? "?";
+    const retryAfter = loginThrottle.retryAfter(ip);
+    if (retryAfter > 0) {
+      json(429, { error: `Too many attempts. Try again in ${retryAfter}s.` }, { "Retry-After": String(retryAfter) });
+      return;
+    }
+    const declared = Number(req.headers["content-length"] ?? "0");
+    if (Number.isFinite(declared) && declared > MAX_LOGIN_BODY) {
+      res.once("finish", () => req.destroy());
+      json(413, { error: `body exceeds ${MAX_LOGIN_BODY} bytes` }, { Connection: "close" });
+      return;
+    }
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let aborted = false;
+    req.on("data", (chunk: Buffer) => {
+      if (aborted) return;
+      size += chunk.length;
+      if (size > MAX_LOGIN_BODY) {
+        aborted = true;
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (aborted) return;
+      let rawBody: unknown;
+      try {
+        rawBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        json(400, { error: "invalid JSON body" });
+        return;
+      }
+      if (typeof rawBody !== "object" || rawBody === null) {
+        json(400, { error: "invalid JSON body" });
+        return;
+      }
+      const body = rawBody as Record<string, unknown>;
+      const displayName = parseGuestDisplayName(body.displayName);
+      const shareId = body.shareId;
+      const secret = body.secret;
+      const role = body.role;
+      if (
+        displayName === null ||
+        typeof shareId !== "string" || shareId === "" ||
+        typeof secret !== "string" || secret === "" ||
+        (role !== "viewer" && role !== "participant")
+      ) {
+        json(400, { error: "invalid share request" });
+        return;
+      }
+      let outcome: NativeShareRedeemResult;
+      try {
+        outcome = nativeShare!.redeem({ shareId, secret, displayName, role });
+      } catch {
+        json(500, { error: "internal share error" });
+        return;
+      }
+      if ("token" in outcome) {
+        loginThrottle.clear(ip);
+        res.setHeader("Set-Cookie", guestCookieAttributes(outcome.token, req, tlsEnabled));
+        json(200, { guest: outcome.auth });
+        return;
+      }
+      if (outcome.status === 401 || outcome.status === 403 || outcome.status === 429) {
+        loginThrottle.recordFailure(ip);
+      }
+      json(outcome.status, { error: outcome.error });
+    });
+  };
   const requestHandler = (req: IncomingMessage, res: ServerResponse): void => {
     let url: URL;
     try {
@@ -731,10 +949,44 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       handleFleetPairRedeem(req, res);
       return;
     }
+    // Scanner-safe share surfaces (mounted before the owner auth check).
+    if (nativeShare !== null && nativeShare.enabled() && url.pathname.startsWith(NATIVE_SHARE_PATH_PREFIX)) {
+      if (url.pathname === NATIVE_SHARE_REDEEM_PATH) {
+        handleShareRedeem(req, res);
+        return;
+      }
+      if (req.method === "GET") {
+        handleShareGet(res, url.pathname.slice(NATIVE_SHARE_PATH_PREFIX.length));
+        return;
+      }
+    }
     // The query token authenticates only the pairing landing page; every other
     // HTTP route requires the header or the session cookie (finding 9).
-    const { value, from } = presentedToken(req, url, url.pathname === "/");
-
+    const { value, from } = presentedToken(req, url, url.pathname === "/", nativeShare);
+    // A valid guest cookie loads only the static web bundle (the same React
+    // source the desktop window runs); it never satisfies credentialMatches,
+    // and every WS request it makes is still gated by resolveWsAuth.
+    if (
+      nativeShare !== null && nativeShare.enabled() && req.method === "GET" &&
+      value !== null && value.startsWith(NATIVE_SHARE_TOKEN_PREFIX) &&
+      nativeShare.resolveGuestToken(value) !== null &&
+      (url.pathname === "/healthz" || url.pathname === "/" || url.pathname === "/index.html" ||
+       url.pathname.startsWith("/assets/") || url.pathname === "/icon.png" ||
+       url.pathname === "/manifest.webmanifest")
+    ) {
+      if (url.pathname === "/healthz") {
+        send(res, 200, "ok");
+        return;
+      }
+      if (url.pathname === "/manifest.webmanifest") {
+        send(res, 200, manifest(null), "application/manifest+json");
+        return;
+      }
+      void serveStatic(res, url.pathname === "/" ? "/index.html" : url.pathname);
+      return;
+    }
+    // Only the exact owner credential opens HTTP routes; a guest cookie is
+    // checked solely by resolveWsAuth on the WS upgrade.
     if (credentialMatches(value)) {
       if (from === "query" && value !== null) {
         // A query hit re-sets the cookie to the exact credential presented, so a pairing link
@@ -753,7 +1005,6 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       void serveStatic(res, url.pathname);
       return;
     }
-
     // --- Unauthenticated ---
     if (password === null) {
       // Token-only mode: an unauthenticated caller learns nothing beyond the fact that
@@ -800,6 +1051,29 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   const machineSockets = new WeakSet<WebSocket>();
   /** Live reliable sockets per authenticated peerId, for immediate revocation disconnect. */
   const peerSockets = new Map<string, Set<WebSocket>>();
+  /** Live guest reliable sockets, keyed by guestId, for immediate kick/stop/disable. */
+  const guestSockets = new Map<string, Set<WebSocket>>();
+  /** Memoized per-tick state projection, keyed by guestId; zero work when no guests are connected. */
+  const guestStateCache = new Map<string, string>();
+  let guestStateTick: unknown = null;
+  const guestEventAllowed = (channel: string, args: unknown[], auth: NativeShareGuestAuth): boolean => {
+    if (!GUEST_ALLOWED_EVENTS.has(channel)) return false;
+    if (channel === "state:changed" || channel === "native-share:presence") return true;
+    return args[0] === auth.tabId;
+  };
+  const disconnectGuests = (predicate: (auth: NativeShareGuestAuth) => boolean, reason: string): void => {
+    for (const [guestId, sockets] of [...guestSockets]) {
+      const auth = [...sockets].map((ws) => wsAuthContext.get(ws)).find((a): a is NativeShareGuestAuth => a?.kind === "guest");
+      if (auth === undefined || predicate(auth)) {
+        guestSockets.delete(guestId);
+        for (const ws of [...sockets]) {
+          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            ws.close(REMOTE_CLOSE_REVOKED, reason);
+          }
+        }
+      }
+    }
+  };
   const pairs = new Map<string, FramePair>();
   let nextFrameId = 0;
   let closing = false;
@@ -896,7 +1170,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // Pairing-friendly: the token in the upgrade query is the pairing flow's
     // very next step after the landing page; the frame socket additionally
     // requires a valid pair key below.
-    const { value, from } = presentedToken(req, url, true);
+    const { value, from } = presentedToken(req, url, true, nativeShare);
     const machine = !!opts.tls && from === "header" && req.headers["x-omp-agent-peer"] === "1";
     const authContext = resolveWsAuth(value, machine);
     if (
@@ -910,9 +1184,12 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     if (url.pathname === REMOTE_FRAME_WS_PATH) {
       const key = url.searchParams.get(REMOTE_FRAME_KEY_PARAM);
       const pair = key === null ? undefined : pairs.get(key);
+      const ownerAuth = pair === undefined ? null : wsAuthContext.get(pair.reliable) ?? null;
+      const guestPair = ownerAuth?.kind === "guest" && authContext.kind === "guest" &&
+        ownerAuth.guestId === authContext.guestId && ownerAuth.credentialDigest === authContext.credentialDigest;
       if (pair === undefined || pair.reliable.readyState !== WebSocket.OPEN ||
-          machineSockets.has(pair.reliable) !== machine ||
-          (machine && wsAuthContext.get(pair.reliable)?.credentialDigest !== authContext.credentialDigest)) {
+          (!guestPair && machineSockets.has(pair.reliable) !== machine) ||
+          (!guestPair && machine && wsAuthContext.get(pair.reliable)?.credentialDigest !== authContext.credentialDigest)) {
         socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
         socket.destroy();
         return;
@@ -944,6 +1221,15 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       }
       set.add(ws);
     }
+    if (authContext?.kind === "guest") {
+      let set = guestSockets.get(authContext.guestId);
+      if (set === undefined) {
+        set = new Set();
+        guestSockets.set(authContext.guestId, set);
+      }
+      set.add(ws);
+      nativeShare?.onGuestConnected?.(authContext.guestId);
+    }
     markAlive(ws);
     const key = randomBytes(32).toString("hex");
     const pair: FramePair = {
@@ -963,6 +1249,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         PANE_FRAME_CHANNELS.map((pane) => [
           pane.subscribe,
           (tabId: string, clientId: string, on: boolean) => {
+            if (authContext?.kind === "guest" && tabId !== authContext.tabId) return;
             const subKey = paneKey(pane.frame, tabId);
             if (on) {
               let viewers = pair.subscriptions.get(subKey);
@@ -991,6 +1278,12 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         const set = peerSockets.get(authContext.peerId);
         set?.delete(ws);
         if (set?.size === 0) peerSockets.delete(authContext.peerId);
+      }
+      if (authContext?.kind === "guest") {
+        const set = guestSockets.get(authContext.guestId);
+        const had = set?.delete(ws) === true;
+        if (set?.size === 0) guestSockets.delete(authContext.guestId);
+        if (had && !guestSockets.has(authContext.guestId)) nativeShare?.onGuestDisconnected?.(authContext.guestId);
       }
       pairs.delete(key);
       for (const [subKey, viewers] of pair.subscriptions) {
@@ -1051,11 +1344,20 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         // Local consent is never a LAN capability. A paired machine credential
         // is not an operator session, even if the machine has Fleet grants.
         if (frame.ch === CH.setPersistentAgentsEnabled ||
+            frame.ch === CH.setNativeSharingEnabled ||
             ((frame.ch === CH.getAgents || frame.ch === CH.commandAgent) && authContext?.kind !== "shared")) {
           reply(ws, makeServerResponseErr(id, `unknown channel ${frame.ch}`));
           return;
         }
-        void dispatchRequest(table, frame.ch, frame.args)
+        // Guest request dispatch fails closed to the single bound tab and its role.
+        const dispatchTable =
+          authContext?.kind === "guest"
+            ? authorizeGuestChannelTable(table, () => authContext, (tabId) => {
+                const check = nativeShare?.isEligibleSession?.(tabId);
+                return check ?? null;
+              })
+            : table;
+        void dispatchRequest(dispatchTable, frame.ch, frame.args)
           .then((value) => {
             reply(ws, makeServerResponseOk(id, value));
           })
@@ -1108,8 +1410,29 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       payload instanceof Uint8Array && typeof args[0] === "string"
         ? encodeBinaryEvent(channel, args[0], payload)
         : JSON.stringify(makeServerEventFrame(channel, args));
+    const state = args[0] as GuestStateProjector | undefined;
     for (const client of wss.clients) {
       if (client.readyState !== WebSocket.OPEN || machineSockets.has(client)) continue;
+      const auth = wsAuthContext.get(client) ?? null;
+      if (auth?.kind === "guest") {
+        if (!guestEventAllowed(channel, args, auth)) continue;
+        if (channel === "state:changed") {
+          if (state === undefined || state === null || typeof state !== "object") continue;
+          if (guestStateTick !== state) {
+            guestStateTick = state;
+            guestStateCache.clear();
+          }
+          let projected = guestStateCache.get(auth.guestId);
+          if (projected === undefined) {
+            projected = JSON.stringify(makeServerEventFrame(channel, [projectStateForGuest(state, auth)]));
+            guestStateCache.set(auth.guestId, projected);
+          }
+          client.send(projected);
+        } else {
+          client.send(frame);
+        }
+        continue;
+      }
       client.send(frame);
     }
   });
@@ -1146,6 +1469,15 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
               ws.close(REMOTE_CLOSE_REVOKED, "peer revoked");
             }
           }
+        },
+        disconnectGuest: (guestId: string) => {
+          disconnectGuests((auth) => auth.guestId === guestId, "guest revoked");
+        },
+        disconnectShare: (shareId: string) => {
+          disconnectGuests((auth) => auth.shareId === shareId, "share revoked");
+        },
+        disconnectAllGuests: () => {
+          disconnectGuests(() => true, "guests revoked");
         },
         close: async () => {
           closing = true;

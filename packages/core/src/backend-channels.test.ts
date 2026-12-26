@@ -725,6 +725,11 @@ const VALID_ARGS = {
   setFleetMachineTags: [["gpu-box", "build"]],
   setRoutinesEnabled: [true],
   setPersistentAgentsEnabled: [true],
+  setNativeSharingEnabled: [true],
+  nativeShareCreate: ["tab", "viewer", 3600000],
+  nativeShareStop: ["tab"],
+  nativeShareKick: ["guest"],
+  nativeShareList: [],
   getAgents: [{ page: "roster", limit: 50 }],
   commandAgent: [{
     requestId: "ab213a0a-0efc-4731-acf0-445da50dbad4", target: null, expectedRevision: 0, intent: { kind: "stopAll" },

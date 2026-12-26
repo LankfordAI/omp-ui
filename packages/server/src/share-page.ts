@@ -1,0 +1,91 @@
+import { escapeHtml } from "@omp-ui/core/html";
+import { NATIVE_SHARE_REDEEM_PATH } from "@omp-ui/core/native-share";
+
+/**
+ * Scanner-safe join page for one native share. GET is read-only: the invite
+ * secret rides in the URL fragment (`#secret`), which browsers never send to
+ * the server, so link unfurlers cannot consume or redeem a share.
+ */
+export function sharePage(info: {
+  shareId: string;
+  hostLabel: string;
+  sessionTitle: string;
+  role: "viewer" | "participant";
+}): string {
+  const title = escapeHtml(info.sessionTitle || "Shared session");
+  const host = escapeHtml(info.hostLabel);
+  const shareId = JSON.stringify(info.shareId);
+  const role = JSON.stringify(info.role);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} — omp-ui share</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { display:flex; align-items:center; justify-content:center; min-height:100dvh;
+         background:#0a0b0d; color:#c8d0da; font:14px/1.5 system-ui,sans-serif; padding:24px; }
+  .card { width:100%; max-width:22rem; }
+  h1 { font-size:18px; font-weight:600; color:#e6ebf2; margin-bottom:4px; }
+  .sub { font-size:12px; color:#8b95a3; margin-bottom:20px; }
+  label { display:block; font-size:12px; color:#8b95a3; margin-bottom:6px; }
+  input { width:100%; padding:9px 12px; border:1px solid #2a3038;
+    border-radius:6px; background:#14171b; color:#e6ebf2; font:inherit; outline:none; }
+  input:focus { border-color:#4a5568; }
+  button { margin-top:12px; width:100%; padding:9px 12px; border:none; border-radius:6px;
+    background:#c8d0da; color:#0a0b0d; font:inherit; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  .badge { display:inline-block; border:1px solid #2a3038; border-radius:999px;
+    padding:1px 8px; font-size:11px; color:#8b95a3; margin-bottom:12px; }
+  .err { margin-top:10px; color:#f87171; font-size:12px; min-height:1.25rem; }
+  .hint { margin-top:8px; font-size:11px; color:#8b95a3; }
+</style>
+</head>
+<body>
+<div class="card">
+  <span class="badge">${role === "participant" ? "Collaborate" : "View-only"}</span>
+  <h1>${title}</h1>
+  <p class="sub">Shared live by ${host}</p>
+  <form id="join">
+    <label for="name">Your display name</label>
+    <input id="name" name="displayName" type="text" maxlength="48" required autofocus autocomplete="nickname" placeholder="Alex">
+    <button id="submit" type="submit">Join session</button>
+  </form>
+  <p class="err" id="err" role="alert"></p>
+  <p class="hint">Your name is visible to the host and other guests.</p>
+</div>
+<script>
+(function () {
+  var form = document.getElementById("join");
+  var err = document.getElementById("err");
+  var submit = document.getElementById("submit");
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    err.textContent = "";
+    submit.disabled = true;
+    fetch(${JSON.stringify(NATIVE_SHARE_REDEEM_PATH)}, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shareId: ${shareId},
+        secret: window.location.hash.slice(1),
+        displayName: document.getElementById("name").value,
+        role: ${role}
+      })
+    }).then(function (res) {
+      return res.json().then(function (body) {
+        if (!res.ok) throw new Error(body.error || "Could not join this session.");
+        window.location.replace("/");
+      });
+    }).catch(function (e) {
+      err.textContent = e && e.message ? e.message : "Could not join this session.";
+      submit.disabled = false;
+    });
+  });
+})();
+</script>
+</body>
+</html>`;
+}

@@ -1,6 +1,8 @@
 import { useEffect, useId, useState } from "react";
 import type { CollabAccess } from "@omp-ui/core/collab";
-import { useStore } from "../store";
+import { IS_ELECTRON } from "../lib/platform";
+import { findRecord, useStore } from "../store";
+import { NativeShareDialog } from "./NativeShareDialog";
 import { Button, Chip, ChoiceCapsule, CopyButton, Label, Modal } from "./ui";
 import { PairingQr } from "./PairingQr";
 
@@ -14,6 +16,19 @@ import { PairingQr } from "./PairingQr";
  */
 export function ShareLiveDialog({ tabId }: { tabId: string }) {
   const titleId = useId();
+  const nativeSharingGate = useStore((s) => {
+    if (s.state?.nativeSharingEnabled !== true) return "off";
+    const tab = s.tabs.find((t) => t.tabId === tabId);
+    if (!tab || tab.mode !== "rpc-ui" || tab.instanceId !== null || !IS_ELECTRON) return "off";
+    const record = findRecord(s.state, tabId);
+    if (!record || record.private || record.chat) return "off";
+    return "native";
+  });
+  if (nativeSharingGate === "native") return <NativeShareDialog tabId={tabId} />;
+  return <PTYShareLiveDialog tabId={tabId} titleId={titleId} />;
+}
+
+function PTYShareLiveDialog({ tabId, titleId }: { tabId: string; titleId: string }) {
   const close = useStore((s) => s.closeShareLive);
   const view = useStore((s) => s.collab[tabId]);
   // omp's collab surface lives in the TUI: a native tab has no host to open,

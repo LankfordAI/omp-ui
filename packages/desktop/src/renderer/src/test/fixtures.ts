@@ -22,6 +22,8 @@ export function backendState(patch: Partial<BackendState> = {}): BackendState {
     deviceAgentAccess: false,
     telemetryModelsEnabled: true,
     telemetryThemesEnabled: false,
+    nativeSharingEnabled: false,
+    guestSession: null,
     subagentModelInheritByDefault: true,
   agentRoster: [],
   defaultAdvisor: false,

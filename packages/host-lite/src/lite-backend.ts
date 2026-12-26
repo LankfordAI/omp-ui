@@ -441,6 +441,8 @@ export function mergeRegistryState(registry: Registry, base: BackendState): Back
     ...(merged as BackendState),
     ...broadcastSettings(registry),
     telemetryThemesEnabled: false,
+    nativeSharingEnabled: false,
+    guestSession: null,
     projects,
     ephemeralSessions,
     modelFavorites: registry.getFavorites(),
@@ -479,6 +481,8 @@ export function registryOnlySessions(registry: Registry): LiteSessions {
     state: () => ({
       ...broadcastSettings(registry),
       telemetryThemesEnabled: false,
+      nativeSharingEnabled: false,
+      guestSession: null,
       projects: [],
       chats: [],
       spawnGate: { model: null, advisorModel: null },

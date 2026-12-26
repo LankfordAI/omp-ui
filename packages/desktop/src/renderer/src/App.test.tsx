@@ -81,7 +81,7 @@ function runtime(patch: Partial<RpcTabState> = {}): RpcTabState {
 function seed(): void {
   useStore.setState({
     init: vi.fn(async () => {}),
-    state: null,
+    state: backendState({ guestSession: null }),
     tabs: [
       { tabId: "rpc", mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null },
       { tabId: "pty", mode: "pty", projectCwd: "/p", hidden: false, instanceId: null },
@@ -955,5 +955,44 @@ describe("Home navigation (issue #1327)", () => {
     expect(tabHost.isConnected).toBe(true);
     expect(tabHost.style.display).toBe("none");
     expect(document.body.querySelector("h1")?.textContent).toBe("omp-ui");
+  });
+});
+
+describe("guest shell (experimental native sharing)", () => {
+  const guest = {
+    guestId: "guest-1",
+    shareId: "share-1",
+    tabId: "rpc",
+    role: "viewer" as const,
+    displayName: "Alex",
+    hostLabel: "devbox",
+  };
+
+  it("hides sidebar and admin chrome and shows the host and role", async () => {
+    useStore.setState({
+      state: backendState({ guestSession: guest }),
+      nativeSharePresence: { rpc: [{ guestId: "guest-1", displayName: "Alex", role: "viewer" }] },
+    });
+    renderApp();
+    await settleLazy();
+    expect(document.querySelector("[data-sidebar-mock]")).toBeNull();
+    expect(document.querySelector("[data-rpc-tab='rpc']")).not.toBeNull();
+    expect(document.body.textContent).toContain("devbox");
+    expect(document.body.textContent).toContain("View-only");
+    expect(document.body.textContent).toContain("Alex");
+    expect(document.body.textContent).not.toContain("New session");
+    expect(document.body.textContent).not.toContain("Fleet");
+    expect(document.body.textContent).not.toContain("Settings");
+  });
+
+  it("shows the collaborating role for a participant guest", async () => {
+    useStore.setState({
+      state: backendState({ guestSession: { ...guest, role: "participant" } }),
+      nativeSharePresence: {},
+    });
+    renderApp();
+    await settleLazy();
+    expect(document.body.textContent).toContain("Collaborating as Alex");
+    expect(document.querySelector("[data-rpc-tab='rpc']")).not.toBeNull();
   });
 });

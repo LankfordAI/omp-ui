@@ -256,6 +256,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   // folds in !t.hidden, the active-tab test, and every full-pane view).
   // Report before paint so a switch-in flushes held batches in the same frame.
   const setTabPainting = useStore((s) => s.setTabPainting);
+  const guestViewer = useStore((s) => s.state?.guestSession?.role === "viewer");
   useLayoutEffect(() => {
     setTabPainting(tabId, active);
   }, [tabId, active, setTabPainting]);
@@ -789,9 +790,9 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                       !editorColumn &&
                       !centered
                     ) && <ApprovalCard tabId={tabId} />}
-                    {active && <CloneProgressBanner tabId={tabId} />}
-                    {active && <ProjectRequestCard tabId={tabId} />}
-                    {active && <SecretRequestCard tabId={tabId} />}
+                    {active && !guestViewer && <CloneProgressBanner tabId={tabId} />}
+                    {active && !guestViewer && <ProjectRequestCard tabId={tabId} />}
+                    {active && !guestViewer && <SecretRequestCard tabId={tabId} />}
                     <ExtensionDialogHost
                       tabId={tabId}
                       composerVisible={!compact && !(planReviewOpen && active) && !swarmStage}
@@ -806,12 +807,12 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     ref={slotRef}
                     className={cn(
                       centered && "pb-2",
-                      ((planReviewOpen && active) || swarmStage) && "hidden",
+                      ((planReviewOpen && active) || swarmStage || guestViewer) && "hidden",
                     )}
                   >
                     <Composer
                       tabId={tabId}
-                      active={active && !planReviewOpen && !swarmStage}
+                      active={active && !planReviewOpen && !swarmStage && !guestViewer}
                       onPrompt={() => setPrompted(true)}
                       unprompted={unprompted}
                       liveVoiceVisible={!(planReviewOpen && active) && !swarmStage}

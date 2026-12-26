@@ -81,7 +81,9 @@ function mountReconnectBanner(
           // or the token was regenerated. Offer the login page instead of waiting forever.
           // A healthy probe needs no action here: the backend's own redial reports
           // recovery through onStatus, and reload stays out of the picture entirely.
-          if (res.status === 401) {
+          // A guest cookie keeps /healthz alive to hold the guest shell open;
+          // only an owner session is offered the password login page.
+          if (res.status === 401 && !document.cookie.includes("omp_ui_guest=")) {
   strip.textContent = WEB_COPY.sessionEnded;
             strip.style.cursor = "pointer";
             strip.addEventListener(

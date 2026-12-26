@@ -11,6 +11,7 @@ import {
   type WebhookIntake,
   type McpIntake,
   type RemoteServerHandle,
+  type NativeShareAuth,
 } from "@omp-ui/server";
 import { MdnsAdvertiser } from "./fleet-discovery";
 
@@ -62,6 +63,7 @@ export interface RemoteServerManagerDeps {
   fleetPeers?: FleetPeerAuth;
   agentPeer?: AgentPeerHandler;
   agentIntake?: () => AgentIntake | undefined;
+  nativeShare?: NativeShareAuth;
 }
 
 function effectiveTlsMode(s: RemoteSettings): RemoteTlsMode {
@@ -160,6 +162,18 @@ export class RemoteServerManager {
   /** Immediately closes every remote WebSocket authenticated by `peerId`. */
   disconnectPeer(peerId: string): void {
     this.#handle?.disconnectPeer(peerId);
+  }
+  /** Immediately closes every WebSocket belonging to one guest with 4001. */
+  disconnectGuest(guestId: string): void {
+    this.#handle?.disconnectGuest(guestId);
+  }
+  /** Immediately closes every WebSocket belonging to one share with 4001. */
+  disconnectShare(shareId: string): void {
+    this.#handle?.disconnectShare(shareId);
+  }
+  /** Immediately closes every guest WebSocket with 4001. */
+  disconnectAllGuests(): void {
+    this.#handle?.disconnectAllGuests();
   }
 
   #queue(force: boolean): Promise<void> {
@@ -270,6 +284,7 @@ export class RemoteServerManager {
         fleetPeers: this.deps.fleetPeers ?? null,
         agentPeer: this.deps.agentPeer,
         agentIntake: this.deps.agentIntake,
+        nativeShare: this.deps.nativeShare ?? null,
         tls,
         instanceId,
       });

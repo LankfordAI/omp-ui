@@ -48,6 +48,7 @@ function StopAgents({ hostId }: { hostId: string }) {
 export function ExperimentalPage() {
   const state = useStore((s) => s.state);
   const setAgentsEnabled = useStore((s) => s.setPersistentAgentsEnabled);
+  const setNativeSharingEnabled = useStore((s) => s.setNativeSharingEnabled);
   const features = state?.agentFeatures;
   const agentsOn = features?.override ?? state?.persistentAgentsEnabled === true;
   const [saving, setSaving] = useState(false);
@@ -108,6 +109,17 @@ export function ExperimentalPage() {
             setSaving(true);
             void setAgentsEnabled(next).finally(() => setSaving(false));
           }}
+        />
+      </Row>
+      <Row
+        title="Native session sharing"
+        hint="Experimental: share one live native session with coworkers in any browser over Remote access. Guests need no omp-ui install; the share lives only in memory and stops when Remote access or this app stops. Remote access must be enabled for coworkers on the same network or VPN to connect."
+      >
+        <Switch
+          label="Native session sharing"
+          on={state?.nativeSharingEnabled === true}
+          disabled={!IS_ELECTRON}
+          onChange={(next) => void setNativeSharingEnabled(next)}
         />
       </Row>
       <div className="space-y-1 text-xs text-ink-mid" role="status">

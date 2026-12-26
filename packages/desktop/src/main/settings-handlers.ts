@@ -72,6 +72,7 @@ type SettingsHandlerChannels =
   | typeof CH.setAutoresearchEnabled
   | typeof CH.setRoutinesEnabled
   | typeof CH.setPersistentAgentsEnabled
+  | typeof CH.setNativeSharingEnabled
   | typeof CH.setSwarmEnabled
   | typeof CH.setSwarmModels
   | typeof CH.setSwarmDefaultSpendCapUsd
@@ -140,6 +141,8 @@ interface SettingsHandlerDependencies {
   desktopAgents?: () => Pick<AgentService, "setEnabled">;
   /** Called immediately when Persistent Agents is toggled off to clear session leaf/advice waiters. */
   onAgentsDisabled?: () => void;
+  /** Experimental native sharing disabled: drop all in-memory shares and guest sockets. */
+  onNativeSharingEnabledChanged?: (enabled: boolean) => void;
   /** Experimental /swarm gate moved (ADR-0103): pause active swarms and fence timers on disable. */
   onSwarmEnabledChanged?: (enabled: boolean) => void;
   /** Default routine spend caps moved: republish `routines:state`. */
@@ -236,6 +239,15 @@ export function registerSettingsHandlers(
       } finally {
         await deps.broadcast();
       }
+    },
+    [CH.setNativeSharingEnabled]: async (value: boolean) => {
+      if (value) {
+        deps.registry.setSetting("nativeSharingEnabled", true);
+      } else {
+        deps.onNativeSharingEnabledChanged?.(false);
+        deps.registry.setSetting("nativeSharingEnabled", false);
+      }
+      await deps.broadcast();
     },
     [CH.setSwarmEnabled]: async (value: boolean) => {
       deps.registry.setSetting("swarmEnabled", value);

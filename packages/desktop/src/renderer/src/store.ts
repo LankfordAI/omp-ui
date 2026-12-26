@@ -41,6 +41,7 @@ import { createDevicePaneSlice } from "./store/slices/device-pane";
 import { createDiffPaneSlice } from "./store/slices/diff-pane";
 import { createEditorPaneSlice } from "./store/slices/editor-pane";
 import { createCollabSlice } from "./store/slices/collab";
+import { createNativeShareSlice } from "./store/slices/native-share";
 import { createCommitRequestSlice, installCommitRequestRunner } from "./store/slices/commit-request";
 import { createFrameReductionSlice } from "./store/slices/frame-reduction";
 import { createStatsSlice } from "./store/slices/stats";
@@ -640,6 +641,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       }),
     ...createArtifactReferencesSlice(set, get),
     ...collab,
+    ...createNativeShareSlice(set, get),
     ...sideQuestions,
     ...migrate,
     ...handoff,
@@ -827,6 +829,11 @@ export const useStore = create<UiStore>()((set, get, api) => {
         get().replaceProviderOAuth(s);
       });
       backend.onCollabChanged((tabId, state) => get().applyCollabState(tabId, state));
+      backend.onNativeShareState?.((shares) => get().replaceNativeShares(shares));
+      backend.onNativeSharePresence?.((tabId, guests) => get().replaceNativeSharePresence(tabId, guests));
+      void backend.nativeShareList?.()
+        .then((shares) => get().replaceNativeShares(shares))
+        .catch(() => {});
       // The GPU process died (performance plan Phase 4): one dismissible
       // notice; recovery is relaunch and the card says so.
       backend.onGpuProcessCrashed((detail) => get().noteGpuCrash(detail));

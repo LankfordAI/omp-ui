@@ -134,6 +134,8 @@ export function registerEarlyBootIpc(opts: {
       desktopNotificationSounds: registry.getSetting("desktopNotificationSounds"),
       telemetryModelsEnabled: registry.getSetting("telemetryModelsEnabled"),
       telemetryThemesEnabled: registry.getSetting("telemetryThemesConsentId") !== null,
+      nativeSharingEnabled: registry.getSetting("nativeSharingEnabled"),
+      guestSession: null,
       htmlArtifactScripts: registry.getSetting("htmlArtifactScripts"),
       artifactLibraryEnabled: registry.getSetting("artifactLibraryEnabled"),
       deviceAgentAccess: registry.getSetting("deviceAgentAccess"),
