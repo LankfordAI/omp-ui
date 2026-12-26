@@ -20,7 +20,9 @@ export function ShareLiveDialog({ tabId }: { tabId: string }) {
   const nativeSharingKind = useStore((s) =>
     IS_ELECTRON ? nativeShareEligibility(s, tabId).kind : ("flag-off" as const),
   );
-  if (nativeSharingKind !== "flag-off") return <NativeShareDialog tabId={tabId} />;
+  if (nativeSharingKind === "ready" || nativeSharingKind === "remote-off") {
+    return <NativeShareDialog tabId={tabId} />;
+  }
   return <PTYShareLiveDialog tabId={tabId} titleId={titleId} />;
 }
 

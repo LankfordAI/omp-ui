@@ -120,7 +120,7 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
               )}
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={close}>Done</Button>
+              <Button variant="ghost" onClick={closeBoth}>Done</Button>
               <Button tone="rose" onClick={() => void stopNativeShare(tabId)}>Stop sharing</Button>
             </div>
           </>
@@ -157,7 +157,7 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
               />
             </div>
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={close}>Cancel</Button>
+              <Button variant="ghost" onClick={closeBoth}>Cancel</Button>
               <Button disabled={busy} variant="solid" onClick={() => void start()}>
                 {busy ? "Creating…" : "Create share link"}
               </Button>

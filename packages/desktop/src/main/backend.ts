@@ -1194,11 +1194,15 @@ export class MainBackend {
         return record?.cachedTitle?.trim() || "New session";
       },
       sessionEligibility: (tabId) => {
-        const record = this.registry.findSession(tabId);
-        if (record === undefined || !this.sessions.isLive(tabId)) return null;
+        const entry = this.sessions.liveEntry(tabId);
+        if (entry === undefined || entry.kind !== "rpc-ui") return null;
+        const record = entry.record;
+        if (this.registry.findSession(tabId) === undefined) return null;
         return {
           live: true,
           owned: true,
+          // Only this instance's own registry sessions are local; joined
+          // remote sessions live in their owning instance's registry.
           local: true,
           private: record.private === true,
           chat: record.chat === true,

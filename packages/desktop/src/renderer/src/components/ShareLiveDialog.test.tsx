@@ -171,9 +171,22 @@ describe("ShareLiveDialog", () => {
 });
 
 describe("ShareLiveDialog native share routing", () => {
+  const eligibleState = () => backendState({
+    nativeSharingEnabled: true,
+    projects: [{
+      project: { path: "/p", name: "p", icon: null, color: null, isWorktree: false, isRemote: false },
+      sessions: [{
+        tabId: TAB, sessionId: "s-1", lineageDir: "l", projectCwd: "/p", worktree: null,
+        launchedAt: "", mode: "rpc-ui", agentMode: "plan", cachedTitle: "T", cachedModified: 0,
+        live: "live", private: false, chat: false, approvalMode: null,
+      }],
+      worktrees: [],
+    }],
+  });
+
   it("opens native share controls when the experimental flag and Remote access are on", async () => {
     useStore.setState({
-      state: backendState({ nativeSharingEnabled: true }),
+      state: eligibleState(),
       remote: {
         status: "listening", enabled: true, bind: "localhost", port: 1234,
         tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "t",
@@ -193,7 +206,7 @@ describe("ShareLiveDialog native share routing", () => {
 
   it("explains the Remote access prerequisite when the flag is on but the server is stopped", async () => {
     useStore.setState({
-      state: backendState({ nativeSharingEnabled: true }),
+      state: eligibleState(),
       tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
       nativeShares: [],
     });
