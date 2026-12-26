@@ -45,6 +45,20 @@ function harness(patch: Partial<NativeShareManagerDeps> = {}) {
 }
 
 describe("NativeShareManager", () => {
+  it("serializes concurrent createShare calls so only the last share stays active", async () => {
+    const { deps, manager } = harness();
+    let release!: () => void;
+    const pin = new Promise<void>((resolve) => { release = resolve; });
+    deps.pinWriteApproval = vi.fn(async () => { await pin; });
+    const first = manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const second = manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
+    release();
+    const [a, b] = await Promise.all([first, second]);
+    const active = manager.list();
+    expect(active).toHaveLength(1);
+    expect([a.shareId, b.shareId]).toContain(active[0]!.shareId);
+  });
+
   it("pins approvalMode: write for a participant share before creating it", async () => {
     const { deps, manager } = harness();
     const share = await manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);

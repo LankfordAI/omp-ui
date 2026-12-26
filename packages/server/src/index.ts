@@ -476,6 +476,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   // One throttle per server: a restart (config change) resetting the lockout is the
   // documented v1 behavior.
   const loginThrottle = new LoginThrottle();
+  const shareRedeemThrottle = new LoginThrottle();
 
   const serveStatic = async (res: ServerResponse, pathname: string): Promise<void> => {
     const indexStat = await statOrNull(indexFile);
@@ -833,7 +834,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       return;
     }
     const ip = req.socket.remoteAddress ?? "?";
-    const retryAfter = loginThrottle.retryAfter(ip);
+    const retryAfter = shareRedeemThrottle.retryAfter(ip);
     if (retryAfter > 0) {
       json(429, { error: `Too many attempts. Try again in ${retryAfter}s.` }, { "Retry-After": String(retryAfter) });
       return;
@@ -892,13 +893,13 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         return;
       }
       if ("token" in outcome) {
-        loginThrottle.clear(ip);
+        shareRedeemThrottle.clear(ip);
         res.setHeader("Set-Cookie", guestCookieAttributes(outcome.token, req, tlsEnabled));
         json(200, { guest: outcome.auth });
         return;
       }
       if (outcome.status === 401 || outcome.status === 403 || outcome.status === 429) {
-        loginThrottle.recordFailure(ip);
+        shareRedeemThrottle.recordFailure(ip);
       }
       json(outcome.status, { error: outcome.error });
     });
@@ -1076,6 +1077,16 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         for (const ws of [...sockets]) {
           if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
             ws.close(REMOTE_CLOSE_REVOKED, reason);
+          }
+          // Closing the reliable socket tears down its FramePair; also close
+          // the paired frame socket immediately so revocation is atomic.
+          for (const pair of pairs.values()) {
+            if (pair.reliable !== ws) continue;
+            const frames = pair.frames;
+            pair.frames = null;
+            if (frames !== null && (frames.readyState === WebSocket.OPEN || frames.readyState === WebSocket.CONNECTING)) {
+              frames.close(REMOTE_CLOSE_REVOKED, reason);
+            }
           }
         }
       }

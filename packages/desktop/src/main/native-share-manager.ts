@@ -211,8 +211,26 @@ export class NativeShareManager {
     this.publishAll();
   }
 
+  /** Per-tab creation lock: serialize the async write-approval pin before rotating a share. */
+  readonly #creating = new Map<string, Promise<unknown>>();
+
   /** Owner channel: create a share for one eligible native Owned session. */
   async createShare(tabId: string, role: NativeShareRole, ttlMs: number): Promise<NativeShareSummary> {
+    const prior = this.#creating.get(tabId) ?? Promise.resolve();
+    let release!: () => void;
+    const tail = new Promise<void>((resolve) => { release = resolve; });
+    const chain = prior.then(() => tail);
+    this.#creating.set(tabId, chain);
+    await prior;
+    try {
+      return await this.#createShareLocked(tabId, role, ttlMs);
+    } finally {
+      release();
+      if (this.#creating.get(tabId) === chain) this.#creating.delete(tabId);
+    }
+  }
+
+  private async #createShareLocked(tabId: string, role: NativeShareRole, ttlMs: number): Promise<NativeShareSummary> {
     if (!this.enabled()) throw new Error("Enable native sharing and Remote access first.");
     const eligibility = this.isEligibleSession(tabId);
     if (eligibility === null) {

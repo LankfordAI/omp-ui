@@ -290,6 +290,26 @@ describe("native share transport", () => {
     });
   });
 
+  it("share redemption failures do not exhaust the owner login throttle", async () => {
+    const { base } = await serve();
+    for (let i = 0; i < 5; i++) {
+      const res = await fetch(`${base}${NATIVE_SHARE_REDEEM_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shareId: SHARE_ID, secret: "wrong", displayName: "Alex", role: "participant" }),
+      });
+      expect(res.status).toBe(401);
+    }
+    const throttled = await fetch(`${base}${NATIVE_SHARE_REDEEM_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shareId: SHARE_ID, secret: "wrong", displayName: "Alex", role: "participant" }),
+    });
+    expect(throttled.status).toBe(429);
+    const owner = await fetch(`${base}/healthz`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+    expect(owner.status).toBe(200);
+  });
+
   it("does not mount share routes when nativeShare is absent", async () => {
     const host = fakeHost();
     const handle = await startRemoteServer({
