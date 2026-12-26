@@ -320,6 +320,16 @@ describe("native share transport", () => {
     expect(res.headers.get("set-cookie")).toContain("omp_ui_guest_probe=1");
   });
 
+  it("clears the guest probe marker when healthz returns 401", async () => {
+    const { base } = await serve();
+    const res = await fetch(`${base}/healthz`, {
+      headers: { Cookie: "omp_ui_guest_probe=1; omp_ui_guest=revoked" },
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("set-cookie")).toContain("omp_ui_guest_probe=;");
+    expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+
   it("does not mount share routes when nativeShare is absent", async () => {
     const host = fakeHost();
     const handle = await startRemoteServer({
