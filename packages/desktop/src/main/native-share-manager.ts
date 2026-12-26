@@ -263,6 +263,11 @@ export class NativeShareManager {
     if (role === "participant" && this.deps.needsWriteApprovalPin(tabId)) {
       await this.deps.pinWriteApproval(tabId);
     }
+    // The flag or Remote access may have been disabled while pinning (clearAll
+    // ran); never resurrect a share after that.
+    if (!this.enabled() || this.isEligibleSession(tabId) === null) {
+      throw new Error("Native sharing was disabled while creating the share.");
+    }
     // One active share per tab: re-sharing rotates the secret and drops old guests.
     this.stopShare(tabId);
     const now = this.now();

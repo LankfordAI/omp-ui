@@ -95,10 +95,9 @@ export const GUEST_CONTROL_NOTIFIES: ReadonlySet<string> = new Set([
 export const GUEST_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "state:changed",
   "rpc:frame",
-  "session:title",
   "worktree:setupState",
-  "browser:state",
-  "browser:frame",
+  "browser-pane:state",
+  "browser-pane:frame",
   "native-share:presence",
 ]);
 

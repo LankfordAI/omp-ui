@@ -94,6 +94,24 @@ describe("NativeShareManager", () => {
     expect(manager.list()[0]!.guests).toHaveLength(0);
   });
 
+  it("does not create a share if native sharing is disabled during the async pin", async () => {
+    let enabled = true;
+    let release!: () => void;
+    let pinStarted!: () => void;
+    const started = new Promise<void>((resolve) => { pinStarted = resolve; });
+    const pin = new Promise<void>((resolve) => { release = resolve; });
+    const { manager } = harness({
+      enabled: () => enabled,
+      pinWriteApproval: async () => { pinStarted(); await pin; },
+    });
+    const creating = manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
+    await started;
+    enabled = false;
+    release();
+    await expect(creating).rejects.toThrow(/disabled while creating/);
+    expect(manager.list()).toEqual([]);
+  });
+
   it("serializes concurrent createShare calls so only the last share stays active", async () => {
     const { deps, manager } = harness();
     let release!: () => void;
