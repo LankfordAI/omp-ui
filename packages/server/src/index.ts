@@ -290,8 +290,7 @@ function cookieToken(header: string | undefined): string | null {
 function guestCookieToken(header: string | undefined, nativeShare: NativeShareAuth | null): string | null {
   if (nativeShare === null || !nativeShare.enabled()) return null;
   const guest = namedCookie(header, NATIVE_SHARE_COOKIE);
-  if (guest === null || !guest.startsWith(NATIVE_SHARE_TOKEN_PREFIX)) return null;
-  return nativeShare.resolveGuestToken(guest) !== null ? guest : null;
+  return guest !== null && guest.startsWith(NATIVE_SHARE_TOKEN_PREFIX) ? guest : null;
 }
 
 function namedCookie(header: string | undefined, name: string): string | null {
@@ -827,10 +826,17 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       let sameOrigin: boolean;
       try {
         const rawHost = req.headers.host;
+        const originUrl = new URL(origin);
+        const hostUrl = new URL(`${originUrl.protocol}//${rawHost}`);
+        // A forwarded Host header may include the scheme's default port while
+        // Origin omits it (or vice versa); URL.host compares them literally.
+        const effectivePort = (url: URL): string =>
+          url.port === "" ? (url.protocol === "https:" ? "443" : "80") : url.port;
         sameOrigin =
           typeof rawHost === "string" &&
           rawHost !== "" &&
-          new URL(origin).host === new URL(`http://${rawHost}`).host;
+          originUrl.hostname === hostUrl.hostname &&
+          effectivePort(originUrl) === effectivePort(hostUrl);
       } catch {
         sameOrigin = false;
       }
@@ -980,7 +986,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // Check the guest cookie independently so a stale owner cookie never
     // shadows a valid guest session in the same browser.
     if (
-      guestToken !== null && req.method === "GET" &&
+      guestToken !== null &&
+      nativeShare !== null &&
+      nativeShare.resolveGuestToken(guestToken) !== null &&
+      req.method === "GET" &&
       (url.pathname === "/healthz" || url.pathname === "/" || url.pathname === "/index.html" ||
        url.pathname.startsWith("/assets/") || url.pathname === "/icon.png" ||
        url.pathname === "/manifest.webmanifest")
@@ -1211,7 +1220,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     let { value, from } = presentedToken(req, url, true, nativeShare);
     if (resolveWsAuth(value, false) === null) {
       const guest = guestCookieToken(req.headers.cookie, nativeShare);
-      if (guest !== null) { value = guest; from = "cookie"; }
+      if (guest !== null && nativeShare !== null && nativeShare.resolveGuestToken(guest) !== null) {
+        value = guest;
+        from = "cookie";
+      }
     }
     const machine = !!opts.tls && from === "header" && req.headers["x-omp-agent-peer"] === "1";
     const authContext = resolveWsAuth(value, machine);
