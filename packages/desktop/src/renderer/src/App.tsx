@@ -341,7 +341,6 @@ function Welcome() {
 /** Chrome-minimal shell for a browser guest viewing one shared native session. */
 function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.getState>["state"]>["guestSession"] }) {
   const guestSession = guest!;
-  const init = useStore((s) => s.init);
   const tabId = guestSession.tabId;
   const setTabPainting = useStore((s) => s.setTabPainting);
   const title = useStore((s) => tabTitle(s.state, tabId));
@@ -349,10 +348,6 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const pendingApproval = useStore((s) =>
     (s.rpc[tabId]?.asideCards ?? []).some((card) => card.injectText === null),
   );
-
-  useEffect(() => {
-    void init();
-  }, [init]);
 
   useEffect(() => {
     setTabPainting(tabId, true);

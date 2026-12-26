@@ -19,6 +19,8 @@ export const NATIVE_SHARE_REDEEM_PATH = "/share/redeem";
 export const NATIVE_SHARE_DEFAULT_TTL_MS = 4 * 60 * 60 * 1000;
 export const NATIVE_SHARE_MAX_TTL_MS = 24 * 60 * 60 * 1000;
 export const NATIVE_SHARE_MAX_GUESTS_PER_TAB = 16;
+/** Cap on retained guest records per share, including disconnected ones. */
+export const NATIVE_SHARE_MAX_RECORDS_PER_SHARE = 64;
 export const NATIVE_SHARE_MIN_TTL_MS = 60 * 1000;
 export const NATIVE_SHARE_DISPLAY_NAME_MAX = 48;
 

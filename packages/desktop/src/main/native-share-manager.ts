@@ -11,6 +11,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   NATIVE_SHARE_DEFAULT_TTL_MS,
   NATIVE_SHARE_MAX_GUESTS_PER_TAB,
+  NATIVE_SHARE_MAX_RECORDS_PER_SHARE,
   NATIVE_SHARE_MAX_TTL_MS,
   NATIVE_SHARE_MIN_TTL_MS,
   NATIVE_SHARE_PATH_PREFIX,
@@ -160,6 +161,21 @@ export class NativeShareManager {
     const connected = [...share.guestIds].filter((id) => this.#guests.get(id)?.connected === true).length;
     if (connected >= NATIVE_SHARE_MAX_GUESTS_PER_TAB) {
       return { status: 429, error: "This session has reached its guest limit." };
+    }
+    // Bound total retained records (including disconnected guests) so a
+    // guest with the invite link cannot grow #guests/#tokens without limit.
+    // Evict oldest disconnected records first while leaving connected ones intact.
+    if (share.guestIds.size >= NATIVE_SHARE_MAX_RECORDS_PER_SHARE) {
+      const evictable = [...share.guestIds]
+        .map((id) => this.#guests.get(id))
+        .filter((g): g is GuestRecord => g !== undefined && !g.connected)
+        .sort((a, b) => a.joinedAtMs - b.joinedAtMs);
+      if (evictable.length === 0) {
+        return { status: 429, error: "This session has reached its guest limit." };
+      }
+      for (let i = 0; i < Math.max(1, evictable.length - NATIVE_SHARE_MAX_RECORDS_PER_SHARE + 2); i++) {
+        this.deleteGuest(evictable[i]!.guestId);
+      }
     }
     const token = randomSecret(NATIVE_SHARE_TOKEN_PREFIX);
     const guestId = randomBytes(16).toString("base64url");

@@ -3,6 +3,7 @@ import {
   NATIVE_SHARE_DEFAULT_TTL_MS,
   NATIVE_SHARE_MAX_GUESTS_PER_TAB,
   NATIVE_SHARE_MIN_TTL_MS,
+  NATIVE_SHARE_MAX_RECORDS_PER_SHARE,
 } from "@omp-ui/core/native-share";
 import type { RemoteState } from "@omp-ui/core/types";
 import { NativeShareManager, resolveShareOrigin, type NativeShareManagerDeps } from "./native-share-manager";
@@ -63,6 +64,18 @@ describe("NativeShareManager", () => {
     expect(manager.list()).toEqual([]);
     expect(onRevoked).toHaveBeenCalledWith([guestId], [share.shareId]);
     expect(publishState).toHaveBeenCalledWith([]);
+  });
+
+  it("bounds retained disconnected guest records", async () => {
+    const { manager } = harness();
+    const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const secret = share.url.split("#")[1]!;
+    for (let i = 0; i < NATIVE_SHARE_MAX_RECORDS_PER_SHARE + 4; i++) {
+      const result = manager.redeem({ shareId: share.shareId, secret, displayName: `Guest ${i}`, role: "viewer" });
+      expect("token" in result).toBe(true);
+      if ("token" in result) manager.onGuestDisconnected(manager.resolveGuestToken(result.token)!.guestId);
+    }
+    expect(manager.list()[0]!.guests.length).toBeLessThanOrEqual(NATIVE_SHARE_MAX_RECORDS_PER_SHARE);
   });
 
   it("serializes concurrent createShare calls so only the last share stays active", async () => {

@@ -43,14 +43,11 @@ export const backend: OmpBackend = hasPaneFrames(suppliedBackend)
   ? suppliedBackend
   : {
     ...suppliedBackend,
-    onBrowserPaneFrame: "onBrowserPaneFrame" in suppliedBackend
-      ? suppliedBackend.onBrowserPaneFrame
-      : desktopReceiver === null
-        ? () => {}
-        : (cb) => desktopReceiver.onFrame("browser-pane:frame", cb),
-    onDevicePaneFrame: desktopReceiver === null
-      ? () => {}
-      : (cb) => desktopReceiver.onFrame("device-pane:frame", cb),
+    onBrowserPaneFrame: (cb) => {
+      if ("onBrowserPaneFrame" in suppliedBackend) (suppliedBackend.onBrowserPaneFrame as OmpBackend["onBrowserPaneFrame"])(cb);
+      else desktopReceiver?.onFrame("browser-pane:frame", cb);
+    },
+    onDevicePaneFrame: (cb) => desktopReceiver?.onFrame("device-pane:frame", cb),
   };
 
 const instanceBackends = new Map<string, OmpBackend>();
