@@ -10,6 +10,7 @@ import { splitDocumentContext, type DocumentRef } from "./document-context";
 import { parseOmpDiff, type DiffRow } from "./omp-diff";
 import { parseVaultDetails, type VaultToolDetails } from "@omp-ui/core/vault-shared";
 import type { SessionReference } from "@omp-ui/core/types";
+import { splitGuestPromptPrefix } from "@omp-ui/core/native-share";
 import { parseProviderRetries, type ProviderRetryEntry } from "@omp-ui/core/request-telemetry";
 import {
   AGENT_ADVICE_CUSTOM_TYPE,
@@ -84,6 +85,8 @@ export interface UserItem {
   kind: "user";
   id: string;
   text: string;
+  /** Display name of the live-share guest who sent this prompt (`[From <name>]\n` wire prefix). */
+  guestSender?: string;
   /** Resolved model-context paths removed from the visible prose. */
   fileMentions?: string[];
   /**
@@ -1159,7 +1162,7 @@ function mergeUserCitations(
 export function userContentFromContent(
   content: unknown,
   richText?: unknown,
-): Pick<UserItem, "text" | "fileMentions" | "images" | "documents" | "annotations" | "references" | "artifactReferences" | "artifactRefreshes" | "legacyArtifactRefresh" | "citations"> {
+): Pick<UserItem, "text" | "guestSender" | "fileMentions" | "images" | "documents" | "annotations" | "references" | "artifactReferences" | "artifactRefreshes" | "legacyArtifactRefresh" | "citations"> {
   const blocks = typeof content === "string" ? [] : contentBlocks(content);
   const rawText =
     typeof content === "string"
@@ -1173,6 +1176,7 @@ export function userContentFromContent(
   const citations =
     richCitations.length > 0 ? richCitations : citationsFromRawText(rawText, images.length);
   const visibleText = stripAttachmentRoutingContext(rawText, images.length);
+  const { sender: guestSender, text: unprefixed } = splitGuestPromptPrefix(visibleText);
   // File blocks precede the document block on the wire, and the mention
   // splitter anchors its close at end-of-text — the document block must go
   // first or the file block would never parse as terminal. Everything else
@@ -1180,7 +1184,7 @@ export function userContentFromContent(
   // canonical order (ADR-0092) every surface shares; it all comes off before
   // the mention split, so a quoted `@path` never counts as one of the
   // prompt's mentions.
-  const { text: docless, documents } = splitDocumentContext(visibleText);
+  const { text: docless, documents } = splitDocumentContext(unprefixed);
   // The canonical block order (refresh → session refs → artifact refs →
   // legacy refresh → annotations) lives in wire-blocks.ts; every surface
   // strips through the same stack so live and history rows can't drift.
@@ -1200,6 +1204,7 @@ export function userContentFromContent(
   }
   return {
     text,
+    ...(guestSender !== null ? { guestSender } : {}),
     ...(paths.length > 0 ? { fileMentions: paths } : {}),
     ...(images.length > 0 ? { images } : {}),
     ...(documents.length > 0 ? { documents } : {}),

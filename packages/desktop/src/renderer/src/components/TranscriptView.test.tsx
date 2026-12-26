@@ -5166,4 +5166,42 @@ describe("TranscriptView docked session card right padding", () => {
       el.remove();
     }
   });
+
+  it("renders guest-authored user prompts with a sender attribution header and clean pill geometry (#1916)", () => {
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    const prevState = useStore.getState().state;
+    applyTranscriptStyle("clean");
+    useStore.setState({ state: backendState({ transcriptStyle: "clean" }) });
+
+    const items: RenderItem[] = [
+      {
+        kind: "user",
+        id: "u-guest",
+        guestSender: "Test",
+        text: "Can you tell me a story?",
+        timestamp: 1_000,
+      },
+    ];
+
+    try {
+      act(() => {
+        root.render(<TranscriptView items={items} tabId="tab-guest-attr" />);
+      });
+      const badge = el.querySelector<HTMLElement>('[data-guest-sender="Test"]');
+      expect(badge).not.toBeNull();
+      expect(badge!.textContent).toBe("Test");
+      const bubble = el.querySelector<HTMLElement>('[data-markdown-source="Can you tell me a story?"]');
+      expect(bubble).not.toBeNull();
+      expect(bubble!.className).toContain("user-bubble-pill");
+      expect(bubble!.className).toContain("border-signal-dim/45");
+      expect(bubble!.textContent).not.toContain("[From Test]");
+    } finally {
+      applyTranscriptStyle(DEFAULT_TRANSCRIPT_STYLE_ID);
+      useStore.setState({ state: prevState });
+      act(() => root.unmount());
+      el.remove();
+    }
+  });
 });

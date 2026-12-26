@@ -3539,6 +3539,13 @@ describe("lineage leaf identity adoption (#1806)", () => {
     await resume(manager);
     const rpc = rpcInstances.at(-1)!;
     expect(liveSessionRecord(manager, TAB)?.sessionId).toBeNull();
+    writeLineageSessionFile(
+      path.join(sessionsRoot, LINEAGE, "2026-12-13T17-22-00-000Z_bbbb.jsonl"),
+      "bbbb",
+      null,
+      "Materialized",
+      1_000,
+    );
 
     rpc.frame({ type: "session_info_update", sessionId: "bbbb" });
 
@@ -3564,6 +3571,13 @@ describe("lineage leaf identity adoption (#1806)", () => {
     });
     await resume(manager);
     const rpc = rpcInstances.at(-1)!;
+    writeLineageSessionFile(
+      path.join(sessionsRoot, LINEAGE, "2026-12-13T17-23-00-000Z_cccc.jsonl"),
+      "cccc",
+      null,
+      "Materialized",
+      1_000,
+    );
 
     rpc.frame({
       type: "response",
@@ -3602,6 +3616,45 @@ describe("lineage leaf identity adoption (#1806)", () => {
     expect(registry.findSession(TAB)?.sessionId).toBe("bbbb");
     expect(registry.findSession(TAB)?.cachedTitle).toBe("Leaf");
     expect(diskSession(registryFile, TAB)?.sessionId).toBe("bbbb");
+  });
+
+  it("ignores unmaterialized get_state sessionId so relaunching a fresh session succeeds (#1915)", async () => {
+    const hooks = identityHooks();
+    const { manager, registry, sessionsRoot, registryFile } = setup({
+      mode: "rpc-ui",
+      artifacts: hooks.artifacts,
+      planReviews: hooks.planReviews,
+    });
+    await resume(manager);
+    const rpc = rpcInstances.at(-1)!;
+    const callsBefore = RpcClientMock.mock.calls.length;
+
+    // omp reports its planned sessionId/sessionFile in get_state before any
+    // .jsonl is written to disk (lazy materialization on first prompt).
+    rpc.frame({
+      type: "response",
+      id: "get-state-fresh",
+      command: "get_state",
+      success: true,
+      data: {
+        sessionId: "unwritten",
+        sessionFile: path.join(sessionsRoot, LINEAGE, "2026-12-26T00-00-00-000Z_unwritten.jsonl"),
+        messageCount: 0,
+      },
+    });
+
+    expect(registry.findSession(TAB)?.sessionId).toBeNull();
+    expect(liveSessionRecord(manager, TAB)?.sessionId).toBeNull();
+    expect(diskSession(registryFile, TAB)?.sessionId).toBeNull();
+    expect(hooks.observeSource).not.toHaveBeenCalled();
+    expect(hooks.noteSessionId).not.toHaveBeenCalled();
+
+    // Live Share Collaborate calls setSessionApprovalMode("write") -> relaunch.
+    rpc.kill.mockImplementation(() => rpc.exit(0));
+    await expect(manager.setSessionApprovalMode(TAB, "write")).resolves.toBeUndefined();
+    expect(RpcClientMock.mock.calls.length).toBe(callsBefore + 1);
+    expect(RpcClientMock.mock.calls.at(-1)![0].resumeSessionId).toBeUndefined();
+    expect(registry.findSession(TAB)?.approvalMode).toBe("write");
   });
 });
 

@@ -4115,5 +4115,36 @@ describe("reduceEventsBatch", () => {
     expect(reduceEvent(before, { type: "todo_updated", phases: [] })).toBe(before);
     expect(reduceEvent(before, { type: "loop_updated", loop: null })).toBe(before);
   });
+
+  it("peels live-share guest [From <name>] prefix onto UserItem.guestSender in live and history paths", () => {
+    const live = reduceEvent([], {
+      type: "message_start",
+      message: {
+        role: "user",
+        content: [{ type: "text", text: "[From Test]\nCan you tell me a story?" }],
+      },
+    });
+    expect(live).toEqual([
+      expect.objectContaining({
+        kind: "user",
+        guestSender: "Test",
+        text: "Can you tell me a story?",
+      }),
+    ]);
+
+    const history = historyToItems([
+      {
+        role: "user",
+        content: "[From Alex]\nExplain this diff.",
+      },
+    ]);
+    expect(history).toEqual([
+      expect.objectContaining({
+        kind: "user",
+        guestSender: "Alex",
+        text: "Explain this diff.",
+      }),
+    ]);
+  });
 });
 

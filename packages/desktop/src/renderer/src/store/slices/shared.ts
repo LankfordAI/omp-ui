@@ -51,6 +51,11 @@ import type {
   TuiHandoff,
   UiStore,
 } from "../types";
+
+/** True when this renderer is attached to a live-shared session as a guest. */
+export function isGuestSession(state: BackendState | null | undefined): boolean {
+  return state?.guestSession !== null && state?.guestSession !== undefined;
+}
 import {
   disposeLiveSwitch,
   resetLiveSwitchForTests,
@@ -1334,6 +1339,7 @@ export function createMachinery(
    * otherwise (issue #63).
    */
   const syncSubagentSubscription = (tabId: string): void => {
+    if (isGuestSession(get().state)) return;
     const tab = get().rpc[tabId];
     if (!tab) return;
     const level =
@@ -1492,6 +1498,7 @@ export function createMachinery(
     args: string,
     opts: { quiet?: boolean; allowDuringBoot?: boolean },
   ): Promise<unknown> => {
+    if (isGuestSession(get().state)) return null;
     // omp runs an unregistered slash line as ordinary prompt text: a user
     // message and an agent turn. A renderer newer than the host owning the
     // session (a Remote instance viewer) knows bridges that host never

@@ -178,6 +178,7 @@ export async function ensureSpawnChanges(
   get: GetState,
   m: StoreMachinery,
 ): Promise<boolean> {
+  if (get().state?.guestSession != null) return false;
   const tab = get().rpc[tabId];
   if (tab === undefined) return false;
   const items = m.effectiveItems(tabId);

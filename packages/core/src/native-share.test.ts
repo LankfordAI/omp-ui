@@ -7,6 +7,7 @@ import {
   GUEST_READ_CHANNELS,
   authorizeGuestChannelTable,
   parseGuestDisplayName,
+  splitGuestPromptPrefix,
   projectStateForGuest,
   sanitizeGuestRpcCommand,
   toGuestView,
@@ -79,6 +80,32 @@ describe("parseGuestDisplayName", () => {
   });
 });
 
+describe("splitGuestPromptPrefix", () => {
+  it("peels canonical [From <displayName>]\\n prefixes including brackets and multi-line bodies", () => {
+    expect(splitGuestPromptPrefix("[From Test]\nCan you tell me a story?")).toEqual({
+      sender: "Test",
+      text: "Can you tell me a story?",
+    });
+    expect(splitGuestPromptPrefix("[From Alex [dev]]\nLine 1\nLine 2")).toEqual({
+      sender: "Alex [dev]",
+      text: "Line 1\nLine 2",
+    });
+  });
+
+  it("leaves plain prompts and malformed prefixes untouched", () => {
+    for (const raw of [
+      "Can you tell me a story?",
+      "[From Test]",
+      "[From Test]\n   ",
+      "[From  Test ]\nHi",
+      `[From ${"a".repeat(49)}]\nHi`,
+      "[From ]\nHi",
+    ]) {
+      expect(splitGuestPromptPrefix(raw)).toEqual({ sender: null, text: raw });
+    }
+  });
+});
+
 describe("sanitizeGuestRpcCommand", () => {
   it("allows read-only RPC query commands for viewers and strips unexpected fields", () => {
     expect(
@@ -122,6 +149,28 @@ describe("sanitizeGuestRpcCommand", () => {
     expect(sanitizeGuestRpcCommand({ type: "extension_ui_response", id: "1", value: "approve" }, "participant")).toBeNull();
     expect(sanitizeGuestRpcCommand({ type: "set_model", provider: "a", modelId: "b" }, "participant")).toBeNull();
     expect(sanitizeGuestRpcCommand({ type: "bash", command: "id" }, "participant")).toBeNull();
+  });
+
+  it("rejects internal /omp-ui-* bridge slash commands across all prompt-bearing types", () => {
+    for (const type of ["prompt", "follow_up", "steer", "abort_and_prompt"] as const) {
+      expect(sanitizeGuestRpcCommand({ type, message: "/omp-ui-step-summaries" }, "participant", "Alex")).toBeNull();
+      expect(sanitizeGuestRpcCommand({ type, message: "  /omp-ui-limits" }, "participant", "Alex")).toBeNull();
+      expect(
+        sanitizeGuestRpcCommand(
+          { type, message: '/omp-ui-composer-predictions request {"requestId":"1"}' },
+          "participant",
+          "Alex",
+        ),
+      ).toBeNull();
+      expect(sanitizeGuestRpcCommand({ type, message: "/OMP-UI-STEP-SUMMARIES" }, "participant", "Alex")).toBeNull();
+    }
+    // Ordinary chat mentioning a bridge command mid-sentence is still allowed and prefixed.
+    expect(
+      sanitizeGuestRpcCommand({ type: "prompt", message: "what is /omp-ui-step-summaries?" }, "participant", "Alex"),
+    ).toEqual({
+      type: "prompt",
+      message: "[From Alex]\nwhat is /omp-ui-step-summaries?",
+    });
   });
 });
 
