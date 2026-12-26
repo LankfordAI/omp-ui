@@ -174,11 +174,19 @@ describe("ShareLiveDialog native share routing", () => {
   const eligibleState = () => backendState({
     nativeSharingEnabled: true,
     projects: [{
-      project: { path: "/p", name: "p", icon: null, color: null, isWorktree: false, isRemote: false },
+      project: {
+        path: "/p", name: "p", addedAt: "", lastModel: null, lastThinkingLevel: null,
+        lastAdvisor: null, lastAdvisorModel: null, defaultModel: null, defaultAdvisorModel: null,
+        browserClock: false, councilRoster: null, knowledgeHome: null, repositoryKey: null, icon: null,
+      },
       sessions: [{
         tabId: TAB, sessionId: "s-1", lineageDir: "l", projectCwd: "/p", worktree: null,
-        launchedAt: "", mode: "rpc-ui", agentMode: "plan", cachedTitle: "T", cachedModified: 0,
-        live: "live", private: false, chat: false, approvalMode: null,
+        planImplementationSource: null, experiment: null, launchedAt: "", mode: "rpc-ui",
+        agentMode: "plan", compactionMethod: null, approvalMode: null, serviceTier: null,
+        model: null, thinkingLevel: null, advisor: false, advisorModel: null,
+        cachedTitle: "T", cachedModified: "", title: "T", status: null,
+        live: "live", pendingPlan: null, planSettle: null, streamStalled: false,
+        private: false, chat: false,
       }],
       worktrees: [],
     }],
