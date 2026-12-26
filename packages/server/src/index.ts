@@ -283,6 +283,17 @@ function cookieToken(header: string | undefined): string | null {
   return namedCookie(header, REMOTE_COOKIE);
 }
 
+/**
+ * A stale owner cookie must not shadow a valid guest cookie in the same
+ * browser, but a valid owner cookie still takes precedence over a guest one.
+ */
+function guestCookieToken(header: string | undefined, nativeShare: NativeShareAuth | null): string | null {
+  if (nativeShare === null || !nativeShare.enabled()) return null;
+  const guest = namedCookie(header, NATIVE_SHARE_COOKIE);
+  if (guest === null || !guest.startsWith(NATIVE_SHARE_TOKEN_PREFIX)) return null;
+  return nativeShare.resolveGuestToken(guest) !== null ? guest : null;
+}
+
 function namedCookie(header: string | undefined, name: string): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {
@@ -333,10 +344,8 @@ function presentedToken(
   }
   const cookie = cookieToken(req.headers.cookie);
   if (cookie !== null) return { value: cookie, from: "cookie" };
-  if (nativeShare !== null && nativeShare.enabled()) {
-    const guest = namedCookie(req.headers.cookie, NATIVE_SHARE_COOKIE);
-    if (guest !== null) return { value: guest, from: "cookie" };
-  }
+  const guest = guestCookieToken(req.headers.cookie, nativeShare);
+  if (guest !== null) return { value: guest, from: "cookie" };
   return { value: null, from: null };
 }
 
@@ -964,13 +973,14 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // The query token authenticates only the pairing landing page; every other
     // HTTP route requires the header or the session cookie (finding 9).
     const { value, from } = presentedToken(req, url, url.pathname === "/", nativeShare);
+    const guestToken = guestCookieToken(req.headers.cookie, nativeShare);
     // A valid guest cookie loads only the static web bundle (the same React
     // source the desktop window runs); it never satisfies credentialMatches,
     // and every WS request it makes is still gated by resolveWsAuth.
+    // Check the guest cookie independently so a stale owner cookie never
+    // shadows a valid guest session in the same browser.
     if (
-      nativeShare !== null && nativeShare.enabled() && req.method === "GET" &&
-      value !== null && value.startsWith(NATIVE_SHARE_TOKEN_PREFIX) &&
-      nativeShare.resolveGuestToken(value) !== null &&
+      guestToken !== null && req.method === "GET" &&
       (url.pathname === "/healthz" || url.pathname === "/" || url.pathname === "/index.html" ||
        url.pathname.startsWith("/assets/") || url.pathname === "/icon.png" ||
        url.pathname === "/manifest.webmanifest")
@@ -1188,7 +1198,11 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // Pairing-friendly: the token in the upgrade query is the pairing flow's
     // very next step after the landing page; the frame socket additionally
     // requires a valid pair key below.
-    const { value, from } = presentedToken(req, url, true, nativeShare);
+    let { value, from } = presentedToken(req, url, true, nativeShare);
+    if (resolveWsAuth(value, false) === null) {
+      const guest = guestCookieToken(req.headers.cookie, nativeShare);
+      if (guest !== null) { value = guest; from = "cookie"; }
+    }
     const machine = !!opts.tls && from === "header" && req.headers["x-omp-agent-peer"] === "1";
     const authContext = resolveWsAuth(value, machine);
     if (
@@ -1443,10 +1457,11 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             guestStateTick = state;
             guestStateCache.clear();
           }
-          let projected = guestStateCache.get(auth.guestId);
+          const cacheKey = `${auth.guestId} ${auth.displayName} ${auth.role} ${auth.hostLabel}`;
+          let projected = guestStateCache.get(cacheKey);
           if (projected === undefined) {
             projected = JSON.stringify(makeServerEventFrame(channel, [projectStateForGuest(state, auth)]));
-            guestStateCache.set(auth.guestId, projected);
+            guestStateCache.set(cacheKey, projected);
           }
           client.send(projected);
         } else {
