@@ -1315,6 +1315,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         const set = guestSockets.get(authContext.guestId);
         const had = set?.delete(ws) === true;
         if (set?.size === 0) guestSockets.delete(authContext.guestId);
+        for (const key of [...guestStateCache.keys()]) {
+          if (key.startsWith(`${authContext.guestId} `)) guestStateCache.delete(key);
+        }
         if (had && !guestSockets.has(authContext.guestId)) nativeShare?.onGuestDisconnected?.(authContext.guestId);
       }
       pairs.delete(key);
