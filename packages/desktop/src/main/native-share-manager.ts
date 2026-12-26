@@ -409,11 +409,15 @@ export class NativeShareManager {
   }
 }
 
-/** Origin seam: primary remote URL (token-free in password mode), else null. */
+/** Origin seam: scheme+host of the primary remote URL, with no token query. */
 export function resolveShareOrigin(remoteState: RemoteState, publicBaseUrlOverride?: string | null): string | null {
-  if (publicBaseUrlOverride) return publicBaseUrlOverride.replace(/\/+$/, "");
-  if (remoteState.status !== "listening") return null;
-  return remoteState.urls[0]?.replace(/\/+$/, "") ?? null;
+  const raw = publicBaseUrlOverride ?? (remoteState.status === "listening" ? remoteState.urls[0] : null);
+  if (!raw) return null;
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return null;
+  }
 }
 
 export const NATIVE_SHARE_TTL_CHOICES = {

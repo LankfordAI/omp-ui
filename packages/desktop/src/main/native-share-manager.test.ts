@@ -123,9 +123,11 @@ describe("NativeShareManager", () => {
 });
 
 describe("resolveShareOrigin", () => {
-  it("prefers the override and uses the primary remote URL otherwise", () => {
+  it("prefers the override and strips any owner-token query from the primary remote URL", () => {
     expect(resolveShareOrigin({ ...REMOTE_STATE, status: "stopped" })).toBeNull();
     expect(resolveShareOrigin(REMOTE_STATE)).toBe("http://127.0.0.1:1234");
+    expect(resolveShareOrigin({ ...REMOTE_STATE, urls: ["http://127.0.0.1:1234/?t=owner-secret"] }))
+      .toBe("http://127.0.0.1:1234");
     expect(resolveShareOrigin(REMOTE_STATE, "https://share.example.com/")).toBe("https://share.example.com");
   });
 });
