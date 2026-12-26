@@ -1,3 +1,4 @@
+import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
 import type { NativeSharePresenceEntry } from "@omp-ui/core/native-share";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -1232,6 +1233,7 @@ function TitleMenu({
   const exportHtml = useStore((s) => s.exportHtml);
   const shareSession = useStore((s) => s.shareSession);
   const openShareLive = useStore((s) => s.openShareLive);
+  const nativeShareEligibilityKind = useStore((s) => nativeShareEligibility(s, tabId).kind);
   const nativeShare = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId)) ?? null;
   const nativeShareGuests = useStore((s) => s.nativeSharePresence[tabId]) ?? EMPTY_NATIVE_SHARE_PRESENCE;
   const anonymizeSession = useStore((s) => s.anonymizeSession);
@@ -1349,9 +1351,14 @@ function TitleMenu({
         >
           <span className="min-w-0 truncate">{withTitleCard(title)}</span>
           {nativeShare !== null && (
-            <Chip tone="signal" className="shrink-0" title={`Live ${nativeShare.role} share — ${nativeShareGuests.length} guest(s)`}>
-              {`shared · ${nativeShareGuests.length}`}
-            </Chip>
+            <button
+              type="button"
+              title={`Live ${nativeShare.role} share — ${nativeShareGuests.length} guest(s). Open share controls`}
+              onClick={(e) => { e.stopPropagation(); openShareLive(tabId); }}
+              className="shrink-0"
+            >
+              <Chip tone="signal">{`shared · ${nativeShareGuests.length}`}</Chip>
+            </button>
           )}
           {forkNote !== null && (
             <Chip className="shrink-0" title={forkNote}>
@@ -1528,7 +1535,12 @@ function TitleMenu({
                       Publish encrypted snapshot
                     </MenuItem>
                     <MenuItem
-                      title="Open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
+                      title={
+                        nativeShareEligibilityKind === "flag-off"
+                          ? "Open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
+                          : nativeShareUnavailableReason({ kind: nativeShareEligibilityKind }) ??
+                            "Share this native session with coworkers in any browser over Remote access"
+                      }
                       onSelect={act(() => openShareLive(tabId))}
                     >
                       Share live
