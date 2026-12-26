@@ -560,4 +560,29 @@ describe("prediction alternatives (#1030)", () => {
     expect(probe!.listOpen).toBe(false);
     expect(probe!.hintMore).toBe(1);
   });
+
+  it("never requests a prediction on a guest session even when host publishes availability", () => {
+    harness();
+    act(() => {
+      useStore.setState({
+        state: {
+          ...backendState(),
+          guestSession: {
+            guestId: "g1",
+            shareId: "s1",
+            tabId: TAB,
+            role: "participant",
+            displayName: "Alex",
+            hostLabel: "Host",
+          },
+        },
+      });
+    });
+    publish({ available: true, result: null });
+    settle("", true);
+    act(() => {
+      vi.advanceTimersByTime(PREDICTION_REQUEST_GRACE_MS + 50);
+    });
+    expect(requestCalls).toEqual([]);
+  });
 });

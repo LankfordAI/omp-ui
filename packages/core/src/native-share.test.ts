@@ -123,6 +123,28 @@ describe("sanitizeGuestRpcCommand", () => {
     expect(sanitizeGuestRpcCommand({ type: "set_model", provider: "a", modelId: "b" }, "participant")).toBeNull();
     expect(sanitizeGuestRpcCommand({ type: "bash", command: "id" }, "participant")).toBeNull();
   });
+
+  it("rejects internal /omp-ui-* bridge slash commands across all prompt-bearing types", () => {
+    for (const type of ["prompt", "follow_up", "steer", "abort_and_prompt"] as const) {
+      expect(sanitizeGuestRpcCommand({ type, message: "/omp-ui-step-summaries" }, "participant", "Alex")).toBeNull();
+      expect(sanitizeGuestRpcCommand({ type, message: "  /omp-ui-limits" }, "participant", "Alex")).toBeNull();
+      expect(
+        sanitizeGuestRpcCommand(
+          { type, message: '/omp-ui-composer-predictions request {"requestId":"1"}' },
+          "participant",
+          "Alex",
+        ),
+      ).toBeNull();
+      expect(sanitizeGuestRpcCommand({ type, message: "/OMP-UI-STEP-SUMMARIES" }, "participant", "Alex")).toBeNull();
+    }
+    // Ordinary chat mentioning a bridge command mid-sentence is still allowed and prefixed.
+    expect(
+      sanitizeGuestRpcCommand({ type: "prompt", message: "what is /omp-ui-step-summaries?" }, "participant", "Alex"),
+    ).toEqual({
+      type: "prompt",
+      message: "[From Alex]\nwhat is /omp-ui-step-summaries?",
+    });
+  });
 });
 
 describe("authorizeGuestChannelTable", () => {

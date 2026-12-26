@@ -33,6 +33,7 @@ import {
   dropExited,
   dropHibernated,
   dropPlanHandoff,
+  isGuestSession,
   isLateAckCommand,
   peekTabRuntime,
   respData,
@@ -862,9 +863,11 @@ export function createRpcCommandSlice(
     // reboot (#1653): re-resolve them now so a reopened session's receipts
     // count the delegated edits too. Idempotent, quiet, and gated internally
     // (a still-running async child waits for its jobs snapshot).
-    void ensureSpawnChanges(tabId, get, m);
-    // Re-sync step summaries after history reloads (branch/rewind/fork, #1689).
-    void get().refreshStepSummaries(tabId);
+    if (!isGuestSession(get().state)) {
+      void ensureSpawnChanges(tabId, get, m);
+      // Re-sync step summaries after history reloads (branch/rewind/fork, #1689).
+      void get().refreshStepSummaries(tabId);
+    }
   };
 
   const bootRpcTab = async (tabId: string, opts?: { fromReady?: boolean }): Promise<void> => {
@@ -933,7 +936,7 @@ export function createRpcCommandSlice(
       }
       const initialState = get().state;
       if (initialState !== null) deps.reconcileBridgeAvailability(initialState);
-      const isGuest = get().state?.guestSession !== null && get().state?.guestSession !== undefined;
+      const isGuest = isGuestSession(get().state);
       // Subscribe first, but do not serialize boot behind this optional bus.
       // Guests cannot arm owner-only extensions or subagent subscriptions.
       const subagentSubscription = isGuest
@@ -1011,7 +1014,8 @@ export function createRpcCommandSlice(
       ];
       if (rec?.sessionId) boots.push(loadHistory(tabId));
       await Promise.allSettled(boots);
-      if (!isGuest) {
+      const isGuestPostBoot = isGuestSession(get().state ?? fetchedState);
+      if (!isGuestPostBoot) {
         // Re-escalate only when a detail view survived the process restart.
         if (get().rpc[tabId]?.selectedSubagent)
           m.syncSubagentSubscription(tabId);
@@ -1295,6 +1299,7 @@ export function createRpcCommandSlice(
   // a cost-free retire. Retries from the ladder do NOT come here: they ride
   // `dispatchTitle` directly under the winner's ownership.
   const fireTitleShot = (tabId: string): void => {
+    if (isGuestSession(get().state)) return;
     const latch = (attempt: { at: number; n: number } | null): void => {
       m.patchRpc(tabId, { hasRenamed: true, initialPrompt: null, titleAttempt: attempt });
       m.patchRuntime(tabId, { deferredTitle: undefined });
@@ -1415,6 +1420,7 @@ export function createRpcCommandSlice(
   // while the first-shot ladder still owns the tab, and at most once per
   // floor. Every gate that fails is a silent no-op.
   const refreshAutoTitle = (tabId: string): void => {
+    if (isGuestSession(get().state)) return;
     const tab = get().rpc[tabId];
     if (!tab) return;
     const record = findRecord(get().state, tabId);

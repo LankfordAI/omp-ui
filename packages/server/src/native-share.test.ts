@@ -369,6 +369,7 @@ describe("native share transport", () => {
     ws.send(JSON.stringify({ t: "notify", ch: CH.devicePaneSubscribe, args: ["tab-1", "c1", true] }));
     ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-2", { type: "prompt", message: "cross-tab" }] }));
     ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-1", { type: "extension_ui_response", id: "1", value: "approve" }] }));
+    ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-1", { type: "prompt", message: "/omp-ui-step-summaries" }] }));
     // Allowed notifies: read query, sanitized participant prompt, and own-tab browser-pane:subscribe.
     ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-1", { type: "get_state", id: "s1", extra: "drop" }] }));
     ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: ["tab-1", { type: "prompt", message: "hi", images: ["strip"] }] }));

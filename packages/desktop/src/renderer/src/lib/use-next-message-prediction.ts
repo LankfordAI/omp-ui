@@ -178,6 +178,7 @@ export function useNextMessagePrediction({
       ) {
         return;
       }
+      if (useStore.getState().state?.guestSession != null) return;
       // The bridge publishes availability; absent or false means the host
       // cannot run the side turn or the user opted out — never bill.
       if (useStore.getState().rpc[tabId]?.composerPredictions?.available !== true) return;

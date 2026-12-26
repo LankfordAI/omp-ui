@@ -155,6 +155,9 @@ export function parseGuestDisplayName(value: unknown): string | null {
   return trimmed;
 }
 
+/** Internal omp-ui extension bridge slash commands — owner-only, never valid guest prompts. */
+const GUEST_FORBIDDEN_BRIDGE_COMMAND_RE = /^\/omp-ui-[a-z0-9-]+(?:\s|$)/i;
+
 /**
  * Validates and rebuilds a guest `rpc:send` payload from a strict allowlist.
  * Returns `null` when the command is forbidden for `role` or malformed.
@@ -197,6 +200,9 @@ export function sanitizeGuestRpcCommand(
   ) {
     if (typeof raw.message !== "string") return null;
     if (raw.message.trim().length === 0 || raw.message.length > GUEST_MAX_MESSAGE_CHARS) {
+      return null;
+    }
+    if (GUEST_FORBIDDEN_BRIDGE_COMMAND_RE.test(raw.message.trimStart())) {
       return null;
     }
     const prefix = displayName ? `[From ${displayName}]\n` : "";

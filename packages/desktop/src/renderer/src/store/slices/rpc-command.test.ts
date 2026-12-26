@@ -444,6 +444,103 @@ describe("bootRpcTab", () => {
     expect(h.mockBackend.setSessionModel).not.toHaveBeenCalledWith(h.TAB, "p/m1", "high");
   });
 
+  it("never sends bridge prompts on guest bootRpcTab with history", async () => {
+    const guestSession = {
+      guestId: "g1",
+      shareId: "s1",
+      tabId: h.TAB,
+      role: "participant" as const,
+      displayName: "Alex",
+      hostLabel: "Host",
+    };
+    h.backendState = { ...h.stateWithRecord("shared"), guestSession };
+    h.useStore.setState({ state: h.backendState });
+
+    const commands = await h.driveBoot(h.TAB, {
+      get_available_commands: {
+        data: {
+          commands: [
+            { name: "omp-ui-step-summaries", source: "extension" },
+            { name: "omp-ui-limits", source: "extension" },
+            { name: "omp-ui-advisor-stats", source: "extension" },
+          ],
+        },
+      },
+      get_messages: { data: { messages: [] } },
+    });
+    await h.flushMicrotasks();
+
+    expect(commands).toContain("get_messages");
+    expect(commands).not.toContain("prompt");
+    expect(commands).not.toContain("set_subagent_subscription");
+    expect(h.sent.filter((s) => s.cmd.type === "prompt")).toEqual([]);
+  });
+
+  it("never sends bridge prompts on guest bootRpcTab when initial state is null", async () => {
+    const guestSession = {
+      guestId: "g1",
+      shareId: "s1",
+      tabId: h.TAB,
+      role: "participant" as const,
+      displayName: "Alex",
+      hostLabel: "Host",
+    };
+    h.backendState = { ...h.stateWithRecord("shared"), guestSession };
+    h.useStore.setState({ state: null });
+
+    const commands = await h.driveBoot(h.TAB, {
+      get_available_commands: {
+        data: {
+          commands: [
+            { name: "omp-ui-step-summaries", source: "extension" },
+            { name: "omp-ui-limits", source: "extension" },
+            { name: "omp-ui-advisor-stats", source: "extension" },
+          ],
+        },
+      },
+      get_messages: { data: { messages: [] } },
+    });
+    await h.flushMicrotasks();
+
+    expect(h.mockBackend.getState).toHaveBeenCalled();
+    expect(commands).toContain("get_messages");
+    expect(commands).not.toContain("prompt");
+    expect(h.sent.filter((s) => s.cmd.type === "prompt")).toEqual([]);
+  });
+
+  it("never sends /rename prompts from refreshAutoTitle on a guest session", async () => {
+    const guestSession = {
+      guestId: "g1",
+      shareId: "s1",
+      tabId: h.TAB,
+      role: "participant" as const,
+      displayName: "Alex",
+      hostLabel: "Host",
+    };
+    const base = h.stateWithRecord("shared");
+    const group = base.projects[0]!;
+    h.backendState = {
+      ...base,
+      guestSession,
+      projects: [
+        {
+          ...group,
+          sessions: [{ ...group.sessions[0]!, title: "Auto title", autoTitled: true }],
+        },
+      ],
+    };
+    h.useStore.setState({
+      state: h.backendState,
+      rpc: { [h.TAB]: rpcTabState({ status: "ready", titleAttempt: null, initialPrompt: null }) },
+    });
+    h.sent.length = 0;
+
+    h.useStore.getState().refreshAutoTitle(h.TAB);
+    await h.flushMicrotasks();
+
+    expect(h.sent.filter((s) => s.cmd.type === "prompt")).toEqual([]);
+  });
+
   it("does not request history for a never-materialized session", async () => {
     h.backendState = h.stateWithRecord(null);
     h.useStore.setState({ state: h.backendState });
