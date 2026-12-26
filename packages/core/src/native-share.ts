@@ -272,8 +272,10 @@ export function projectStateForGuest(
     stallAutoContinue: true,
     desktopNotifications: true,
     desktopNotificationSounds: true,
-    htmlArtifactScripts: true,
-    artifactLibraryEnabled: true,
+    // Guest browsers inherit the owner's settings defaults except gates that
+    // execute content or expose native capabilities — those fail closed.
+    htmlArtifactScripts: false,
+    artifactLibraryEnabled: false,
     deviceAgentAccess: false,
     themeAgentAccess: true,
     issueAgentAccess: false,

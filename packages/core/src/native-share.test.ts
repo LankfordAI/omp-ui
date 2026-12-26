@@ -183,6 +183,8 @@ describe("projectStateForGuest", () => {
     });
     expect(result.projects).toHaveLength(1);
     expect(result.storedThemes).toEqual([]);
+    expect(result.htmlArtifactScripts).toBe(false);
+    expect(result.artifactLibraryEnabled).toBe(false);
   });
 });
 
