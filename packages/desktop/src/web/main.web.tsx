@@ -135,15 +135,15 @@ async function boot(): Promise<void> {
   const { useStore } = await import("../renderer/src/store");
   // Latch guest identity in memory once observed so a revoked guest never
   // falls through to the owner ./login prompt even if state clears.
-  let latchedGuest = useStore.getState().state?.guestSession !== null;
+  let latchedGuest = useStore.getState().state?.guestSession != null;
   useStore.subscribe((s) => {
-    if (s.state?.guestSession !== null && s.state?.guestSession !== undefined) latchedGuest = true;
+    if (s.state?.guestSession != null) latchedGuest = true;
   });
   connection.onStatus((up) => { if (!up) useStore.getState().clearAgents(); });
   mountReconnectBanner(
     connection.onStatus,
     connection.onRevoked,
-    () => latchedGuest || useStore.getState().state?.guestSession !== null,
+    () => latchedGuest || useStore.getState().state?.guestSession != null,
     async () => {
       await useStore.getState().resyncAfterReconnect();
     },
