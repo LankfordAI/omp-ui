@@ -182,7 +182,7 @@ describe("ShareLiveDialog native share routing", () => {
       },
       tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
       nativeShares: [],
-      shareLiveTab: null,
+      shareLiveTab: TAB,
       nativeShareDialogTab: TAB,
     });
     await render();
@@ -205,5 +205,6 @@ describe("ShareLiveDialog native share routing", () => {
     expect(closeButton).toBeDefined();
     act(() => closeButton.click());
     expect(useStore.getState().nativeShareDialogTab).toBeNull();
+    expect(useStore.getState().shareLiveTab).toBeNull();
   });
 });

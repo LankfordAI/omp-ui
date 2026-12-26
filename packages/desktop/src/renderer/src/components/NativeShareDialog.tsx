@@ -20,7 +20,14 @@ type TtlChoice = keyof typeof NATIVE_SHARE_TTL_CHOICES;
 export function NativeShareDialog({ tabId }: { tabId: string }) {
   const titleId = useId();
   const close = useStore((s) => s.closeNativeShareDialog);
+  const closeShareLive = useStore((s) => s.closeShareLive);
   const openSettings = useStore((s) => s.openSettings);
+  // ShareLiveDialog delegates to this component while shareLiveTab is still
+  // set; clearing only nativeShareDialogTab would immediately remount it.
+  const closeBoth = (): void => {
+    closeShareLive();
+    close();
+  };
   const share = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId) ?? null);
   const remote = useStore((s) => s.remote);
   const enabled = useStore((s) => s.state?.nativeSharingEnabled === true);
@@ -41,7 +48,7 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
   };
 
   return (
-    <Modal onClose={close} labelledBy={titleId} width="w-[34rem]">
+    <Modal onClose={closeBoth} labelledBy={titleId} width="w-[34rem]">
       <div className="flex flex-col gap-4">
         <div>
           <h2 id={titleId} className="text-base font-semibold text-ink">Share live session</h2>
@@ -57,11 +64,11 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
                 : "Remote access is off. Turn it on in Settings → Remote access so coworkers can reach this host."}
             </p>
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={close}>Close</Button>
+              <Button variant="ghost" onClick={closeBoth}>Close</Button>
               <Button
                 variant="solid"
                 onClick={() => {
-                  close();
+                  closeBoth();
                   if (enabled) openSettings("remote");
                   else openSettings("experimental");
                 }}
