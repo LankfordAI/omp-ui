@@ -996,3 +996,31 @@ describe("guest shell (experimental native sharing)", () => {
     expect(document.querySelector("[data-rpc-tab='rpc']")).not.toBeNull();
   });
 });
+
+describe("native share dialog dismissal in the full App", () => {
+  it("closes via the Close button when Remote access is off", async () => {
+    useStore.setState({
+      state: backendState({ nativeSharingEnabled: true }),
+      remote: {
+        status: "stopped", enabled: false, bind: "localhost", port: 0,
+        tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "",
+        hasPassword: false, urls: [], tokenUrls: [], webBundleMissing: false, error: null,
+      },
+      shareLiveTab: null,
+      nativeShareDialogTab: "rpc",
+    });
+    renderApp();
+    await settleLazy();
+    expect(document.body.textContent).toContain("Remote access is off");
+    const close = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Close")!;
+    expect(close).toBeDefined();
+    act(() => {
+      close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      close.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      close.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      close.click();
+    });
+    expect(useStore.getState().nativeShareDialogTab).toBeNull();
+    expect(document.body.textContent).not.toContain("Remote access is off");
+  });
+});
