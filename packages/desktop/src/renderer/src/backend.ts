@@ -43,9 +43,11 @@ export const backend: OmpBackend = hasPaneFrames(suppliedBackend)
   ? suppliedBackend
   : {
     ...suppliedBackend,
-    onBrowserPaneFrame: desktopReceiver === null
-      ? () => {}
-      : (cb) => desktopReceiver.onFrame("browser-pane:frame", cb),
+    onBrowserPaneFrame: "onBrowserPaneFrame" in suppliedBackend
+      ? suppliedBackend.onBrowserPaneFrame
+      : desktopReceiver === null
+        ? () => {}
+        : (cb) => desktopReceiver.onFrame("browser-pane:frame", cb),
     onDevicePaneFrame: desktopReceiver === null
       ? () => {}
       : (cb) => desktopReceiver.onFrame("device-pane:frame", cb),
