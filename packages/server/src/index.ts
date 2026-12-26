@@ -1338,7 +1338,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         const had = set?.delete(ws) === true;
         if (set?.size === 0) guestSockets.delete(authContext.guestId);
         for (const key of [...guestStateCache.keys()]) {
-          if (key.startsWith(`${authContext.guestId} `)) guestStateCache.delete(key);
+          if (key.startsWith(`${authContext.guestId}\u0000`)) guestStateCache.delete(key);
         }
         if (had && !guestSockets.has(authContext.guestId)) nativeShare?.onGuestDisconnected?.(authContext.guestId);
       }
@@ -1482,7 +1482,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             guestStateTick = state;
             guestStateCache.clear();
           }
-          const cacheKey = `${auth.guestId} ${auth.displayName} ${auth.role} ${auth.hostLabel}`;
+          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}`;
           let projected = guestStateCache.get(cacheKey);
           if (projected === undefined) {
             projected = JSON.stringify(makeServerEventFrame(channel, [projectStateForGuest(state, auth)]));
