@@ -149,7 +149,10 @@ describe("NativeShareManager", () => {
     privateNow = true;
     manager.revokeIneligible();
     expect(onRevoked).toHaveBeenCalled();
-    expect(onRevoked.mock.calls.some(([guests, shares]: [string[], string[]]) => shares.includes(share.shareId) && guests.length > 0)).toBe(true);
+    expect(onRevoked.mock.calls.some((call: unknown[]) => {
+      const [guests, shares] = call as [string[], string[]];
+      return shares.includes(share.shareId) && guests.length > 0;
+    })).toBe(true);
     expect(manager.lookupShare(share.shareId)).toBeNull();
     if ("token" in redeemed) expect(manager.resolveGuestToken(redeemed.token)).toBeNull();
   });
