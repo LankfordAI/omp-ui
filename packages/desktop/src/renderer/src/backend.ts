@@ -12,6 +12,8 @@ import type { DesktopBackendBridge } from "../../browser-pane-desktop-protocol";
 // importing the renderer, so use that when present (guest browser clients).
 const webBackend = (window as Window & { __ompWebBackend?: OmpBackend }).__ompWebBackend;
 const suppliedBackend: OmpBackend | DesktopBackendBridge = webBackend ?? window.ompBackend;
+const hasPaneFrames = (candidate: OmpBackend | DesktopBackendBridge): candidate is OmpBackend =>
+  "onBrowserPaneFrame" in candidate && "onDevicePaneFrame" in candidate;
 const desktopReceiver = "onBrowserPaneFrame" in suppliedBackend ? null : createDesktopPaneFrameReceiver();
 export const desktopPaneMedia: DesktopPaneMedia | null = desktopReceiver;
 export const firefoxBridge: FirefoxBridge | null = window.ompFirefox ?? null;
@@ -37,7 +39,7 @@ export function onFirefoxFrame(
 if (desktopReceiver !== null) {
   window.addEventListener("pagehide", () => desktopReceiver.dispose(), { once: true });
 }
-export const backend: OmpBackend = "onBrowserPaneFrame" in suppliedBackend
+export const backend: OmpBackend = hasPaneFrames(suppliedBackend)
   ? suppliedBackend
   : {
     ...suppliedBackend,
