@@ -1352,17 +1352,7 @@ function TitleMenu({
           <span className="min-w-0 truncate">{withTitleCard(title)}</span>
           {nativeShare !== null && (
             <span
-              role="button"
-              tabIndex={0}
-              title={`Live ${nativeShare.role} share — ${nativeShareGuests.length} guest(s). Open share controls`}
-              onClick={(e) => { e.stopPropagation(); openShareLive(tabId); }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  openShareLive(tabId);
-                }
-              }}
+              title={`Live ${nativeShare.role} share — ${nativeShareGuests.length} guest(s)`}
               className="shrink-0"
             >
               <Chip tone="signal">{`shared · ${nativeShareGuests.length}`}</Chip>
