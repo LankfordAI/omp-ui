@@ -113,7 +113,9 @@ async function boot(): Promise<void> {
     return;
   }
   (window as Window & { __ompRemoteWebClient?: boolean }).__ompRemoteWebClient = true;
-  window.ompBackend = connection.backend;
+  // contextBridge owns window.ompBackend as read-only and non-configurable;
+  // pass the WS backend through a dedicated global before importing the renderer.
+  (window as Window & { __ompWebBackend?: typeof connection.backend }).__ompWebBackend = connection.backend;
   // Only now is it safe to pull in the renderer: this import is what calls createRoot.
   await import("../renderer/src/main");
   // This module reads the installed backend at evaluation time, so it must

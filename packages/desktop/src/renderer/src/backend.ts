@@ -3,10 +3,15 @@ import { makeBackendClient } from "@omp-ui/core/backend-channels";
 import { artifactFailure } from "@omp-ui/core/artifacts";
 import { createDesktopPaneFrameReceiver, type DesktopPaneMedia } from "./lib/browser-pane-desktop-stream";
 import type { FirefoxBridge } from "../../firefox-protocol";
+import type { DesktopBackendBridge } from "../../browser-pane-desktop-protocol";
 
 // The only module touching window.ompBackend (ADR-0002) — components import
 // this, never the global.
-const suppliedBackend = window.ompBackend;
+// contextBridge exposes window.ompBackend as a non-configurable read-only
+// property. The web boot shim installs the WS backend on __ompWebBackend before
+// importing the renderer, so use that when present (guest browser clients).
+const webBackend = (window as Window & { __ompWebBackend?: OmpBackend }).__ompWebBackend;
+const suppliedBackend: OmpBackend | DesktopBackendBridge = webBackend ?? window.ompBackend;
 const desktopReceiver = "onBrowserPaneFrame" in suppliedBackend ? null : createDesktopPaneFrameReceiver();
 export const desktopPaneMedia: DesktopPaneMedia | null = desktopReceiver;
 export const firefoxBridge: FirefoxBridge | null = window.ompFirefox ?? null;

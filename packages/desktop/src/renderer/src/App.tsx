@@ -360,14 +360,15 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   }, [tabId, setTabPainting]);
 
   // Auto-open the one shared tab: the guest renderer never shows a sidebar or
-  // project picker, so its active tab must be the shared session itself.
+  // project picker. Guest state projects only the shared session, so no local
+  // tab exists yet when this shell first mounts.
   useEffect(() => {
     const s = useStore.getState();
     const tab = s.tabs.find((t) => t.tabId === tabId);
-    if (s.activeTabId !== tabId && tab && !tab.hidden) {
-      useStore.setState({ activeTabId: tabId });
-    } else if (tab?.hidden === true) {
+    if (tab === undefined || tab.hidden) {
       void s.openSession(tabId, { forkCheck: false });
+    } else if (s.activeTabId !== tabId) {
+      useStore.setState({ activeTabId: tabId });
     }
   }, [tabId, guestSession.shareId]);
 

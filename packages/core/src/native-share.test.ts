@@ -180,7 +180,8 @@ describe("projectStateForGuest", () => {
       displayName: "Alex",
       hostLabel: "devbox",
     });
-    expect("defaultMode" in result).toBe(false);
+    expect(result.projects).toHaveLength(1);
+    expect(result.storedThemes).toEqual([]);
   });
 });
 

@@ -1359,7 +1359,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             : table;
         void dispatchRequest(dispatchTable, frame.ch, frame.args)
           .then((value) => {
-            reply(ws, makeServerResponseOk(id, value));
+            const projected = authContext?.kind === "guest" && frame.ch === "state:get"
+              ? projectStateForGuest(value as GuestStateProjector, authContext)
+              : value;
+            reply(ws, makeServerResponseOk(id, projected));
           })
           .catch((err: unknown) => {
             reply(ws, makeServerResponseErr(id, err instanceof Error ? err.message : String(err)));

@@ -217,9 +217,11 @@ describe("native share transport", () => {
     }]);
     const stateReply = await state;
     expect(stateReply.ok).toBe(true);
-    // state:get reaches MainBackend, which also projects for the guest auth context;
-    // the fake host returns raw state, so assert the event projection separately.
-    expect(stateReply.ok).toBe(true);
+    const stateValue = (stateReply as { value: Record<string, unknown> }).value;
+    expect((stateValue.projects as Array<{ sessions: unknown[] }>)[0]!.sessions).toHaveLength(1);
+    expect(stateValue.guestSession).toMatchObject({ guestId: "guest-1", tabId: "tab-1" });
+    expect(stateValue.nativeSharingEnabled).toBe(false);
+    expect(stateValue.remoteInstances).toEqual([]);
     const projectedEvent = await waitForFrame(ws, (f) => f.t === "ev" && f.ch === CH.onStateChanged);
     const projected = (projectedEvent.args as unknown[])[0] as Record<string, unknown>;
     expect((projected.projects as Array<{ sessions: unknown[] }>)[0]!.sessions).toHaveLength(1);

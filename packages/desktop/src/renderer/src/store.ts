@@ -862,8 +862,12 @@ export const useStore = create<UiStore>()((set, get, api) => {
       // refusal keeps the initial disabled state. Never mask network failures,
       // or make the authoritative state and remote reads optional (#1768).
       function optionalDesktop<T>(read: Promise<T>, channel: string, initial: T): Promise<T> {
-        return read.catch((error: unknown) => {
+        return read.catch(async (error: unknown) => {
           if (!IS_ELECTRON && error instanceof Error && error.message === `unknown channel ${channel}`) return initial;
+          // Guest sockets fail closed to the shared tab: owner-only desktop
+          // hydration channels are Forbidden, not a broken connection.
+          if (error instanceof Error && error.message === "Forbidden" &&
+              (pushedState ?? await backend.getState()).guestSession !== null) return initial;
           throw error;
         });
       }
@@ -872,7 +876,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
           backend.getState(),
           optionalDesktop(backend.getAppUpdateState(), "app:updateGetState", get().appUpdate),
           optionalDesktop(backend.getOmpUpdateState(), "omp:updateGetState", get().ompUpdate),
-          backend.getRemoteState(),
+          optionalDesktop(backend.getRemoteState(), "remote:getState", get().remote),
           optionalDesktop(backend.getWebhooksState(), "webhooks:getState", get().webhooks),
           optionalDesktop(backend.getMcpEndpointState(), "mcp-endpoint:getState", get().mcpEndpoint),
           optionalDesktop(backend.getProviderOAuthState(), "provider-oauth:getState", get().providerOAuth),
