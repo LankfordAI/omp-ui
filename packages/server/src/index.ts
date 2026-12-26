@@ -1081,7 +1081,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   let guestStateTick: unknown = null;
   const guestEventAllowed = (channel: string, args: unknown[], auth: NativeShareGuestAuth): boolean => {
     if (!GUEST_ALLOWED_EVENTS.has(channel)) return false;
-    if (channel === "native-share:presence") return args[0] === auth.tabId;
+    if (channel === "native-share:presence") {
+      return args[0] === auth.tabId && (nativeShare?.isEligibleSession?.(auth.tabId) != null);
+    }
     if (channel === "state:changed") {
       return (nativeShare?.isEligibleSession?.(auth.tabId) != null);
     }
