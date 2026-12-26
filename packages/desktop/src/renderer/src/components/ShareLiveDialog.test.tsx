@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CollabTabState } from "@omp-ui/core/collab";
+import type { SessionSummary } from "@omp-ui/core/types";
 import { backendState } from "../test/fixtures";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -180,15 +181,10 @@ describe("ShareLiveDialog native share routing", () => {
         browserClock: false, councilRoster: null, knowledgeHome: null, repositoryKey: null, icon: null,
       },
       sessions: [{
-        tabId: TAB, sessionId: "s-1", lineageDir: "l", projectCwd: "/p", worktree: null,
-        planImplementationSource: null, experiment: null, launchedAt: "", mode: "rpc-ui",
-        agentMode: "plan", compactionMethod: null, approvalMode: null, serviceTier: null,
-        model: null, thinkingLevel: null, advisor: false, advisorModel: null,
-        cachedTitle: "T", cachedModified: "", title: "T", status: null,
-        live: "live", pendingPlan: null, planSettle: null, streamStalled: false,
-        private: false, chat: false,
-      }],
-      worktrees: [],
+        tabId: TAB, projectCwd: "/p", mode: "rpc-ui", cachedTitle: "T", cachedModified: "",
+        title: "T", status: null, live: "live", pendingPlan: null, planSettle: null,
+        streamStalled: false, private: false, chat: false,
+      } as SessionSummary],
     }],
   });
 
