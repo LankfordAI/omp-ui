@@ -193,8 +193,7 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
     const local = request[channel]!;
     if (channel === "state:get") {
       request[channel] = () => {
-        const session = resolveSession(auth.tabId);
-        if (session === null || !isEligibleSession(auth.tabId, session)) throw new Error("Forbidden");
+        if (!guestReadAllowed("rpc:send", [auth.tabId], auth, resolveSession)) throw new Error("Forbidden");
         return local();
       };
       continue;

@@ -1064,9 +1064,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     if (!GUEST_ALLOWED_EVENTS.has(channel)) return false;
     if (channel === "native-share:presence") return args[0] === auth.tabId;
     if (channel === "state:changed") {
-      return (nativeShare?.isEligibleSession?.(auth.tabId) !== false);
+      return (nativeShare?.isEligibleSession?.(auth.tabId) != null);
     }
-    return args[0] === auth.tabId && (nativeShare?.isEligibleSession?.(auth.tabId) !== false);
+    return args[0] === auth.tabId && (nativeShare?.isEligibleSession?.(auth.tabId) != null);
   };
   const disconnectGuests = (predicate: (auth: NativeShareGuestAuth) => boolean, reason: string): void => {
     for (const [guestId, sockets] of [...guestSockets]) {

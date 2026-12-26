@@ -247,6 +247,13 @@ describe("native share transport", () => {
     expect(seen).not.toContain("agent_end");
     expect(seen).not.toContain("remote:state");
     expect(seen).toContain("agent_start");
+
+    // Presence is scoped to the guest's own tab.
+    host.emit(CH.onNativeSharePresence, ["tab-2", { guestId: "other", displayName: "Mallory" }]);
+    host.emit(CH.onNativeSharePresence, ["tab-1", { guestId: "guest-1", displayName: "Alex" }]);
+    await waitForFrame(ws, (f) => f.t === "ev" && f.ch === CH.onNativeSharePresence);
+    expect((frames.get(ws) ?? []).join("\n")).not.toContain("Mallory");
+    expect((frames.get(ws) ?? []).join("\n")).toContain("Alex");
   });
 
   it("closes guest sockets with 4001 on kick and disconnectAllGuests", async () => {

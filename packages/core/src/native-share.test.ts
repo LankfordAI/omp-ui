@@ -89,6 +89,7 @@ describe("authorizeGuestChannelTable", () => {
       live: true, owned: true, local: true, private: true, chat: false, mode: "rpc",
     }));
     expect(() => gated.request["plan:read"]!("tab-1", "/x")).toThrow("Forbidden");
+    expect(() => gated.request["state:get"]!()).toThrow("Forbidden");
   });
 
   it("enforces viewer vs participant rpc:send command types", () => {
