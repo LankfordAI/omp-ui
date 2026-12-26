@@ -1,3 +1,4 @@
+import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSummary } from "@omp-ui/core/types";
 import { ANONYMIZE_MIN_OMP, supportsAnonymize } from "../lib/anonymize";
@@ -540,14 +541,20 @@ function CommandPaletteModal({
           : `this omp has no anonymize — update omp to ${ANONYMIZE_MIN_OMP} or later`,
         run: () => void anonymizeSession(tab.tabId),
       });
-      // Live sharing (issue #686) is omp's /collab, which lives in the TUI:
-      // a terminal tab hosts it directly; a native tab's dialog says so
-      // plainly instead of pretending an off switch it does not have.
+      // Live sharing (issue #686) is omp's /collab in the TUI; with the
+      // experimental flag on, native sessions share over @omp-ui/server instead.
+      const nativeGate = nativeShareEligibility(useStore.getState(), tab.tabId);
       out.push({
         id: "session:share-live",
         group: "Session",
         name: "Share live",
-        desc: tab.mode === "pty" ? `${title} — a live Collab room from this terminal` : `${title} — live sharing needs a terminal tab`,
+        desc: tab.mode === "pty"
+          ? `${title} — a live Collab room from this terminal`
+          : nativeGate.kind === "ready"
+            ? `${title} — share this native session in a browser`
+            : nativeGate.kind !== "flag-off"
+              ? `${title} — ${nativeShareUnavailableReason(nativeGate)}`
+              : `${title} — live sharing needs a terminal tab`,
         run: () => openShareLive(tab.tabId),
       });
       // The session-pinned viewer (#379's door): live roster, session-local

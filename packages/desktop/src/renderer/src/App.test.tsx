@@ -81,7 +81,7 @@ function runtime(patch: Partial<RpcTabState> = {}): RpcTabState {
 function seed(): void {
   useStore.setState({
     init: vi.fn(async () => {}),
-    state: null,
+    state: backendState({ guestSession: null }),
     tabs: [
       { tabId: "rpc", mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null },
       { tabId: "pty", mode: "pty", projectCwd: "/p", hidden: false, instanceId: null },
@@ -955,5 +955,112 @@ describe("Home navigation (issue #1327)", () => {
     expect(tabHost.isConnected).toBe(true);
     expect(tabHost.style.display).toBe("none");
     expect(document.body.querySelector("h1")?.textContent).toBe("omp-ui");
+  });
+});
+
+describe("guest shell (experimental native sharing)", () => {
+  const guest = {
+    guestId: "guest-1",
+    shareId: "share-1",
+    tabId: "rpc",
+    role: "viewer" as const,
+    displayName: "Alex",
+    hostLabel: "devbox",
+  };
+
+  it("hides sidebar and admin chrome and shows the host and role", async () => {
+    useStore.setState({
+      state: backendState({ guestSession: guest }),
+      nativeSharePresence: { rpc: [{ guestId: "guest-1", displayName: "Alex", role: "viewer" }] },
+    });
+    renderApp();
+    await settleLazy();
+    expect(document.querySelector("[data-sidebar-mock]")).toBeNull();
+    expect(document.querySelector("[data-rpc-tab='rpc']")).not.toBeNull();
+    expect(document.body.textContent).toContain("devbox");
+    expect(document.body.textContent).toContain("View-only");
+    expect(document.body.textContent).toContain("Alex");
+    expect(document.body.textContent).not.toContain("New session");
+    expect(document.body.textContent).not.toContain("Fleet");
+    expect(document.body.textContent).not.toContain("Settings");
+  });
+
+  it("shows the collaborating role for a participant guest", async () => {
+    useStore.setState({
+      state: backendState({ guestSession: { ...guest, role: "participant" } }),
+      nativeSharePresence: {},
+    });
+    renderApp();
+    await settleLazy();
+    expect(document.body.textContent).toContain("Collaborating as Alex");
+    expect(document.querySelector("[data-rpc-tab='rpc']")).not.toBeNull();
+  });
+
+  it("attaches the shared tab directly without calling openSession and suppresses owner hotkeys", async () => {
+    const { openSession, openProjectQuickOpen } = useStore.getState();
+    const openSessionSpy = vi.fn(async () => {});
+    const quickOpenSpy = vi.fn();
+    useStore.setState({
+      state: backendState({ guestSession: guest }),
+      tabs: [],
+      activeTabId: null,
+      openSession: openSessionSpy,
+      openProjectQuickOpen: quickOpenSpy,
+    });
+    try {
+      renderApp();
+      await settleLazy();
+      expect(openSessionSpy).not.toHaveBeenCalled();
+      expect(useStore.getState().tabs.some((t) => t.tabId === "rpc")).toBe(true);
+      expect(useStore.getState().activeTabId).toBe("rpc");
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "N", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+      });
+      expect(quickOpenSpy).not.toHaveBeenCalled();
+    } finally {
+      act(() => useStore.setState({ openSession, openProjectQuickOpen }));
+    }
+  });
+});
+
+describe("native share dialog dismissal in the full App", () => {
+  it("closes via the Close button when Remote access is off", async () => {
+    useStore.setState({
+      state: backendState({
+        nativeSharingEnabled: true,
+        projects: [{
+          project: {
+            path: "/p", name: "p", addedAt: "", lastModel: null, lastThinkingLevel: null,
+            lastAdvisor: null, lastAdvisorModel: null, defaultModel: null, defaultAdvisorModel: null,
+            browserClock: false, councilRoster: null, knowledgeHome: null, repositoryKey: null, icon: null,
+          },
+          sessions: [{
+            tabId: "rpc", projectCwd: "/p", mode: "rpc-ui", cachedTitle: "T", cachedModified: "",
+            title: "T", status: null, live: "live", pendingPlan: null, planSettle: null,
+            streamStalled: false, private: false, chat: false,
+          } as never],
+        }],
+      }),
+      remote: {
+        status: "stopped", enabled: false, bind: "localhost", port: 0,
+        tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "",
+        hasPassword: false, urls: [], tokenUrls: [], webBundleMissing: false, error: null,
+      },
+      shareLiveTab: null,
+      nativeShareDialogTab: "rpc",
+    });
+    renderApp();
+    await settleLazy();
+    expect(document.body.textContent).toContain("Remote access is off");
+    const close = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Close")!;
+    expect(close).toBeDefined();
+    act(() => {
+      close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      close.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      close.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+      close.click();
+    });
+    expect(useStore.getState().nativeShareDialogTab).toBeNull();
+    expect(document.body.textContent).not.toContain("Remote access is off");
   });
 });

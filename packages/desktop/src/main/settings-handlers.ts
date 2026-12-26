@@ -72,6 +72,7 @@ type SettingsHandlerChannels =
   | typeof CH.setAutoresearchEnabled
   | typeof CH.setRoutinesEnabled
   | typeof CH.setPersistentAgentsEnabled
+  | typeof CH.setNativeSharingEnabled
   | typeof CH.setSwarmEnabled
   | typeof CH.setSwarmModels
   | typeof CH.setSwarmDefaultSpendCapUsd
@@ -140,6 +141,10 @@ interface SettingsHandlerDependencies {
   desktopAgents?: () => Pick<AgentService, "setEnabled">;
   /** Called immediately when Persistent Agents is toggled off to clear session leaf/advice waiters. */
   onAgentsDisabled?: () => void;
+  /** Experimental native sharing disabled: drop all in-memory shares and guest sockets. */
+  onNativeSharingEnabledChanged?: (enabled: boolean) => void;
+  /** Desktop-local gate for toggling experimental native sharing. */
+  desktopNativeSharing?: () => void;
   /** Experimental /swarm gate moved (ADR-0103): pause active swarms and fence timers on disable. */
   onSwarmEnabledChanged?: (enabled: boolean) => void;
   /** Default routine spend caps moved: republish `routines:state`. */
@@ -233,6 +238,20 @@ export function registerSettingsHandlers(
           try { deps.registry.setSetting("persistentAgentsEnabled", false); }
           finally { await stopped; }
         }
+      } finally {
+        await deps.broadcast();
+      }
+    },
+    [CH.setNativeSharingEnabled]: async (value: boolean) => {
+      if (!deps.desktopNativeSharing) {
+        throw new Error("Native session sharing can only be changed in the desktop app.");
+      }
+      deps.desktopNativeSharing();
+      // Persist false BEFORE clearing shares so no concurrent redeem/create
+      // sees enabled() === true during teardown.
+      deps.registry.setSetting("nativeSharingEnabled", value);
+      try {
+        if (!value) deps.onNativeSharingEnabledChanged?.(false);
       } finally {
         await deps.broadcast();
       }

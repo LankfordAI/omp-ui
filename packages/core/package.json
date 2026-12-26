@@ -114,6 +114,7 @@
     "./vault-shared": "./src/vault-shared.ts",
     "./fleet": "./src/fleet.ts",
     "./fleet-peers": "./src/fleet-peers.ts",
+    "./native-share": "./src/native-share.ts",
     "./session-dispatch": "./src/session-dispatch.ts",
     "./fleet-wake": "./src/fleet-wake.ts",
     "./fleet-discovery": "./src/fleet-discovery.ts",

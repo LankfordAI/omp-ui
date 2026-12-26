@@ -9,6 +9,7 @@ const WEB_COPY = {
   retry: "retry",
   reconnecting: "reconnecting to omp-ui…",
   sessionEnded: "session ended — tap to sign in again",
+  guestSessionEnded: "shared session ended — ask the host for a new link",
 } as const;
 
 /**
@@ -49,6 +50,8 @@ function renderConnectFailure(message: string): void {
  */
 function mountReconnectBanner(
   onStatus: (cb: (up: boolean) => void) => void,
+  onRevoked: (cb: () => void) => void,
+  isGuestSession: () => boolean,
   onResync: () => Promise<void>,
 ): void {
   const host = document.getElementById("remote-banner");
@@ -62,7 +65,30 @@ function mountReconnectBanner(
 
   // Browser setInterval, so a plain number — no Node timer handle in this bundle.
   let probe: number | undefined;
+  let terminal = false;
+  const showEnded = (): void => {
+    terminal = true;
+    clearInterval(probe);
+    probe = undefined;
+    strip.style.display = "block";
+    if (isGuestSession()) {
+      strip.textContent = WEB_COPY.guestSessionEnded;
+      strip.style.cursor = "default";
+      return;
+    }
+    strip.textContent = WEB_COPY.sessionEnded;
+    strip.style.cursor = "pointer";
+    strip.addEventListener(
+      "click",
+      () => {
+        location.href = "./login";
+      },
+      { once: true },
+    );
+  };
+  onRevoked(showEnded);
   onStatus((up) => {
+    if (terminal) return;
     if (up) {
       clearInterval(probe);
       probe = undefined;
@@ -71,28 +97,16 @@ function mountReconnectBanner(
       });
       return;
     }
-  strip.textContent = WEB_COPY.reconnecting;
+    strip.textContent = WEB_COPY.reconnecting;
     strip.style.display = "block";
     if (probe !== undefined) return;
     probe = window.setInterval(() => {
       void fetch("./healthz", { credentials: "same-origin" })
         .then((res) => {
-          // The server is up but no longer accepts this credential — the password changed
-          // or the token was regenerated. Offer the login page instead of waiting forever.
-          // A healthy probe needs no action here: the backend's own redial reports
-          // recovery through onStatus, and reload stays out of the picture entirely.
+          // The server is up but no longer accepts this credential — the password changed,
+          // the token was regenerated, or the guest share was revoked/expired.
           if (res.status === 401) {
-  strip.textContent = WEB_COPY.sessionEnded;
-            strip.style.cursor = "pointer";
-            strip.addEventListener(
-              "click",
-              () => {
-                location.href = "./login";
-              },
-              { once: true },
-            );
-            clearInterval(probe);
-            probe = undefined;
+            showEnded();
           }
         })
         .catch(() => {
@@ -111,16 +125,29 @@ async function boot(): Promise<void> {
     return;
   }
   (window as Window & { __ompRemoteWebClient?: boolean }).__ompRemoteWebClient = true;
-  window.ompBackend = connection.backend;
+  // contextBridge owns window.ompBackend as read-only and non-configurable;
+  // pass the WS backend through a dedicated global before importing the renderer.
+  (window as Window & { __ompWebBackend?: typeof connection.backend }).__ompWebBackend = connection.backend;
   // Only now is it safe to pull in the renderer: this import is what calls createRoot.
   await import("../renderer/src/main");
   // This module reads the installed backend at evaluation time, so it must
   // load after connectRemoteBackend. A dropped socket ends the data grant.
   const { useStore } = await import("../renderer/src/store");
-  connection.onStatus((up) => { if (!up) useStore.getState().clearAgents(); });
-  mountReconnectBanner(connection.onStatus, async () => {
-    await useStore.getState().resyncAfterReconnect();
+  // Latch guest identity in memory once observed so a revoked guest never
+  // falls through to the owner ./login prompt even if state clears.
+  let latchedGuest = useStore.getState().state?.guestSession != null;
+  useStore.subscribe((s) => {
+    if (s.state?.guestSession != null) latchedGuest = true;
   });
+  connection.onStatus((up) => { if (!up) useStore.getState().clearAgents(); });
+  mountReconnectBanner(
+    connection.onStatus,
+    connection.onRevoked,
+    () => latchedGuest || useStore.getState().state?.guestSession != null,
+    async () => {
+      await useStore.getState().resyncAfterReconnect();
+    },
+  );
 }
 
 

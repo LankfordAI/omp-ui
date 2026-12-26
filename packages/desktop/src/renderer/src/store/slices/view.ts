@@ -292,9 +292,9 @@ export async function restoreSavedTabs(
     // Live-only restore: only a running process reattaches. `archived` and
     // `missing` were already skipped; `dormant` joins them (issue #1241).
     if (record === undefined || record.live !== "live") continue;
-    if (!IS_ELECTRON && isAndroidShell()) {
-      // The host owns process lifetime. Android recovery only reattaches views;
-      // even an id saved while live may have settled while this app was gone.
+    if ((!IS_ELECTRON && isAndroidShell()) || get().state?.guestSession != null) {
+      // The host owns process lifetime. Android recovery and browser guests
+      // only reattach live views and never invoke owner-only session:spawn.
       const owner = findOwner(get().state, tabId);
       if (owner?.record.live !== "live") continue;
       const instance = findInstance(get().state, owner.instanceId);

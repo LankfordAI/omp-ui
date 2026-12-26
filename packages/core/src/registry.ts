@@ -173,6 +173,8 @@ export interface RegistrySettings {
   routinesEnabled: boolean;
   /** Persistent agents are opt-in per host, independent of Routines. */
   persistentAgentsEnabled: boolean;
+  /** Experimental single-session native sharing gate; default off, desktop-local only. */
+  nativeSharingEnabled: boolean;
   /** Experimental /swarm multi-agent orchestration gate (ADR-0103, #1492); default off. */
   swarmEnabled: boolean;
   /** Global per-role default model selectors for /swarm (`coordinator`, `worker`, `verifier`). */
@@ -447,6 +449,10 @@ export const SETTINGS: SettingDescriptors = {
     (value): value is boolean => typeof value === "boolean",
   ),
   persistentAgentsEnabled: validatedSetting(
+    () => false,
+    (value): value is boolean => typeof value === "boolean",
+  ),
+  nativeSharingEnabled: validatedSetting(
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),

@@ -27,6 +27,8 @@ export interface RemoteConnection {
   backend: OmpBackend;
   /** Reports reliable-connection transitions after the first pairing: false on every drop, true once both sockets are re-paired. */
   onStatus(cb: (up: boolean) => void): void;
+  /** Fires once if the connection ends terminally (e.g., close code 4001 or healthz 401). */
+  onRevoked(cb: () => void): void;
 }
 
 export function connectRemoteBackend(): Promise<RemoteConnection> {
@@ -34,6 +36,7 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
     const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
     const listeners = new Map<string, Listener[]>();
     const statusCbs: Array<(up: boolean) => void> = [];
+    const revokedCbs: Array<() => void> = [];
     let nextId = 1;
     // `settled` latches the one-time promise resolution; `up` is the current
     // reliable-connection truth so re-pairing fires exactly one status(true).
@@ -103,6 +106,10 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
             statusCbs.push(cb);
             if (stopped) cb(false);
           },
+          onRevoked(cb) {
+            revokedCbs.push(cb);
+            if (stopped) cb();
+          },
         });
         return;
       }
@@ -142,6 +149,7 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
         up = false;
         for (const cb of statusCbs) cb(false);
       }
+      for (const cb of revokedCbs) cb();
     };
 
     /** Reliable loss after the first pairing: tear the pair down, then redial with backoff. */

@@ -3,8 +3,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CollabTabState } from "@omp-ui/core/collab";
+import type { SessionSummary } from "@omp-ui/core/types";
+import { backendState } from "../test/fixtures";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+Object.defineProperty(window.navigator, "userAgent", { value: "Mozilla/5.0 Electron/43.0.0", configurable: true });
 
 const backendMock = {
   collabList: vi.fn(async () => []),
@@ -14,6 +17,12 @@ const backendMock = {
     "https://my.omp.sh/room#key",
   ),
   onCollabChanged: vi.fn(),
+  nativeShareCreate: vi.fn(async () => null),
+  nativeShareStop: vi.fn(async () => {}),
+  nativeShareKick: vi.fn(async () => {}),
+  nativeShareList: vi.fn(async () => []),
+  onNativeShareState: vi.fn(),
+  onNativeSharePresence: vi.fn(),
 };
 Object.assign(window, { ompBackend: backendMock });
 // Dynamic import is required because store.ts captures window.ompBackend at module evaluation.
@@ -40,6 +49,11 @@ beforeEach(() => {
   backendMock.collabLink.mockResolvedValue("https://my.omp.sh/room#key");
   window.localStorage.setItem("omp-ui.sharePrivacySeen", "1");
   useStore.setState({
+    remote: {
+      status: "stopped", enabled: false, bind: "localhost", port: 0,
+      tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "",
+      hasPassword: false, urls: [], tokenUrls: [], webBundleMissing: false, error: null,
+    },
     tabs: [{ tabId: TAB, mode: "pty", projectCwd: "/p", hidden: false, instanceId: null }],
     collab: {},
     shareLiveTab: TAB,
@@ -154,5 +168,80 @@ describe("ShareLiveDialog", () => {
     });
     await act(async () => {});
     expect(backendMock.collabLink).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("ShareLiveDialog native share routing", () => {
+  const eligibleState = () => backendState({
+    nativeSharingEnabled: true,
+    projects: [{
+      project: {
+        path: "/p", name: "p", addedAt: "", lastModel: null, lastThinkingLevel: null,
+        lastAdvisor: null, lastAdvisorModel: null, defaultModel: null, defaultAdvisorModel: null,
+        browserClock: false, councilRoster: null, knowledgeHome: null, repositoryKey: null, icon: null,
+      },
+      sessions: [{
+        tabId: TAB, projectCwd: "/p", mode: "rpc-ui", cachedTitle: "T", cachedModified: "",
+        title: "T", status: null, live: "live", pendingPlan: null, planSettle: null,
+        streamStalled: false, private: false, chat: false,
+      } as SessionSummary],
+    }],
+  });
+
+  it("opens native share controls when the experimental flag and Remote access are on", async () => {
+    useStore.setState({
+      state: eligibleState(),
+      remote: {
+        status: "listening", enabled: true, bind: "localhost", port: 1234,
+        tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "t",
+        hasPassword: false, urls: ["http://127.0.0.1:1234/"], tokenUrls: [],
+        webBundleMissing: false, error: null,
+      },
+      tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
+      nativeShares: [],
+      shareLiveTab: TAB,
+      nativeShareDialogTab: TAB,
+    });
+    await render();
+    expect(text()).toContain("Share live session");
+    expect(text()).toContain("View-only");
+    expect(text()).not.toContain("Live sharing needs a terminal tab");
+  });
+
+  it("explains the Remote access prerequisite when the flag is on but the server is stopped", async () => {
+    useStore.setState({
+      state: eligibleState(),
+      tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
+      nativeShares: [],
+    });
+    await render();
+    expect(text()).toContain("Share live session");
+    expect(text()).toContain("Remote access is off");
+    expect(text()).toContain("Open Remote access settings");
+    const closeButton = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Close")!;
+    expect(closeButton).toBeDefined();
+    act(() => closeButton.click());
+    expect(useStore.getState().nativeShareDialogTab).toBeNull();
+    expect(useStore.getState().shareLiveTab).toBeNull();
+  });
+
+  it("shows native eligibility reason instead of PTY-only copy when a native tab is private", async () => {
+    const privState = eligibleState();
+    privState.projects[0]!.sessions[0]!.private = true;
+    useStore.setState({
+      state: privState,
+      remote: {
+        status: "listening", enabled: true, bind: "localhost", port: 1234,
+        tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "t",
+        hasPassword: false, urls: ["http://127.0.0.1:1234/"], tokenUrls: [],
+        webBundleMissing: false, error: null,
+      },
+      tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
+      nativeShares: [],
+    });
+    await render();
+    expect(text()).toContain("Share live session");
+    expect(text()).not.toContain("Live sharing needs a terminal tab");
+    expect(text()).toContain("non-private");
   });
 });

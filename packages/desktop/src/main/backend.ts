@@ -321,6 +321,12 @@ import { hasSecretPayload } from "@omp-ui/core/agents/store-studio";
 import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
+import { NativeShareManager, resolveShareOrigin } from "./native-share-manager";
+import {
+  sanitizeGuestRpcCommand,
+  type NativeSharePresenceEntry,
+  type NativeShareSummary,
+} from "@omp-ui/core/native-share";
 import { normalizeProjectIconRaster } from "./project-icon-raster";
 import { HeadWatcherHub } from "./git-head-watchers";
 import { OmpUpdater } from "./omp-update";
@@ -475,6 +481,8 @@ export class MainBackend {
   private readonly appUpdater: AppUpdater;
   private readonly ompUpdater: OmpUpdater;
   private readonly remote: RemoteServerManager;
+  /** Experimental single-session browser sharing; in-memory only. */
+  private readonly nativeShare: NativeShareManager;
   /** Webhooks (issue #997, ADR-0075): the store, the audit list, and the intake the remote server calls. */
   private readonly webhooks: WebhookService;
   /** MCP endpoint (issue #996, ADR-0080): client token hashes, the call audit list, and the intake the remote server calls. */
@@ -1178,6 +1186,53 @@ export class MainBackend {
         };
       },
     };
+    this.nativeShare = new NativeShareManager({
+      enabled: () => this.registry.getSetting("nativeSharingEnabled"),
+      remoteState: () => this.remote.state,
+      resolveShareOrigin: (remoteState) =>
+        resolveShareOrigin(remoteState),
+      hostLabel: () => os.hostname(),
+      sessionTitle: (tabId) => {
+        const record = this.registry.findSession(tabId);
+        return record?.cachedTitle?.trim() || "New session";
+      },
+      sessionEligibility: (tabId) => {
+        const entry = this.sessions.liveEntry(tabId);
+        if (entry === undefined || entry.kind !== "rpc-ui") return null;
+        // Read the live registry record (entry.record is a spawn-time snapshot)
+        // so toggling private/chat revokes immediately.
+        const record = this.registry.findSession(tabId);
+        if (record === undefined) return null;
+        return {
+          live: true,
+          owned: true,
+          // Only this instance's own registry sessions are local; joined
+          // remote sessions live in their owning instance's registry.
+          local: true,
+          private: record.private === true,
+          chat: record.chat === true,
+          mode: "rpc",
+        };
+      },
+      needsWriteApprovalPin: (tabId) => {
+        const record = this.registry.findSession(tabId);
+        return record !== undefined && (record.approvalMode === null || record.approvalMode === "yolo");
+      },
+      pinWriteApproval: (tabId) => this.sessions.setSessionApprovalMode(tabId, "write"),
+      disconnectGuest: (guestId) => this.remote.disconnectGuest(guestId),
+      disconnectShare: (shareId) => this.remote.disconnectShare(shareId),
+      disconnectAllGuests: () => this.remote.disconnectAllGuests(),
+      onRevoked: (guestIds, shareIds) => {
+        for (const guestId of guestIds) this.remote.disconnectGuest(guestId);
+        for (const shareId of shareIds) this.remote.disconnectShare(shareId);
+      },
+      // Active share summaries carry copyable `#secret` URLs: send only to the
+      // local desktop renderer, never to remote/peer WS sinks.
+      publishState: (shares: NativeShareSummary[]) =>
+        this.sendToRenderers(CH.onNativeShareState, [shares]),
+      publishPresence: (tabId: string, guests: NativeSharePresenceEntry[]) =>
+        this.send(CH.onNativeSharePresence, tabId, guests),
+    });
     this.remote = new RemoteServerManager({
       webhooks: this.webhooks,
       mcp: this.mcp,
@@ -1185,6 +1240,7 @@ export class MainBackend {
       fleetPeers: fleetPeerAuth,
       agentPeer: (auth, args) => this.agents.handlePeer(auth, args),
       agentIntake: () => this.agents.intake(),
+      nativeShare: this.nativeShare,
       tlsDir: path.dirname(registryFile),
       instanceId: () => this.registry.getSetting("instanceId"),
       label: () => os.hostname(),
@@ -1202,6 +1258,8 @@ export class MainBackend {
       }),
       setToken: (token) => this.registry.setSetting("remoteToken", token),
       send: (state) => {
+        if (state.status !== "listening") this.nativeShare.clearAll();
+        else this.nativeShare.revokeIneligible();
         // The remote port joins the browser pane's denied loopback ports (#531).
         this.sessions.setRemoteAccessPort(state.status === "listening" ? state.port : null);
         // The local window gets the full state (settings page reveals, copies,
@@ -2421,6 +2479,14 @@ export class MainBackend {
             this.routines.onEnabledChanged(enabled);
             this.agents.routinesChanged();
           },
+          onNativeSharingEnabledChanged: (on) => {
+            if (!on) this.nativeShare.clearAll();
+          },
+          desktopNativeSharing: () => {
+            if (scope !== "desktop" || currentRemoteAuth() !== null) {
+              throw new Error("Native session sharing can only be changed in the desktop app.");
+            }
+          },
           desktopAgents: () => {
             if (scope !== "desktop" || currentRemoteAuth() !== null) {
               throw new Error("Persistent Agents can only be changed in the desktop app.");
@@ -2663,8 +2729,10 @@ export class MainBackend {
           advisor: boolean,
           advisorModel: string | null,
         ) => this.sessions.setSessionAdvisor(tabId, advisor, advisorModel),
-        [CH.setSessionApprovalMode]: (tabId: string, mode: ApprovalMode | null) =>
-          this.sessions.setSessionApprovalMode(tabId, mode),
+        [CH.setSessionApprovalMode]: async (tabId: string, mode: ApprovalMode | null) => {
+          await this.sessions.setSessionApprovalMode(tabId, mode);
+          this.nativeShare.revokeIneligible();
+        },
         [CH.setSessionServiceTier]: (tabId: string, tier: ServiceTier | null) =>
           this.sessions.setSessionServiceTier(tabId, tier),
         [CH.getAdvisorDefaults]: (projectCwd: string): AdvisorDefaults =>
@@ -3502,6 +3570,11 @@ export class MainBackend {
           this.sessions.collabShare(tabId, access),
         [CH.collabStop]: (tabId: string) => this.sessions.collabStop(tabId),
         [CH.collabLink]: (tabId: string, view: boolean) => this.sessions.collabLink(tabId, view),
+        [CH.nativeShareCreate]: (tabId: string, role: "viewer" | "participant", ttlMs: number) =>
+          this.nativeShare.createShare(tabId, role, ttlMs),
+        [CH.nativeShareStop]: (tabId: string) => this.nativeShare.stopShare(tabId),
+        [CH.nativeShareKick]: (guestId: string) => this.nativeShare.kickGuest(guestId),
+        [CH.nativeShareList]: () => this.nativeShare.list(),
         ...(scope === "remote" ? {
           // Desktop-local OS shell actions (finding N4): placed after the main
           // table entries so they override them for remote clients.
@@ -3547,6 +3620,18 @@ export class MainBackend {
           [CH.fleetPickProjectRoot]: () => {
             throw new Error("Picking a Fleet project root folder is only available in the desktop app.");
           },
+          [CH.nativeShareCreate]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareStop]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareKick]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareList]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
         } : {}),
       },
       notify: {
@@ -3573,7 +3658,15 @@ export class MainBackend {
           this.sessions.devicePaneInput(tabId, event),
         [CH.devicePaneSetOpen]: (tabId: string, open: boolean) =>
           this.sessions.devicePaneSetOpen(tabId, open),
-        [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => this.sessions.clientRpcSend(tabId, cmd),
+        [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind === "guest") {
+            const sanitized = sanitizeGuestRpcCommand(cmd, auth.role, auth.displayName);
+            if (sanitized === null) return;
+            cmd = sanitized as RpcFrame;
+          }
+          this.sessions.clientRpcSend(tabId, cmd);
+        },
         [CH.agentsProposalConsumed]: (tabId: string) => {
           this.sessions.forgetAgentProposal(tabId);
         },
@@ -3593,6 +3686,8 @@ export class MainBackend {
       },
     } satisfies ChannelTable;
     // Tab-scoped channels reach the instance that owns the tab; a local tab stays local.
+    // Per-socket guest gating happens in startRemoteServer's authorizeGuestChannelTable,
+    // which knows the authenticated RemoteAuthContext for that connection.
     return routeByTab(table, (id) => this.remoteInstances.ownerOf(id), this.remoteInstances);
   }
 
@@ -4591,6 +4686,7 @@ export class MainBackend {
     this.fleetTerminals.dispose();
     this.capabilitiesProbe.dispose();
     this.remoteInstances.stop();
+    this.nativeShare.clearAll();
     void this.remote.stop();
     return Promise.allSettled([
       agentsSettled,
@@ -5283,6 +5379,20 @@ export class MainBackend {
       autoresearchEnabled: this.registry.getSetting("autoresearchEnabled"),
       routinesEnabled: this.registry.getSetting("routinesEnabled"),
       persistentAgentsEnabled: this.registry.getSetting("persistentAgentsEnabled"),
+      nativeSharingEnabled: this.registry.getSetting("nativeSharingEnabled"),
+      guestSession: (() => {
+        const auth = currentRemoteAuth();
+        return auth?.kind === "guest"
+          ? {
+              guestId: auth.guestId,
+              shareId: auth.shareId,
+              tabId: auth.tabId,
+              role: auth.role,
+              displayName: auth.displayName,
+              hostLabel: auth.hostLabel,
+            }
+          : null;
+      })(),
       ...(this.agents.isReady() ? { agentsProtocol: 1 as const } : {}),
       agentFeatures: this.agents.features(),
       swarmEnabled: this.registry.getSetting("swarmEnabled"),
@@ -5582,6 +5692,7 @@ export class MainBackend {
           try {
             const state = await this.buildState();
             if (!this.disposed) {
+              this.nativeShare.revokeIneligible();
               this.send(CH.onStateChanged, state);
               this.fleetWake.observe(state);
               this.#releaseBroadcastWaiters();

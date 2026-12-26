@@ -11,6 +11,7 @@ import {
   type WebhookIntake,
   type McpIntake,
   type RemoteServerHandle,
+  type NativeShareAuth,
 } from "@omp-ui/server";
 import { MdnsAdvertiser } from "./fleet-discovery";
 
@@ -62,6 +63,7 @@ export interface RemoteServerManagerDeps {
   fleetPeers?: FleetPeerAuth;
   agentPeer?: AgentPeerHandler;
   agentIntake?: () => AgentIntake | undefined;
+  nativeShare?: NativeShareAuth;
 }
 
 function effectiveTlsMode(s: RemoteSettings): RemoteTlsMode {
@@ -161,6 +163,18 @@ export class RemoteServerManager {
   disconnectPeer(peerId: string): void {
     this.#handle?.disconnectPeer(peerId);
   }
+  /** Immediately closes every WebSocket belonging to one guest with 4001. */
+  disconnectGuest(guestId: string): void {
+    this.#handle?.disconnectGuest(guestId);
+  }
+  /** Immediately closes every WebSocket belonging to one share with 4001. */
+  disconnectShare(shareId: string): void {
+    this.#handle?.disconnectShare(shareId);
+  }
+  /** Immediately closes every guest WebSocket with 4001. */
+  disconnectAllGuests(): void {
+    this.#handle?.disconnectAllGuests();
+  }
 
   #queue(force: boolean): Promise<void> {
     return this.#enqueue(() => this.#reconcile(force));
@@ -179,7 +193,12 @@ export class RemoteServerManager {
     const handle = this.#handle;
     this.#handle = null;
     this.#running = null;
-    if (handle) await handle.close();
+    if (handle) {
+      // Revoke guest sockets with 4001 before graceful 1001 server shutdown so
+      // guest browsers see terminal revocation rather than looping reconnect.
+      handle.disconnectAllGuests();
+      await handle.close();
+    }
   }
 
   #loadTls(mode: RemoteTlsMode): { cert: string; key: string } | null {
@@ -270,6 +289,7 @@ export class RemoteServerManager {
         fleetPeers: this.deps.fleetPeers ?? null,
         agentPeer: this.deps.agentPeer,
         agentIntake: this.deps.agentIntake,
+        nativeShare: this.deps.nativeShare ?? null,
         tls,
         instanceId,
       });

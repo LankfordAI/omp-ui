@@ -13,8 +13,9 @@ vi.mock("../../lib/platform", async (load) => ({
 
 it("locks web and boot overrides, routes stop locally and clears sensitive status on disable", async () => {
   const setPersistentAgentsEnabled = vi.fn(async () => {});
+  const setNativeSharingEnabled = vi.fn(async () => {});
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.stubGlobal("ompBackend", { setPersistentAgentsEnabled });
+  vi.stubGlobal("ompBackend", { setPersistentAgentsEnabled, setNativeSharingEnabled });
   // Both modules initialize the store against window.ompBackend at import time.
   const { useStore } = await import("../../store");
   const { ExperimentalPage } = await import("./ExperimentalPage");
@@ -24,14 +25,19 @@ it("locks web and boot overrides, routes stop locally and clears sensitive statu
   const features = { hostId: "local", isolation: "blocked", reason: "Private runtime unavailable", override: null, pendingStops: 2 } as const;
   const submitAgent = vi.fn(async () => ({ status: "blocked" as const, reason: "Restricted operation", id: "stop", itemId: null, revision: 0 }));
   const toggle = () => el.querySelector<HTMLButtonElement>('[aria-label="Persistent Agents"]')!;
+  const shareToggle = () => el.querySelector<HTMLButtonElement>('[aria-label="Native session sharing"]')!;
   const off = backendState({ persistentAgentsEnabled: false, agentFeatures: features });
   try {
     useStore.setState({ state: off, submitAgent });
     act(() => root.render(<ExperimentalPage />));
     expect(toggle().disabled).toBe(true);
+    expect(shareToggle().disabled).toBe(true);
     expect(el.textContent).not.toContain(features.reason);
     expect(el.textContent).toContain("Pending stops: 2");
     platform.IS_ELECTRON = true;
+    act(() => root.render(<ExperimentalPage />));
+    await act(async () => shareToggle().click());
+    expect(setNativeSharingEnabled).toHaveBeenCalledWith(true);
     act(() => useStore.setState({ state: { ...off, agentFeatures: { ...features, override: true } } }));
     expect(toggle().disabled).toBe(true);
     expect(el.textContent).toContain("locked on");

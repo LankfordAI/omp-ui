@@ -1,3 +1,5 @@
+import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
+import type { NativeSharePresenceEntry } from "@omp-ui/core/native-share";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
@@ -76,6 +78,8 @@ interface SegmentOption {
 }
 
 /** Small segmented control. Unknown current values are the caller's problem. */
+const EMPTY_NATIVE_SHARE_PRESENCE: NativeSharePresenceEntry[] = [];
+
 function Segmented({
   value,
   options,
@@ -1229,6 +1233,9 @@ function TitleMenu({
   const exportHtml = useStore((s) => s.exportHtml);
   const shareSession = useStore((s) => s.shareSession);
   const openShareLive = useStore((s) => s.openShareLive);
+  const nativeShareEligibilityKind = useStore((s) => nativeShareEligibility(s, tabId).kind);
+  const nativeShare = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId)) ?? null;
+  const nativeShareGuests = useStore((s) => s.nativeSharePresence[tabId]) ?? EMPTY_NATIVE_SHARE_PRESENCE;
   const anonymizeSession = useStore((s) => s.anonymizeSession);
   const openCapabilitiesViewer = useStore((s) => s.openCapabilitiesViewer);
   const consoleOpen = useStore((s) => s.consoleOpen[tabId] === true);
@@ -1343,6 +1350,14 @@ function TitleMenu({
           className="flex min-w-0 max-w-[28rem] items-center gap-1 rounded px-1 py-0.5 text-sm text-ink transition-colors hover:bg-hover"
         >
           <span className="min-w-0 truncate">{withTitleCard(title)}</span>
+          {nativeShare !== null && (
+            <span
+              title={`Live ${nativeShare.role} share — ${nativeShareGuests.length} guest(s)`}
+              className="shrink-0"
+            >
+              <Chip tone="signal">{`shared · ${nativeShareGuests.length}`}</Chip>
+            </span>
+          )}
           {forkNote !== null && (
             <Chip className="shrink-0" title={forkNote}>
               fork
@@ -1518,7 +1533,12 @@ function TitleMenu({
                       Publish encrypted snapshot
                     </MenuItem>
                     <MenuItem
-                      title="Open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
+                      title={
+                        nativeShareEligibilityKind === "flag-off"
+                          ? "Open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
+                          : nativeShareUnavailableReason({ kind: nativeShareEligibilityKind }) ??
+                            "Share this native session with coworkers in any browser over Remote access"
+                      }
                       onSelect={act(() => openShareLive(tabId))}
                     >
                       Share live

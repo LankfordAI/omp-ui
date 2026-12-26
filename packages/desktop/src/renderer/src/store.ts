@@ -11,7 +11,7 @@ import type {
 import type { McpEndpointState } from "@omp-ui/core/mcp-endpoint";
 import type { WebhooksState } from "@omp-ui/core/webhook";
 // (core/plan, advisor-stats, mcp-status imports moved to the frame-reduction slice for #295)
-import { backend } from "./backend";
+import { backend, displayMessage } from "./backend";
 import type { PlanExecutionOptions } from "./lib/plan-concerns";
 import type { AdvisorNote } from "./lib/transcript";
 import { projectKey } from "./lib/project-key";
@@ -41,6 +41,7 @@ import { createDevicePaneSlice } from "./store/slices/device-pane";
 import { createDiffPaneSlice } from "./store/slices/diff-pane";
 import { createEditorPaneSlice } from "./store/slices/editor-pane";
 import { createCollabSlice } from "./store/slices/collab";
+import { createNativeShareSlice } from "./store/slices/native-share";
 import { createCommitRequestSlice, installCommitRequestRunner } from "./store/slices/commit-request";
 import { createFrameReductionSlice } from "./store/slices/frame-reduction";
 import { createStatsSlice } from "./store/slices/stats";
@@ -640,6 +641,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       }),
     ...createArtifactReferencesSlice(set, get),
     ...collab,
+    ...createNativeShareSlice(set, get),
     ...sideQuestions,
     ...migrate,
     ...handoff,
@@ -827,6 +829,16 @@ export const useStore = create<UiStore>()((set, get, api) => {
         get().replaceProviderOAuth(s);
       });
       backend.onCollabChanged((tabId, state) => get().applyCollabState(tabId, state));
+      backend.onNativeShareState?.((shares) => get().replaceNativeShares(shares));
+      backend.onNativeSharePresence?.((tabId, guests) => get().replaceNativeSharePresence(tabId, guests));
+      if (IS_ELECTRON) {
+        void backend.nativeShareList?.()
+          .then((shares) => get().replaceNativeShares(shares))
+          .catch((error: unknown) => {
+            if (error instanceof Error && error.message === "Forbidden") return;
+            get().reportError(new Error(`Native share list hydration failed: ${displayMessage(error)}`));
+          });
+      }
       // The GPU process died (performance plan Phase 4): one dismissible
       // notice; recovery is relaunch and the card says so.
       backend.onGpuProcessCrashed((detail) => get().noteGpuCrash(detail));
@@ -851,21 +863,29 @@ export const useStore = create<UiStore>()((set, get, api) => {
       let webhooks: WebhooksState;
       let mcpEndpoint: McpEndpointState;
       let providerOAuth: ProviderOAuthState;
+      // Share one state:get promise across init + any guest optionalDesktop fallback.
+      const stateRead = backend.getState();
       // Host Lite deliberately omits desktop services. Only that precise
       // refusal keeps the initial disabled state. Never mask network failures,
       // or make the authoritative state and remote reads optional (#1768).
       function optionalDesktop<T>(read: Promise<T>, channel: string, initial: T): Promise<T> {
-        return read.catch((error: unknown) => {
+        return read.catch(async (error: unknown) => {
           if (!IS_ELECTRON && error instanceof Error && error.message === `unknown channel ${channel}`) return initial;
+          // Guest sockets fail closed to the shared tab: owner-only desktop
+          // hydration channels are Forbidden, not a broken connection.
+          if (error instanceof Error && error.message === "Forbidden") {
+            const resolved = pushedState ?? await stateRead.catch(() => null);
+            if (resolved?.guestSession != null) return initial;
+          }
           throw error;
         });
       }
       try {
         [state, appUpdate, ompUpdate, remote, webhooks, mcpEndpoint, providerOAuth] = await Promise.all([
-          backend.getState(),
+          stateRead,
           optionalDesktop(backend.getAppUpdateState(), "app:updateGetState", get().appUpdate),
           optionalDesktop(backend.getOmpUpdateState(), "omp:updateGetState", get().ompUpdate),
-          backend.getRemoteState(),
+          optionalDesktop(backend.getRemoteState(), "remote:getState", get().remote),
           optionalDesktop(backend.getWebhooksState(), "webhooks:getState", get().webhooks),
           optionalDesktop(backend.getMcpEndpointState(), "mcp-endpoint:getState", get().mcpEndpoint),
           optionalDesktop(backend.getProviderOAuthState(), "provider-oauth:getState", get().providerOAuth),

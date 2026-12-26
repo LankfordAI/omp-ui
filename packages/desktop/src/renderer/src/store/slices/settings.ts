@@ -569,6 +569,14 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         get().reportError(err);
       }
     },
+    async setNativeSharingEnabled(on) {
+      if (!IS_ELECTRON) return;
+      try {
+        await backend.setNativeSharingEnabled(on);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
     async setAutoresearchEnabled(on) {
       try {
         await backend.setAutoresearchEnabled(on);

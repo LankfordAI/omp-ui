@@ -1469,6 +1469,11 @@ export class SessionManager {
     return this.live.has(tabId);
   }
 
+  /** Live process entry for a tab, including its kind and owning record. */
+  liveEntry(tabId: string): LiveEntry | undefined {
+    return this.live.get(tabId);
+  }
+
   /** Epoch ms the tab's current live process started; null when dormant. */
   liveStartedAt(tabId: string): number | null {
     return this.live.get(tabId)?.startedAtMs ?? null;

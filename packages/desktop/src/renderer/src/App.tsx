@@ -1,5 +1,6 @@
 import { createElement, lazy, Suspense, useEffect, useRef, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
+import type { NativeSharePresenceEntry } from "@omp-ui/core/native-share";
 import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
 import { AppUpdateCard } from "./components/AppUpdateCard";
@@ -15,7 +16,7 @@ import { SettleToast } from "./components/SettleToast";
 import { GpuCrashCard } from "./components/GpuCrashCard";
 import { BackgroundSeedToast } from "./components/BackgroundSeedToast";
 import { Sidebar } from "./components/Sidebar";
-import { Button, Chevron, IconButton, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
+import { Button, Chevron, Chip, IconButton, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
 import { cn } from "./lib/cn";
 import { AndroidBackTab, useAndroidBack } from "./lib/android-back";
 import { formatHotkey } from "./lib/hotkeys";
@@ -43,6 +44,7 @@ const HINTS: [action: KeybindingActionId, what: string][] = [
 
 /** Stable fallback so the selector never hands App a fresh array before state lands. */
 const EMPTY_FLEET_TERMINALS: FleetTerminalRecord[] = [];
+const EMPTY_PRESENCE: NativeSharePresenceEntry[] = [];
 
 /**
  * React.lazy that stops suspending once its chunk has loaded. A plain lazy
@@ -82,6 +84,7 @@ const [BrowserPaneClearDialog] = lazyView(() => import("./components/BrowserPane
 const [ShareSessionDialog] = lazyView(() => import("./components/ShareSessionDialog").then((m) => m.ShareSessionDialog));
 const [ScheduleDialog] = lazyView(() => import("./components/ScheduleDialog").then((m) => m.ScheduleDialog));
 const [ShareLiveDialog] = lazyView(() => import("./components/ShareLiveDialog").then((m) => m.ShareLiveDialog));
+const [NativeShareDialog] = lazyView(() => import("./components/NativeShareDialog").then((m) => m.NativeShareDialog));
 const [ShareLiveConfirmDialog] = lazyView(() => import("./components/ShareLiveConfirmDialog").then((m) => m.ShareLiveConfirmDialog));
 const [DiagnosticsExportDialog] = lazyView(() => import("./components/DiagnosticsExportDialog").then((m) => m.DiagnosticsExportDialog));
 const [DeleteSessionDialog] = lazyView(() => import("./components/DeleteSessionDialog").then((m) => m.DeleteSessionDialog));
@@ -335,8 +338,88 @@ function Welcome() {
   );
 }
 
+/** Chrome-minimal shell for a browser guest viewing one shared native session. */
+function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.getState>["state"]>["guestSession"] }) {
+  const guestSession = guest!;
+  const tabId = guestSession.tabId;
+  const setTabPainting = useStore((s) => s.setTabPainting);
+  const title = useStore((s) => tabTitle(s.state, tabId));
+  const presence = useStore((s) => s.nativeSharePresence[tabId]) ?? EMPTY_PRESENCE;
+  const pendingApproval = useStore((s) => s.rpc[tabId]?.approvalPrompt !== null && s.rpc[tabId]?.approvalPrompt !== undefined);
+
+  useEffect(() => {
+    setTabPainting(tabId, true);
+    return () => setTabPainting(tabId, false);
+  }, [tabId, setTabPainting]);
+
+  // Attach the one shared tab directly into local renderer state without
+  // calling openSession (session:spawn is owner-only and Forbidden for guests).
+  // RpcTab calls bootRpcTab(tabId) on mount to hydrate transcript history.
+  useEffect(() => {
+    const s = useStore.getState();
+    const tab = s.tabs.find((t) => t.tabId === tabId);
+    if (tab === undefined || tab.hidden) {
+      useStore.setState((prev) => ({
+        tabs: [
+          ...prev.tabs.filter((t) => t.tabId !== tabId),
+          { tabId, mode: "rpc-ui", projectCwd: "", hidden: false, instanceId: null },
+        ],
+        activeTabId: tabId,
+      }));
+    } else if (s.activeTabId !== tabId) {
+      useStore.setState({ activeTabId: tabId });
+    }
+  }, [tabId, guestSession.shareId]);
+
+  return (
+    <div className="relative flex h-[var(--app-viewport-height,100dvh)] flex-col overflow-hidden backdrop-wash font-sans text-ink">
+      <BackdropLayer />
+      <header className="flex min-h-11 shrink-0 items-center gap-3 border-b border-line chrome-void px-4">
+        <span className="min-w-0 truncate text-sm font-semibold text-ink">{title ?? "Shared session"}</span>
+        <span className="text-xs text-ink-mid">{guestSession.hostLabel}</span>
+        <Chip tone={guestSession.role === "viewer" ? "copper" : "signal"}>
+          {guestSession.role === "viewer" ? "View-only" : `Collaborating as ${guestSession.displayName}`}
+        </Chip>
+        <span className="min-w-0 flex-1" />
+        <div className="flex items-center gap-1.5">
+          {presence.map((p) => (
+            <Chip key={p.guestId} mono title={`${p.displayName} (${p.role})`}>{p.displayName}</Chip>
+          ))}
+        </div>
+      </header>
+      <div className="relative min-h-0 flex-1" data-tab-id={tabId}>
+        {guestSession.role === "participant" && pendingApproval && (
+          <p role="status" className="absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink-mid">
+            Waiting on the host to approve a tool action.
+          </p>
+        )}
+        <AndroidBackTab.Provider value={tabId}>
+          <Deferred><RpcTab tabId={tabId} active /></Deferred>
+        </AndroidBackTab.Provider>
+      </div>
+      <TooltipLayer />
+      <ImageViewerHost />
+      <AppFeedback />
+    </div>
+  );
+}
+
 export default function App() {
   const init = useStore((s) => s.init);
+  const guestSession = useStore((s) => s.state?.guestSession ?? null);
+  useAppViewport();
+
+  useEffect(() => {
+    void init();
+  }, [init]);
+
+  if (guestSession !== null) {
+    return <GuestShell guest={guestSession} />;
+  }
+  return <OwnerShell />;
+}
+
+function OwnerShell() {
   const tabs = useStore((s) => s.tabs);
   const restoringTabs = useStore((s) => s.restoringTabs);
   const activeTabId = useStore((s) => s.activeTabId);
@@ -350,6 +433,7 @@ export default function App() {
   const shareConfirmTab = useStore((s) => s.shareConfirmTab);
   const scheduleDialogTab = useStore((s) => s.scheduleDialogTab);
   const shareLiveTab = useStore((s) => s.shareLiveTab);
+  const nativeShareDialogTab = useStore((s) => s.nativeShareDialogTab);
   const shareLiveConfirm = useStore((s) => s.shareLiveConfirmTab);
   const newSessionDialog = useStore((s) => s.newSessionDialog);
   const projectQuickOpen = useStore((s) => s.projectQuickOpen);
@@ -402,7 +486,6 @@ export default function App() {
   const remoteSurface = useRemoteSurface();
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed);
   const toggleSidebarCollapsed = useStore((s) => s.toggleSidebarCollapsed);
-  useAppViewport();
 
   // The viewer is pinned to the record it captured: a focus change never
   // retargets it, but deleting the pinned session closes it (the same
@@ -642,10 +725,6 @@ export default function App() {
       }
     },
   });
-
-  useEffect(() => {
-    void init();
-  }, [init]);
 
   // Warm every lazy view's chunk once the window is idle, so a first open
   // rarely waits on a load.
@@ -887,6 +966,7 @@ export default function App() {
       {shareConfirmTab !== null && <ShareSessionDialog tabId={shareConfirmTab} />}
       {scheduleDialogTab !== null && <ScheduleDialog tabId={scheduleDialogTab} />}
       {shareLiveTab !== null && <ShareLiveDialog tabId={shareLiveTab} />}
+      {nativeShareDialogTab !== null && <NativeShareDialog tabId={nativeShareDialogTab} />}
       {shareLiveConfirm !== null && <ShareLiveConfirmDialog />}
       </Deferred>
       <Deferred>

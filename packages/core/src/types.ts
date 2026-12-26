@@ -20,6 +20,7 @@ import type { VaultAction } from "./vault-shared";
 import type { FleetModelChoice, FleetPendingDispatch, FleetProvenance, FleetSpawnSpec, FleetTerminalRecord } from "./fleet";
 import type { FleetEphemeralWorkspace } from "./fleet-workspace-types";
 import type { FleetPeerView, FleetPendingReturnInvite } from "./fleet-peers";
+import type { NativeShareGuestView } from "./native-share";
 import type { APPROVAL_MODES } from "./approval";
 import type { HeldPrompt } from "./held-prompt";
 import type { ScheduledPrompt } from "./scheduled-prompt";
@@ -1096,6 +1097,10 @@ type BackendBroadcastSettings = Omit<
 >;
 
 export interface BackendState extends BackendBroadcastSettings, AgentAvailability {
+  /** Experimental native sharing gate. Defaults to false on older hosts. */
+  nativeSharingEnabled: boolean;
+  /** Non-null only for a guest browser viewing one shared native session. */
+  guestSession: NativeShareGuestView | null;
   /** Derived from local theme telemetry consent; never includes the consent identifier. */
   telemetryThemesEnabled: boolean;
   projects: ProjectGroup[];

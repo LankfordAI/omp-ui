@@ -539,6 +539,25 @@ describe("SessionHud title menu (issue #941)", () => {
     expect(exportHtml).toHaveBeenCalledWith(TAB);
   });
 
+  it("describes native Share live when the experimental flag and Remote access are on", () => {
+    const host = render();
+    useStore.setState({
+      state: { ...state, nativeSharingEnabled: true },
+      tabs: [tabInfo({ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", instanceId: null })],
+      remote: {
+        status: "listening", enabled: true, bind: "localhost", port: 1234,
+        tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "t",
+        hasPassword: false, urls: ["http://127.0.0.1:1234/"], tokenUrls: [],
+        webBundleMissing: false, error: null,
+      },
+    });
+    openTitleMenu(host);
+    const row = menuItem("Share live")!;
+    expect(row.getAttribute("data-tip") ?? row.getAttribute("aria-label") ?? row.getAttribute("title") ?? "").toContain("Share this native session with coworkers in any browser");
+    act(() => row.click());
+    expect(useStore.getState().shareLiveTab).toBe(TAB);
+  });
+
   it("offers Share live in the Share group, opening the share-live dialog", () => {
     useStore.setState({ shareLiveTab: null });
     const host = render();

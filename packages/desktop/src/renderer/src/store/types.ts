@@ -25,6 +25,7 @@ import type {
 } from "@omp-ui/core/fleet";
 import type { FleetPullBranchOptions, FleetPullBranchResult, FleetSyncBaseMode } from "@omp-ui/core/fleet-git-sync";
 import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
+import type { NativeSharePresenceEntry, NativeShareRole, NativeShareSummary } from "@omp-ui/core/native-share";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import type { SessionCommand } from "@omp-ui/core/session-command";
 import type { ProjectSettingsSectionId } from "../components/ProjectSettings";
@@ -1001,6 +1002,7 @@ export interface SettingsSlice {
   /** Routines gate (ADR-0100); default off. Host-local, never proxied. */
   setRoutinesEnabled(on: boolean): Promise<void>;
   setPersistentAgentsEnabled(on: boolean): Promise<void>;
+  setNativeSharingEnabled(on: boolean): Promise<void>;
   /** Experimental /swarm orchestration gate (ADR-0103, #1492); default off. Host-local, never proxied. */
   setSwarmEnabled(on: boolean): Promise<void>;
   /** Default spend cap in USD for new swarms; null = uncapped. Host-local, never proxied. */
@@ -1486,6 +1488,16 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   collab: Record<string, CollabTabView>;
   /** The tab whose Share-live dialog is open (issue #686); null = closed. */
   shareLiveTab: string | null;
+  nativeShares: NativeShareSummary[];
+  nativeSharePresence: Record<string, NativeSharePresenceEntry[]>;
+  nativeShareDialogTab: string | null;
+  openNativeShareDialog(tabId: string): void;
+  closeNativeShareDialog(): void;
+  createNativeShare(tabId: string, role: NativeShareRole, ttlMs: number): Promise<NativeShareSummary | null>;
+  stopNativeShare(tabId: string): Promise<void>;
+  kickNativeShareGuest(guestId: string): Promise<void>;
+  replaceNativeShares(shares: NativeShareSummary[]): void;
+  replaceNativeSharePresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
   /** The tab/access a first live share (issue #686) awaits privacy
    *  confirmation for; null = closed. */
   shareLiveConfirmTab: { tabId: string; access: CollabAccess } | null;

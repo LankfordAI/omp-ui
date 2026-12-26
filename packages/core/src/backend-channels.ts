@@ -155,6 +155,11 @@ import type {
 import type { NotificationCue } from "./notification-cue";
 import type { RpcFrame } from "./rpc/codec";
 import type {
+  NativeSharePresenceEntry,
+  NativeShareRole,
+  NativeShareSummary,
+} from "./native-share";
+import type {
   FleetAuditEntry,
   FleetDetachedExecRequest,
   FleetDetachedExecStartOutcome,
@@ -895,6 +900,11 @@ export const BACKEND_CHANNELS = {
   /** Desktop-local opt-in. Never proxy or expose this setter on Lite's network interface. */
   setPersistentAgentsEnabled: {
     channel: "settings:setPersistentAgentsEnabled",
+    ...request<[on: boolean], void>([bool()]),
+  },
+  /** Experimental single-session native sharing gate; desktop-local only. */
+  setNativeSharingEnabled: {
+    channel: "settings:setNativeSharingEnabled",
     ...request<[on: boolean], void>([bool()]),
   },
   /** Experimental /swarm orchestration gate (ADR-0103, #1492); default off. Host-local: never proxied. */
@@ -2622,6 +2632,40 @@ export const BACKEND_CHANNELS = {
   collabLink: {
     channel: "collab:link",
     ...request<[tabId: string, view: boolean], string>([str(), bool()]),
+  },
+  /** Creates an in-memory native share link for one live, non-private native Owned session. */
+  nativeShareCreate: {
+    channel: "native-share:create",
+    ...request<[tabId: string, role: NativeShareRole, ttlMs: number], NativeShareSummary>([
+      str(),
+      oneOf("viewer", "participant"),
+      num(),
+    ]),
+  },
+  /** Stops every share on a tab and disconnects its guests. */
+  nativeShareStop: {
+    channel: "native-share:stop",
+    ...request<[tabId: string], void>([str()]),
+  },
+  /** Disconnects and revokes one guest immediately. */
+  nativeShareKick: {
+    channel: "native-share:kick",
+    ...request<[guestId: string], void>([str()]),
+  },
+  /** Lists active shares on this host (owner only). */
+  nativeShareList: {
+    channel: "native-share:list",
+    ...request<[], NativeShareSummary[]>([]),
+  },
+  /** Active share summaries changed; owner only. */
+  onNativeShareState: {
+    channel: "native-share:state",
+    ...event<[shares: NativeShareSummary[]]>(),
+  },
+  /** Connected guests for one shared tab changed. */
+  onNativeSharePresence: {
+    channel: "native-share:presence",
+    ...event<[tabId: string, guests: NativeSharePresenceEntry[]]>(),
   },
   /** Per-tab Collab state changed; `null` means the tab stopped hosting. */
   onCollabChanged: {

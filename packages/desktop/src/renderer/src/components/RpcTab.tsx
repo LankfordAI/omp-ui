@@ -256,6 +256,8 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   // folds in !t.hidden, the active-tab test, and every full-pane view).
   // Report before paint so a switch-in flushes held batches in the same frame.
   const setTabPainting = useStore((s) => s.setTabPainting);
+  const isGuest = useStore((s) => s.state?.guestSession !== null && s.state?.guestSession !== undefined);
+  const guestViewer = useStore((s) => s.state?.guestSession?.role === "viewer");
   useLayoutEffect(() => {
     setTabPainting(tabId, active);
   }, [tabId, active, setTabPainting]);
@@ -576,7 +578,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
 
   const content = (
     <div className="ambient relative flex h-full flex-col stage-surface">
-      {(compact || remoteSurface) && <SessionHud tabId={tabId} active={active} />}
+      {(compact || remoteSurface) && !isGuest && <SessionHud tabId={tabId} active={active} />}
 
       {/* The find bar (issue #270) rides the tab's top edge. While the
           subagent view or plan-review dock owns the surface — or the tab has
@@ -676,13 +678,13 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                   className="px-[calc(1rem+var(--scrollbar-w,10px))]"
                   style={{ paddingRight: "calc(1rem + var(--scrollbar-w, 10px) + var(--session-card-inset, 0px))" }}
                 >
-                  {active && <ApprovalCard tabId={tabId} />}
-                  {active && <CloneProgressBanner tabId={tabId} />}
-                  {active && <ProjectRequestCard tabId={tabId} />}
-                  {active && <SecretRequestCard tabId={tabId} />}
+                  {active && !isGuest && <ApprovalCard tabId={tabId} />}
+                  {active && !isGuest && <CloneProgressBanner tabId={tabId} />}
+                  {active && !isGuest && <ProjectRequestCard tabId={tabId} />}
+                  {active && !isGuest && <SecretRequestCard tabId={tabId} />}
                   {/* No composer here (issue #421): the card keeps its own
                       free-text field for editor/input frames. */}
-                  <ExtensionDialogHost tabId={tabId} composerVisible={false} />
+                  {!isGuest && <ExtensionDialogHost tabId={tabId} composerVisible={false} />}
                 </div>
               </>
             ) : (
@@ -779,7 +781,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                       scrollbar gutters. The bottom-sheet variant is fixed to
                       the viewport and never sees this box. */}
                   <div className="px-[calc(1rem+var(--scrollbar-w,10px))]">
-                    {!(
+                    {!isGuest && !(
                       approvalAttached &&
                       !swarmStage &&
                       !(planReviewOpen && active) &&
@@ -789,13 +791,15 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                       !editorColumn &&
                       !centered
                     ) && <ApprovalCard tabId={tabId} />}
-                    {active && <CloneProgressBanner tabId={tabId} />}
-                    {active && <ProjectRequestCard tabId={tabId} />}
-                    {active && <SecretRequestCard tabId={tabId} />}
-                    <ExtensionDialogHost
-                      tabId={tabId}
-                      composerVisible={!compact && !(planReviewOpen && active) && !swarmStage}
-                    />
+                    {active && !isGuest && <CloneProgressBanner tabId={tabId} />}
+                    {active && !isGuest && <ProjectRequestCard tabId={tabId} />}
+                    {active && !isGuest && <SecretRequestCard tabId={tabId} />}
+                    {!isGuest && (
+                      <ExtensionDialogHost
+                        tabId={tabId}
+                        composerVisible={!compact && !(planReviewOpen && active) && !swarmStage}
+                      />
+                    )}
                   </div>
                   {/* While the review owns the column, its send-it-back input is
                       the only free-text control: the composer is hidden — not
@@ -806,12 +810,12 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     ref={slotRef}
                     className={cn(
                       centered && "pb-2",
-                      ((planReviewOpen && active) || swarmStage) && "hidden",
+                      ((planReviewOpen && active) || swarmStage || guestViewer) && "hidden",
                     )}
                   >
                     <Composer
                       tabId={tabId}
-                      active={active && !planReviewOpen && !swarmStage}
+                      active={active && !planReviewOpen && !swarmStage && !guestViewer}
                       onPrompt={() => setPrompted(true)}
                       unprompted={unprompted}
                       liveVoiceVisible={!(planReviewOpen && active) && !swarmStage}
