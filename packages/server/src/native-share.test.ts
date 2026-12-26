@@ -433,6 +433,25 @@ describe("native share transport", () => {
     expect(wrongCt.status).toBe(415);
   });
 
+  it("shows a host-browser notice on GET /share/<id> only when a valid owner cookie is present", async () => {
+    const { base } = await serve();
+    const withOwner = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`, {
+      headers: { Cookie: `${REMOTE_COOKIE}=${TOKEN}` },
+    });
+    expect(withOwner.status).toBe(200);
+    expect(await withOwner.text()).toContain("Open this link in a private window to test as a guest.");
+
+    const unauth = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`);
+    expect(unauth.status).toBe(200);
+    expect(await unauth.text()).not.toContain("Open this link in a private window to test as a guest.");
+
+    const staleOwner = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`, {
+      headers: { Cookie: `${REMOTE_COOKIE}=stale-owner` },
+    });
+    expect(staleOwner.status).toBe(200);
+    expect(await staleOwner.text()).not.toContain("Open this link in a private window to test as a guest.");
+  });
+
   it("does not mount share routes when nativeShare is absent", async () => {
     const host = fakeHost();
     const handle = await startRemoteServer({

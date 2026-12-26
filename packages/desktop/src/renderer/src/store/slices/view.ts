@@ -323,6 +323,9 @@ export async function restoreSavedTabs(
 
 /** Restores the saved view after initialization's combined backend commit. */
 export async function restoreDesktopView(api: StoreApi<UiStore>): Promise<void> {
+  // Browser guests are bound to one shared tab attached directly by GuestShell;
+  // never replay or overwrite the browser tab's saved owner view.
+  if (api.getState().state?.guestSession != null) return;
   // Android survives process loss, browsers retain per-tab reload semantics,
   // and Electron keeps the desktop update/version gate unchanged.
   const android = !IS_ELECTRON && isAndroidShell();
@@ -370,6 +373,7 @@ export function installDesktopViewPersistence(api: StoreApi<UiStore>): void {
   persistenceInstalled.add(api);
   api.subscribe((state, previous) => {
     if (state.restoringTabs) return;
+    if (state.state?.guestSession != null) return;
     if (
       state.tabs === previous.tabs &&
       state.exited === previous.exited &&

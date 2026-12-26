@@ -853,7 +853,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   // Mounted before the owner credential gate. GET never mutates state or touches
   // the login throttle, so chat unfurlers cannot consume an invite; the secret
   // rides in the client-side fragment and only POST /share/redeem exchanges it.
-  const handleShareGet = (res: ServerResponse, shareId: string): void => {
+  const handleShareGet = (req: IncomingMessage, res: ServerResponse, shareId: string): void => {
     if (nativeShare === null || !nativeShare.enabled()) {
       send(res, 404, "not found");
       return;
@@ -863,8 +863,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       send(res, 404, "not found");
       return;
     }
+    const alreadySignedInAsHost = credentialMatches(cookieToken(req.headers.cookie));
     const nonce = randomBytes(16).toString("base64url");
-    const html = sharePage(info, nonce);
+    const html = sharePage({ ...info, alreadySignedInAsHost }, nonce);
     res.writeHead(200, {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Length": Buffer.byteLength(html),
@@ -1042,7 +1043,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         return;
       }
       if (req.method === "GET") {
-        handleShareGet(res, url.pathname.slice(NATIVE_SHARE_PATH_PREFIX.length));
+        handleShareGet(req, res, url.pathname.slice(NATIVE_SHARE_PATH_PREFIX.length));
         return;
       }
     }

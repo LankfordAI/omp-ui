@@ -22,6 +22,7 @@ export function sharePage(
     hostLabel: string;
     sessionTitle: string;
     role: "viewer" | "participant";
+    alreadySignedInAsHost?: boolean;
   },
   nonce: string,
 ): string {
@@ -32,6 +33,9 @@ export function sharePage(
   const role = safeScriptJson(info.role);
   const redeemPath = safeScriptJson(NATIVE_SHARE_REDEEM_PATH);
   const nonceAttr = escapeHtml(nonce);
+  const hostNotice = info.alreadySignedInAsHost
+    ? `\n  <p class="notice" role="note">This browser is already signed in as the host, so joining here will open your host session instead of a guest view. Open this link in a private window to test as a guest.</p>`
+    : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -54,6 +58,8 @@ export function sharePage(
   button:disabled { opacity:.6; cursor:default; }
   .badge { display:inline-block; border:1px solid #2a3038; border-radius:999px;
     padding:1px 8px; font-size:11px; color:#8b95a3; margin-bottom:12px; }
+  .notice { margin-bottom:16px; padding:10px 12px; border:1px solid #4a3f28; border-radius:6px;
+    background:#1c1912; color:#e5cfa0; font-size:12px; line-height:1.45; }
   .err { margin-top:10px; color:#f87171; font-size:12px; min-height:1.25rem; }
   .hint { margin-top:8px; font-size:11px; color:#8b95a3; }
 </style>
@@ -62,7 +68,7 @@ export function sharePage(
 <div class="card">
   <span class="badge">${badge}</span>
   <h1>${title}</h1>
-  <p class="sub">Shared live by ${host}</p>
+  <p class="sub">Shared live by ${host}</p>${hostNotice}
   <form id="join">
     <label for="name">Your display name</label>
     <input id="name" name="displayName" type="text" maxlength="48" required autofocus autocomplete="nickname" placeholder="Alex">

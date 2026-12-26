@@ -11,7 +11,9 @@ import {
   getNavigationGeneration,
   checkoutOccupant,
   effectiveWorkspacePolicy,
+  installDesktopViewPersistence,
   isHomeView,
+  restoreDesktopView,
 } from "./view";
 
 const PROJECT = "/p";
@@ -438,5 +440,76 @@ describe("isHomeView and goHome (issue #1327)", () => {
     closeLab.mockClear();
     slice.goHome();
     expect(closeLab).not.toHaveBeenCalled();
+  });
+
+  it("skips restoreDesktopView and installDesktopViewPersistence for browser guests", async () => {
+    const STORAGE_KEY = "omp-ui:desktop-view:v1";
+    const staleSaved = JSON.stringify({
+      version: 1,
+      appVersion: "0.46.0",
+      tabIds: ["stale-owner-tab"],
+      activeTabId: "stale-owner-tab",
+      sidebarWidth: 300,
+      sessionCardWidth: 360,
+      sessionCardPinned: false,
+      browserPaneWidth: 420,
+      devicePaneWidth: 380,
+      diffPaneWidth: 520,
+      editorPaneWidth: 520,
+      diffViewLayout: "unified",
+    });
+    window.sessionStorage.setItem(STORAGE_KEY, staleSaved);
+    try {
+      const listeners = new Set<(state: unknown, prev: unknown) => void>();
+      const sharedTab = tabInfo({ tabId: "shared-tab", hidden: false });
+      let current: Record<string, unknown> = {
+        state: backendState({
+          guestSession: {
+            guestId: "guest-1",
+            shareId: "share-1",
+            tabId: "shared-tab",
+            role: "viewer",
+            displayName: "Alex",
+            hostLabel: "devbox",
+          },
+        }),
+        tabs: [sharedTab],
+        exited: {},
+        activeTabId: "shared-tab",
+        restoringTabs: false,
+        appUpdate: { currentVersion: "0.46.0" },
+        sidebarWidth: 260,
+        sessionCardWidth: 320,
+        sessionCardPinned: false,
+        browserPaneWidth: 400,
+        devicePaneWidth: 360,
+        diffPaneWidth: 500,
+        editorPaneWidth: 500,
+        diffViewLayout: "unified",
+      };
+      const api = {
+        getState: () => current,
+        setState: (partial: Record<string, unknown> | ((s: Record<string, unknown>) => Record<string, unknown>)) => {
+          const prev = current;
+          current = { ...current, ...(typeof partial === "function" ? partial(current) : partial) };
+          for (const listener of listeners) listener(current, prev);
+        },
+        subscribe: (listener: (state: unknown, prev: unknown) => void) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      };
+
+      await restoreDesktopView(api as never);
+      expect(current.activeTabId).toBe("shared-tab");
+      expect(current.tabs).toEqual([sharedTab]);
+      expect(window.sessionStorage.getItem(STORAGE_KEY)).toBe(staleSaved);
+
+      installDesktopViewPersistence(api as never);
+      api.setState({ activeTabId: "other-tab" });
+      expect(window.sessionStorage.getItem(STORAGE_KEY)).toBe(staleSaved);
+    } finally {
+      window.sessionStorage.removeItem(STORAGE_KEY);
+    }
   });
 });
