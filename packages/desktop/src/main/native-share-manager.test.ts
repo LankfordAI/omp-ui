@@ -134,7 +134,9 @@ describe("NativeShareManager", () => {
 
   it("revokes shares when the session becomes ineligible and clears on flag disable", async () => {
     let privateNow = false;
-    const { deps, manager } = harness({
+    const onRevoked = vi.fn();
+    const { manager } = harness({
+      onRevoked,
       sessionEligibility: () => ({
         live: true, owned: true, local: true, private: privateNow, chat: false, mode: "rpc",
       }),
@@ -146,8 +148,8 @@ describe("NativeShareManager", () => {
 
     privateNow = true;
     manager.revokeIneligible();
-    expect(deps.disconnectShare).toHaveBeenCalledWith(share.shareId);
-    expect(deps.disconnectGuest).toHaveBeenCalled();
+    expect(onRevoked).toHaveBeenCalled();
+    expect(onRevoked.mock.calls.some(([guests, shares]: [string[], string[]]) => shares.includes(share.shareId) && guests.length > 0)).toBe(true);
     expect(manager.lookupShare(share.shareId)).toBeNull();
     if ("token" in redeemed) expect(manager.resolveGuestToken(redeemed.token)).toBeNull();
   });

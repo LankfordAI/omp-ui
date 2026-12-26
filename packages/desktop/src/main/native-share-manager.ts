@@ -298,8 +298,6 @@ export class NativeShareManager {
       }
       changed = true;
     }
-    for (const guestId of revokedGuests) this.deps.disconnectGuest(guestId);
-    for (const shareId of revokedShares) this.deps.disconnectShare(shareId);
     this.deps.onRevoked?.(revokedGuests, revokedShares);
     if (changed) this.publishAll();
   }
@@ -350,8 +348,6 @@ export class NativeShareManager {
       this.deleteGuest(guest.guestId);
       changed = true;
     }
-    for (const guestId of revokedGuests) this.deps.disconnectGuest(guestId);
-    for (const shareId of revokedShares) this.deps.disconnectShare(shareId);
     this.deps.onRevoked?.(revokedGuests, revokedShares);
     if (changed) this.publishAll();
   }
@@ -362,7 +358,6 @@ export class NativeShareManager {
     for (const share of [...this.#shares.values()]) {
       if (share.expiresAtMs > this.now()) continue;
       revokedShares.push(share.shareId);
-      this.deps.disconnectShare(share.shareId);
       this.#shares.delete(share.shareId);
       for (const guestId of share.guestIds) {
         revokedGuests.push(guestId);

@@ -322,7 +322,6 @@ import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
 import { NativeShareManager, resolveShareOrigin } from "./native-share-manager";
-import { authorizeGuestChannelTable } from "@omp-ui/core/native-share";
 import type { NativeSharePresenceEntry, NativeShareSummary } from "@omp-ui/core/native-share";
 import { normalizeProjectIconRaster } from "./project-icon-raster";
 import { HeadWatcherHub } from "./git-head-watchers";
@@ -3659,15 +3658,9 @@ export class MainBackend {
       },
     } satisfies ChannelTable;
     // Tab-scoped channels reach the instance that owns the tab; a local tab stays local.
-    const routed = routeByTab(table, (id) => this.remoteInstances.ownerOf(id), this.remoteInstances);
-    return authorizeGuestChannelTable(
-      routed,
-      () => {
-        const auth = currentRemoteAuth();
-        return auth?.kind === "guest" ? auth : null;
-      },
-      (tabId) => this.nativeShare.isEligibleSession(tabId),
-    );
+    // Per-socket guest gating happens in startRemoteServer's authorizeGuestChannelTable,
+    // which knows the authenticated RemoteAuthContext for that connection.
+    return routeByTab(table, (id) => this.remoteInstances.ownerOf(id), this.remoteInstances);
   }
 
   registerIpc(): void {
