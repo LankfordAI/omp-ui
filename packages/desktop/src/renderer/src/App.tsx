@@ -406,6 +406,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
 
 export default function App() {
   const init = useStore((s) => s.init);
+  const hasState = useStore((s) => s.state !== null);
   const guestSession = useStore((s) => s.state?.guestSession ?? null);
   useAppViewport();
 
@@ -415,6 +416,17 @@ export default function App() {
 
   if (guestSession !== null) {
     return <GuestShell guest={guestSession} />;
+  }
+  if (!IS_ELECTRON && !hasState) {
+    return (
+      <div
+        data-remote-boot
+        className="relative flex h-[var(--app-viewport-height,100dvh)] flex-col overflow-hidden backdrop-wash font-sans text-ink"
+      >
+        <BackdropLayer />
+        <AppFeedback />
+      </div>
+    );
   }
   return <OwnerShell />;
 }

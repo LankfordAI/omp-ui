@@ -1021,6 +1021,23 @@ describe("guest shell (experimental native sharing)", () => {
       act(() => useStore.setState({ openSession, openProjectQuickOpen }));
     }
   });
+
+  it("renders a neutral boot shell on web while state is null and mounts GuestShell directly once resolved", async () => {
+    useStore.setState({ state: null });
+    renderApp();
+    expect(document.querySelector("[data-remote-boot]")).not.toBeNull();
+    expect(document.querySelector("[data-sidebar-mock]")).toBeNull();
+    expect(document.body.querySelector("h1")).toBeNull();
+
+    act(() => {
+      useStore.setState({ state: backendState({ guestSession: guest }) });
+    });
+    await settleLazy();
+    expect(document.querySelector("[data-remote-boot]")).toBeNull();
+    expect(document.querySelector("[data-sidebar-mock]")).toBeNull();
+    expect(document.querySelector("[data-rpc-tab='rpc']")).not.toBeNull();
+    expect(document.body.textContent).toContain("devbox");
+  });
 });
 
 describe("native share dialog dismissal in the full App", () => {

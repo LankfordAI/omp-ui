@@ -40,7 +40,7 @@ The root scripts delegate to the npm workspaces where appropriate.
 | Task | Command | What it runs |
 |---|---|---|
 | Install dependencies | `npm install` | Installs the root and all workspace dependencies. |
-| Start the desktop app | `npm run dev` | Generates theme CSS, installs the Electron binary if needed, then starts `electron-vite dev --watch`. |
+| Start the desktop app | `npm run dev` | Generates theme CSS, installs the Electron binary if needed, then starts `electron-vite dev --watch` alongside the remote web bundle watcher (`out/web`); pass `-- --no-web-watch` to disable the web watcher. |
 | Start the desktop app headless | `npm run dev:headless` | Same as `npm run dev`, but Chromium runs on its headless Ozone platform so no window is mapped on your display. Uses a dedicated userData identity, a throwaway registry with OS notifications off, and CDP on `127.0.0.1:9223` (the launcher prints `cdp-port-file=`, where the app records the live port; a main-rebuild restart that cannot rebind moves CDP to the next free port, #783). With `-- --pane` the run also serves its UI over loopback HTTP; see [Verification runs](#verification-runs). Linux only. For agent verification runs; see [Verification runs](#verification-runs). |
 | Build all app bundles | `npm run build` | Generates themes, builds Electron main/preload/renderer, then builds the remote web bundle. |
 | Package the default target | `npm run package` | Runs the Linux packaging script. |
