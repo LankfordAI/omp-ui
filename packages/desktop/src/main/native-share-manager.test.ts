@@ -78,6 +78,22 @@ describe("NativeShareManager", () => {
     expect(manager.list()[0]!.guests.length).toBeLessThanOrEqual(NATIVE_SHARE_MAX_RECORDS_PER_SHARE);
   });
 
+  it("kicks a guest with one disconnect and one state publish", async () => {
+    const { deps, manager } = harness();
+    const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const secret = share.url.split("#")[1]!;
+    const redeemed = manager.redeem({ shareId: share.shareId, secret, displayName: "Alex", role: "viewer" });
+    if (!("token" in redeemed)) throw new Error("expected redemption");
+    const guestId = manager.resolveGuestToken(redeemed.token)!.guestId;
+    manager.onGuestConnected(guestId);
+    vi.mocked(deps.disconnectGuest).mockClear();
+    vi.mocked(deps.publishState).mockClear();
+    manager.kickGuest(guestId);
+    expect(deps.disconnectGuest).toHaveBeenCalledExactlyOnceWith(guestId);
+    expect(deps.publishState).toHaveBeenCalledTimes(1);
+    expect(manager.list()[0]!.guests).toHaveLength(0);
+  });
+
   it("serializes concurrent createShare calls so only the last share stays active", async () => {
     const { deps, manager } = harness();
     let release!: () => void;

@@ -304,11 +304,8 @@ export class NativeShareManager {
 
   /** Owner channel: revoke one guest and close its sockets. */
   kickGuest(guestId: string): void {
-    const guest = this.#guests.get(guestId);
-    if (guest === undefined) return;
-    this.deps.disconnectGuest(guestId);
+    if (!this.#guests.has(guestId)) return;
     this.revokeGuest(guestId);
-    this.publishAll();
   }
 
   /** Lists active shares (owner only). */

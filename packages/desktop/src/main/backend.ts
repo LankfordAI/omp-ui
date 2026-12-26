@@ -5664,6 +5664,7 @@ export class MainBackend {
           try {
             const state = await this.buildState();
             if (!this.disposed) {
+              this.nativeShare.revokeIneligible();
               this.send(CH.onStateChanged, state);
               this.fleetWake.observe(state);
               this.#releaseBroadcastWaiters();
