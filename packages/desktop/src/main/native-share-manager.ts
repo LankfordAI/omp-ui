@@ -230,7 +230,7 @@ export class NativeShareManager {
     }
   }
 
-  private async #createShareLocked(tabId: string, role: NativeShareRole, ttlMs: number): Promise<NativeShareSummary> {
+  async #createShareLocked(tabId: string, role: NativeShareRole, ttlMs: number): Promise<NativeShareSummary> {
     if (!this.enabled()) throw new Error("Enable native sharing and Remote access first.");
     const eligibility = this.isEligibleSession(tabId);
     if (eligibility === null) {
