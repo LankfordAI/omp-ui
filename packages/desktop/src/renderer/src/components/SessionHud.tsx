@@ -1234,8 +1234,10 @@ function TitleMenu({
   const shareSession = useStore((s) => s.shareSession);
   const openShareLive = useStore((s) => s.openShareLive);
   const nativeShareEligibilityKind = useStore((s) => nativeShareEligibility(s, tabId).kind);
-  const nativeShare = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId)) ?? null;
+  const nativeShareTab = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId)) ?? null;
   const nativeShareGuests = useStore((s) => s.nativeSharePresence[tabId]) ?? EMPTY_NATIVE_SHARE_PRESENCE;
+  const nativeShareActive =
+    nativeShareTab !== null && (nativeShareTab.links.length > 0 || nativeShareTab.guests.length > 0);
   const anonymizeSession = useStore((s) => s.anonymizeSession);
   const openCapabilitiesViewer = useStore((s) => s.openCapabilitiesViewer);
   const consoleOpen = useStore((s) => s.consoleOpen[tabId] === true);
@@ -1350,9 +1352,9 @@ function TitleMenu({
           className="flex min-w-0 max-w-[28rem] items-center gap-1 rounded px-1 py-0.5 text-sm text-ink transition-colors hover:bg-hover"
         >
           <span className="min-w-0 truncate">{withTitleCard(title)}</span>
-          {nativeShare !== null && (
+          {nativeShareActive && (
             <span
-              title={`Live ${nativeShare.role} share — ${nativeShareGuests.length} guest(s)`}
+              title={`${nativeShareTab.links.length} link(s) · ${nativeShareGuests.length} connected / ${nativeShareTab.guests.length} total guest(s)`}
               className="shrink-0"
             >
               <Chip tone="signal">{`shared · ${nativeShareGuests.length}`}</Chip>

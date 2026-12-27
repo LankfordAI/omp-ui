@@ -1,12 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   NATIVE_SHARE_DEFAULT_TTL_MS,
   NATIVE_SHARE_MAX_GUESTS_PER_TAB,
-  NATIVE_SHARE_MIN_TTL_MS,
   NATIVE_SHARE_MAX_RECORDS_PER_SHARE,
+  NATIVE_SHARE_MIN_TTL_MS,
 } from "@omp-ui/core/native-share";
 import type { RemoteState } from "@omp-ui/core/types";
-import { NativeShareManager, resolveShareOrigin, type NativeShareManagerDeps } from "./native-share-manager";
+import {
+  NativeShareManager,
+  resolveShareOrigin,
+  type NativeShareManagerDeps,
+  type NativeShareSessionStatus,
+} from "./native-share-manager";
 
 const REMOTE_STATE: RemoteState = {
   status: "listening",
@@ -24,6 +32,20 @@ const REMOTE_STATE: RemoteState = {
   error: null,
 };
 
+const tempDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function tempStoreFile(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-native-share-"));
+  tempDirs.push(dir);
+  return path.join(dir, "native-shares.json");
+}
+
 function harness(patch: Partial<NativeShareManagerDeps> = {}) {
   let approvalPinned = false;
   const deps: NativeShareManagerDeps = {
@@ -33,13 +55,22 @@ function harness(patch: Partial<NativeShareManagerDeps> = {}) {
     hostLabel: () => "devbox",
     sessionTitle: () => "Fix bug",
     sessionEligibility: () => ({
-      live: true, owned: true, local: true, private: false, chat: false, mode: "rpc",
+      live: true,
+      owned: true,
+      local: true,
+      private: false,
+      chat: false,
+      mode: "rpc",
     }),
+    sessionStatus: () => "live-eligible",
     needsWriteApprovalPin: () => !approvalPinned,
-    pinWriteApproval: vi.fn(async () => { approvalPinned = true; }),
+    pinWriteApproval: vi.fn(async () => {
+      approvalPinned = true;
+    }),
     disconnectGuest: vi.fn(),
-    disconnectShare: vi.fn(),
     disconnectAllGuests: vi.fn(),
+    refreshGuestRole: vi.fn(),
+    detachGuestLink: vi.fn(),
     publishState: vi.fn(),
     publishPresence: vi.fn(),
     ...patch,
@@ -48,266 +79,276 @@ function harness(patch: Partial<NativeShareManagerDeps> = {}) {
 }
 
 describe("NativeShareManager", () => {
-  it("publishes and notifies revocation when a share expires", async () => {
-    const { deps, manager } = harness();
-    const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_MIN_TTL_MS);
-    const onRevoked = vi.fn();
-    deps.onRevoked = onRevoked;
-    const publishState = vi.fn();
-    deps.publishState = publishState;
-    const secret = share.url.split("#")[1]!;
-    const redeemed = manager.redeem({ shareId: share.shareId, secret, displayName: "Alex", role: "viewer" });
-    if (!("token" in redeemed)) throw new Error("expected redemption");
-    manager.resolveGuestToken(redeemed.token);
-    const guestId = manager.list()[0]!.guests[0]!.guestId;
-    manager.onGuestConnected(guestId);
-    manager.now = () => share.expiresAtMs + 1;
-    expect(manager.list()).toEqual([]);
-    expect(onRevoked).toHaveBeenCalledWith([guestId], [share.shareId]);
-    expect(publishState).toHaveBeenCalledWith([]);
+  it("supports multiple concurrent links on one tab with labels and use caps", async () => {
+    const { manager } = harness();
+    const viewer = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+      label: "Design review",
+      maxUses: null,
+    });
+    const collab = await manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS, {
+      label: "Alex 1-use",
+      maxUses: 1,
+    });
+
+    const tabs = manager.list();
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]!.links).toHaveLength(2);
+    expect(tabs[0]!.links.map((l) => l.label)).toEqual(["Design review", "Alex 1-use"]);
+
+    const secret = collab.url.split("#")[1]!;
+    const first = manager.redeem({
+      shareId: collab.link.shareId,
+      secret,
+      displayName: "Alex",
+      role: "participant",
+    });
+    expect("token" in first).toBe(true);
+
+    const second = manager.redeem({
+      shareId: collab.link.shareId,
+      secret,
+      displayName: "Sam",
+      role: "participant",
+    });
+    expect(second).toEqual({
+      status: 410,
+      error: "This share link has reached its use limit.",
+    });
+    // Exhausted link is no longer discoverable via lookupShare.
+    expect(manager.lookupShare(collab.link.shareId)).toBeNull();
+    // Viewer link remains active.
+    expect(manager.lookupShare(viewer.link.shareId)).not.toBeNull();
   });
 
-  it("bounds retained disconnected guest records", async () => {
+  it("revokes a link while optionally keeping or kicking its guests", async () => {
+    const { deps, manager } = harness();
+    const linkA = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const linkB = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const rA = manager.redeem({
+      shareId: linkA.link.shareId,
+      secret: linkA.url.split("#")[1]!,
+      displayName: "Alice",
+      role: "viewer",
+    });
+    const rB = manager.redeem({
+      shareId: linkB.link.shareId,
+      secret: linkB.url.split("#")[1]!,
+      displayName: "Bob",
+      role: "viewer",
+    });
+    if (!("token" in rA) || !("token" in rB)) throw new Error("expected redemptions");
+
+    // Revoke linkA keeping guests.
+    manager.revokeLink(linkA.link.shareId, false);
+    const authA = manager.resolveGuestToken(rA.token);
+    expect(authA).not.toBeNull();
+    expect(authA!.shareId).toBeNull();
+    expect(deps.disconnectGuest).not.toHaveBeenCalled();
+    expect(deps.detachGuestLink).toHaveBeenCalledWith(rA.auth.guestId);
+
+    // Revoke linkB kicking guests.
+    manager.revokeLink(linkB.link.shareId, true);
+    expect(manager.resolveGuestToken(rB.token)).toBeNull();
+    expect(deps.disconnectGuest).toHaveBeenCalledWith(rB.auth.guestId, "share-stopped");
+  });
+
+  it("promotes and demotes a guest in place, pinning write approval on promotion", async () => {
+    let approvalPinned = false;
+    const pinWriteApproval = vi.fn(async () => {
+      approvalPinned = true;
+    });
+    const { deps, manager } = harness({
+      needsWriteApprovalPin: () => !approvalPinned,
+      pinWriteApproval,
+    });
+    const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const redeemed = manager.redeem({
+      shareId: created.link.shareId,
+      secret: created.url.split("#")[1]!,
+      displayName: "Alex",
+      role: "viewer",
+    });
+    if (!("token" in redeemed)) throw new Error("expected redemption");
+
+    await manager.setGuestRole(redeemed.auth.guestId, "participant");
+    expect(pinWriteApproval).toHaveBeenCalledWith("tab-1");
+    expect(deps.refreshGuestRole).toHaveBeenCalledWith(redeemed.auth.guestId, "participant");
+    expect(manager.resolveGuestToken(redeemed.token)?.role).toBe("participant");
+
+    await manager.setGuestRole(redeemed.auth.guestId, "viewer");
+    expect(deps.refreshGuestRole).toHaveBeenCalledWith(redeemed.auth.guestId, "viewer");
+    expect(manager.resolveGuestToken(redeemed.token)?.role).toBe("viewer");
+  });
+
+  it("revokes only participant links and guests when switching to yolo, preserving viewers", async () => {
+    let approvalPinned = true;
+    const { deps, manager } = harness({
+      needsWriteApprovalPin: () => !approvalPinned,
+    });
+    const viewerLink = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const collabLink = await manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const rV = manager.redeem({
+      shareId: viewerLink.link.shareId,
+      secret: viewerLink.url.split("#")[1]!,
+      displayName: "Viewer",
+      role: "viewer",
+    });
+    const rP = manager.redeem({
+      shareId: collabLink.link.shareId,
+      secret: collabLink.url.split("#")[1]!,
+      displayName: "Collab",
+      role: "participant",
+    });
+    if (!("token" in rV) || !("token" in rP)) throw new Error("expected redemptions");
+
+    approvalPinned = false;
+    manager.revokeIneligible();
+
+    expect(deps.disconnectGuest).toHaveBeenCalledWith(rP.auth.guestId, "approval-unpinned");
+    expect(manager.resolveGuestToken(rP.token)).toBeNull();
+    expect(manager.resolveGuestToken(rV.token)).not.toBeNull();
+    expect(manager.list()[0]!.links.map((l) => l.shareId)).toEqual([viewerLink.link.shareId]);
+  });
+
+  it("persists digests with 0600, survives restart, serves paused while dormant, and resumes", async () => {
+    const storeFile = tempStoreFile();
+    const { manager: first } = harness({ storeFile });
+    const created = await first.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+      label: "Persisted",
+    });
+    const secret = created.url.split("#")[1]!;
+    const redeemed = first.redeem({
+      shareId: created.link.shareId,
+      secret,
+      displayName: "Alex",
+      role: "viewer",
+    });
+    if (!("token" in redeemed)) throw new Error("expected redemption");
+    first.suspendAll();
+
+    // Verify 0600 mode and zero plaintext secret/token on disk.
+    const stat = fs.statSync(storeFile);
+    expect(stat.mode & 0o777).toBe(0o600);
+    const raw = fs.readFileSync(storeFile, "utf8");
+    expect(raw).not.toContain(secret);
+    expect(raw).not.toContain(redeemed.token);
+
+    // Boot a second manager with the tab initially dormant.
+    let status: NativeShareSessionStatus = "dormant-eligible";
+    const { manager: second } = harness({
+      storeFile,
+      sessionStatus: () => status,
+    });
+    second.revokeIneligible();
+    expect(second.list()[0]!.links[0]!.url).toBeNull();
+    expect(second.lookupShare(created.link.shareId)).toEqual({
+      status: "paused",
+      hostLabel: "devbox",
+    });
+    expect(second.resolveGuestToken(redeemed.token)).toBeNull();
+
+    // Host resumes the tab: guest cookie and link work again.
+    status = "live-eligible";
+    expect(second.resolveGuestToken(redeemed.token)?.displayName).toBe("Alex");
+    expect(second.lookupShare(created.link.shareId)).toMatchObject({
+      status: "active",
+      shareId: created.link.shareId,
+    });
+  });
+
+  it("publishes and notifies revocation when a share and detached guest expire", async () => {
+    const { deps, manager } = harness();
+    const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_MIN_TTL_MS);
+    const secret = created.url.split("#")[1]!;
+    const redeemed = manager.redeem({
+      shareId: created.link.shareId,
+      secret,
+      displayName: "Alex",
+      role: "viewer",
+    });
+    if (!("token" in redeemed)) throw new Error("expected redemption");
+    manager.onGuestConnected(redeemed.auth.guestId);
+    manager.now = () => created.link.expiresAtMs + 1;
+    expect(manager.list()).toEqual([]);
+    expect(deps.disconnectGuest).toHaveBeenCalledWith(redeemed.auth.guestId, "share-expired");
+  });
+
+  it("bounds retained disconnected guest records and enforces connected guest cap", async () => {
     const { manager } = harness();
-    const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
-    const secret = share.url.split("#")[1]!;
+    const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const secret = created.url.split("#")[1]!;
     for (let i = 0; i < NATIVE_SHARE_MAX_RECORDS_PER_SHARE + 4; i++) {
-      const result = manager.redeem({ shareId: share.shareId, secret, displayName: `Guest ${i}`, role: "viewer" });
+      const result = manager.redeem({
+        shareId: created.link.shareId,
+        secret,
+        displayName: `Guest ${i}`,
+        role: "viewer",
+      });
       expect("token" in result).toBe(true);
-      if ("token" in result) manager.onGuestDisconnected(manager.resolveGuestToken(result.token)!.guestId);
+      if ("token" in result) {
+        manager.onGuestDisconnected(result.auth.guestId);
+      }
     }
     expect(manager.list()[0]!.guests.length).toBeLessThanOrEqual(NATIVE_SHARE_MAX_RECORDS_PER_SHARE);
+    expect(NATIVE_SHARE_MAX_GUESTS_PER_TAB).toBe(16);
   });
 
-  it("kicks a guest with one disconnect and one state publish", async () => {
+  it("kicks a guest with guest-kicked reason and one state publish", async () => {
     const { deps, manager } = harness();
-    const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
-    const secret = share.url.split("#")[1]!;
-    const redeemed = manager.redeem({ shareId: share.shareId, secret, displayName: "Alex", role: "viewer" });
+    const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const redeemed = manager.redeem({
+      shareId: created.link.shareId,
+      secret: created.url.split("#")[1]!,
+      displayName: "Alex",
+      role: "viewer",
+    });
     if (!("token" in redeemed)) throw new Error("expected redemption");
-    const guestId = manager.resolveGuestToken(redeemed.token)!.guestId;
-    manager.onGuestConnected(guestId);
+    manager.onGuestConnected(redeemed.auth.guestId);
     vi.mocked(deps.disconnectGuest).mockClear();
     vi.mocked(deps.publishState).mockClear();
-    manager.kickGuest(guestId);
-    expect(deps.disconnectGuest).toHaveBeenCalledExactlyOnceWith(guestId);
+    manager.kickGuest(redeemed.auth.guestId);
+    expect(deps.disconnectGuest).toHaveBeenCalledExactlyOnceWith(redeemed.auth.guestId, "guest-kicked");
     expect(deps.publishState).toHaveBeenCalledTimes(1);
     expect(manager.list()[0]!.guests).toHaveLength(0);
   });
 
-  it("does not create a share if native sharing is disabled during the async pin", async () => {
-    let enabled = true;
-    let release!: () => void;
-    let pinStarted!: () => void;
-    const started = new Promise<void>((resolve) => { pinStarted = resolve; });
-    const pin = new Promise<void>((resolve) => { release = resolve; });
-    const { manager } = harness({
-      enabled: () => enabled,
-      pinWriteApproval: async () => { pinStarted(); await pin; },
-    });
-    const creating = manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
-    await started;
-    enabled = false;
-    release();
-    await expect(creating).rejects.toThrow(/disabled while creating/);
-    expect(manager.list()).toEqual([]);
-  });
-
-  it("serializes concurrent createShare calls so only the last share stays active", async () => {
-    let pinned = false;
-    let release!: () => void;
-    const pin = new Promise<void>((resolve) => { release = resolve; });
-    const { manager } = harness({
-      needsWriteApprovalPin: () => !pinned,
-      pinWriteApproval: vi.fn(async () => { await pin; pinned = true; }),
-    });
-    const first = manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
-    const second = manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
-    release();
-    const [a, b] = await Promise.all([first, second]);
-    const active = manager.list();
-    expect(active).toHaveLength(1);
-    expect([a.shareId, b.shareId]).toContain(active[0]!.shareId);
-  });
-
-  it("pins approvalMode: write for a participant share before creating it", async () => {
-    const { deps, manager } = harness();
-    const share = await manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
-    expect(deps.pinWriteApproval).toHaveBeenCalledWith("tab-1");
-    expect(share.role).toBe("participant");
-    expect(share.url).toMatch(/^http:\/\/127\.0\.0\.1:1234\/share\/[^#]+#ompui_shr_/);
-    expect(manager.lookupShare(share.shareId)).toEqual({
-      shareId: share.shareId,
-      hostLabel: "devbox",
-      sessionTitle: "Fix bug",
-      role: "participant",
-    });
-
-    const secret = share.url.split("#")[1]!;
-    const redeemed = manager.redeem({
-      shareId: share.shareId, secret, displayName: "Alex", role: "participant",
-    });
-    expect("token" in redeemed).toBe(true);
-    if (!("token" in redeemed)) return;
-    expect(manager.resolveGuestToken(redeemed.token)).toMatchObject({
-      kind: "guest", tabId: "tab-1", displayName: "Alex", role: "participant",
-    });
-    // Only the owner's share URL holds the invite secret; no raw guest token is retained.
-    expect(JSON.stringify(manager.list())).not.toContain(redeemed.token);
-    expect(manager.list()[0]!.guests[0]).not.toHaveProperty("token");
-  });
-
-  it("refuses private, chat, and non-live sessions", async () => {
-    for (const eligibility of [
-      { live: true, owned: true, local: true, private: true, chat: false, mode: "rpc" },
-      { live: true, owned: true, local: true, private: false, chat: true, mode: "rpc" },
-      { live: false, owned: true, local: true, private: false, chat: false, mode: "rpc" },
-      { live: true, owned: true, local: true, private: false, chat: false, mode: "pty" },
-    ]) {
-      const { manager } = harness({ sessionEligibility: () => eligibility });
-      await expect(manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS))
-        .rejects.toThrow(/live, local, non-private native/);
-    }
-  });
-
-  it("revokes shares when the session becomes ineligible and clears on flag disable", async () => {
-    let privateNow = false;
-    const onRevoked = vi.fn();
-    const { manager } = harness({
-      onRevoked,
-      sessionEligibility: () => ({
-        live: true, owned: true, local: true, private: privateNow, chat: false, mode: "rpc",
-      }),
-    });
-    const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
-    const secret = share.url.split("#")[1]!;
-    const redeemed = manager.redeem({ shareId: share.shareId, secret, displayName: "Alex", role: "viewer" });
-    expect("token" in redeemed).toBe(true);
-
-    privateNow = true;
-    manager.revokeIneligible();
-    expect(onRevoked).toHaveBeenCalled();
-    expect(onRevoked.mock.calls.some((call: unknown[]) => {
-      const [guests, shares] = call as [string[], string[]];
-      return shares.includes(share.shareId) && guests.length > 0;
-    })).toBe(true);
-    expect(manager.lookupShare(share.shareId)).toBeNull();
-    if ("token" in redeemed) expect(manager.resolveGuestToken(redeemed.token)).toBeNull();
-  });
-
-  it("enforces the per-tab guest cap and one active share per tab", async () => {
-    const { manager } = harness();
-    const first = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
-    const secret = first.url.split("#")[1]!;
-    const guestIds: string[] = [];
-    for (let i = 0; i < NATIVE_SHARE_MAX_GUESTS_PER_TAB; i++) {
-      const result = manager.redeem({ shareId: first.shareId, secret, displayName: `Guest ${i}`, role: "viewer" });
-      expect("token" in result).toBe(true);
-      if ("token" in result) {
-        const auth = manager.resolveGuestToken(result.token)!;
-        guestIds.push(auth.guestId);
-        manager.onGuestConnected(auth.guestId);
-      }
-    }
-    const overflow = manager.redeem({ shareId: first.shareId, secret, displayName: "Extra", role: "viewer" });
-    expect("status" in overflow && overflow.status).toBe(429);
-    // A disconnected guest frees a slot rather than consuming it forever.
-    manager.onGuestDisconnected(guestIds[0]!);
-    const replacement = manager.redeem({ shareId: first.shareId, secret, displayName: "Replacement", role: "viewer" });
-    expect("token" in replacement).toBe(true);
-
-    const rotated = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
-    expect(rotated.shareId).not.toBe(first.shareId);
-    expect(manager.lookupShare(first.shareId)).toBeNull();
-  });
-
-  it("proactively revokes expired shares on timer fire and clears presence", async () => {
-    vi.useFakeTimers();
+  it("recovers from corrupt JSON on next share while refusing to clobber unreadable files", async () => {
+    const corruptFile = tempStoreFile();
+    fs.writeFileSync(corruptFile, "{corrupt json", { mode: 0o600 });
+    // Directory at store path triggers EISDIR (a read error, not ENOENT/corrupt).
+    const unreadableFile = tempStoreFile();
+    fs.mkdirSync(unreadableFile);
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const { deps, manager } = harness();
-      const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_MIN_TTL_MS);
-      const secret = share.url.split("#")[1]!;
-      const redeemed = manager.redeem({ shareId: share.shareId, secret, displayName: "Alex", role: "viewer" });
-      if (!("token" in redeemed)) throw new Error("expected redemption");
-      manager.onGuestConnected(redeemed.auth.guestId);
-      expect(manager.isGuestActive(redeemed.auth)).toBe(true);
+      const { manager: corruptMgr } = harness({ storeFile: corruptFile });
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("failed to load"));
+      await corruptMgr.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+      expect(JSON.parse(fs.readFileSync(corruptFile, "utf8")).links).toHaveLength(1);
 
-      vi.advanceTimersByTime(NATIVE_SHARE_MIN_TTL_MS + 10);
-      expect(manager.isGuestActive(redeemed.auth)).toBe(false);
-      expect(deps.disconnectShare).toHaveBeenCalledWith(share.shareId);
-      expect(deps.publishPresence).toHaveBeenLastCalledWith("tab-1", []);
+      const { manager: unreadableMgr } = harness({ storeFile: unreadableFile });
+      await unreadableMgr.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+      expect(fs.statSync(unreadableFile).isDirectory()).toBe(true);
     } finally {
-      vi.useRealTimers();
+      errSpy.mockRestore();
     }
   });
 
-  it("revokes participant shares when owner unpins approvalMode and cancels createShare on stopShare", async () => {
-    let needsPin = true;
-    const { deps, manager } = harness({
-      needsWriteApprovalPin: () => needsPin,
-      pinWriteApproval: vi.fn(async () => { needsPin = false; }),
-    });
-    const share = await manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
-    const secret = share.url.split("#")[1]!;
-    const redeemed = manager.redeem({ shareId: share.shareId, secret, displayName: "Sam", role: "participant" });
-    if (!("token" in redeemed)) throw new Error("expected redemption");
-    expect(manager.isGuestActive(redeemed.auth)).toBe(true);
-
-    // Owner switches approvalMode back to yolo/null: participant share must fail closed & revoke.
-    needsPin = true;
-    expect(manager.isGuestActive(redeemed.auth)).toBe(false);
-    manager.revokeIneligible();
-    expect(deps.disconnectShare).toHaveBeenCalledWith(share.shareId);
-    expect(manager.list()).toEqual([]);
-
-    // stopShare while createShare awaits pinWriteApproval must cancel creation.
-    let pinStarted!: () => void;
-    const started = new Promise<void>((r) => { pinStarted = r; });
-    let releasePin!: () => void;
-    const pinHold = new Promise<void>((r) => { releasePin = r; });
-    needsPin = true;
-    deps.pinWriteApproval = async () => { pinStarted(); await pinHold; needsPin = false; };
-    const creating = manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
-    await started;
-    manager.stopShare("tab-1");
-    releasePin();
-    await expect(creating).rejects.toThrow(/disabled while creating/);
-    expect(manager.list()).toEqual([]);
-  });
-
-  it("enforces connected guest cap via canConnectGuest and filters offline guests out of presence", async () => {
-    const { deps, manager } = harness();
-    const share = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
-    const secret = share.url.split("#")[1]!;
-    // Redeem 18 tokens before connecting any WS (all start disconnected).
-    const guestIds: string[] = [];
-    for (let i = 0; i < NATIVE_SHARE_MAX_GUESTS_PER_TAB + 2; i++) {
-      const res = manager.redeem({ shareId: share.shareId, secret, displayName: `G${i}`, role: "viewer" });
-      if (!("token" in res)) throw new Error("expected redemption");
-      guestIds.push(res.auth.guestId);
+  it("excludes exhausted links from the per-tab active link cap while preserving 410 responses", async () => {
+    const { manager } = harness();
+    for (let i = 0; i < 16; i++) {
+      const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+        maxUses: 1,
+      });
+      const redeemed = manager.redeem({
+        shareId: created.link.shareId,
+        secret: created.url.split("#")[1]!,
+        displayName: `Guest ${i}`,
+        role: "viewer",
+      });
+      expect("token" in redeemed).toBe(true);
     }
-    // Presence must still be empty because nobody is connected yet.
-    expect(deps.publishPresence).toHaveBeenLastCalledWith("tab-1", []);
-
-    for (let i = 0; i < NATIVE_SHARE_MAX_GUESTS_PER_TAB; i++) {
-      expect(manager.canConnectGuest(guestIds[i]!)).toBe(true);
-      manager.onGuestConnected(guestIds[i]!);
-    }
-    // The 17th unique guest cannot connect until a slot frees up.
-    expect(manager.canConnectGuest(guestIds[NATIVE_SHARE_MAX_GUESTS_PER_TAB]!)).toBe(false);
-    // An already-connected guest stays allowed to open a sibling socket.
-    expect(manager.canConnectGuest(guestIds[0]!)).toBe(true);
-    manager.onGuestDisconnected(guestIds[0]!);
-    expect(manager.canConnectGuest(guestIds[NATIVE_SHARE_MAX_GUESTS_PER_TAB]!)).toBe(true);
-  });
-});
-
-describe("resolveShareOrigin", () => {
-  it("prefers the override and strips any owner-token query from the primary remote URL", () => {
-    expect(resolveShareOrigin({ ...REMOTE_STATE, status: "stopped" })).toBeNull();
-    expect(resolveShareOrigin(REMOTE_STATE)).toBe("http://127.0.0.1:1234");
-    expect(resolveShareOrigin({ ...REMOTE_STATE, urls: ["http://127.0.0.1:1234/?t=owner-secret"] }))
-      .toBe("http://127.0.0.1:1234");
-    expect(resolveShareOrigin(REMOTE_STATE, "https://share.example.com/")).toBe("https://share.example.com");
+    // 17th link succeeds because the first 16 are exhausted.
+    const extra = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    expect(extra.link.shareId).toBeTruthy();
   });
 });

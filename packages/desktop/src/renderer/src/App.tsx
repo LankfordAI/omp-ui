@@ -1,4 +1,4 @@
-import { createElement, lazy, Suspense, useEffect, useRef, type ComponentType, type ReactNode } from "react";
+import { createElement, lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
 import type { NativeSharePresenceEntry } from "@omp-ui/core/native-share";
 import { AppFeedback } from "./components/AppFeedback";
@@ -338,6 +338,21 @@ function Welcome() {
   );
 }
 
+function guestRevokedMessage(reason: string): string {
+  switch (reason) {
+    case "guest-kicked":
+      return "You were removed from this shared session by the host.";
+    case "share-stopped":
+      return "The host stopped sharing this session.";
+    case "share-expired":
+      return "Your access to this shared session has expired.";
+    case "approval-unpinned":
+      return "Collaborate access ended because the host changed the session's approval policy.";
+    default:
+      return "This shared session is no longer available. Ask the host for a new invite link.";
+  }
+}
+
 /** Chrome-minimal shell for a browser guest viewing one shared native session. */
 function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.getState>["state"]>["guestSession"] }) {
   const guestSession = guest!;
@@ -346,6 +361,23 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const title = useStore((s) => tabTitle(s.state, tabId));
   const presence = useStore((s) => s.nativeSharePresence[tabId]) ?? EMPTY_PRESENCE;
   const pendingApproval = useStore((s) => s.rpc[tabId]?.approvalPrompt !== null && s.rpc[tabId]?.approvalPrompt !== undefined);
+  const guestRevokedReason = useStore((s) => s.guestRevokedReason);
+  const prevRoleRef = useRef(guestSession.role);
+  const [roleNotice, setRoleNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (prevRoleRef.current !== guestSession.role) {
+      prevRoleRef.current = guestSession.role;
+      setRoleNotice(
+        guestSession.role === "viewer"
+          ? "Your access changed to View-only."
+          : "You can now collaborate in this session.",
+      );
+      const timer = window.setTimeout(() => setRoleNotice(null), 5000);
+      return () => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [guestSession.role]);
 
   useEffect(() => {
     setTabPainting(tabId, true);
@@ -377,25 +409,50 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
       <header className="flex min-h-11 shrink-0 items-center gap-3 border-b border-line chrome-void px-4">
         <span className="min-w-0 truncate text-sm font-semibold text-ink">{title ?? "Shared session"}</span>
         <span className="text-xs text-ink-mid">{guestSession.hostLabel}</span>
-        <Chip tone={guestSession.role === "viewer" ? "copper" : "signal"}>
-          {guestSession.role === "viewer" ? "View-only" : `Collaborating as ${guestSession.displayName}`}
-        </Chip>
+        {guestRevokedReason === null && (
+          <Chip tone={guestSession.role === "viewer" ? "copper" : "signal"}>
+            {guestSession.role === "viewer" ? "View-only" : `Collaborating as ${guestSession.displayName}`}
+          </Chip>
+        )}
         <span className="min-w-0 flex-1" />
-        <div className="flex items-center gap-1.5">
-          {presence.map((p) => (
-            <Chip key={p.guestId} mono title={`${p.displayName} (${p.role})`}>{p.displayName}</Chip>
-          ))}
-        </div>
+        {guestRevokedReason === null && (
+          <div className="flex items-center gap-1.5">
+            {presence.map((p) => (
+              <Chip key={p.guestId} mono title={`${p.displayName} (${p.role})`}>{p.displayName}</Chip>
+            ))}
+          </div>
+        )}
       </header>
       <div className="relative min-h-0 flex-1" data-tab-id={tabId}>
-        {guestSession.role === "participant" && pendingApproval && (
-          <p role="status" className="absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink-mid">
-            Waiting on the host to approve a tool action.
-          </p>
+        {guestRevokedReason !== null ? (
+          <div className="flex h-full items-center justify-center p-6">
+            <div
+              role="alert"
+              className="w-full max-w-md rounded-xl border border-line bg-raised p-6 text-center shadow-lg"
+            >
+              <Chip tone="copper" className="mb-3">Access ended</Chip>
+              <h1 className="text-base font-semibold text-ink">Shared session ended</h1>
+              <p className="mt-2 text-sm text-ink-mid">{guestRevokedMessage(guestRevokedReason)}</p>
+              <p className="mt-3 text-xs text-ink-lo">Host: {guestSession.hostLabel}</p>
+            </div>
+          </div>
+        ) : (
+          <>
+            {roleNotice && (
+              <p role="status" className="absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink">
+                {roleNotice}
+              </p>
+            )}
+            {guestSession.role === "participant" && pendingApproval && (
+              <p role="status" className="absolute top-10 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink-mid">
+                Waiting on the host to approve a tool action.
+              </p>
+            )}
+            <AndroidBackTab.Provider value={tabId}>
+              <Deferred><RpcTab tabId={tabId} active /></Deferred>
+            </AndroidBackTab.Provider>
+          </>
         )}
-        <AndroidBackTab.Provider value={tabId}>
-          <Deferred><RpcTab tabId={tabId} active /></Deferred>
-        </AndroidBackTab.Provider>
       </div>
       <TooltipLayer />
       <ImageViewerHost />

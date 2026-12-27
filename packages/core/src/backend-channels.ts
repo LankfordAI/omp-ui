@@ -155,9 +155,11 @@ import type {
 import type { NotificationCue } from "./notification-cue";
 import type { RpcFrame } from "./rpc/codec";
 import type {
+  NativeShareCreateOptions,
+  NativeShareCreateResult,
   NativeSharePresenceEntry,
   NativeShareRole,
-  NativeShareSummary,
+  NativeShareTabSummary,
 } from "./native-share";
 import type {
   FleetAuditEntry,
@@ -412,6 +414,7 @@ import {
   customizationsInstallSkillsShCodec,
   customizationsRemoveLocalSkillCodec,
   customizationsSkillshareActionCodec,
+  nativeShareCreateOptionsCodec,
 } from "./backend-arg-codecs";
 import type {
   CustomizationsBrowseGithubMcpRequest,
@@ -2633,13 +2636,30 @@ export const BACKEND_CHANNELS = {
     channel: "collab:link",
     ...request<[tabId: string, view: boolean], string>([str(), bool()]),
   },
-  /** Creates an in-memory native share link for one live, non-private native Owned session. */
+  /** Creates a native share link for one live, non-private native Owned session. */
   nativeShareCreate: {
     channel: "native-share:create",
-    ...request<[tabId: string, role: NativeShareRole, ttlMs: number], NativeShareSummary>([
+    ...request<
+      [tabId: string, role: NativeShareRole, ttlMs: number, opts?: NativeShareCreateOptions],
+      NativeShareCreateResult
+    >([
       str(),
       oneOf("viewer", "participant"),
       num(),
+      trailingOptional(nativeShareCreateOptionsCodec),
+    ]),
+  },
+  /** Revokes one invite link, optionally kicking guests who joined via it. */
+  nativeShareRevokeLink: {
+    channel: "native-share:revokeLink",
+    ...request<[shareId: string, removeGuests: boolean], void>([str(), bool()]),
+  },
+  /** Promotes or demotes a guest in place (pins write approval when promoting to participant). */
+  nativeShareSetGuestRole: {
+    channel: "native-share:setGuestRole",
+    ...request<[guestId: string, role: NativeShareRole], void>([
+      str(),
+      oneOf("viewer", "participant"),
     ]),
   },
   /** Stops every share on a tab and disconnects its guests. */
@@ -2655,12 +2675,12 @@ export const BACKEND_CHANNELS = {
   /** Lists active shares on this host (owner only). */
   nativeShareList: {
     channel: "native-share:list",
-    ...request<[], NativeShareSummary[]>([]),
+    ...request<[], NativeShareTabSummary[]>([]),
   },
   /** Active share summaries changed; owner only. */
   onNativeShareState: {
     channel: "native-share:state",
-    ...event<[shares: NativeShareSummary[]]>(),
+    ...event<[tabs: NativeShareTabSummary[]]>(),
   },
   /** Connected guests for one shared tab changed. */
   onNativeSharePresence: {

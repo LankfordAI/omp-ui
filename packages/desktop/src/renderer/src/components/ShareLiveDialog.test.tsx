@@ -18,6 +18,8 @@ const backendMock = {
   ),
   onCollabChanged: vi.fn(),
   nativeShareCreate: vi.fn(async () => null),
+  nativeShareRevokeLink: vi.fn(async () => {}),
+  nativeShareSetGuestRole: vi.fn(async () => {}),
   nativeShareStop: vi.fn(async () => {}),
   nativeShareKick: vi.fn(async () => {}),
   nativeShareList: vi.fn(async () => []),
@@ -243,5 +245,69 @@ describe("ShareLiveDialog native share routing", () => {
     expect(text()).toContain("Share live session");
     expect(text()).not.toContain("Live sharing needs a terminal tab");
     expect(text()).toContain("non-private");
+  });
+
+  it("renders multiple active links, persisted link hint, selective revoke prompt, and guest role switcher", async () => {
+    useStore.setState({
+      state: eligibleState(),
+      remote: {
+        status: "listening", enabled: true, bind: "localhost", port: 1234,
+        tlsMode: "off", tlsFingerprint: null, advertiseLan: false, token: "t",
+        hasPassword: false, urls: ["http://127.0.0.1:1234/"], tokenUrls: [],
+        webBundleMissing: false, error: null,
+      },
+      tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
+      nativeShares: [
+        {
+          tabId: TAB,
+          links: [
+            {
+              shareId: "s-live",
+              tabId: TAB,
+              role: "viewer",
+              label: "Design review",
+              url: "http://127.0.0.1:1234/share/s-live#sec",
+              maxUses: 5,
+              usesCount: 1,
+              createdAtMs: Date.now() - 1000,
+              expiresAtMs: Date.now() + 3600_000,
+            },
+            {
+              shareId: "s-restored",
+              tabId: TAB,
+              role: "participant",
+              label: "Restored link",
+              url: null,
+              maxUses: null,
+              usesCount: 2,
+              createdAtMs: Date.now() - 5000,
+              expiresAtMs: Date.now() + 3600_000,
+            },
+          ],
+          guests: [
+            {
+              guestId: "g-1",
+              shareId: "s-live",
+              tabId: TAB,
+              role: "viewer",
+              displayName: "Alex",
+              connected: true,
+              joinedAtMs: Date.now() - 500,
+              expiresAtMs: Date.now() + 3600_000,
+            },
+          ],
+        },
+      ],
+      shareLiveTab: TAB,
+      nativeShareDialogTab: TAB,
+    });
+    await render();
+    expect(text()).toContain("Active links (2)");
+    expect(text()).toContain("Design review");
+    expect(text()).toContain("1 / 5 uses");
+    expect(text()).toContain("Secret hidden after restart");
+    expect(text()).toContain("People with access (1)");
+    expect(text()).toContain("Alex");
+    expect(text()).toContain("Stop all sharing");
   });
 });

@@ -50,8 +50,9 @@ function renderConnectFailure(message: string): void {
  */
 function mountReconnectBanner(
   onStatus: (cb: (up: boolean) => void) => void,
-  onRevoked: (cb: () => void) => void,
+  onRevoked: (cb: (reason?: string) => void) => void,
   isGuestSession: () => boolean,
+  onGuestRevoked: (reason: string) => void,
   onResync: () => Promise<void>,
 ): void {
   const host = document.getElementById("remote-banner");
@@ -66,16 +67,16 @@ function mountReconnectBanner(
   // Browser setInterval, so a plain number — no Node timer handle in this bundle.
   let probe: number | undefined;
   let terminal = false;
-  const showEnded = (): void => {
+  const showEnded = (reason?: string): void => {
     terminal = true;
     clearInterval(probe);
     probe = undefined;
-    strip.style.display = "block";
     if (isGuestSession()) {
-      strip.textContent = WEB_COPY.guestSessionEnded;
-      strip.style.cursor = "default";
+      strip.style.display = "none";
+      onGuestRevoked(reason || "ended");
       return;
     }
+    strip.style.display = "block";
     strip.textContent = WEB_COPY.sessionEnded;
     strip.style.cursor = "pointer";
     strip.addEventListener(
@@ -106,7 +107,7 @@ function mountReconnectBanner(
           // The server is up but no longer accepts this credential — the password changed,
           // the token was regenerated, or the guest share was revoked/expired.
           if (res.status === 401) {
-            showEnded();
+            showEnded("unauthorized");
           }
         })
         .catch(() => {
@@ -144,6 +145,9 @@ async function boot(): Promise<void> {
     connection.onStatus,
     connection.onRevoked,
     () => latchedGuest || useStore.getState().state?.guestSession != null,
+    (reason) => {
+      useStore.getState().markGuestRevoked(reason);
+    },
     async () => {
       await useStore.getState().resyncAfterReconnect();
     },

@@ -17,38 +17,79 @@ export const NATIVE_SHARE_TOKEN_PREFIX = "ompui_gst_";
 export const NATIVE_SHARE_PATH_PREFIX = "/share/";
 export const NATIVE_SHARE_REDEEM_PATH = "/share/redeem";
 export const NATIVE_SHARE_DEFAULT_TTL_MS = 4 * 60 * 60 * 1000;
-export const NATIVE_SHARE_MAX_TTL_MS = 24 * 60 * 60 * 1000;
+export const NATIVE_SHARE_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const NATIVE_SHARE_MAX_LINKS_PER_TAB = 16;
+export const NATIVE_SHARE_LABEL_MAX = 64;
+export const NATIVE_SHARE_MAX_USES_LIMIT = 1000;
 export const NATIVE_SHARE_MAX_GUESTS_PER_TAB = 16;
-/** Cap on retained guest records per share, including disconnected ones. */
+/** Cap on retained guest records per tab, including disconnected ones. */
 export const NATIVE_SHARE_MAX_RECORDS_PER_SHARE = 64;
 /** Maximum concurrent WebSockets one redeemed guest token may hold open. */
 export const NATIVE_SHARE_MAX_SOCKETS_PER_GUEST = 4;
 export const NATIVE_SHARE_MIN_TTL_MS = 60 * 1000;
 export const NATIVE_SHARE_DISPLAY_NAME_MAX = 48;
 
+export const NATIVE_SHARE_TTL_CHOICES = [
+  { label: "1h", ms: 60 * 60 * 1000 },
+  { label: "4h", ms: 4 * 60 * 60 * 1000 },
+  { label: "24h", ms: 24 * 60 * 60 * 1000 },
+  { label: "7d", ms: 7 * 24 * 60 * 60 * 1000 },
+  { label: "30d", ms: 30 * 24 * 60 * 60 * 1000 },
+] as const;
+
+export interface NativeShareCreateOptions {
+  label?: string;
+  /** null or omitted = unlimited uses; integer 1..1000 caps redemptions. */
+  maxUses?: number | null;
+}
+
 /** Identity a guest browser receives in `state:get` (never includes a token or secret). */
 export interface NativeShareGuestView {
   guestId: string;
-  shareId: string;
+  /** Originating link id; may be null if that link was revoked with keep-guests. */
+  shareId: string | null;
   tabId: string;
   role: NativeShareRole;
   displayName: string;
   hostLabel: string;
 }
 
-export interface NativeShareSummary {
+export interface NativeShareGuestSummary {
+  guestId: string;
+  /** Originating link id; may be null if that link was revoked with keep-guests. */
+  shareId: string | null;
+  tabId: string;
+  role: NativeShareRole;
+  displayName: string;
+  connected: boolean;
+  joinedAtMs: number;
+  expiresAtMs: number;
+}
+
+export interface NativeShareLinkSummary {
   shareId: string;
   tabId: string;
   role: NativeShareRole;
-  url: string;
+  label: string;
+  /** Non-null only for links created in the current process run; null after restart. */
+  url: string | null;
+  maxUses: number | null;
+  usesCount: number;
   createdAtMs: number;
   expiresAtMs: number;
-  guests: Array<{
-    guestId: string;
-    displayName: string;
-    connected: boolean;
-    joinedAtMs: number;
-  }>;
+}
+
+/** Per-tab aggregate published to the owner desktop renderer. */
+export interface NativeShareTabSummary {
+  tabId: string;
+  links: NativeShareLinkSummary[];
+  guests: NativeShareGuestSummary[];
+}
+
+export interface NativeShareCreateResult {
+  link: NativeShareLinkSummary;
+  /** Always non-null on creation so the dialog can copy and render a QR immediately. */
+  url: string;
 }
 
 export interface NativeSharePresenceEntry {
@@ -153,6 +194,27 @@ export function parseGuestDisplayName(value: unknown): string | null {
     if (code < 0x20 || code === 0x7f) return null;
   }
   return trimmed;
+}
+
+/** Validates an optional share link label: trimmed, 0..64 chars, no ASCII control chars. */
+export function parseShareLabel(value: unknown): string | null {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length > NATIVE_SHARE_LABEL_MAX) return null;
+  for (let i = 0; i < trimmed.length; i++) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return null;
+  }
+  return trimmed;
+}
+
+/** Validates an optional use cap: null/undefined (unlimited) or integer in 1..NATIVE_SHARE_MAX_USES_LIMIT. */
+export function parseShareMaxUses(value: unknown): number | null | "invalid" {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "number" || !Number.isInteger(value)) return "invalid";
+  if (value < 1 || value > NATIVE_SHARE_MAX_USES_LIMIT) return "invalid";
+  return value;
 }
 
 /**

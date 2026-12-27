@@ -25,7 +25,13 @@ import type {
 } from "@omp-ui/core/fleet";
 import type { FleetPullBranchOptions, FleetPullBranchResult, FleetSyncBaseMode } from "@omp-ui/core/fleet-git-sync";
 import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
-import type { NativeSharePresenceEntry, NativeShareRole, NativeShareSummary } from "@omp-ui/core/native-share";
+import type {
+  NativeShareCreateOptions,
+  NativeShareCreateResult,
+  NativeSharePresenceEntry,
+  NativeShareRole,
+  NativeShareTabSummary,
+} from "@omp-ui/core/native-share";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import type { SessionCommand } from "@omp-ui/core/session-command";
 import type { ProjectSettingsSectionId } from "../components/ProjectSettings";
@@ -1488,16 +1494,25 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   collab: Record<string, CollabTabView>;
   /** The tab whose Share-live dialog is open (issue #686); null = closed. */
   shareLiveTab: string | null;
-  nativeShares: NativeShareSummary[];
+  nativeShares: NativeShareTabSummary[];
   nativeSharePresence: Record<string, NativeSharePresenceEntry[]>;
   nativeShareDialogTab: string | null;
+  guestRevokedReason: string | null;
   openNativeShareDialog(tabId: string): void;
   closeNativeShareDialog(): void;
-  createNativeShare(tabId: string, role: NativeShareRole, ttlMs: number): Promise<NativeShareSummary | null>;
+  createNativeShare(
+    tabId: string,
+    role: NativeShareRole,
+    ttlMs: number,
+    opts?: NativeShareCreateOptions,
+  ): Promise<NativeShareCreateResult | null>;
+  revokeNativeShareLink(shareId: string, removeGuests: boolean): Promise<void>;
+  setNativeShareGuestRole(guestId: string, role: NativeShareRole): Promise<void>;
   stopNativeShare(tabId: string): Promise<void>;
   kickNativeShareGuest(guestId: string): Promise<void>;
-  replaceNativeShares(shares: NativeShareSummary[]): void;
+  replaceNativeShares(tabs: NativeShareTabSummary[]): void;
   replaceNativeSharePresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
+  markGuestRevoked(reason: string): void;
   /** The tab/access a first live share (issue #686) awaits privacy
    *  confirmation for; null = closed. */
   shareLiveConfirmTab: { tabId: string; access: CollabAccess } | null;

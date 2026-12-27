@@ -1080,4 +1080,25 @@ describe("native share dialog dismissal in the full App", () => {
     expect(useStore.getState().nativeShareDialogTab).toBeNull();
     expect(document.body.textContent).not.toContain("Remote access is off");
   });
+
+  it("renders the full-surface Access ended alert in GuestShell when guestRevokedReason is set", async () => {
+    useStore.setState({
+      state: backendState({
+        guestSession: {
+          guestId: "g-1",
+          shareId: "s-1",
+          tabId: "rpc",
+          role: "participant",
+          displayName: "Alex",
+          hostLabel: "devbox",
+        },
+      }),
+      guestRevokedReason: "guest-kicked",
+    });
+    renderApp();
+    await settleLazy();
+    expect(document.body.textContent).toContain("Access ended");
+    expect(document.body.textContent).toContain("You were removed from this shared session by the host.");
+    expect(document.body.textContent).toContain("devbox");
+  });
 });

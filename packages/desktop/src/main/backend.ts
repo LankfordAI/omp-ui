@@ -324,8 +324,10 @@ import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/
 import { NativeShareManager, resolveShareOrigin } from "./native-share-manager";
 import {
   sanitizeGuestRpcCommand,
+  type NativeShareCreateOptions,
   type NativeSharePresenceEntry,
-  type NativeShareSummary,
+  type NativeShareRole,
+  type NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
 import { normalizeProjectIconRaster } from "./project-icon-raster";
 import { HeadWatcherHub } from "./git-head-watchers";
@@ -1214,22 +1216,36 @@ export class MainBackend {
           mode: "rpc",
         };
       },
+      sessionStatus: (tabId) => {
+        const record = this.registry.findSession(tabId);
+        if (
+          record === undefined ||
+          record.mode !== "rpc-ui" ||
+          record.private === true ||
+          record.chat === true ||
+          record.movedTo !== null ||
+          record.settledAtMs !== null
+        ) {
+          return "ineligible";
+        }
+        const entry = this.sessions.liveEntry(tabId);
+        if (entry !== undefined && entry.kind === "rpc-ui") return "live-eligible";
+        return "dormant-eligible";
+      },
       needsWriteApprovalPin: (tabId) => {
         const record = this.registry.findSession(tabId);
         return record !== undefined && (record.approvalMode === null || record.approvalMode === "yolo");
       },
       pinWriteApproval: (tabId) => this.sessions.setSessionApprovalMode(tabId, "write"),
-      disconnectGuest: (guestId) => this.remote.disconnectGuest(guestId),
-      disconnectShare: (shareId) => this.remote.disconnectShare(shareId),
-      disconnectAllGuests: () => this.remote.disconnectAllGuests(),
-      onRevoked: (guestIds, shareIds) => {
-        for (const guestId of guestIds) this.remote.disconnectGuest(guestId);
-        for (const shareId of shareIds) this.remote.disconnectShare(shareId);
-      },
+      disconnectGuest: (guestId, reason) => this.remote.disconnectGuest(guestId, reason),
+      disconnectAllGuests: (reason) => this.remote.disconnectAllGuests(reason),
+      refreshGuestRole: (guestId, role) => this.remote.refreshGuestRole(guestId, role),
+      detachGuestLink: (guestId) => this.remote.detachGuestLink(guestId),
+      storeFile: path.join(path.dirname(registryFile), "native-shares.json"),
       // Active share summaries carry copyable `#secret` URLs: send only to the
       // local desktop renderer, never to remote/peer WS sinks.
-      publishState: (shares: NativeShareSummary[]) =>
-        this.sendToRenderers(CH.onNativeShareState, [shares]),
+      publishState: (tabs: NativeShareTabSummary[]) =>
+        this.sendToRenderers(CH.onNativeShareState, [tabs]),
       publishPresence: (tabId: string, guests: NativeSharePresenceEntry[]) =>
         this.send(CH.onNativeSharePresence, tabId, guests),
     });
@@ -1258,8 +1274,8 @@ export class MainBackend {
       }),
       setToken: (token) => this.registry.setSetting("remoteToken", token),
       send: (state) => {
-        if (state.status !== "listening") this.nativeShare.clearAll();
-        else this.nativeShare.revokeIneligible();
+        if (state.status !== "listening") this.nativeShare.suspendAll();
+        else this.nativeShare.resumeAll();
         // The remote port joins the browser pane's denied loopback ports (#531).
         this.sessions.setRemoteAccessPort(state.status === "listening" ? state.port : null);
         // The local window gets the full state (settings page reveals, copies,
@@ -3570,8 +3586,16 @@ export class MainBackend {
           this.sessions.collabShare(tabId, access),
         [CH.collabStop]: (tabId: string) => this.sessions.collabStop(tabId),
         [CH.collabLink]: (tabId: string, view: boolean) => this.sessions.collabLink(tabId, view),
-        [CH.nativeShareCreate]: (tabId: string, role: "viewer" | "participant", ttlMs: number) =>
-          this.nativeShare.createShare(tabId, role, ttlMs),
+        [CH.nativeShareCreate]: (
+          tabId: string,
+          role: NativeShareRole,
+          ttlMs: number,
+          opts?: NativeShareCreateOptions,
+        ) => this.nativeShare.createShare(tabId, role, ttlMs, opts),
+        [CH.nativeShareRevokeLink]: (shareId: string, removeGuests: boolean) =>
+          this.nativeShare.revokeLink(shareId, removeGuests),
+        [CH.nativeShareSetGuestRole]: (guestId: string, role: NativeShareRole) =>
+          this.nativeShare.setGuestRole(guestId, role),
         [CH.nativeShareStop]: (tabId: string) => this.nativeShare.stopShare(tabId),
         [CH.nativeShareKick]: (guestId: string) => this.nativeShare.kickGuest(guestId),
         [CH.nativeShareList]: () => this.nativeShare.list(),
@@ -3621,6 +3645,12 @@ export class MainBackend {
             throw new Error("Picking a Fleet project root folder is only available in the desktop app.");
           },
           [CH.nativeShareCreate]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareRevokeLink]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareSetGuestRole]: () => {
             throw new Error("Native session sharing can only be managed in the desktop app.");
           },
           [CH.nativeShareStop]: () => {
@@ -4686,7 +4716,7 @@ export class MainBackend {
     this.fleetTerminals.dispose();
     this.capabilitiesProbe.dispose();
     this.remoteInstances.stop();
-    this.nativeShare.clearAll();
+    this.nativeShare.suspendAll();
     void this.remote.stop();
     return Promise.allSettled([
       agentsSettled,
