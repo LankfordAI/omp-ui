@@ -3654,8 +3654,8 @@ export class MainBackend {
               reply && typeof reply.data === "object" && reply.data !== null
                 ? (reply.data as Record<string, unknown>)
                 : null;
-            if (reply?.success !== false && data?.removed !== false) {
-              const rawText = typeof data?.text === "string" ? data.text : item.rawText;
+            if (reply !== null && reply.success !== false && data?.removed === true) {
+              const rawText = typeof data.text === "string" ? data.text : item.rawText;
               const { text: afterPrefix } = splitGuestPromptPrefix(rawText);
               const { text: cleaned } = splitChatDigestContext(afterPrefix);
               const images = Array.isArray(data?.images)
@@ -6018,6 +6018,32 @@ export class MainBackend {
    * - Records queue ownership in `NativeShareQueueLedger` on accepted enqueues.
    */
   private async handleClientRpcSend(
+    tabId: string,
+    cmd: RpcFrame,
+    auth: ReturnType<typeof currentRemoteAuth>,
+  ): Promise<void> {
+    try {
+      await this.#dispatchClientRpcSend(tabId, cmd, auth);
+    } catch (err) {
+      const rec = cmd as Record<string, unknown>;
+      if (typeof rec.id === "string") {
+        const errorFrame: RpcFrame = {
+          type: "response",
+          id: rec.id,
+          command: typeof rec.type === "string" ? rec.type : "unknown",
+          success: false,
+          error: err instanceof Error ? err.message : "Failed to dispatch RPC command.",
+        };
+        if (auth?.kind === "guest") {
+          this.remote.sendToGuest(auth.guestId, CH.onRpcFrame, [tabId, errorFrame]);
+        } else {
+          this.send(CH.onRpcFrame, tabId, errorFrame);
+        }
+      }
+    }
+  }
+
+  async #dispatchClientRpcSend(
     tabId: string,
     cmd: RpcFrame,
     auth: ReturnType<typeof currentRemoteAuth>,

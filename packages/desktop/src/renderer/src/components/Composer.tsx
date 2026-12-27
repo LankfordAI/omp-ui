@@ -622,6 +622,8 @@ export const Composer = memo(function Composer({
 
   const editor = useRef<ComposerEditorHandle | null>(null);
   const filePicker = useRef<HTMLInputElement | null>(null);
+  /** Caches `gst_upl_*` handles by draft attachment object so retries never re-upload. */
+  const guestUploadCache = useRef(new WeakMap<object, string>());
   const composer = useRef<HTMLDivElement | null>(null);
   const palette = useRef<SlashPaletteHandle | null>(null);
   const mentionPalette = useRef<MentionPaletteHandle | null>(null);
@@ -1089,25 +1091,35 @@ export const Composer = memo(function Composer({
         try {
           const guestAttachmentIds: string[] = [];
           for (const img of savedImages) {
-            const handle = await backend.nativeShareUploadAttachment(tabId, {
-              kind: "image",
-              name: `image.${img.mimeType.split("/")[1] || "png"}`,
-              mimeType: img.mimeType,
-              dataBase64: img.data,
-            });
-            guestAttachmentIds.push(handle.uploadId);
+            let uploadId = guestUploadCache.current.get(img);
+            if (!uploadId) {
+              const handle = await backend.nativeShareUploadAttachment(tabId, {
+                kind: "image",
+                name: `image.${img.mimeType.split("/")[1] || "png"}`,
+                mimeType: img.mimeType,
+                dataBase64: img.data,
+              });
+              uploadId = handle.uploadId;
+              guestUploadCache.current.set(img, uploadId);
+            }
+            guestAttachmentIds.push(uploadId);
           }
           for (const doc of savedDocuments) {
-            if (typeof doc.data !== "string" || doc.data.length === 0) {
-              throw new Error(`Could not upload "${doc.name}": file bytes unavailable.`);
+            let uploadId = guestUploadCache.current.get(doc);
+            if (!uploadId) {
+              if (typeof doc.data !== "string" || doc.data.length === 0) {
+                throw new Error(`Could not upload "${doc.name}": file bytes unavailable.`);
+              }
+              const handle = await backend.nativeShareUploadAttachment(tabId, {
+                kind: "file",
+                name: doc.name,
+                mimeType: doc.mimeType,
+                dataBase64: doc.data,
+              });
+              uploadId = handle.uploadId;
+              guestUploadCache.current.set(doc, uploadId);
             }
-            const handle = await backend.nativeShareUploadAttachment(tabId, {
-              kind: "file",
-              name: doc.name,
-              mimeType: doc.mimeType,
-              dataBase64: doc.data,
-            });
-            guestAttachmentIds.push(handle.uploadId);
+            guestAttachmentIds.push(uploadId);
           }
           const guestAttachments = guestAttachmentIds.length > 0 ? { guestAttachmentIds } : undefined;
           const ok =
