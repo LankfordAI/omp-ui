@@ -160,7 +160,10 @@ export const Composer = memo(function Composer({
   const busy = useStore((s) => s.rpc[tabId]?.busy ?? false);
   const activeTurnKeywords = useStore((s) => s.rpc[tabId]?.activeTurnKeywords ?? NO_KEYWORDS);
   const commands = useStore((s) => s.rpc[tabId]?.commands ?? NO_COMMANDS);
+  const guestSession = useStore((s) => s.state?.guestSession ?? null);
+  const isGuest = guestSession !== null;
   const activeModel = useStore((s) => s.rpc[tabId]?.model ?? null);
+  const guestThinkingLevel = useStore((s) => findRecord(s.state, tabId)?.thinkingLevel ?? null);
   // The send button's context ring: same source and math as the gauge chip.
   const contextUsage = useStore((s) => {
     const rpc = s.rpc[tabId];
@@ -687,7 +690,7 @@ export const Composer = memo(function Composer({
   const completion = useMemo(() => slashCompletion(text, paletteCommands), [text, paletteCommands]);
   /** The exact slash draft a dismissal applies to — `dismissedFor` compares against it. */
   const paletteKey = text.startsWith("/") ? text.slice(1) : null;
-  const paletteOpen = !unavailable && completion !== null && paletteKey !== dismissedFor;
+  const paletteOpen = !isGuest && !unavailable && completion !== null && paletteKey !== dismissedFor;
   // The mention palette also serves slash drafts: omp's file-mentions
   // extractor runs on the raw text of anything that reaches the prompt
   // path — unadvertised slash lines verbatim, and arguments a command
@@ -697,7 +700,7 @@ export const Composer = memo(function Composer({
   // lead its word, and `/@x` has no boundary before it.
   const atQuery = inCode ? null : detectAtQuery(text, caret);
   const mentionKey = atQuery === null ? null : `${atQuery.start}:${atQuery.query}`;
-  const mentionOpen = !unavailable && mentionKey !== null && mentionKey !== mentionDismissedFor;
+  const mentionOpen = !isGuest && !unavailable && mentionKey !== null && mentionKey !== mentionDismissedFor;
   const agentAddresses = useAgentAddresses(tabId, active && mentionOpen && mentionOrigin !== null &&
     mentionOrigin === recordSessionId && !literal && !pendingAsk && !converting && moving === null && !recipient && !suspended);
   /**
@@ -716,6 +719,7 @@ export const Composer = memo(function Composer({
     text,
     caret,
     active:
+      !isGuest &&
       focused &&
       collapsed &&
       !compact &&
@@ -742,7 +746,7 @@ export const Composer = memo(function Composer({
     text,
     caret,
     active:
-      focused && collapsed && !unavailable && !converting && !paletteOpen && !mentionOpen && !inCode && !predictionFace,
+      !isGuest && focused && collapsed && !unavailable && !converting && !paletteOpen && !mentionOpen && !inCode && !predictionFace,
   });
   /**
    * omp reports vision support as `model.input` containing "image". A model
@@ -1005,6 +1009,39 @@ export const Composer = memo(function Composer({
         moving !== null
       )
         return;
+      if (isGuest) {
+        if (message.startsWith("/")) {
+          setPasteError("Slash commands are host-only in shared sessions.");
+          editor.current?.focus({ preventScroll: true });
+          return;
+        }
+        if (message.startsWith("!") && !leadingBangPasted) {
+          setPasteError("Shell commands are host-only in shared sessions.");
+          editor.current?.focus({ preventScroll: true });
+          return;
+        }
+        if (message === "") return;
+        if (history.current[history.current.length - 1] !== message) {
+          history.current.push(message);
+        }
+        recall.current = null;
+        setText("");
+        editor.current?.focus({ preventScroll: true });
+        try {
+          const ok =
+            route === "interrupt"
+              ? await abortAndPrompt(tabId, message)
+              : await sendPrompt(tabId, message, route === "at-reset" ? "prompt" : route);
+          if (!ok) {
+            setText((current) => (current === "" ? message : current));
+            setPasteError("Could not send message. Your access may have changed.");
+          }
+        } catch (err) {
+          setText((current) => (current === "" ? message : current));
+          setPasteError(displayMessage(err));
+        }
+        return;
+      }
       // #932: a held session starts no turn; the notice says why, and the
       // draft stays. Slash and bash commands still go out, and so does a side
       // question: it starts no turn on this session (#1233), like /btw today.
@@ -1878,7 +1915,9 @@ export const Composer = memo(function Composer({
     ? "Agent exited — resume to continue"
     : relaunching
       ? "Restarting advisor…"
-      : answering
+      : isGuest
+        ? `Message the session as ${guestSession.displayName}…`
+        : answering
         ? "Answer the question… · or choose an option above"
         : pendingAsk && !compact
           ? "Typing here skips the questions above and sends this message…"
@@ -1984,6 +2023,15 @@ export const Composer = memo(function Composer({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false);
       }}
       onDropCapture={(e) => {
+        if (isGuest) {
+          setDropping(false);
+          if (e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            setPasteError("Attachments are not supported for shared-session guests yet.");
+            editor.current?.focus({ preventScroll: true });
+          }
+          return;
+        }
         const artifact = parseArtifactDrag(e.dataTransfer.getData(ARTIFACT_DRAG_MIME));
         if (artifact !== null) {
           e.preventDefault(); setDropping(false);
@@ -2297,11 +2345,23 @@ export const Composer = memo(function Composer({
               }}
               onFocusChange={setFocused}
               onKeyDown={onKeyDown}
-              onPaste={(e) => void onPaste(e)}
+              onPaste={(e) => {
+                if (isGuest) {
+                  const hasFiles =
+                    e.clipboardData.files.length > 0 ||
+                    Array.from(e.clipboardData.items ?? []).some((item) => item.kind === "file");
+                  if (hasFiles) {
+                    e.preventDefault();
+                    setPasteError("Attachments are not supported for shared-session guests yet.");
+                  }
+                  return;
+                }
+                void onPaste(e);
+              }}
             />
           </div>
 
-          {doseMenuOpen && activeModel?.dosePresets !== undefined && (
+          {!isGuest && doseMenuOpen && activeModel?.dosePresets !== undefined && (
             <div
               className="animate-pop-up edge-lit absolute bottom-full right-0 z-30 mb-1 max-h-80 w-72 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-md border border-line-strong bg-overlay p-1"
               onKeyDown={(event) => {
@@ -2372,7 +2432,26 @@ export const Composer = memo(function Composer({
               </Menu>
             </div>
           )}
-          {!compact && (
+          {isGuest && (
+            <div className="flex items-center gap-2 px-2 pb-1.5 text-xs">
+              <span className="min-w-0 truncate text-ink-dim">
+                {[activeModel?.name ?? activeModel?.id ?? null, guestThinkingLevel].filter(Boolean).join(" · ") || "Shared session"}
+              </span>
+              <Chip mono tone="copper">Owner-approved Build</Chip>
+              <span className="min-w-0 flex-1" />
+              <ComposerActions
+                layout={compact ? "compact" : "desktop"}
+                atReset={undefined}
+                running={running}
+                isSlash={false}
+                canSend={canSend}
+                contextRing={null}
+                onSubmit={(route) => void submit(route)}
+                onAbort={() => void abortAgent(tabId)}
+              />
+            </div>
+          )}
+          {!isGuest && !compact && (
           <div className="flex items-center gap-1.5 px-2 pb-1.5 text-xs">
             <ComposerPlusMenu
               tabId={tabId}
@@ -2513,7 +2592,7 @@ export const Composer = memo(function Composer({
             />
           </div>
           )}
-          {compact && (
+          {!isGuest && compact && (
             <div className="flex min-h-11 items-center gap-1.5 px-1.5 pb-1.5">
               <AttachmentButton compact disabled={unavailable} label="Attach files" onClick={() => filePicker.current?.click()} />
               {/* Same exclusive slot in the compact row (issue #805). */}
@@ -2577,6 +2656,7 @@ export const Composer = memo(function Composer({
               />
             </div>
           )}
+          {!isGuest && (
           <input
             ref={filePicker}
             type="file"
@@ -2588,6 +2668,7 @@ export const Composer = memo(function Composer({
             className="sr-only"
             onChange={(event) => void pickFiles(event)}
           />
+          )}
         </div>
 
         {unconfirmedText !== null && (

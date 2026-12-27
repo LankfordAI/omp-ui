@@ -163,17 +163,21 @@ export class RemoteServerManager {
   disconnectPeer(peerId: string): void {
     this.#handle?.disconnectPeer(peerId);
   }
-  /** Immediately closes every WebSocket belonging to one guest with 4001. */
-  disconnectGuest(guestId: string): void {
-    this.#handle?.disconnectGuest(guestId);
+  /** Immediately closes every WebSocket belonging to one guest (4001 unless `reason === "going-away"`). */
+  disconnectGuest(guestId: string, reason?: string): void {
+    this.#handle?.disconnectGuest(guestId, reason);
   }
-  /** Immediately closes every WebSocket belonging to one share with 4001. */
-  disconnectShare(shareId: string): void {
-    this.#handle?.disconnectShare(shareId);
+  /** Immediately closes every WebSocket belonging to one share (4001 unless `reason === "going-away"`). */
+  disconnectShare(shareId: string, reason?: string): void {
+    this.#handle?.disconnectShare(shareId, reason);
   }
-  /** Immediately closes every guest WebSocket with 4001. */
-  disconnectAllGuests(): void {
-    this.#handle?.disconnectAllGuests();
+  /** Immediately closes every guest WebSocket (4001 unless `reason === "going-away"`). */
+  disconnectAllGuests(reason?: string): void {
+    this.#handle?.disconnectAllGuests(reason);
+  }
+  /** Updates live WS auth context for `guestId` and pushes a newly projected state frame. */
+  refreshGuestRole(guestId: string, role: "viewer" | "participant"): void {
+    this.#handle?.refreshGuestRole(guestId, role);
   }
 
   #queue(force: boolean): Promise<void> {
@@ -194,9 +198,9 @@ export class RemoteServerManager {
     this.#handle = null;
     this.#running = null;
     if (handle) {
-      // Revoke guest sockets with 4001 before graceful 1001 server shutdown so
-      // guest browsers see terminal revocation rather than looping reconnect.
-      handle.disconnectAllGuests();
+      // Close guest sockets with 1001 going-away on server stop/restart so
+      // persisted shares survive host restarts and Remote access toggles.
+      handle.disconnectAllGuests("going-away");
       await handle.close();
     }
   }

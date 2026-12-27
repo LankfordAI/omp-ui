@@ -12,6 +12,45 @@ function safeScriptJson(value: unknown): string {
 }
 
 /**
+ * Friendly HTML status page for inactive or paused share links.
+ * Uses the same dark card styling and strict CSP with no scripts.
+ */
+export function shareStatusPage(kind: "unavailable" | "paused", hostLabel?: string): string {
+  const isPaused = kind === "paused";
+  const badge = isPaused ? "Session paused" : "Link unavailable";
+  const heading = isPaused ? "This session is paused on the host" : "This share link is unavailable";
+  const hostText = hostLabel ? ` on ${escapeHtml(hostLabel)}` : "";
+  const body = isPaused
+    ? `The shared session${hostText} is currently paused. Refresh this page once the host resumes it.`
+    : "This link may have expired, reached its use limit, or been revoked by the host. Ask the host for a new invite link.";
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${badge} — omp-ui share</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { display:flex; align-items:center; justify-content:center; min-height:100dvh;
+         background:#0a0b0d; color:#c8d0da; font:14px/1.5 system-ui,sans-serif; padding:24px; }
+  .card { width:100%; max-width:24rem; }
+  h1 { font-size:18px; font-weight:600; color:#e6ebf2; margin-bottom:8px; }
+  p { font-size:13px; color:#8b95a3; line-height:1.5; }
+  .badge { display:inline-block; border:1px solid #2a3038; border-radius:999px;
+    padding:1px 8px; font-size:11px; color:#8b95a3; margin-bottom:12px; }
+</style>
+</head>
+<body>
+<div class="card" role="status">
+  <span class="badge">${badge}</span>
+  <h1>${heading}</h1>
+  <p>${body}</p>
+</div>
+</body>
+</html>`;
+}
+
+/**
  * Scanner-safe join page for one native share. GET is read-only: the invite
  * secret rides in the URL fragment (`#secret`), which browsers never send to
  * the server, so link unfurlers cannot consume or redeem a share.

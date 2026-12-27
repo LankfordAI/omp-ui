@@ -1,5 +1,10 @@
 import { isObject } from "./guards";
 import { APPROVAL_MODES } from "./approval";
+import {
+  parseShareLabel,
+  parseShareMaxUses,
+  type NativeShareCreateOptions,
+} from "./native-share";
 import { parseAgentCommand, parseAgentQuery } from "./agents/parse";
 import {
   SETTLED_RETENTION_MAX_DAYS,
@@ -2246,3 +2251,27 @@ export const hostToolPreferenceCodec = codec<HostToolPreference>(
   'one of "inherit", "enabled", "disabled"',
   isHostToolPreference,
 );
+
+export const nativeShareCreateOptionsCodec: ArgCodec<NativeShareCreateOptions> = {
+  expected: "a NativeShareCreateOptions object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a NativeShareCreateOptions object");
+    exactKeys(value, ["label", "maxUses"], path);
+    const out: NativeShareCreateOptions = {};
+    if (value.label !== undefined) {
+      const parsedLabel = parseShareLabel(value.label);
+      if (parsedLabel === null) {
+        return fail(`${path}.label`, "a share label (<= 64 chars, no control chars)");
+      }
+      out.label = parsedLabel;
+    }
+    if (value.maxUses !== undefined) {
+      const parsedMaxUses = parseShareMaxUses(value.maxUses);
+      if (parsedMaxUses === "invalid") {
+        return fail(`${path}.maxUses`, "null or an integer between 1 and 1000");
+      }
+      out.maxUses = parsedMaxUses;
+    }
+    return out;
+  },
+};

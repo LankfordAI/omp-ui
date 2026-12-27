@@ -462,4 +462,63 @@ describe("native share transport", () => {
     const res = await fetch(`http://127.0.0.1:${handle.port}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`);
     expect(res.status).toBe(401);
   });
+
+  it("refreshes guest role live over an open WS without disconnecting and serves 503 paused / 404 unavailable HTML", async () => {
+    const { base, handle, nativeShare, host } = await serve();
+    // 404 unavailable HTML for unknown share
+    const missing = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}unknown-id`);
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("content-type")).toContain("text/html");
+    expect(await missing.text()).toContain("This share link is unavailable");
+
+    // 503 paused HTML when lookupShare reports paused
+    const origLookup = nativeShare.lookupShare.bind(nativeShare);
+    nativeShare.lookupShare = () => ({ status: "paused", hostLabel: "devbox" });
+    const paused = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`);
+    expect(paused.status).toBe(503);
+    expect(await paused.text()).toContain("This session is paused on the host");
+    nativeShare.lookupShare = origLookup;
+
+    // Live role demotion & promotion on an open WS
+    const ws = await connectWs(`ws://${base.slice(7)}${REMOTE_WS_PATH}`, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`);
+    const nextState = (): Promise<unknown> =>
+      new Promise((resolve) => {
+        const onMsg = (data: WebSocket.RawData) => {
+          const parsed = JSON.parse(String(data));
+          if (parsed.ch === "state:changed") {
+            ws.off("message", onMsg);
+            resolve(parsed.args[0]);
+          }
+        };
+        ws.on("message", onMsg);
+      });
+
+    const demotedPromise = nextState();
+    handle.refreshGuestRole(GUEST.guestId, "viewer");
+    const demotedState = (await demotedPromise) as { guestSession: { role: string } };
+    expect(demotedState.guestSession.role).toBe("viewer");
+
+    // Prompt sent while demoted is silently dropped by authorizeGuestChannelTable
+    host.notifies.length = 0;
+    ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: [GUEST.tabId, { type: "prompt", message: "blocked" }] }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(host.notifies.filter((n) => n.ch === "rpc:send")).toHaveLength(0);
+
+    // Promote back to participant and verify prompt goes through
+    const promotedPromise = nextState();
+    handle.refreshGuestRole(GUEST.guestId, "participant");
+    const promotedState = (await promotedPromise) as { guestSession: { role: string } };
+    expect(promotedState.guestSession.role).toBe("participant");
+    ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: [GUEST.tabId, { type: "prompt", message: "allowed" }] }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(host.notifies.filter((n) => n.ch === "rpc:send")).toHaveLength(1);
+    ws.close();
+
+    // Clears stale guest cookie on 401 /healthz
+    const revokedHealth = await fetch(`${base}/healthz`, {
+      headers: { Cookie: `${NATIVE_SHARE_COOKIE}=stale-guest-token` },
+    });
+    expect(revokedHealth.status).toBe(401);
+    expect(revokedHealth.headers.get("set-cookie") ?? "").toContain(`${NATIVE_SHARE_COOKIE}=; Path=/; Max-Age=0`);
+  });
 });

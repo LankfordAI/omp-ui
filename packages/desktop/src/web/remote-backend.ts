@@ -28,7 +28,7 @@ export interface RemoteConnection {
   /** Reports reliable-connection transitions after the first pairing: false on every drop, true once both sockets are re-paired. */
   onStatus(cb: (up: boolean) => void): void;
   /** Fires once if the connection ends terminally (e.g., close code 4001 or healthz 401). */
-  onRevoked(cb: () => void): void;
+  onRevoked(cb: (reason?: string) => void): void;
 }
 
 export function connectRemoteBackend(): Promise<RemoteConnection> {
@@ -36,7 +36,7 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
     const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
     const listeners = new Map<string, Listener[]>();
     const statusCbs: Array<(up: boolean) => void> = [];
-    const revokedCbs: Array<() => void> = [];
+    const revokedCbs: Array<(reason?: string) => void> = [];
     let nextId = 1;
     // `settled` latches the one-time promise resolution; `up` is the current
     // reliable-connection truth so re-pairing fires exactly one status(true).
@@ -122,7 +122,7 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
       }
     };
 
-    const stop = (cause?: Error): void => {
+    const stop = (cause?: Error, closeReason?: string): void => {
       if (stopped) return;
       stopped = true;
       clearTimeout(openTimer);
@@ -149,7 +149,7 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
         up = false;
         for (const cb of statusCbs) cb(false);
       }
-      for (const cb of revokedCbs) cb();
+      for (const cb of revokedCbs) cb(closeReason);
     };
 
     /** Reliable loss after the first pairing: tear the pair down, then redial with backoff. */
@@ -338,7 +338,7 @@ export function connectRemoteBackend(): Promise<RemoteConnection> {
         // Pre-pairing failure or a revoked credential: stop for good. Anything
         // else after pairing is survivable — redial with backoff (issue #890).
         if (!settled || isCredentialClose(ev.code)) {
-          stop();
+          stop(undefined, ev.reason || undefined);
           return;
         }
         drop();

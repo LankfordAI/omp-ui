@@ -7,6 +7,10 @@ import {
   GUEST_READ_CHANNELS,
   authorizeGuestChannelTable,
   parseGuestDisplayName,
+  parseShareLabel,
+  parseShareMaxUses,
+  NATIVE_SHARE_MAX_TTL_MS,
+  NATIVE_SHARE_TTL_CHOICES,
   splitGuestPromptPrefix,
   projectStateForGuest,
   sanitizeGuestRpcCommand,
@@ -396,5 +400,29 @@ describe("projectStateForGuest", () => {
     expect(result.swarms).toEqual([]);
     expect(result.planReviews).toEqual([]);
     void vi;
+  });
+
+  it("validates share labels, maxUses, 30d TTL, and nullable shareId on guest views", () => {
+    expect(NATIVE_SHARE_MAX_TTL_MS).toBe(30 * 24 * 60 * 60 * 1000);
+    expect(NATIVE_SHARE_TTL_CHOICES.map((c) => c.label)).toEqual(["1h", "4h", "24h", "7d", "30d"]);
+
+    expect(parseShareLabel(undefined)).toBe("");
+    expect(parseShareLabel(null)).toBe("");
+    expect(parseShareLabel("  Design review  ")).toBe("Design review");
+    expect(parseShareLabel("a".repeat(65))).toBeNull();
+    expect(parseShareLabel("bad\nlabel")).toBeNull();
+    expect(parseShareLabel(123)).toBeNull();
+
+    expect(parseShareMaxUses(undefined)).toBeNull();
+    expect(parseShareMaxUses(null)).toBeNull();
+    expect(parseShareMaxUses(1)).toBe(1);
+    expect(parseShareMaxUses(1000)).toBe(1000);
+    expect(parseShareMaxUses(0)).toBe("invalid");
+    expect(parseShareMaxUses(1001)).toBe("invalid");
+    expect(parseShareMaxUses(1.5)).toBe("invalid");
+    expect(parseShareMaxUses("5")).toBe("invalid");
+
+    const detached = toGuestView({ ...GUEST, shareId: null });
+    expect(detached.shareId).toBeNull();
   });
 });
