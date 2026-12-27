@@ -80,7 +80,8 @@ export function CardHome({
   const isRepo = useStore(
     (s) => cwd !== undefined && !chat && s.branches[projectKey(instanceId, cwd)]?.repoRoot != null,
   );
-  const stats = useHostStats(instanceId, registered ? (cwd ?? null) : null, onScreen);
+  const isGuest = useStore((s) => s.state?.guestSession != null);
+  const stats = useHostStats(instanceId, registered ? (cwd ?? null) : null, onScreen && !isGuest);
   const changes = useBranchDiffStat(tabId, onScreen);
   const machine = instanceId === null ? "This computer" : (nickname ?? instanceId);
 
@@ -155,8 +156,10 @@ export function CardHome({
             )}
           </CardMenu>
         </div>
-        <MachineStats stats={stats} machine={instanceId === null ? "this computer" : machine} />
-        {registered && IS_ELECTRON && cwd !== undefined && (
+        {!isGuest && (
+          <MachineStats stats={stats} machine={instanceId === null ? "this computer" : machine} />
+        )}
+        {!isGuest && registered && IS_ELECTRON && cwd !== undefined && (
           <OpenInRow cwd={cwd} instanceId={instanceId} machine={machine} active={onScreen} />
         )}
       </CardSection>
@@ -227,7 +230,9 @@ export function CardHome({
         {pages.includes("swarm") &&
           pageRow("swarm", "Swarm", counts.swarmWaiting > 0 ? `${counts.swarmWaiting} waiting` : undefined, "copper")}
         {pageRow("btw", "Side questions", counts.sideQuestions > 0 ? `${counts.sideQuestions} answered` : undefined)}
-        <SessionDetailsRow tabId={tabId} onClick={() => onPage("session", "session")} />
+        {!isGuest && (
+          <SessionDetailsRow tabId={tabId} onClick={() => onPage("session", "session")} />
+        )}
       </CardSection>
     </div>
   );

@@ -3,6 +3,7 @@ import { APPROVAL_MODES } from "./approval";
 import {
   parseShareLabel,
   parseShareMaxUses,
+  type GuestUploadRequest,
   type NativeShareCreateOptions,
 } from "./native-share";
 import { parseAgentCommand, parseAgentQuery } from "./agents/parse";
@@ -2251,6 +2252,32 @@ export const hostToolPreferenceCodec = codec<HostToolPreference>(
   'one of "inherit", "enabled", "disabled"',
   isHostToolPreference,
 );
+
+export const guestUploadRequestCodec: ArgCodec<GuestUploadRequest> = {
+  expected: "a GuestUploadRequest object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a GuestUploadRequest object");
+    exactKeys(value, ["kind", "name", "mimeType", "dataBase64"], path);
+    if (value.kind !== "image" && value.kind !== "file") {
+      return fail(`${path}.kind`, '"image" or "file"');
+    }
+    if (typeof value.name !== "string" || value.name.length === 0 || value.name.length > 256) {
+      return fail(`${path}.name`, "a non-empty filename string (<= 256 chars)");
+    }
+    if (typeof value.mimeType !== "string" || value.mimeType.length > 128) {
+      return fail(`${path}.mimeType`, "a MIME type string (<= 128 chars)");
+    }
+    if (typeof value.dataBase64 !== "string" || value.dataBase64.length === 0) {
+      return fail(`${path}.dataBase64`, "a non-empty base64 string");
+    }
+    return {
+      kind: value.kind,
+      name: value.name,
+      mimeType: value.mimeType,
+      dataBase64: value.dataBase64,
+    };
+  },
+};
 
 export const nativeShareCreateOptionsCodec: ArgCodec<NativeShareCreateOptions> = {
   expected: "a NativeShareCreateOptions object",

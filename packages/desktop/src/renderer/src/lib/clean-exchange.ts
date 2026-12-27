@@ -265,6 +265,7 @@ function isPinnedItem(
     case "assistant":
     case "marker":
     case "user":
+    case "human-chat":
     case "councilLaunch":
       return false;
   }
@@ -303,6 +304,7 @@ function shownThinkingFor(item: AssistantItem, narrationEnabled: boolean): strin
 function itemTimestamp(item: RenderItem): number | undefined {
   switch (item.kind) {
     case "user":
+    case "human-chat":
     case "assistant":
     case "tool":
     case "marker":

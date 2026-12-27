@@ -75,7 +75,10 @@ export function SessionCard({
       ? s.state?.swarmEnabled === true
       : s.state?.remoteInstances.find((i) => i.id === owner.instanceId)?.swarmEnabled === true;
   });
-  const pages = PAGES.filter((page) => (page !== "plans" || !chat) && (page !== "swarm" || hasSwarm));
+  const isGuest = useStore((s) => s.state?.guestSession != null);
+  const pages = isGuest
+    ? PAGES.filter((page) => page === "todos" || page === "agents")
+    : PAGES.filter((page) => (page !== "plans" || !chat) && (page !== "swarm" || hasSwarm));
   const page = storedPage !== null && pages.includes(storedPage) ? storedPage : null;
   const onScreen = active && (docked || popover || sheet);
 

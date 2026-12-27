@@ -201,6 +201,7 @@ export type SessionParamsSlice = Pick<
   | "setFollowUpMode"
   | "promoteQueuedMessage"
   | "editQueuedMessage"
+  | "cancelQueuedMessage"
   | "setInterruptMode"
   | "setAutoCompaction"
   | "setFastMode"
@@ -872,12 +873,27 @@ export function createSessionParamsSlice(
       route === "follow_up" || route === "advisor_reply" || route === "stall_continue"
         ? "followUp"
         : "steer";
-    const imageFiles = images?.length ? await materializeImages(tabId, images) : undefined;
-    const wireMessage = promptWireText(tabId, message, images, docRefs, annotations, references, imageFiles, artifactReferences, refreshes);
-    const cmd = { type: "prompt" as const, message: wireMessage, streamingBehavior };
+    const isGuest = get().state?.guestSession != null;
+    const guestAttachmentIds = attachments?.guestAttachmentIds;
+    const imageFiles = !isGuest && images?.length ? await materializeImages(tabId, images) : undefined;
+    const wireMessage = isGuest
+      ? message
+      : promptWireText(tabId, message, images, docRefs, annotations, references, imageFiles, artifactReferences, refreshes);
+    const cmd = {
+      type: "prompt" as const,
+      message: wireMessage,
+      streamingBehavior,
+      ...(isGuest
+        ? guestAttachmentIds?.length
+          ? { guestAttachmentIds }
+          : {}
+        : images?.length
+          ? { images }
+          : {}),
+    };
     // `images` is omitted entirely when empty: omp's own client sends no key
     // rather than an empty array, and every byte here is on one JSON line.
-    const response = await m.runCommand(tabId, images?.length ? { ...cmd, images } : cmd);
+    const response = await m.runCommand(tabId, cmd);
     if (response !== null) {
       get().clearArtifactReferences(tabId, artifactReferences ?? []);
       get().clearArtifactRefreshes(tabId, refreshes ?? []);
@@ -891,6 +907,18 @@ export function createSessionParamsSlice(
   };
 
   const abortAgent = async (tabId: string): Promise<void> => {
+    const guestSession = get().state?.guestSession ?? null;
+    if (guestSession !== null) {
+      if (guestSession.role !== "participant") return;
+      try {
+        const drafts = await backend.nativeShareAbort(tabId);
+        get().applyRestoredDrafts(tabId, drafts);
+      } catch (err) {
+        get().reportError(err);
+      }
+      void get().refreshState(tabId);
+      return;
+    }
     const version = get().rpc[tabId]?.capabilities?.ompVersion ?? null;
     if (!supportsRestoreQueue(version)) {
       await m.runCommand(tabId, { type: "abort" });
@@ -952,15 +980,27 @@ export function createSessionParamsSlice(
     get().setInitialPrompt(tabId, message);
     advisorReplyWatcher.reset(tabId);
     stallContinueWatcher.reset(tabId);
+    const isGuest = get().state?.guestSession != null;
+    const guestAttachmentIds = attachments?.guestAttachmentIds;
     const type = "abort_and_prompt";
-    const imageFiles = images?.length ? await materializeImages(tabId, images) : undefined;
-    const wireMessage = promptWireText(tabId, message, images, docRefs, annotations, references, imageFiles, artifactReferences, refreshes);
+    const imageFiles = !isGuest && images?.length ? await materializeImages(tabId, images) : undefined;
+    const wireMessage = isGuest
+      ? message
+      : promptWireText(tabId, message, images, docRefs, annotations, references, imageFiles, artifactReferences, refreshes);
+    const cmd = {
+      type: type as "abort_and_prompt",
+      message: wireMessage,
+      ...(isGuest
+        ? guestAttachmentIds?.length
+          ? { guestAttachmentIds }
+          : {}
+        : images?.length
+          ? { images }
+          : {}),
+    };
     // The title shot rides the user message's `message_start` in the
     // reducer, same as `sendPrompt` (issue #795).
-    const response = await m.runCommand(
-      tabId,
-      images?.length ? { type, message: wireMessage, images } : { type, message: wireMessage },
-    );
+    const response = await m.runCommand(tabId, cmd);
     if (response !== null) {
       get().clearArtifactReferences(tabId, artifactReferences ?? []);
       get().clearArtifactRefreshes(tabId, refreshes ?? []);
@@ -1364,6 +1404,18 @@ export function createSessionParamsSlice(
       );
     if (boolField(data, "imagesDropped") === true)
       m.appendItem(tabId, noticeItem("queued messages returned to the draft without their images — they exceeded the transport limit", "info"));
+  };
+
+  const cancelQueuedMessage = async (
+    tabId: string,
+    message: string,
+    queue: "steering" | "followUp",
+  ): Promise<void> => {
+    const resp = await m.runCommand(tabId, { type: "remove_queued_message", message, queue });
+    if (resp === null) return;
+    if (boolField(respData(resp), "removed") !== true) {
+      void get().refreshState(tabId);
+    }
   };
 
   const setInterruptMode = async (tabId: string, mode: string): Promise<void> => {
@@ -4013,6 +4065,7 @@ export function createSessionParamsSlice(
     setFollowUpMode,
     promoteQueuedMessage,
     editQueuedMessage,
+    cancelQueuedMessage,
     setInterruptMode,
     setAutoCompaction,
     setFastMode,

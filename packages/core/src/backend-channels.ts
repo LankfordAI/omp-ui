@@ -155,9 +155,16 @@ import type {
 import type { NotificationCue } from "./notification-cue";
 import type { RpcFrame } from "./rpc/codec";
 import type {
+  GuestBranchDiff,
+  GuestBranchDiffStat,
+  GuestUploadHandle,
+  GuestUploadRequest,
+  NativeShareChatMessage,
   NativeShareCreateOptions,
   NativeShareCreateResult,
   NativeSharePresenceEntry,
+  NativeShareQueueOwners,
+  NativeShareRestoredDrafts,
   NativeShareRole,
   NativeShareTabSummary,
 } from "./native-share";
@@ -414,6 +421,7 @@ import {
   customizationsInstallSkillsShCodec,
   customizationsRemoveLocalSkillCodec,
   customizationsSkillshareActionCodec,
+  guestUploadRequestCodec,
   nativeShareCreateOptionsCodec,
 } from "./backend-arg-codecs";
 import type {
@@ -2682,10 +2690,101 @@ export const BACKEND_CHANNELS = {
     channel: "native-share:state",
     ...event<[tabs: NativeShareTabSummary[]]>(),
   },
+  /** Sends a human-only chat message on a shared tab (host or participant). */
+  nativeShareSendChat: {
+    channel: "native-share:sendChat",
+    ...request<[tabId: string, text: string], NativeShareChatMessage>([str(), str()]),
+  },
+  /** Fetches the in-memory human chat history for a shared tab. */
+  nativeShareGetChat: {
+    channel: "native-share:getChat",
+    ...request<[tabId: string], NativeShareChatMessage[]>([str()]),
+  },
+  /** Fetches per-sender queue ownership arrays for a shared tab. */
+  nativeShareGetQueueOwners: {
+    channel: "native-share:getQueueOwners",
+    ...request<[tabId: string], NativeShareQueueOwners>([str()]),
+  },
+  /** Participant-scoped abort: withdraws only the caller's queued items and aborts the turn. */
+  nativeShareAbort: {
+    channel: "native-share:abort",
+    ...request<[tabId: string], NativeShareRestoredDrafts>([str()]),
+  },
+  /** Uploads a session-scoped guest attachment and returns an opaque handle. */
+  nativeShareUploadAttachment: {
+    channel: "native-share:uploadAttachment",
+    ...request<[tabId: string, req: GuestUploadRequest], GuestUploadHandle>([
+      str(),
+      guestUploadRequestCodec,
+    ]),
+  },
+  /** Tab-scoped read-only branch diff for guests (redacts repoRoot). */
+  nativeShareDiff: {
+    channel: "native-share:diff",
+    ...request<[tabId: string], GuestBranchDiff>([str()]),
+  },
+  /** Tab-scoped read-only branch diff stats for guests. */
+  nativeShareDiffStat: {
+    channel: "native-share:diffStat",
+    ...request<[tabId: string], GuestBranchDiffStat>([str()]),
+  },
+  /** Tab-scoped read-only file line slice for diff expansion. */
+  nativeShareDiffFileLines: {
+    channel: "native-share:diffFileLines",
+    ...request<
+      [tabId: string, relPath: string, startLine: number, endLine: number],
+      BranchFileLines | null
+    >([str(), str(), num(), num()]),
+  },
+  /** Tab-scoped strictly confined text file read for guests (redacts absPath). */
+  nativeShareReadFile: {
+    channel: "native-share:readFile",
+    ...request<[tabId: string, filePath: string], ProjectFileReadResult>([str(), str()]),
+  },
+  /** Tab-scoped strictly confined media file read for guests (redacts absPath). */
+  nativeShareReadFileBytes: {
+    channel: "native-share:readFileBytes",
+    ...request<[tabId: string, filePath: string], ProjectFileBytesResult>([str(), str()]),
+  },
+  /** Tab-scoped strictly confined file existence check for markdown links. */
+  nativeShareCheckFiles: {
+    channel: "native-share:checkFiles",
+    ...request<[tabId: string, filePaths: string[]], string[]>([str(), arrayOf(str())]),
+  },
+  /** Tab-scoped project file listing for guest @file mentions. */
+  nativeShareListFiles: {
+    channel: "native-share:listFiles",
+    ...request<[tabId: string], string[]>([str()]),
+  },
   /** Connected guests for one shared tab changed. */
   onNativeSharePresence: {
     channel: "native-share:presence",
     ...event<[tabId: string, guests: NativeSharePresenceEntry[]]>(),
+  },
+  /** One human chat message was appended to a shared tab. */
+  onNativeShareChat: {
+    channel: "native-share:chat",
+    ...event<[tabId: string, message: NativeShareChatMessage]>(),
+  },
+  /** Unread human chat messages were delivered to the agent in a `<chat>` digest. */
+  onNativeShareChatDelivered: {
+    channel: "native-share:chatDelivered",
+    ...event<[tabId: string, messageIds: string[]]>(),
+  },
+  /** Per-sender queue ownership arrays updated for a shared tab. */
+  onNativeShareQueueOwners: {
+    channel: "native-share:queueOwners",
+    ...event<[tabId: string, owners: NativeShareQueueOwners]>(),
+  },
+  /** Branch/worktree diff changed for a shared tab (zero host paths emitted). */
+  onNativeShareDiffChanged: {
+    channel: "native-share:diffChanged",
+    ...event<[tabId: string]>(),
+  },
+  /** Unicast restored drafts delivered to one guest after host `abort_and_restore_queue`. */
+  onNativeShareRestoredDrafts: {
+    channel: "native-share:restoredDrafts",
+    ...event<[tabId: string, drafts: NativeShareRestoredDrafts]>(),
   },
   /** Per-tab Collab state changed; `null` means the tab stopped hosting. */
   onCollabChanged: {

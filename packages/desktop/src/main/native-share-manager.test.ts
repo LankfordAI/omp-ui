@@ -11,6 +11,7 @@ import {
 import type { RemoteState } from "@omp-ui/core/types";
 import {
   NativeShareManager,
+  classifyNativeShareSessionStatus,
   resolveShareOrigin,
   type NativeShareManagerDeps,
   type NativeShareSessionStatus,
@@ -77,6 +78,102 @@ function harness(patch: Partial<NativeShareManagerDeps> = {}) {
   };
   return { deps, manager: new NativeShareManager(deps) };
 }
+
+describe("classifyNativeShareSessionStatus (#1922)", () => {
+  it("treats freshly created sessions with movedTo omitted (undefined) as live-eligible", () => {
+    expect(
+      classifyNativeShareSessionStatus(
+        { mode: "rpc-ui", private: false, chat: false, settledAtMs: null },
+        "rpc-ui",
+      ),
+    ).toBe("live-eligible");
+    expect(
+      classifyNativeShareSessionStatus(
+        { mode: "rpc-ui", private: false, chat: false, movedTo: undefined, settledAtMs: null },
+        "rpc-ui",
+      ),
+    ).toBe("live-eligible");
+    expect(
+      classifyNativeShareSessionStatus(
+        { mode: "rpc-ui", private: false, chat: false, movedTo: null, settledAtMs: null },
+        undefined,
+      ),
+    ).toBe("dormant-eligible");
+  });
+
+  it("marks moved, settled, private, chat, or non-rpc-ui sessions ineligible", () => {
+    expect(
+      classifyNativeShareSessionStatus(
+        {
+          mode: "rpc-ui",
+          movedTo: { instanceId: "box", tabId: "t2", label: "box", movedAtMs: 1 },
+          settledAtMs: null,
+        },
+        "rpc-ui",
+      ),
+    ).toBe("ineligible");
+    expect(
+      classifyNativeShareSessionStatus(
+        { mode: "rpc-ui", movedTo: null, settledAtMs: 1_700_000_000_000 },
+        "rpc-ui",
+      ),
+    ).toBe("ineligible");
+    expect(
+      classifyNativeShareSessionStatus({ mode: "rpc-ui", private: true, settledAtMs: null }, "rpc-ui"),
+    ).toBe("ineligible");
+    expect(
+      classifyNativeShareSessionStatus({ mode: "rpc-ui", chat: true, settledAtMs: null }, "rpc-ui"),
+    ).toBe("ineligible");
+    expect(
+      classifyNativeShareSessionStatus({ mode: "pty", settledAtMs: null }, "pty"),
+    ).toBe("ineligible");
+    expect(classifyNativeShareSessionStatus(undefined, "rpc-ui")).toBe("ineligible");
+  });
+});
+
+describe("NativeShareManager chat digest ack-gated settlement", () => {
+  it("keeps unread chat messages recoverable when omp rejects a prompt and commits on accept", () => {
+    const delivered: string[][] = [];
+    const { manager } = harness({
+      publishChatDelivered: (_tabId, ids) => delivered.push(ids),
+    });
+    const m1 = manager.appendChatMessage("tab-1", { kind: "guest", id: "g1", name: "Alex" }, "check tests");
+    const peek1 = manager.peekUnreadChatDigest("tab-1");
+    expect(peek1?.messageIds).toEqual([m1.id]);
+
+    // While in-flight, a concurrent prompt does not duplicate the same digest.
+    manager.markChatDigestInFlight("tab-1", "cmd-1", peek1!.messageIds);
+    expect(manager.peekUnreadChatDigest("tab-1")).toBeNull();
+
+    // Rejection releases the message back to unread.
+    manager.settleChatDigest("tab-1", "cmd-1", false);
+    expect(delivered).toEqual([]);
+    const peek2 = manager.peekUnreadChatDigest("tab-1");
+    expect(peek2?.messageIds).toEqual([m1.id]);
+
+    // Acceptance commits delivery and publishes chatDelivered.
+    manager.markChatDigestInFlight("tab-1", "cmd-2", peek2!.messageIds);
+    manager.settleChatDigest("tab-1", "cmd-2", true);
+    expect(delivered).toEqual([[m1.id]]);
+    expect(manager.peekUnreadChatDigest("tab-1")).toBeNull();
+  });
+
+  it("releases stale in-flight digests after the 30s TTL if no response arrives", () => {
+    let clock = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const { manager } = harness();
+      const m1 = manager.appendChatMessage("tab-1", { kind: "guest", id: "g1", name: "Alex" }, "ping");
+      manager.markChatDigestInFlight("tab-1", "cmd-lost", [m1.id]);
+      expect(manager.peekUnreadChatDigest("tab-1")).toBeNull();
+
+      clock += 31_000;
+      expect(manager.peekUnreadChatDigest("tab-1")?.messageIds).toEqual([m1.id]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+});
 
 describe("NativeShareManager", () => {
   it("supports multiple concurrent links on one tab with labels and use caps", async () => {

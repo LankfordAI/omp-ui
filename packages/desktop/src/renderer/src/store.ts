@@ -831,6 +831,11 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onCollabChanged((tabId, state) => get().applyCollabState(tabId, state));
       backend.onNativeShareState?.((shares) => get().replaceNativeShares(shares));
       backend.onNativeSharePresence?.((tabId, guests) => get().replaceNativeSharePresence(tabId, guests));
+      backend.onNativeShareChat?.((tabId, msg) => get().appendNativeShareChat(tabId, msg));
+      backend.onNativeShareChatDelivered?.((tabId, ids) => get().markNativeShareChatDelivered(tabId, ids));
+      backend.onNativeShareQueueOwners?.((tabId, owners) => get().replaceNativeShareQueueOwners(tabId, owners));
+      backend.onNativeShareDiffChanged?.((tabId) => get().bumpGuestDiffRevision(tabId));
+      backend.onNativeShareRestoredDrafts?.((tabId, drafts) => get().applyRestoredDrafts(tabId, drafts));
       if (IS_ELECTRON) {
         void backend.nativeShareList?.()
           .then((shares) => get().replaceNativeShares(shares))

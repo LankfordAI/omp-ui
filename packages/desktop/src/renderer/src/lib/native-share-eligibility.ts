@@ -16,7 +16,16 @@ export function nativeShareEligibility(s: UiStore, tabId: string): NativeShareEl
   const tab = s.tabs.find((t) => t.tabId === tabId);
   if (!tab || tab.mode !== "rpc-ui" || tab.instanceId !== null) return { kind: "ineligible" };
   const record = s.state.projects.flatMap((g) => g.sessions).find((row) => row.tabId === tabId);
-  if (!record || record.private || record.chat || record.live !== "live") return { kind: "ineligible" };
+  if (
+    !record ||
+    record.private ||
+    record.chat ||
+    record.movedTo != null ||
+    record.settledAtMs != null ||
+    record.live !== "live"
+  ) {
+    return { kind: "ineligible" };
+  }
   if (s.remote.status !== "listening") return { kind: "remote-off" };
   return { kind: "ready" };
 }

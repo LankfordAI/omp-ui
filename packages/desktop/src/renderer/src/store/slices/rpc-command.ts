@@ -1085,6 +1085,23 @@ export function createRpcCommandSlice(
         m.patchRpc(tabId, {
           status: get().rpc[tabId]?.status === "running" ? "running" : "ready",
         });
+        const hasShare =
+          isGuest ||
+          (get().nativeSharePresence[tabId]?.length ?? 0) > 0 ||
+          get().nativeShares.some((s) => s.tabId === tabId);
+        if (hasShare) {
+          void Promise.all([
+            backend.nativeShareGetChat?.(tabId).catch(() => []),
+            backend.nativeShareGetQueueOwners?.(tabId).catch(() => null),
+          ]).then(([chatMessages, queueOwners]) => {
+            if (Array.isArray(chatMessages)) {
+              for (const msg of chatMessages) get().appendNativeShareChat(tabId, msg);
+            }
+            if (queueOwners) {
+              get().replaceNativeShareQueueOwners(tabId, queueOwners);
+            }
+          });
+        }
         // Boot reset the tab to fresh state before this ran, so a pending
         // gate on the record hydrates now instead of being clobbered.
         const bootedState = get().state ?? fetchedState;

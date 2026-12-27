@@ -120,18 +120,51 @@ async function directoryListing(absDir: string): Promise<string> {
  * reasons: a missing, moved, or unreadable file simply contributes nothing and
  * the mention stays literal — omp's exact behavior on the idle path.
  */
+export interface ResolveFileMentionsOptions {
+  /** Resolve realpaths and reject symlinks escaping `projectCwd` or `.git` segments. */
+  realpathConfine?: boolean;
+  /** Lowercased mention tokens to skip (e.g. `"omp"` and active participant names). */
+  skipNames?: ReadonlySet<string>;
+}
+
 export async function resolveFileMentions(
   projectCwd: string,
   message: string,
+  opts?: ResolveFileMentionsOptions,
 ): Promise<ResolvedMentionContext> {
+  const realpathConfine = opts?.realpathConfine === true;
+  const skipNames = opts?.skipNames;
   const root = path.resolve(projectCwd);
+  let rootReal = root;
+  if (realpathConfine) {
+    try {
+      rootReal = await fs.realpath(root);
+    } catch {
+      return { contextText: "", images: [] };
+    }
+  }
   const images: ImageAttachment[] = [];
   const blocks: { mention: string; body: string }[] = [];
 
   for (const mention of extractMentions(message)) {
+    if (skipNames && skipNames.has(mention.toLowerCase())) continue;
     const resolved = path.resolve(root, mention);
     // Confined to the project: absolute paths and `../` escapes stay literal.
     if (resolved !== root && !resolved.startsWith(root + path.sep)) continue;
+
+    if (realpathConfine) {
+      const relSegments = path.relative(root, resolved).split(path.sep);
+      if (relSegments.some((seg) => seg.toLowerCase() === ".git")) continue;
+      let targetReal: string;
+      try {
+        targetReal = await fs.realpath(resolved);
+      } catch {
+        continue;
+      }
+      if (targetReal !== rootReal && !targetReal.startsWith(rootReal + path.sep)) continue;
+      const realSegments = path.relative(rootReal, targetReal).split(path.sep);
+      if (realSegments.some((seg) => seg.toLowerCase() === ".git")) continue;
+    }
 
     let stat;
     try {

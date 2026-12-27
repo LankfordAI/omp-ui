@@ -31,7 +31,8 @@ export function SubagentView({
   const name = live?.name ?? live?.agent ?? agentKey;
   const status = live?.status ?? "settled";
   const notice = useSubagentControlNotice(tabId);
-  const controllable = subagentControllable(status);
+  const isGuest = useStore((s) => s.state?.guestSession != null);
+  const controllable = !isGuest && subagentControllable(status);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div

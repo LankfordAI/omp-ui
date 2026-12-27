@@ -124,6 +124,22 @@ export interface GuestSessionResolver {
 /** Request channels a guest may invoke on their own bound tab (verified against CH). */
 export const GUEST_READ_CHANNELS: ReadonlySet<string> = new Set([
   "plan:read",
+  "native-share:getChat",
+  "native-share:getQueueOwners",
+  "native-share:diff",
+  "native-share:diffStat",
+  "native-share:diffFileLines",
+  "native-share:readFile",
+  "native-share:readFileBytes",
+  "native-share:checkFiles",
+  "native-share:listFiles",
+]);
+
+/** Request channels only a participant guest may invoke on their own bound tab (verified against CH). */
+export const GUEST_PARTICIPANT_REQUEST_CHANNELS: ReadonlySet<string> = new Set([
+  "native-share:sendChat",
+  "native-share:uploadAttachment",
+  "native-share:abort",
 ]);
 
 /** Fire-and-forget notifies a guest may invoke on their own bound tab (verified against CH). */
@@ -140,6 +156,11 @@ export const GUEST_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "browser-pane:state",
   "browser-pane:frame",
   "native-share:presence",
+  "native-share:chat",
+  "native-share:chatDelivered",
+  "native-share:queueOwners",
+  "native-share:diffChanged",
+  "native-share:restoredDrafts",
 ]);
 
 /** Read-only RPC query command types both viewers and participants may send for transcript boot. */
@@ -149,6 +170,8 @@ export const GUEST_READ_RPC_TYPES: ReadonlySet<string> = new Set([
   "get_available_models",
   "get_available_commands",
   "get_session_stats",
+  "get_subagents",
+  "get_subagent_messages",
 ]);
 
 /** Mutating RPC command types a participant may send; everything else is owner-only. */
@@ -157,18 +180,113 @@ export const GUEST_PARTICIPANT_RPC_TYPES: ReadonlySet<string> = new Set([
   "follow_up",
   "steer",
   "abort",
-  "abort_and_restore_queue",
   "abort_and_prompt",
+  "remove_queued_message",
+  "promote_queued_message",
 ]);
 
 /** Alias kept for participant write-command checks. */
 export const GUEST_ALLOWED_RPC_TYPES: ReadonlySet<string> = GUEST_PARTICIPANT_RPC_TYPES;
 
-/** Incoming WebSocket frame byte cap for guest connections (1 MiB). */
-export const GUEST_MAX_FRAME_BYTES = 1024 * 1024;
+/** Incoming WebSocket frame byte cap for guest connections (8 MiB — fits one 5 MiB base64 upload + JSON overhead). */
+export const GUEST_MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
 /** Maximum message string length a participant may submit in one RPC command. */
 export const GUEST_MAX_MESSAGE_CHARS = 256 * 1024;
+
+export const NATIVE_SHARE_MAX_CHAT_MESSAGES = 200;
+export const NATIVE_SHARE_MAX_CHAT_CHARS = 16 * 1024;
+export const NATIVE_SHARE_DIGEST_MAX_MESSAGES = 25;
+export const NATIVE_SHARE_DIGEST_MAX_CHARS = 8 * 1024;
+
+export const GUEST_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
+export const GUEST_MAX_ATTACHMENTS_PER_PROMPT = 4;
+export const GUEST_MAX_SESSION_UPLOAD_BYTES = 50 * 1024 * 1024;
+export const GUEST_MAX_SESSION_UPLOAD_COUNT = 64;
+
+export const GUEST_ALLOWED_IMAGE_MIMES: ReadonlySet<string> = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+]);
+
+export const GUEST_ALLOWED_FILE_MIMES: ReadonlySet<string> = new Set([
+  "application/pdf",
+  "text/plain",
+  "text/markdown",
+  "text/csv",
+  "application/json",
+  "application/xml",
+  "text/xml",
+  "text/yaml",
+  "application/x-yaml",
+]);
+
+export const GUEST_UPLOAD_ID_RE = /^gst_upl_[A-Za-z0-9_-]{8,64}$/;
+
+export interface NativeShareChatMessage {
+  id: string;
+  tabId: string;
+  senderKind: "host" | "guest";
+  senderId: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+  deliveredToAgent: boolean;
+}
+
+export interface QueueEntryOwner {
+  senderKind: "host" | "guest";
+  senderId: string;
+  senderName: string;
+}
+
+export interface NativeShareQueueOwners {
+  steering: QueueEntryOwner[];
+  followUp: QueueEntryOwner[];
+}
+
+export interface NativeShareRestoredEntry {
+  text: string;
+  images: Array<{ type: "image"; data: string; mimeType: string }>;
+}
+
+export interface NativeShareRestoredDrafts {
+  steering: NativeShareRestoredEntry[];
+  followUp: NativeShareRestoredEntry[];
+  imagesDropped: boolean;
+  truncated: boolean;
+}
+
+export interface GuestBranchDiff {
+  branch: string | null;
+  baseRef: string | null;
+  mergeBase: string | null;
+  diff: string;
+  untracked: Array<{ path: string; text: string; binary: boolean }>;
+}
+
+export interface GuestBranchDiffStat {
+  added: number;
+  removed: number;
+  uncommittedFiles: number;
+}
+
+export interface GuestUploadRequest {
+  kind: "image" | "file";
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+export interface GuestUploadHandle {
+  uploadId: string;
+  kind: "image" | "file";
+  name: string;
+  mimeType: string;
+  size: number;
+}
 
 const GUEST_RPC_ID_MAX = 128;
 
@@ -264,13 +382,44 @@ export function sanitizeGuestRpcCommand(
   }
 
   if (GUEST_READ_RPC_TYPES.has(type)) {
+    if (type === "get_subagent_messages") {
+      if (typeof raw.subagentId !== "string" || raw.subagentId.length === 0 || raw.subagentId.length > 128) {
+        return null;
+      }
+      for (let i = 0; i < raw.subagentId.length; i++) {
+        const code = raw.subagentId.charCodeAt(i);
+        if (code < 0x20 || code === 0x7f) return null;
+      }
+      return id !== undefined
+        ? { type, id, subagentId: raw.subagentId }
+        : { type, subagentId: raw.subagentId };
+    }
     return id !== undefined ? { type, id } : { type };
   }
 
   if (role !== "participant") return null;
 
-  if (type === "abort" || type === "abort_and_restore_queue") {
+  if (type === "abort") {
     return id !== undefined ? { type, id } : { type };
+  }
+
+  if (type === "remove_queued_message") {
+    if (typeof raw.message !== "string" || raw.message.length === 0 || raw.message.length > GUEST_MAX_MESSAGE_CHARS) {
+      return null;
+    }
+    if (raw.queue !== "steering" && raw.queue !== "followUp") return null;
+    return id !== undefined
+      ? { type, id, message: raw.message, queue: raw.queue }
+      : { type, message: raw.message, queue: raw.queue };
+  }
+
+  if (type === "promote_queued_message") {
+    if (typeof raw.message !== "string" || raw.message.length === 0 || raw.message.length > GUEST_MAX_MESSAGE_CHARS) {
+      return null;
+    }
+    return id !== undefined
+      ? { type, id, message: raw.message }
+      : { type, message: raw.message };
   }
 
   if (
@@ -280,10 +429,30 @@ export function sanitizeGuestRpcCommand(
     type === "abort_and_prompt"
   ) {
     if (typeof raw.message !== "string") return null;
-    if (raw.message.trim().length === 0 || raw.message.length > GUEST_MAX_MESSAGE_CHARS) {
+    if (raw.message.length > GUEST_MAX_MESSAGE_CHARS) return null;
+
+    let guestAttachmentIds: string[] | undefined;
+    if (raw.guestAttachmentIds !== undefined) {
+      if (
+        !Array.isArray(raw.guestAttachmentIds) ||
+        raw.guestAttachmentIds.length === 0 ||
+        raw.guestAttachmentIds.length > GUEST_MAX_ATTACHMENTS_PER_PROMPT
+      ) {
+        return null;
+      }
+      const validated: string[] = [];
+      for (const item of raw.guestAttachmentIds) {
+        if (typeof item !== "string" || !GUEST_UPLOAD_ID_RE.test(item)) return null;
+        validated.push(item);
+      }
+      guestAttachmentIds = validated;
+    }
+
+    const hasText = raw.message.trim().length > 0;
+    if (!hasText && (!guestAttachmentIds || guestAttachmentIds.length === 0)) {
       return null;
     }
-    if (GUEST_FORBIDDEN_BRIDGE_COMMAND_RE.test(raw.message.trimStart())) {
+    if (hasText && GUEST_FORBIDDEN_BRIDGE_COMMAND_RE.test(raw.message.trimStart())) {
       return null;
     }
     const prefix = displayName ? `[From ${displayName}]\n` : "";
@@ -295,10 +464,309 @@ export function sanitizeGuestRpcCommand(
     if (type === "prompt" && (raw.streamingBehavior === "steer" || raw.streamingBehavior === "followUp")) {
       out.streamingBehavior = raw.streamingBehavior;
     }
+    if (guestAttachmentIds !== undefined) {
+      out.guestAttachmentIds = guestAttachmentIds;
+    }
     return out;
   }
 
   return null;
+}
+
+/**
+ * Formats up to the latest `NATIVE_SHARE_DIGEST_MAX_MESSAGES` unread human chat
+ * messages capped at `NATIVE_SHARE_DIGEST_MAX_CHARS` as `<chat>\n[Sender]: text\n</chat>`.
+ * Escapes any literal `</chat>` inside message bodies as `<\/chat>`.
+ */
+export function formatChatDigest(messages: readonly NativeShareChatMessage[]): string {
+  if (messages.length === 0) return "";
+  const escapedLines = messages.map((m) => {
+    const safeText = m.text.replace(/<\/chat>/gi, "<\\/chat>");
+    return `[${m.senderName}]: ${safeText}`;
+  });
+  const total = escapedLines.length;
+  const startIdx = Math.max(0, total - NATIVE_SHARE_DIGEST_MAX_MESSAGES);
+  let omitted = startIdx;
+  const kept: string[] = [];
+  let charBudget = NATIVE_SHARE_DIGEST_MAX_CHARS - "<chat>\n\n</chat>".length;
+
+  for (let i = total - 1; i >= startIdx; i--) {
+    const line = escapedLines[i]!;
+    const cost = line.length + (kept.length > 0 ? 1 : 0);
+    if (kept.length > 0 && cost > charBudget) {
+      omitted += i - startIdx + 1;
+      break;
+    }
+    if (kept.length === 0 && line.length > charBudget) {
+      kept.push(line.slice(0, Math.max(1, charBudget - 1)) + "…");
+      omitted += i - startIdx;
+      break;
+    }
+    kept.push(line);
+    charBudget -= cost;
+  }
+  kept.reverse();
+  const header = omitted > 0 ? `… ${omitted} earlier chat message${omitted === 1 ? "" : "s"} omitted\n` : "";
+  return `<chat>\n${header}${kept.join("\n")}\n</chat>`;
+}
+
+/**
+ * Peels a proven leading `<chat>\n…\n</chat>(?:\n\n|$)` block from user prompt text.
+ */
+export function splitChatDigestContext(text: string): {
+  digest: string | null;
+  messageCount: number;
+  text: string;
+} {
+  if (!text.startsWith("<chat>\n")) {
+    return { digest: null, messageCount: 0, text };
+  }
+  const closeIdx = text.indexOf("\n</chat>");
+  if (closeIdx === -1) {
+    return { digest: null, messageCount: 0, text };
+  }
+  const afterClose = closeIdx + "\n</chat>".length;
+  const next = text.slice(afterClose);
+  if (next !== "" && !next.startsWith("\n\n") && !next.startsWith("\n")) {
+    return { digest: null, messageCount: 0, text };
+  }
+  const body = text.slice("<chat>\n".length, closeIdx);
+  const lines = body.split("\n").filter((l) => l.startsWith("[") && l.includes("]: "));
+  const rest = next.startsWith("\n\n") ? next.slice(2) : next.startsWith("\n") ? next.slice(1) : "";
+  return {
+    digest: body,
+    messageCount: Math.max(1, lines.length),
+    text: rest,
+  };
+}
+
+const AGENT_MENTION_RE = /(?:^|[\s([{<"'`])@omp(?=$|[\s)\]}>.,;:!?"'`])/i;
+const LEADING_AGENT_MENTION_RE = /^\s*@omp(?:\s+|[,:]\s*)/i;
+
+/** True when `text` contains a boundary-preceded `@omp` mention (case-insensitive). */
+export function hasAgentMention(text: string): boolean {
+  return AGENT_MENTION_RE.test(text);
+}
+
+/** Strips a leading `@omp ` mention when routing a People-mode draft to the agent. */
+export function stripLeadingAgentMention(text: string): string {
+  const stripped = text.replace(LEADING_AGENT_MENTION_RE, "");
+  return stripped.trim().length > 0 ? stripped : text;
+}
+
+const ROUTING_SUFFIX_RE = /\[omp-ui attachment routing:[^\]]*\]/g;
+const DOC_PATH_ATTR_RE = /(<document\b[^>]*?\bpath=")([^"]+)(")/g;
+
+function basenameOfPath(p: string): string {
+  const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  return idx >= 0 ? p.slice(idx + 1) : p;
+}
+
+/** Redacts host absolute paths inside attachment routing hints and `<attached documents>` blocks. */
+export function redactGuestAttachmentPaths(text: string): string {
+  let out = text;
+  if (out.includes("[omp-ui attachment routing:")) {
+    out = out.replace(ROUTING_SUFFIX_RE, "[omp-ui attachment routing: upload://redacted]");
+  }
+  if (out.includes("<document ")) {
+    out = out.replace(DOC_PATH_ATTR_RE, (_m, pre: string, absPath: string, post: string) => {
+      return `${pre}upload://${basenameOfPath(absPath)}${post}`;
+    });
+  }
+  return out;
+}
+
+const SHARE_UPLOAD_PATH_RE = /(?:[A-Za-z]:)?[^\s"'`<>]*[/\\]omp-ui-share-uploads(?:-[A-Za-z0-9_-]+)?[/\\][^\s"'`<>]+/g;
+
+function redactGuestStringsDeep(value: unknown, depth = 0): unknown {
+  if (depth > 8) return value;
+  if (typeof value === "string") {
+    let out = redactGuestAttachmentPaths(value);
+    if (out.includes("omp-ui-share-uploads")) {
+      out = out.replace(SHARE_UPLOAD_PATH_RE, (m) => `upload://${basenameOfPath(m)}`);
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((item) => {
+      const r = redactGuestStringsDeep(item, depth + 1);
+      if (r !== item) changed = true;
+      return r;
+    });
+    return changed ? next : value;
+  }
+  if (value && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    let changed = false;
+    const next: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      const r = redactGuestStringsDeep(v, depth + 1);
+      if (r !== v) changed = true;
+      next[k] = r;
+    }
+    return changed ? next : value;
+  }
+  return value;
+}
+
+function redactMessageContent(content: unknown): unknown {
+  if (typeof content === "string") {
+    return redactGuestStringsDeep(content);
+  }
+  if (!Array.isArray(content)) return content;
+  let changed = false;
+  const next = content.map((block) => {
+    if (!block || typeof block !== "object") return block;
+    const rec = block as Record<string, unknown>;
+    if (rec.type === "text" && typeof rec.text === "string") {
+      const redacted = redactGuestStringsDeep(rec.text);
+      if (redacted !== rec.text) {
+        changed = true;
+        return { ...rec, text: redacted };
+      }
+    } else if (rec.type === "tool_use" || rec.type === "toolCall") {
+      const nextInput = redactGuestStringsDeep(rec.input);
+      const nextArgs = redactGuestStringsDeep(rec.arguments);
+      if (nextInput !== rec.input || nextArgs !== rec.arguments) {
+        changed = true;
+        return {
+          ...rec,
+          ...(rec.input !== undefined ? { input: nextInput } : {}),
+          ...(rec.arguments !== undefined ? { arguments: nextArgs } : {}),
+        };
+      }
+    } else if (rec.type === "tool_result") {
+      const nextSub = redactGuestStringsDeep(rec.content);
+      if (nextSub !== rec.content) {
+        changed = true;
+        return { ...rec, content: nextSub };
+      }
+    }
+    return block;
+  });
+  return changed ? next : content;
+}
+
+function redactMessageObject(msg: unknown): unknown {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
+  const rec = msg as Record<string, unknown>;
+  const nextContent = redactMessageContent(rec.content);
+  if (nextContent === rec.content) return msg;
+  return { ...rec, content: nextContent };
+}
+
+/**
+ * Projects an outbound `rpc:frame` for one guest recipient.
+ * Returns `null` when the frame must NOT be delivered to `recipientGuestId`,
+ * or the (possibly redacted) frame to send.
+ */
+export function projectGuestRpcFrame(
+  frame: unknown,
+  recipientGuestId: string,
+  rpcRequestOwner: (id: string) => string | null,
+): unknown | null {
+  if (!frame || typeof frame !== "object" || Array.isArray(frame)) return frame;
+  const rec = frame as Record<string, unknown>;
+  const type = rec.type;
+
+  if (type === "response") {
+    const command = rec.command;
+    if (command === "abort_and_restore_queue") {
+      return null;
+    }
+    if (command === "remove_queued_message") {
+      const id = typeof rec.id === "string" ? rec.id : null;
+      if (id === null || rpcRequestOwner(id) !== recipientGuestId) {
+        return null;
+      }
+      if (rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)) {
+        const data = rec.data as Record<string, unknown>;
+        if (typeof data.text === "string") {
+          const redacted = redactGuestAttachmentPaths(data.text);
+          if (redacted !== data.text) {
+            return { ...rec, data: { ...data, text: redacted } };
+          }
+        }
+      }
+      return frame;
+    }
+    if (command === "get_state" && rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)) {
+      const data = { ...(rec.data as Record<string, unknown>) };
+      delete data.sessionFile;
+      if (typeof data.sessionId === "string" && data.sessionId.length > 0) {
+        data.sessionId = "shared";
+      }
+      if (data.queuedMessages && typeof data.queuedMessages === "object") {
+        const q = data.queuedMessages as Record<string, unknown>;
+        data.queuedMessages = {
+          ...q,
+          steering: Array.isArray(q.steering)
+            ? q.steering.map((s) => (typeof s === "string" ? redactGuestAttachmentPaths(s) : s))
+            : q.steering,
+          followUp: Array.isArray(q.followUp)
+            ? q.followUp.map((s) => (typeof s === "string" ? redactGuestAttachmentPaths(s) : s))
+            : q.followUp,
+        };
+      }
+      return { ...rec, data };
+    }
+    if (
+      (command === "get_messages" || command === "get_subagent_messages") &&
+      rec.data &&
+      typeof rec.data === "object" &&
+      !Array.isArray(rec.data)
+    ) {
+      const data = rec.data as Record<string, unknown>;
+      if (Array.isArray(data.messages)) {
+        let changed = false;
+        const messages = data.messages.map((m) => {
+          const next = redactMessageObject(m);
+          if (next !== m) changed = true;
+          return next;
+        });
+        if (changed) {
+          return { ...rec, data: { ...data, messages } };
+        }
+      }
+      return frame;
+    }
+    return frame;
+  }
+
+  if (type === "message_start" || type === "message_end") {
+    const nextMsg = redactMessageObject(rec.message);
+    if (nextMsg !== rec.message) {
+      return { ...rec, message: nextMsg };
+    }
+    return frame;
+  }
+
+  if (type === "queue_update") {
+    let changed = false;
+    const steering = Array.isArray(rec.steering)
+      ? rec.steering.map((s) => {
+          if (typeof s !== "string") return s;
+          const r = redactGuestAttachmentPaths(s);
+          if (r !== s) changed = true;
+          return r;
+        })
+      : rec.steering;
+    const followUp = Array.isArray(rec.followUp)
+      ? rec.followUp.map((s) => {
+          if (typeof s !== "string") return s;
+          const r = redactGuestAttachmentPaths(s);
+          if (r !== s) changed = true;
+          return r;
+        })
+      : rec.followUp;
+    if (changed) {
+      return { ...rec, steering, followUp };
+    }
+    return frame;
+  }
+
+  return frame;
 }
 
 /** Allowlisted RPC command types for a guest role on their own tab. */
@@ -400,6 +868,16 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
       request[channel] = (...args) => {
         const auth = activeGuest();
         if (auth === null || args[0] !== auth.tabId) throw new Error("Forbidden");
+        return local(...args);
+      };
+      continue;
+    }
+    if (GUEST_PARTICIPANT_REQUEST_CHANNELS.has(channel)) {
+      request[channel] = (...args) => {
+        const auth = activeGuest();
+        if (auth === null || auth.role !== "participant" || args[0] !== auth.tabId) {
+          throw new Error("Forbidden");
+        }
         return local(...args);
       };
       continue;

@@ -139,8 +139,33 @@ describe("sanitizeGuestRpcCommand", () => {
       type: "abort_and_prompt",
       message: "[From Alex]\nstop and do X",
     });
-    expect(sanitizeGuestRpcCommand({ type: "abort_and_restore_queue", extra: true }, "participant")).toEqual({
-      type: "abort_and_restore_queue",
+    expect(sanitizeGuestRpcCommand({ type: "abort_and_restore_queue", extra: true }, "participant")).toBeNull();
+    expect(sanitizeGuestRpcCommand({ type: "get_subagent_messages", id: "2", subagentId: "sub-1" }, "viewer")).toEqual({
+      type: "get_subagent_messages",
+      id: "2",
+      subagentId: "sub-1",
+    });
+    expect(sanitizeGuestRpcCommand({ type: "remove_queued_message", id: "3", message: "hi", queue: "followUp" }, "participant", "Alex")).toEqual({
+      type: "remove_queued_message",
+      id: "3",
+      message: "hi",
+      queue: "followUp",
+    });
+    expect(sanitizeGuestRpcCommand({ type: "promote_queued_message", id: "4", message: "hi" }, "participant", "Alex")).toEqual({
+      type: "promote_queued_message",
+      id: "4",
+      message: "hi",
+    });
+    expect(
+      sanitizeGuestRpcCommand(
+        { type: "prompt", message: "", guestAttachmentIds: ["gst_upl_12345678"] },
+        "participant",
+        "Alex",
+      ),
+    ).toEqual({
+      type: "prompt",
+      message: "[From Alex]\n",
+      guestAttachmentIds: ["gst_upl_12345678"],
     });
   });
 

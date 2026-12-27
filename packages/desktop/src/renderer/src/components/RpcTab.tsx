@@ -392,7 +392,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
     cardPreviewWidth ?? sessionCardWidth,
     !compact && !columnTaken && !swarmStage && !planReviewOpen,
   );
-  const cardDocked = card.room && sessionCardPinned && !remoteSurface;
+  const cardDocked = card.room && sessionCardPinned && (!remoteSurface || isGuest);
   useLayoutEffect(() => {
     setSessionCardRoom(tabId, card.room);
   }, [tabId, card.room, setSessionCardRoom]);
@@ -840,11 +840,11 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
           )}
           </div>
           {!remoteSurface && rpc.browserOpen && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
-          {!remoteSurface && rpc.deviceOpen && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
-          {!remoteSurface && rpc.diffOpen && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
-          {!remoteSurface && rpc.editorOpen && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
+          {!remoteSurface && !isGuest && rpc.deviceOpen && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
+          {(!remoteSurface || isGuest) && rpc.diffOpen && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
+          {(!remoteSurface || isGuest) && rpc.editorOpen && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
         </div>
-        {!remoteSurface && <ConsoleDrawer tabId={tabId} />}
+        {!remoteSurface && !isGuest && <ConsoleDrawer tabId={tabId} />}
         {compact && !remoteSurface && active && (
           <Sheet
             open={surface === "browser-pane"}

@@ -586,10 +586,13 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
           return;
         }
 
-        if (!cwd) return;
+        const guest = useStore.getState().state?.guestSession != null;
+        if (!guest && !cwd) return;
         const requestedKind = previewKindForPath(filePath);
         if (isMediaPreviewKind(requestedKind)) {
-          const result = await backendFor(instanceId).readProjectFileBytes(cwd, filePath);
+          const result = guest
+            ? await backendFor(null).nativeShareReadFileBytes(tabId, filePath)
+            : await backendFor(instanceId).readProjectFileBytes(cwd!, filePath);
           if (result.ok) {
             const generated = createBlobPreview(result.metadata.data, result.metadata.mime);
             if (loadTokenRef.current[filePath] !== token) {
@@ -614,7 +617,9 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
           return;
         }
 
-        const result = await backendFor(instanceId).readProjectFile(cwd, filePath);
+        const result = guest
+          ? await backendFor(null).nativeShareReadFile(tabId, filePath)
+          : await backendFor(instanceId).readProjectFile(cwd!, filePath);
         if (loadTokenRef.current[filePath] !== token) return;
         if (!result.ok) {
           storeError(formatProjectTextError(result));
@@ -807,11 +812,12 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
       activePreviewMode === "preview");
   const showingTextSource = activeText !== null && !showingViewer;
   const activeIsLocal = activePath !== null && isLocalUri(activePath);
+  const isGuest = useStore((s) => s.state?.guestSession != null);
   const isLocalFile = activeReady?.scope === "local";
   const isOutsideProject = activeReady?.outsideProject === true;
   const isTextReadOnly =
     activeText !== null &&
-    (activeText.scope === "local" || (activeText.outsideProject && !activeText.editingUnlocked));
+    (isGuest || activeText.scope === "local" || (activeText.outsideProject && !activeText.editingUnlocked));
   const activeDirty =
     activeText !== null && activeText.content !== activeText.savedContent;
 
@@ -834,7 +840,7 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
 
   const handleSave = useCallback(
     async (forceOverwrite = false) => {
-      if (!cwd || !activePath || !showingTextSource) return;
+      if (isGuest || !cwd || !activePath || !showingTextSource) return;
       const cur = buffersRef.current[activePath];
       if (!cur || cur.status !== "ready" || cur.kind !== "text") return;
       if (cur.scope === "local" || cur.saving) return;
