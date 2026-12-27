@@ -479,7 +479,7 @@ describe("native share transport", () => {
     nativeShare.lookupShare = () => ({ status: "paused", hostLabel: "devbox" });
     const paused = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`);
     expect(paused.status).toBe(503);
-    expect(await paused.text()).toContain("Session sleeping — waiting for host to resume");
+    expect(await paused.text()).toContain("Session hibernated — waiting for host to resume");
     nativeShare.lookupShare = origLookup;
 
     // Live role demotion & promotion on an open WS

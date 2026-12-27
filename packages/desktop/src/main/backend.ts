@@ -6450,9 +6450,10 @@ export class MainBackend {
                       ],
                     ],
                   );
-                  if (Array.isArray(attached) && typeof attached[0]?.path === "string") {
-                    targetPath = attached[0].path;
+                  if (!Array.isArray(attached) || typeof attached[0]?.path !== "string" || attached[0].path.length === 0) {
+                    throw new Error("Failed to transfer document attachment to remote host.");
                   }
+                  targetPath = attached[0].path;
                 }
                 docBlocks.push(`${safeName}: ${targetPath}`);
               }

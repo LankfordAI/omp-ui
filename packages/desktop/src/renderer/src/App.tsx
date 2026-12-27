@@ -552,7 +552,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                       </span>
                       {!isLive && (
                         <span className="shrink-0 rounded border border-line px-1 py-0.5 text-[10px] text-ink-faint">
-                          Sleeping
+                          Hibernated
                         </span>
                       )}
                     </button>

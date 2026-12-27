@@ -23,9 +23,9 @@ export function shareStatusPage(
   nonce?: string,
 ): string {
   const isPaused = kind === "paused";
-  const badge = isPaused ? "Session sleeping" : "Link unavailable";
+  const badge = isPaused ? "Session hibernated" : "Link unavailable";
   const heading = isPaused
-    ? "Session sleeping — waiting for host to resume"
+    ? "Session hibernated — waiting for host to resume"
     : "This share link is unavailable";
   const hostText = hostLabel ? ` on ${escapeHtml(hostLabel)}` : "";
   const titleText = sessionTitle ? ` (${escapeHtml(sessionTitle)})` : "";
