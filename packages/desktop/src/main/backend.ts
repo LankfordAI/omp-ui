@@ -1217,9 +1217,9 @@ export class MainBackend {
       sessionTitle: (tabId) => this.resolveShareSession(tabId)?.title ?? "New session",
       sessionEligibility: (tabId) => {
         const resolved = this.resolveShareSession(tabId);
-        if (resolved === null || resolved.status !== "live-eligible") return null;
+        if (resolved === null || resolved.status === "ineligible") return null;
         return {
-          live: true,
+          live: resolved.status === "live-eligible",
           owned: true,
           local: true,
           remoteInstanceId: resolved.ownerInstanceId,
@@ -5992,6 +5992,7 @@ export class MainBackend {
 
   /** Fans state to every sink; the window sink self-guards, so remote clients survive a closed window. */
   private broadcast(): Promise<void> {
+    this.#remoteShareSessionIndex = null;
     if (this.disposed) return Promise.resolve();
     const waiter = { order: ++this.broadcastRequests, settle: Promise.withResolvers<void>() };
     this.broadcastWaiters.push(waiter);
@@ -6062,6 +6063,20 @@ export class MainBackend {
   }
 
   readonly #remoteRpcWaiters = new Map<string, (frame: RpcFrame) => void>();
+  /** Per-broadcast O(1) index of remote Fleet sessions for Native Live Share lookups. */
+  #remoteShareSessionIndex: Map<
+    string,
+    {
+      ownerInstanceId: string;
+      projectCwd: string;
+      cwd: string;
+      base: string | null;
+      title: string;
+      status: NativeShareSessionStatus;
+      needsWriteApprovalPin: boolean;
+      turnRunning: boolean;
+    }
+  > | null = null;
 
   private remoteInternalRpcRequest(
     instanceId: string,
@@ -6109,35 +6124,51 @@ export class MainBackend {
         turnRunning: this.sessions.isTurnRunning(tabId),
       };
     }
-    for (const inst of this.remoteInstances.summaries()) {
-      for (const group of inst.projects) {
-        const session = group.sessions.find((s) => s.tabId === tabId);
-        if (!session) continue;
-        let status: NativeShareSessionStatus;
-        if (inst.status === "joined") {
-          status = classifyNativeShareSessionStatus(
-            session,
-            session.live === "live" ? "rpc-ui" : undefined,
-          );
-        } else if (inst.status === "connecting" || inst.status === "unreachable") {
-          const baseStatus = classifyNativeShareSessionStatus(session, undefined);
-          status = baseStatus === "ineligible" ? "ineligible" : "dormant-eligible";
-        } else {
-          status = "ineligible";
+    if (this.#remoteShareSessionIndex === null) {
+      const index = new Map<
+        string,
+        {
+          ownerInstanceId: string;
+          projectCwd: string;
+          cwd: string;
+          base: string | null;
+          title: string;
+          status: NativeShareSessionStatus;
+          needsWriteApprovalPin: boolean;
+          turnRunning: boolean;
         }
-        return {
-          ownerInstanceId: inst.id,
-          projectCwd: group.project.path,
-          cwd: session.worktree?.path || group.project.path,
-          base: session.worktree?.base ?? null,
-          title: session.title?.trim() || session.cachedTitle?.trim() || "New session",
-          status,
-          needsWriteApprovalPin: session.approvalMode === null || session.approvalMode === "yolo",
-          turnRunning: session.turnRunning === true,
-        };
+      >();
+      for (const inst of this.remoteInstances.summaries()) {
+        for (const group of inst.projects) {
+          for (const session of group.sessions) {
+            let status: NativeShareSessionStatus;
+            if (inst.status === "joined") {
+              status = classifyNativeShareSessionStatus(
+                session,
+                session.live === "live" ? "rpc-ui" : undefined,
+              );
+            } else if (inst.status === "connecting" || inst.status === "unreachable") {
+              const baseStatus = classifyNativeShareSessionStatus(session, undefined);
+              status = baseStatus === "ineligible" ? "ineligible" : "dormant-eligible";
+            } else {
+              status = "ineligible";
+            }
+            index.set(session.tabId, {
+              ownerInstanceId: inst.id,
+              projectCwd: group.project.path,
+              cwd: session.worktree?.path || group.project.path,
+              base: session.worktree?.base ?? null,
+              title: session.title?.trim() || session.cachedTitle?.trim() || "New session",
+              status,
+              needsWriteApprovalPin: session.approvalMode === null || session.approvalMode === "yolo",
+              turnRunning: session.turnRunning === true,
+            });
+          }
+        }
       }
+      this.#remoteShareSessionIndex = index;
     }
-    return null;
+    return this.#remoteShareSessionIndex.get(tabId) ?? null;
   }
 
   private resolveShareProject(

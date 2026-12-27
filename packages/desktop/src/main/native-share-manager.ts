@@ -338,14 +338,19 @@ export class NativeShareManager {
     return this.deps.enabled() && this.deps.remoteState().status === "listening";
   }
 
-  /** implements NativeShareAuth.isEligibleSession */
+  /**
+   * implements NativeShareAuth.isEligibleSession
+   * Reports both live-eligible (`live: true`) and dormant-eligible (`live: false`)
+   * sessions so `guestCanAccessTab(..., { allowDormant: true })` can authorize
+   * `tab:viewed` on sleeping project tabs while all live channels stay denied.
+   */
   readonly isEligibleSession: GuestSessionResolver = (tabId) => {
     if (!this.enabled()) return null;
-    if (this.deps.sessionStatus(tabId) !== "live-eligible") return null;
+    const status = this.deps.sessionStatus(tabId);
+    if (status !== "live-eligible" && status !== "dormant-eligible") return null;
     const session = this.deps.sessionEligibility(tabId);
     if (
       session === null ||
-      !session.live ||
       !session.owned ||
       !session.local ||
       session.private ||
@@ -354,7 +359,7 @@ export class NativeShareManager {
     ) {
       return null;
     }
-    return session;
+    return { ...session, live: status === "live-eligible" && session.live };
   };
 
   #scopeKeyOf(record: { scopeKind: NativeShareScopeKind; tabId: string; projectCwd?: string; instanceId?: string | null }): string {
@@ -373,7 +378,8 @@ export class NativeShareManager {
     if (guest.scopeKind === "project") {
       return this.#isProjectEligible(guest.projectCwd, guest.instanceId) !== null;
     }
-    if (this.isEligibleSession(guest.tabId) === null) return false;
+    const session = this.isEligibleSession(guest.tabId);
+    if (session === null || !session.live) return false;
     if (guest.role === "participant" && this.deps.needsWriteApprovalPin(guest.tabId)) return false;
     return true;
   }
@@ -387,7 +393,8 @@ export class NativeShareManager {
     if (status === "dormant-eligible") {
       return true;
     }
-    if (status !== "live-eligible" || this.isEligibleSession(guest.tabId) === null) return false;
+    const session = this.isEligibleSession(guest.tabId);
+    if (status !== "live-eligible" || session === null || !session.live) return false;
     if (guest.role === "participant" && this.deps.needsWriteApprovalPin(guest.tabId)) return false;
     return true;
   }
@@ -398,7 +405,8 @@ export class NativeShareManager {
     if (link.scopeKind === "project") {
       return this.#isProjectEligible(link.projectCwd, link.instanceId) !== null;
     }
-    if (this.isEligibleSession(link.tabId) === null) return false;
+    const session = this.isEligibleSession(link.tabId);
+    if (session === null || !session.live) return false;
     if (link.role === "participant" && this.deps.needsWriteApprovalPin(link.tabId)) return false;
     return true;
   }
@@ -484,7 +492,7 @@ export class NativeShareManager {
         scopeKind: "tab",
       };
     }
-    if (status !== "live-eligible" || this.isEligibleSession(link.tabId) === null) return null;
+    if (status !== "live-eligible" || !this.isEligibleSession(link.tabId)?.live) return null;
     if (link.role === "participant" && this.deps.needsWriteApprovalPin(link.tabId)) return null;
     return {
       status: "active",
@@ -599,7 +607,7 @@ export class NativeShareManager {
         sessionTitle: this.deps.sessionTitle(guest.tabId),
       };
     }
-    if (status !== "live-eligible" || this.isEligibleSession(guest.tabId) === null) {
+    if (status !== "live-eligible" || !this.isEligibleSession(guest.tabId)?.live) {
       return null;
     }
     if (guest.role === "participant" && this.deps.needsWriteApprovalPin(guest.tabId)) {

@@ -396,33 +396,73 @@ function normalizeOrigin(raw: string): string | null {
   }
 }
 
-function cookieAttributes(sessionCred: string, req: IncomingMessage, tlsEnabled: boolean): string {
-  const secure = isHttpsRequest(req, tlsEnabled) ? "; Secure" : "";
+function cookieAttributes(
+  sessionCred: string,
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
   return `${REMOTE_COOKIE}=${encodeURIComponent(sessionCred)}; Path=/; HttpOnly; SameSite=Strict${secure}; Max-Age=${COOKIE_MAX_AGE}`;
 }
 
-/** True when the request arrived over TLS or a loopback HTTPS-terminating reverse proxy. */
-function isHttpsRequest(req: IncomingMessage, tlsEnabled: boolean): boolean {
+/**
+ * True when the request arrived over TLS, a loopback HTTPS-terminating reverse
+ * proxy, or matches an owner-configured `https://` Public share URL (via
+ * `Origin` or `Host` so sidecar/off-host proxies that strip forwarded headers
+ * still emit `Secure` cookies without breaking direct LAN HTTP access).
+ */
+export function isHttpsRequest(
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): boolean {
   if (tlsEnabled) return true;
-  if (!isLoopbackPeer(req)) return false;
-  if (firstForwardedToken(req, "x-forwarded-proto")?.toLowerCase() === "https") return true;
-  return parseRfc7239ForwardedFirst(req).proto === "https";
+  if (isLoopbackPeer(req)) {
+    if (firstForwardedToken(req, "x-forwarded-proto")?.toLowerCase() === "https") return true;
+    if (parseRfc7239ForwardedFirst(req).proto === "https") return true;
+  }
+  if (configuredPublicOrigin) {
+    const pubNorm = normalizeOrigin(configuredPublicOrigin);
+    if (pubNorm !== null && pubNorm.startsWith("https://")) {
+      const origin = req.headers.origin;
+      if (typeof origin === "string" && normalizeOrigin(origin) === pubNorm) return true;
+      const pubHost = new URL(pubNorm).host.toLowerCase();
+      const rawHost = typeof req.headers.host === "string" ? req.headers.host.trim().toLowerCase() : "";
+      if (rawHost !== "" && rawHost === pubHost) return true;
+    }
+  }
+  return false;
 }
 
 /** One builder for the guest cookie; never promotes a guest to owner access. */
-function guestCookieAttributes(token: string, req: IncomingMessage, tlsEnabled: boolean): string {
-  const secure = isHttpsRequest(req, tlsEnabled) ? "; Secure" : "";
+function guestCookieAttributes(
+  token: string,
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
   return `${NATIVE_SHARE_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
-function clearGuestCookieAttributes(req: IncomingMessage, tlsEnabled: boolean): string {
-  const secure = isHttpsRequest(req, tlsEnabled) ? "; Secure" : "";
+function clearGuestCookieAttributes(
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
   return `${NATIVE_SHARE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
 }
 
 /** Non-HttpOnly guest probe cookie; matches TLS Secure posture. */
-function guestProbeCookieAttributes(active: boolean, req: IncomingMessage, tlsEnabled: boolean): string {
-  const secure = isHttpsRequest(req, tlsEnabled) ? "; Secure" : "";
+function guestProbeCookieAttributes(
+  active: boolean,
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
   return active
     ? `omp_ui_guest_probe=1; Path=/; SameSite=Lax${secure}`
     : `omp_ui_guest_probe=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
@@ -445,7 +485,7 @@ export function isSameOriginRequest(
   if (origin === undefined) return true;
   const originNorm = normalizeOrigin(origin);
   if (originNorm === null) return false;
-  const expectedProto = isHttpsRequest(req, tlsEnabled) ? "https:" : "http:";
+  const expectedProto = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "https:" : "http:";
   const allowed = new Set<string>();
 
   const addHostCandidate = (rawHost: string, forwardedPort?: string | null): void => {
@@ -790,7 +830,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       }
       loginThrottle.clear(ip);
       res.writeHead(302, {
-        "Set-Cookie": cookieAttributes(sessionCred!, req, tlsEnabled),
+        "Set-Cookie": cookieAttributes(sessionCred!, req, tlsEnabled, opts.publicOrigin?.() ?? null),
         Location: "/",
       });
       res.end();
@@ -1130,7 +1170,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       }
       if ("token" in outcome) {
         shareRedeemThrottle.clear(ip);
-        res.setHeader("Set-Cookie", guestCookieAttributes(outcome.token, req, tlsEnabled));
+        res.setHeader(
+          "Set-Cookie",
+          guestCookieAttributes(outcome.token, req, tlsEnabled, opts.publicOrigin?.() ?? null),
+        );
         // Strip credentialDigest — browsers receive only NativeShareGuestView.
         json(200, { guest: toGuestView(outcome.auth) });
         return;
@@ -1227,7 +1270,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       if (from === "query" && value !== null) {
         // A query hit re-sets the cookie to the exact credential presented, so a pairing link
         // (token) and the login page (session credential) both work for the WS upgrade.
-        res.setHeader("Set-Cookie", cookieAttributes(value, req, tlsEnabled));
+        res.setHeader("Set-Cookie", cookieAttributes(value, req, tlsEnabled, opts.publicOrigin?.() ?? null));
       }
       if (url.pathname === "/healthz") {
         send(res, 200, "ok");
@@ -1259,7 +1302,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
        url.pathname === "/manifest.webmanifest")
     ) {
       if (url.pathname === "/healthz") {
-        res.setHeader("Set-Cookie", guestProbeCookieAttributes(true, req, tlsEnabled));
+        res.setHeader(
+          "Set-Cookie",
+          guestProbeCookieAttributes(true, req, tlsEnabled, opts.publicOrigin?.() ?? null),
+        );
         send(res, 200, "ok");
         return;
       }
@@ -1275,15 +1321,16 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // "server down" from "credential revoked". Clear the guest probe marker on 401 so a
     // revoked guest sees the session-ended strip rather than looping reconnect.
     const clearProbeOn401 = (): void => {
+      const pubOrigin = opts.publicOrigin?.() ?? null;
       const cookies: string[] = [];
       if (url.pathname === "/healthz") {
-        cookies.push(guestProbeCookieAttributes(false, req, tlsEnabled));
+        cookies.push(guestProbeCookieAttributes(false, req, tlsEnabled, pubOrigin));
       }
       if (
         namedCookie(req.headers.cookie, NATIVE_SHARE_COOKIE) !== null &&
         (url.pathname === "/healthz" || url.pathname === "/")
       ) {
-        cookies.push(clearGuestCookieAttributes(req, tlsEnabled));
+        cookies.push(clearGuestCookieAttributes(req, tlsEnabled, pubOrigin));
       }
       if (cookies.length > 0) {
         res.setHeader("Set-Cookie", cookies);

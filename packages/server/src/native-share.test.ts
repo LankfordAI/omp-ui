@@ -10,6 +10,7 @@ import {
 } from "@omp-ui/core/native-share";
 import type { IncomingMessage } from "node:http";
 import {
+  isHttpsRequest,
   isSameOriginRequest,
   REMOTE_CLOSE_REVOKED,
   REMOTE_COOKIE,
@@ -581,6 +582,30 @@ describe("native share transport", () => {
         fakeReq("127.0.0.1", {
           host: "127.0.0.1:4677",
           origin: "https://evil.example.com",
+        }),
+        false,
+        "https://share.example.com",
+      ),
+    ).toBe(false);
+
+    // Sidecar/off-host proxy matching https:// publicOrigin marks Secure cookie true
+    expect(
+      isHttpsRequest(
+        fakeReq("10.0.0.5", {
+          host: "127.0.0.1:4677",
+          origin: "https://share.example.com",
+        }),
+        false,
+        "https://share.example.com",
+      ),
+    ).toBe(true);
+
+    // Direct LAN HTTP request to a different Host does NOT get Secure forced
+    expect(
+      isHttpsRequest(
+        fakeReq("192.168.1.5", {
+          host: "192.168.1.10:4677",
+          origin: "http://192.168.1.10:4677",
         }),
         false,
         "https://share.example.com",
