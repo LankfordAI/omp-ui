@@ -208,8 +208,8 @@ describe("chat digest, @omp mention, frame projection, and queue ledger", () => 
             {
               role: "assistant",
               content: [
-                { type: "tool_use", name: "read", input: { path: "/tmp/omp-ui-share-uploads/t1/doc.pdf" } },
-                { type: "tool_result", content: "Read /tmp/omp-ui-share-uploads/t1/doc.pdf" },
+                { type: "tool_use", name: "read", input: { path: "/tmp/omp-ui-share-uploads-abc123/t1/doc.pdf" } },
+                { type: "tool_result", content: "Read /tmp/omp-ui-share-uploads-abc123/t1/doc.pdf" },
               ],
             },
           ],

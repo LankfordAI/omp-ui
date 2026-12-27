@@ -20,7 +20,22 @@ import {
   type GuestUploadRequest,
 } from "./native-share";
 
-const UPLOAD_ROOT_DIR = path.join(os.tmpdir(), "omp-ui-share-uploads");
+const UPLOAD_ROOT_PREFIX = path.join(os.tmpdir(), "omp-ui-share-uploads-");
+
+/** Per-process private root created exclusively via `fs.mkdtempSync` (mode 0700). */
+let processUploadRoot: string | null = null;
+
+function ensureUploadRoot(): string {
+  if (processUploadRoot === null) {
+    processUploadRoot = fs.mkdtempSync(UPLOAD_ROOT_PREFIX);
+    try {
+      fs.chmodSync(processUploadRoot, 0o700);
+    } catch {
+      // Best-effort on platforms where chmod is a no-op (e.g. Windows).
+    }
+  }
+  return processUploadRoot;
+}
 
 /** Text/source file extensions accepted when sent as `text/plain` or `application/octet-stream`. */
 const ALLOWED_TEXT_EXTENSIONS = new Set([
@@ -158,7 +173,7 @@ function isValidUtf8Text(buf: Buffer): boolean {
 }
 
 export function guestUploadTabDir(tabId: string): string {
-  return path.join(UPLOAD_ROOT_DIR, safeTabDir(tabId));
+  return path.join(ensureUploadRoot(), safeTabDir(tabId));
 }
 
 /**
@@ -215,7 +230,6 @@ export function writeGuestUpload(
     }
   }
 
-  fs.mkdirSync(UPLOAD_ROOT_DIR, { recursive: true, mode: 0o700 });
   const tabDir = guestUploadTabDir(tabId);
   fs.mkdirSync(tabDir, { recursive: true, mode: 0o700 });
 
@@ -250,17 +264,21 @@ export function readGuestUploadImage(
 
 /** Removes one tab's guest upload directory (best-effort). */
 export function clearTabGuestUploads(tabId: string): void {
+  if (processUploadRoot === null) return;
   try {
-    fs.rmSync(guestUploadTabDir(tabId), { recursive: true, force: true });
+    fs.rmSync(path.join(processUploadRoot, safeTabDir(tabId)), { recursive: true, force: true });
   } catch {
     // best-effort cleanup
   }
 }
 
-/** Removes the entire guest upload root directory (best-effort, called on app quit). */
+/** Removes the entire per-process guest upload root directory (best-effort, called on app quit). */
 export function clearAllGuestUploads(): void {
+  const root = processUploadRoot;
+  processUploadRoot = null;
+  if (root === null) return;
   try {
-    fs.rmSync(UPLOAD_ROOT_DIR, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
   } catch {
     // best-effort cleanup
   }

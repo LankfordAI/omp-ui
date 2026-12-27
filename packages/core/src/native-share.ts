@@ -576,7 +576,7 @@ export function redactGuestAttachmentPaths(text: string): string {
   return out;
 }
 
-const SHARE_UPLOAD_PATH_RE = /(?:[A-Za-z]:)?[^\s"'`<>]*[/\\]omp-ui-share-uploads[/\\][^\s"'`<>]+/g;
+const SHARE_UPLOAD_PATH_RE = /(?:[A-Za-z]:)?[^\s"'`<>]*[/\\]omp-ui-share-uploads(?:-[A-Za-z0-9_-]+)?[/\\][^\s"'`<>]+/g;
 
 function redactGuestStringsDeep(value: unknown, depth = 0): unknown {
   if (depth > 8) return value;
