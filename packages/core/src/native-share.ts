@@ -558,7 +558,7 @@ export function stripLeadingAgentMention(text: string): string {
 
 const ROUTING_SUFFIX_RE = /\[omp-ui attachment routing:[^\]]*\]/g;
 const DOC_PATH_ATTR_RE = /(<document\b[^>]*?\bpath=")([^"]+)(")/g;
-const ATTACHED_DOCS_BLOCK_RE = /(<attached documents>\r?\n)([\s\S]*?)(\r?\n<\/attached documents>)/g;
+const ATTACHED_DOCS_BLOCK_RE = /(<attached documents>\r?\n)([\s\S]*?)(\r?\n<\/attached documents>|$)/g;
 const GUEST_UPLOAD_BASENAME_RE = /^(gst_upl_[A-Za-z0-9_-]{8,64})(?:\.[A-Za-z0-9]+)?$/;
 
 function basenameOfPath(p: string): string {

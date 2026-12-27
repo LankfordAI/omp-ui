@@ -483,5 +483,14 @@ describe("projectStateForGuest", () => {
     expect(redacted).toContain("spec.pdf: upload://uuid-spec.pdf");
     expect(redacted).not.toContain("/tmp/");
     expect(redacted).not.toContain("/home/austin");
+
+    const unterminated = [
+      "Streamed frame",
+      "<attached documents>",
+      "notes.txt: /tmp/omp-ui-share-uploads-abc/t1/gst_upl_1234567890abcdef.txt",
+    ].join("\n");
+    const redactedUnterminated = redactGuestAttachmentPaths(unterminated);
+    expect(redactedUnterminated).toContain("notes.txt: upload://gst_upl_1234567890abcdef");
+    expect(redactedUnterminated).not.toContain("/tmp/");
   });
 });
