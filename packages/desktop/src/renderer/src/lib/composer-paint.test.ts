@@ -45,4 +45,19 @@ describe("composerPaintRuns", () => {
     expect(runs.some((run) => run.integration)).toBe(false);
     expect(runs.some((run) => run.iris)).toBe(false);
   });
+
+  it("paints @person mentions with person flag without colliding with file mentions", () => {
+    const text = 'Hey @Alex and @"Sam Lee", check @src/app.ts';
+    const runs = composerPaintRuns(
+      text,
+      new Set(["src/app.ts"]),
+      0,
+      ALL_MAGIC_KEYWORDS,
+      true,
+      ["Alex", "Sam Lee"],
+    );
+    expect(runs.map((run) => run.text).join("")).toBe(text);
+    expect(runs.filter((run) => run.person).map((run) => run.text)).toEqual(["@Alex", '@"Sam Lee"']);
+    expect(runs.filter((run) => run.iris).map((run) => run.text)).toEqual(["@src/app.ts"]);
+  });
 });

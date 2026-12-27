@@ -43,6 +43,7 @@ interface BranchDiffLoad {
   message?: string;
   branch?: string | null;
   repoRoot?: string | null;
+  isRepo?: boolean;
   files?: DiffFile[];
   mergeBase?: string | null;
   baseRef?: string | null;
@@ -269,7 +270,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
   const refreshBranch = useCallback(async () => {
     const requestId = ++requestIdRef.current;
     if (!isGuest && !cwd) {
-      setBranchLoad({ status: "loaded", repoRoot: null, branch: null, files: [], mergeBase: null });
+      setBranchLoad({ status: "loaded", repoRoot: null, isRepo: false, branch: null, files: [], mergeBase: null });
       return;
     }
     setBranchLoad((prev) => (prev.status === "loaded" ? prev : { status: "loading" }));
@@ -278,10 +279,12 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
         ? await backendFor(null).nativeShareDiff(tabId)
         : await backendFor(instanceId).getBranchDiff(cwd!, base);
       if (requestId !== requestIdRef.current) return;
+      const branchIsRepo = "isRepo" in branch ? branch.isRepo : branch.repoRoot !== null;
       setBranchLoad({
         status: "loaded",
         branch: branch.branch,
         repoRoot: "repoRoot" in branch && typeof branch.repoRoot === "string" ? branch.repoRoot : null,
+        isRepo: branchIsRepo,
         mergeBase: branch.mergeBase,
         baseRef: branch.baseRef,
         files: parseBranchDiff(branch.diff, branch.untracked),
@@ -391,13 +394,20 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
 
   const makeContextLoader = useCallback(
     (filePath: string | undefined, op: string | undefined) => {
-      if (!cwd || !filePath || op === "delete") return undefined;
+      if (!filePath || op === "delete") return undefined;
+      if (isGuest) {
+        return async (startLine: number, endLine: number): Promise<string[] | null> => {
+          const res = await backendFor(null).nativeShareDiffFileLines(tabId, filePath, startLine, endLine);
+          return res ? res.lines : null;
+        };
+      }
+      if (!cwd) return undefined;
       return async (startLine: number, endLine: number): Promise<string[] | null> => {
         const res = await backendFor(instanceId).getBranchFileLines(cwd, filePath, startLine, endLine);
         return res ? res.lines : null;
       };
     },
-    [cwd, instanceId],
+    [isGuest, tabId, cwd, instanceId],
   );
 
   const diffBase = base ?? (branchLoad.baseRef ?? null);
@@ -488,7 +498,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
         )}
 
         {/* Branch metadata + refresh */}
-        {scope === "branch" && branchLoad.status === "loaded" && branchLoad.repoRoot && (
+        {scope === "branch" && branchLoad.status === "loaded" && branchLoad.isRepo && (
           <div className="flex min-w-0 items-center gap-1">
             {branchLoad.mergeBase != null && diffBase !== null && (
               <Chip mono title={branchLoad.mergeBase}>
@@ -499,7 +509,8 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
             <IconButton
               label="Refresh branch diff"
               onClick={() => {
-                if (cwd !== undefined) refreshBranchDiff(cwd, instanceId);
+                if (isGuest) void refreshBranch();
+                else if (cwd !== undefined) refreshBranchDiff(cwd, instanceId);
               }}
             >
               <IconRefresh />
@@ -573,12 +584,12 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
       {/* The checkout itself, in either scope: its branch, and Commit. Aligned
           to the top so an open branch menu grows down without moving Commit.
           The branch row asks for the branch, so it mounts before a repo is known. */}
-      {!chat && cwd !== undefined && (
+      {!chat && (isGuest ? branchLoad.status === "loaded" && branchLoad.isRepo === true : cwd !== undefined) && (
         <div
           data-diff-checkout=""
           className={cn(
             "shrink-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2 border-b border-line bg-raised px-1.5 py-1",
-            isRepo ? "grid" : "hidden",
+            isGuest || isRepo ? "grid" : "hidden",
           )}
         >
           {isGuest ? (
@@ -712,7 +723,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                 </Button>
               }
             />
-          ) : scope === "branch" && !branchLoad.repoRoot ? (
+          ) : scope === "branch" && !branchLoad.isRepo ? (
             <Empty
               title="No git repository"
               hint="This project isn't inside a git repo, so there's no branch diff to display."
@@ -785,8 +796,9 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                         viewed={viewed}
                         onViewedChange={() => handleToggleViewed(file.key)}
                         onOpenFile={onOpenFile}
+                        openFileLabel={isGuest ? "View" : undefined}
                         onLoadContext={onLoadContext}
-                        onAddComment={handleAddComment}
+                        onAddComment={isGuest ? undefined : handleAddComment}
                         headerVariant="review"
                         stickyHeader
                       />
@@ -815,7 +827,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                         </span>
                         {onOpenFile !== undefined && (
                           <Button size="xs" variant="ghost" onClick={onOpenFile}>
-                            Edit
+                            {isGuest ? "View" : "Edit"}
                           </Button>
                         )}
                         <Button size="xs" variant="ghost" onClick={() => handleToggleViewed(file.key)}>
@@ -833,7 +845,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                         open={open}
                         onOpenChange={setFileOpen}
                         onLoadContext={onLoadContext}
-                        onAddComment={handleAddComment}
+                        onAddComment={isGuest ? undefined : handleAddComment}
                         headerVariant="review"
                       />
                     ))}

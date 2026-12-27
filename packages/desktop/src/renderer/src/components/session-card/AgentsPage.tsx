@@ -30,6 +30,7 @@ export function AgentsPage({ tabId }: { tabId: string }) {
 }
 
 function AgentsPane({ tabId }: { tabId: string }) {
+  const isGuest = useStore((s) => s.state?.guestSession != null);
   const subagents = useStore((s) => s.rpc[tabId]?.subagents) ?? [];
   const buffers = useStore((s) => s.rpc[tabId]?.subagentItems) ?? {};
   const runs = useStore((s) => s.rpc[tabId]?.subagentRuns) ?? {};
@@ -57,7 +58,7 @@ function AgentsPane({ tabId }: { tabId: string }) {
       title={`Subagents · ${roster.length}`}
       action={
         <>
-          <SubagentModelsControl tabId={tabId} />
+          {!isGuest && <SubagentModelsControl tabId={tabId} />}
           <IconButton label="Refresh subagents" onClick={() => void refreshSubagents(tabId)}>
             <IconRefresh />
           </IconButton>
@@ -115,7 +116,7 @@ function AgentsPane({ tabId }: { tabId: string }) {
                         {agent.agent}
                       </Chip>
                     )}
-                    <SubagentControls tabId={tabId} agentId={agent.id} status={status} />
+                    {!isGuest && <SubagentControls tabId={tabId} agentId={agent.id} status={status} />}
                   </div>
                   <div className="mt-0.5 flex items-baseline gap-1.5 pl-3">
                     {/* State words read as prose (round-1 judge: mono chrome);

@@ -713,7 +713,8 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
                     />
                   </Suspense>
                 ) : (!planReviewOpen || !active) &&
-                  (!remoteSurface && (paneColumn || deviceColumn || diffColumn || editorColumn) ? (
+                  ((!remoteSurface && (paneColumn || deviceColumn)) ||
+                    ((!remoteSurface || isGuest) && (diffColumn || editorColumn)) ? (
                     /* The subagent view above already owns the column, so this
                        is the main transcript slot: the page sits above the
                        composer, never under its glass (#527) — the column view
@@ -828,7 +829,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
               </>
             )}
           </div>
-          {!remoteSurface && (
+          {(!remoteSurface || isGuest) && (
             <SessionCard
               tabId={tabId}
               active={active}
@@ -869,7 +870,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
             </div>
           </Sheet>
         )}
-        {compact && !remoteSurface && active && (
+        {compact && (!remoteSurface || isGuest) && active && (
           <Sheet
             open={surface === "diff-pane"}
             placement="bottom"
@@ -881,7 +882,7 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
             </div>
           </Sheet>
         )}
-        {compact && !remoteSurface && active && (
+        {compact && (!remoteSurface || isGuest) && active && (
           <Sheet
             open={surface === "editor-pane"}
             placement="bottom"

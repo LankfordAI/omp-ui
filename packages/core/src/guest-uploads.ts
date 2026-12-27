@@ -235,7 +235,7 @@ export function writeGuestUpload(
 
   const uploadId = `gst_upl_${randomUUID().replace(/-/g, "")}`;
   const ext = safeExtension(name, req.kind, mimeType);
-  const absPath = path.join(tabDir, `${randomUUID()}.${ext}`);
+  const absPath = path.join(tabDir, `${uploadId}.${ext}`);
   fs.writeFileSync(absPath, buf, { mode: 0o600 });
 
   return {

@@ -6,11 +6,14 @@ import {
   GUEST_MAX_MESSAGE_CHARS,
   GUEST_READ_CHANNELS,
   authorizeGuestChannelTable,
+  extractPersonMentions,
+  formatPersonMentionToken,
   parseGuestDisplayName,
   parseShareLabel,
   parseShareMaxUses,
   NATIVE_SHARE_MAX_TTL_MS,
   NATIVE_SHARE_TTL_CHOICES,
+  redactGuestAttachmentPaths,
   splitGuestPromptPrefix,
   projectStateForGuest,
   sanitizeGuestRpcCommand,
@@ -449,5 +452,36 @@ describe("projectStateForGuest", () => {
 
     const detached = toGuestView({ ...GUEST, shareId: null });
     expect(detached.shareId).toBeNull();
+  });
+
+  it("extracts @person mentions with quoting, case-insensitivity, and code/email exclusions", () => {
+    expect(formatPersonMentionToken("Alex")).toBe("@Alex");
+    expect(formatPersonMentionToken("Alex Rivera")).toBe('@"Alex Rivera"');
+
+    const known = ["Alex", "Alex Rivera", "omp", "workstation"];
+    const text =
+      'Hey @alex, ask @"alex rivera" and @omp! Ignore alice@alex.com, `@alex`, and ```\n@omp\n```.';
+    const hits = extractPersonMentions(text, known);
+    expect(hits.map((h) => h.name)).toEqual(["Alex", "Alex Rivera", "omp"]);
+    expect(hits.map((h) => text.slice(h.from, h.to))).toEqual([
+      "@alex",
+      '@"alex rivera"',
+      "@omp",
+    ]);
+  });
+
+  it("redacts <attached documents> name: path lines to upload:// handles", () => {
+    const raw = [
+      "Please check these",
+      "<attached documents>",
+      "notes.txt: /tmp/omp-ui-share-uploads-abc/t1/gst_upl_1234567890abcdef.txt",
+      "spec.pdf: /home/austin/.config/@omp-ui/desktop/docs/uuid-spec.pdf",
+      "</attached documents>",
+    ].join("\n");
+    const redacted = redactGuestAttachmentPaths(raw);
+    expect(redacted).toContain("notes.txt: upload://gst_upl_1234567890abcdef");
+    expect(redacted).toContain("spec.pdf: upload://uuid-spec.pdf");
+    expect(redacted).not.toContain("/tmp/");
+    expect(redacted).not.toContain("/home/austin");
   });
 });

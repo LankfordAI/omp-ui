@@ -1,4 +1,5 @@
 import { magicKeywordSegments, type MagicKeyword } from "@omp-ui/core/magic-keywords";
+import { extractPersonMentions } from "@omp-ui/core/native-share";
 import { keywordColors } from "./keyword-colors";
 import { integrationMentionRanges, mentionRanges } from "./mentions";
 
@@ -7,6 +8,7 @@ export interface ComposerPaintRun {
   color?: string;
   iris?: boolean;
   integration?: boolean;
+  person?: boolean;
   keyword?: MagicKeyword;
   kwIndex?: number;
 }
@@ -14,7 +16,7 @@ export interface ComposerPaintRun {
 interface PaintSpan {
   from: number;
   to: number;
-  integration: boolean;
+  kind: "file" | "integration" | "person";
 }
 
 /** Splits draft text into keyword-color and resolved-mention paint runs. */
@@ -24,27 +26,33 @@ export function composerPaintRuns(
   phase: number,
   firing: ReadonlySet<MagicKeyword>,
   allowIntegrations = true,
+  knownPeople: readonly string[] = [],
 ): ComposerPaintRun[] {
   const fileSpans: PaintSpan[] = mentionRanges(text, knownPaths).map((r) => ({
     from: r.from,
     to: r.to,
-    integration: false,
+    kind: "file",
   }));
   const integrationSpans: PaintSpan[] = allowIntegrations
     ? integrationMentionRanges(text).map((r) => ({
         from: r.from,
         to: r.to,
-        integration: true,
+        kind: "integration",
       }))
     : [];
-  // File mentions always start with `@` and integration URLs with `help://` or
-  // `mcp://`, so the two span lists are disjoint.
-  const mentions: PaintSpan[] =
-    integrationSpans.length === 0
-      ? fileSpans
-      : fileSpans.length === 0
-        ? integrationSpans
-        : [...fileSpans, ...integrationSpans].sort((a, b) => a.from - b.from);
+  const personSpans: PaintSpan[] =
+    knownPeople.length > 0
+      ? extractPersonMentions(text, knownPeople)
+          .filter(
+            (p) =>
+              !fileSpans.some((f) => p.from < f.to && f.from < p.to) &&
+              !integrationSpans.some((s) => p.from < s.to && s.from < p.to),
+          )
+          .map((p) => ({ from: p.from, to: p.to, kind: "person" as const }))
+      : [];
+  const mentions: PaintSpan[] = [...fileSpans, ...integrationSpans, ...personSpans].sort(
+    (a, b) => a.from - b.from,
+  );
   const out: ComposerPaintRun[] = [];
   let base = 0;
   let mentionIndex = 0;
@@ -74,9 +82,11 @@ export function composerPaintRuns(
         const to = Math.min(span.to, segmentEnd) - segmentStart;
         if (from > position) out.push({ text: segment.text.slice(position, from) });
         out.push(
-          span.integration
+          span.kind === "integration"
             ? { text: segment.text.slice(from, to), iris: true, integration: true }
-            : { text: segment.text.slice(from, to), iris: true },
+            : span.kind === "person"
+              ? { text: segment.text.slice(from, to), person: true }
+              : { text: segment.text.slice(from, to), iris: true },
         );
         position = to;
       }

@@ -52,6 +52,12 @@ const REMOTE_BLOCKED_COMPACT_SURFACES: Partial<Record<CompactSurface, true>> = {
   "editor-pane": true,
 };
 
+const GUEST_ALLOWED_COMPACT_SURFACES: Partial<Record<CompactSurface, true>> = {
+  "session-card": true,
+  "diff-pane": true,
+  "editor-pane": true,
+};
+
 
 export interface ViewSlice {
   tabs: UiStore["tabs"];
@@ -732,7 +738,14 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
     set({ projectSettings: null, settingsPage: null, settingsTarget: null });
   },
   showCompactSurface(surface) {
-    if (isRemoteSurface() && REMOTE_BLOCKED_COMPACT_SURFACES[surface]) return;
+    const isGuest = get().state?.guestSession != null;
+    if (
+      isRemoteSurface() &&
+      REMOTE_BLOCKED_COMPACT_SURFACES[surface] &&
+      !(isGuest && GUEST_ALLOWED_COMPACT_SURFACES[surface])
+    ) {
+      return;
+    }
     set({ compactSurface: surface });
   },
   closeCompactSurface() {

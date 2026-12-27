@@ -1,7 +1,9 @@
 import {
+  createContext,
   Fragment,
   memo,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -9,6 +11,7 @@ import {
   useState,
   type CSSProperties,
 } from "react";
+import { extractPersonMentions } from "@omp-ui/core/native-share";
 import { lookupStepSummary } from "@omp-ui/core/step-summaries";
 import { backend } from "../backend";
 import { cn } from "../lib/cn";
@@ -914,7 +917,63 @@ type TranscriptMenuState = { x: number; y: number; text: string; markdown: strin
  */
 const PROSE_MEASURE = "max-w-[var(--prose-max)]";
 
+const MentionPeopleContext = createContext<{
+  knownPeople: readonly string[];
+  selfName: string | null;
+}>({ knownPeople: [], selfName: null });
+
+function PersonMentionChips({
+  names,
+  selfName,
+  align,
+}: {
+  names: readonly string[];
+  selfName: string | null;
+  align: "start" | "end";
+}) {
+  if (names.length === 0) return null;
+  const selfLower = selfName?.trim().toLowerCase() ?? null;
+  return (
+    <div
+      role="group"
+      aria-label="Mentioned people"
+      className={cn(
+        "flex max-w-full flex-wrap gap-1.5",
+        align === "end" ? "justify-end" : "justify-start",
+      )}
+    >
+      {names.map((name) => {
+        const isSelf = selfLower !== null && name.toLowerCase() === selfLower;
+        return (
+          <Chip key={name} tone={isSelf ? "copper" : "signal"} data-person-mention={name}>
+            @{name}
+          </Chip>
+        );
+      })}
+    </div>
+  );
+}
+
+function uniquePersonMentions(text: string, knownPeople: readonly string[]): string[] {
+  if (knownPeople.length === 0 || !text.includes("@")) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of extractPersonMentions(text, knownPeople)) {
+    const key = m.name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(m.name);
+    }
+  }
+  return out;
+}
+
 function HumanChatBubble({ item, first }: { item: HumanChatItem; first: boolean }) {
+  const { knownPeople, selfName } = useContext(MentionPeopleContext);
+  const personMentions = useMemo(
+    () => uniquePersonMentions(item.text, knownPeople),
+    [item.text, knownPeople],
+  );
   return (
     <div
       className={cn("flex flex-col items-start gap-1", !first && "pt-2")}
@@ -935,6 +994,7 @@ function HumanChatBubble({ item, first }: { item: HumanChatItem; first: boolean 
       >
         <Markdown text={item.text} />
       </div>
+      <PersonMentionChips names={personMentions} selfName={selfName} align="start" />
     </div>
   );
 }
@@ -987,6 +1047,11 @@ function UserBubble({
     [item.images],
   );
   const rewindTitle = rewindBusy ? "Rewind is available when the session is idle." : undefined;
+  const { knownPeople, selfName } = useContext(MentionPeopleContext);
+  const personMentions = useMemo(
+    () => uniquePersonMentions(item.text, knownPeople),
+    [item.text, knownPeople],
+  );
   const guestSender = item.guestSender;
   const fileMentions = item.fileMentions ?? [];
   const documents = item.documents ?? [];
@@ -998,6 +1063,7 @@ function UserBubble({
     images.length === 0 &&
     documents.length === 0 &&
     fileMentions.length === 0 &&
+    personMentions.length === 0 &&
     annotations.length === 0 &&
     references.length === 0 &&
     (item.artifactReferences?.length ?? 0) === 0 &&
@@ -1105,6 +1171,7 @@ function UserBubble({
             ))}
           </div>
         )}
+        <PersonMentionChips names={personMentions} selfName={selfName} align="end" />
         {images.length > 0 && (
           <div className="flex flex-wrap justify-end gap-1.5">
             {images.map((image, i) => (
@@ -2733,6 +2800,43 @@ export function TranscriptView({
   const itemsLengthRef = useRef(items.length);
   itemsLengthRef.current = items.length;
   const visible = useMemo(() => (start === 0 ? items : items.slice(start)), [items, start]);
+  const sharePresence = useStore((s) => (tabId ? s.nativeSharePresence[tabId] : undefined));
+  const guestSession = useStore((s) => s.state?.guestSession ?? null);
+  const mentionPeopleCtx = useMemo(() => {
+    const seen = new Set<string>();
+    const names: string[] = [];
+    const push = (raw: string | null | undefined) => {
+      const trimmed = raw?.trim();
+      if (!trimmed) return;
+      const lower = trimmed.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        names.push(trimmed);
+      }
+    };
+    let hasShareContext = guestSession !== null || (sharePresence !== undefined && sharePresence.length > 0);
+    if (guestSession) {
+      push(guestSession.hostLabel);
+      push(guestSession.displayName);
+    }
+    for (const entry of sharePresence ?? []) {
+      push(entry.displayName);
+    }
+    for (const item of items) {
+      if (item.kind === "human-chat") {
+        hasShareContext = true;
+        push(item.senderName);
+      } else if (item.kind === "user" && item.guestSender) {
+        hasShareContext = true;
+        push(item.guestSender);
+      }
+    }
+    if (hasShareContext) push("omp");
+    return {
+      knownPeople: names,
+      selfName: guestSession ? guestSession.displayName : null,
+    };
+  }, [guestSession, sharePresence, items]);
   const citationStateRef = useRef<{
     users: readonly UserItem[];
     index: SessionCitationIndex;
@@ -3783,8 +3887,9 @@ export function TranscriptView({
   );
 
   return (
-    <MarkdownCitationContext.Provider value={citationIndex}>
-      <div ref={viewRef} className="ambient relative min-h-0 flex-1 stage-surface">
+    <MentionPeopleContext.Provider value={mentionPeopleCtx}>
+      <MarkdownCitationContext.Provider value={citationIndex}>
+        <div ref={viewRef} className="ambient relative min-h-0 flex-1 stage-surface">
       <div
         ref={scrollRef}
         onContextMenu={(event) => {
@@ -4205,7 +4310,8 @@ export function TranscriptView({
           onClose={() => setComment(null)}
         />
       )}
-      </div>
-    </MarkdownCitationContext.Provider>
+        </div>
+      </MarkdownCitationContext.Provider>
+    </MentionPeopleContext.Provider>
   );
 }

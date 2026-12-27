@@ -137,7 +137,7 @@ export function CardHome({
                     </MenuItem>
                   </>
                 )}
-                {!chat && cwd !== undefined && (
+                {!isGuest && !chat && cwd !== undefined && cwd !== "" && (
                   <MenuItem
                     onSelect={() =>
                       pick(() => {
@@ -178,7 +178,7 @@ export function CardHome({
         </CardSection>
       )}
 
-      {!chat && cwd !== undefined && (
+      {!isGuest && !chat && cwd !== undefined && (
         // The branch row asks for the checkout's branch, so it mounts before the answer is known.
         <div className={cn("p-1.5", isRepo ? "border-t border-line-soft" : "hidden")}>
           <div data-card-row="branch">
@@ -207,6 +207,18 @@ export function CardHome({
         </div>
       )}
 
+      {isGuest && !chat && changes !== null && changes.repoRoot !== null && (
+        <CardSection>
+          <CardRow
+            name="changes"
+            icon="changes"
+            label="Changes"
+            hint={<ChangesHint stat={changes} />}
+            onClick={onChanges}
+          />
+        </CardSection>
+      )}
+
       {roster.length > 0 && (
         <CardSection>
           <AgentRows
@@ -223,13 +235,15 @@ export function CardHome({
       <CardSection>
         {pageRow("todos", "Todos", counts.todosTotal > 0 ? `${counts.todosDone} of ${counts.todosTotal}` : undefined)}
         {roster.length === 0 && pageRow("agents", "Agents")}
-        {pageRow("jobs", "Jobs", counts.jobsRunning > 0 ? `${counts.jobsRunning} running` : undefined)}
+        {pages.includes("jobs") &&
+          pageRow("jobs", "Jobs", counts.jobsRunning > 0 ? `${counts.jobsRunning} running` : undefined)}
         {pages.includes("plans") &&
           counts.plansPending === 0 &&
           pageRow("plans", "Plans", planCount > 0 ? planCount : undefined)}
         {pages.includes("swarm") &&
           pageRow("swarm", "Swarm", counts.swarmWaiting > 0 ? `${counts.swarmWaiting} waiting` : undefined, "copper")}
-        {pageRow("btw", "Side questions", counts.sideQuestions > 0 ? `${counts.sideQuestions} answered` : undefined)}
+        {pages.includes("btw") &&
+          pageRow("btw", "Side questions", counts.sideQuestions > 0 ? `${counts.sideQuestions} answered` : undefined)}
         {!isGuest && (
           <SessionDetailsRow tabId={tabId} onClick={() => onPage("session", "session")} />
         )}

@@ -156,6 +156,10 @@ const integrationMark = Decoration.mark({
   class: "text-iris",
   attributes: { "data-mention-kind": "integration" },
 });
+const personMark = Decoration.mark({
+  class: "text-signal",
+  attributes: { "data-mention-kind": "person" },
+});
 
 const paintDecorations = EditorView.decorations.compute([parsedField, optionsField, focusedField, "selection"], state => {
   const { text, code } = state.field(parsedField);
@@ -189,6 +193,8 @@ const paintDecorations = EditorView.decorations.compute([parsedField, optionsFie
           ranges.push(Decoration.mark({ attributes }).range(from, to));
         } else if (run.integration) {
           ranges.push(integrationMark.range(from, to));
+        } else if (run.person) {
+          ranges.push(personMark.range(from, to));
         } else if (run.iris) {
           ranges.push(irisMark.range(from, to));
         }

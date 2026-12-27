@@ -50,9 +50,11 @@ import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
 import { contextReadout } from "../lib/context-readout";
 import type { DocumentRef } from "../lib/document-context";
 import {
+  formatPersonMentionToken,
   GUEST_MAX_ATTACHMENTS_PER_PROMPT,
   hasAgentMention,
   stripLeadingAgentMention,
+  type MentionablePerson,
   type NativeSharePresenceEntry,
 } from "@omp-ui/core/native-share";
 import { queueChipCount, queueChipView } from "../lib/queue-chip";
@@ -838,9 +840,41 @@ export const Composer = memo(function Composer({
    * accent — because omp will fire it at send time; an unpainted @ stays
    * ordinary prose, which is exactly what omp will do with it.
    */
+  const mentionPeople = useMemo<MentionablePerson[]>(() => {
+    if (!isGuest && (!nativeSharePresence || nativeSharePresence.length === 0)) return [];
+    const seen = new Set<string>();
+    const out: MentionablePerson[] = [];
+    const push = (person: MentionablePerson) => {
+      const key = person.displayName.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      out.push(person);
+    };
+    if (inPeopleMode) {
+      push({ id: "omp", displayName: "omp", kind: "agent" });
+    }
+    if (isGuest && guestSession) {
+      push({ id: "host", displayName: guestSession.hostLabel, kind: "host" });
+      for (const entry of nativeSharePresence ?? []) {
+        if (entry.guestId === guestSession.guestId) continue;
+        push({ id: entry.guestId, displayName: entry.displayName, kind: "guest", role: entry.role });
+      }
+    } else {
+      for (const entry of nativeSharePresence ?? []) {
+        push({ id: entry.guestId, displayName: entry.displayName, kind: "guest", role: entry.role });
+      }
+    }
+    return out;
+  }, [isGuest, guestSession, nativeSharePresence, inPeopleMode]);
+
+  const knownPeopleNames = useMemo(
+    () => mentionPeople.map((p) => p.displayName),
+    [mentionPeople],
+  );
+
   const runs = useMemo(
-    () => composerPaintRuns(text, known, 0, firing, allowIntegrations),
-    [text, known, firing, allowIntegrations],
+    () => composerPaintRuns(text, known, 0, firing, allowIntegrations, knownPeopleNames),
+    [text, known, firing, allowIntegrations, knownPeopleNames],
   );
 
   // The listing is refetched on every open so files created mid-session
@@ -1104,7 +1138,13 @@ export const Composer = memo(function Composer({
             }
             guestAttachmentIds.push(uploadId);
           }
+          const GUEST_UPLOAD_URI_RE = /^upload:\/\/(gst_upl_[A-Za-z0-9_-]{8,64})$/;
           for (const doc of savedDocuments) {
+            const existingMatch = typeof doc.path === "string" ? GUEST_UPLOAD_URI_RE.exec(doc.path) : null;
+            if (existingMatch) {
+              guestAttachmentIds.push(existingMatch[1]!);
+              continue;
+            }
             let uploadId = guestUploadCache.current.get(doc);
             if (!uploadId) {
               if (typeof doc.data !== "string" || doc.data.length === 0) {
@@ -1690,6 +1730,19 @@ export const Composer = memo(function Composer({
     [text, caret, atQuery],
   );
 
+  /** Applies a person pick: swap `@…` for `@Name` or `@"Name With Spaces"` + space. */
+  const pickPersonMention = useCallback(
+    (person: MentionablePerson) => {
+      if (atQuery === null) return;
+      const token = formatPersonMentionToken(person.displayName);
+      const next = insertRawMention(text, atQuery.start, caret, token);
+      editor.current?.edit({ from: atQuery.start, to: caret, insert: next.text.slice(atQuery.start, next.caret), caret: next.caret }, { noteEdit: false });
+      setMentionDismissedFor(null);
+      editor.current?.focus({ preventScroll: true });
+    },
+    [text, caret, atQuery],
+  );
+
   /** Applies an integration pick: swap `@…` for `help://eval/*` or `mcp://*` + space (#1720). */
   const pickIntegrationMention = useCallback(
     (url: string) => {
@@ -2229,7 +2282,9 @@ export const Composer = memo(function Composer({
             truncated={files?.truncated ?? false}
             sessions={mentionSessions}
             agents={agentAddresses}
+            people={mentionPeople}
             compact={compact}
+            onPickPerson={pickPersonMention}
             onPickAgent={ref => {
               const address = agentAddresses.find(a => a.ref.hostId === ref.hostId && a.ref.agentId === ref.agentId);
               const snapshot = editor.current?.read();
@@ -2566,36 +2621,10 @@ export const Composer = memo(function Composer({
                 </Button>
               )}
               {canUseHumanChat && (
-                <div
-                  role="radiogroup"
-                  aria-label="Composer target"
-                  className="inline-flex items-center rounded border border-line bg-sunken p-0.5 text-2xs"
-                >
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={chatMode === "agent"}
-                    className={cn(
-                      "rounded px-1.5 py-0.5 transition-colors",
-                      chatMode === "agent" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
-                    )}
-                    onClick={() => setComposerChatMode(tabId, "agent")}
-                  >
-                    Agent
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={chatMode === "people"}
-                    className={cn(
-                      "rounded px-1.5 py-0.5 transition-colors",
-                      chatMode === "people" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
-                    )}
-                    onClick={() => setComposerChatMode(tabId, "people")}
-                  >
-                    People
-                  </button>
-                </div>
+                <ComposerTargetToggle
+                  chatMode={chatMode}
+                  onChange={(mode) => setComposerChatMode(tabId, mode)}
+                />
               )}
               <span className="min-w-0 truncate text-ink-dim">
                 {[activeModel?.name ?? activeModel?.id ?? null, guestThinkingLevel].filter(Boolean).join(" · ") || "Shared session"}
@@ -2634,36 +2663,10 @@ export const Composer = memo(function Composer({
           {!isGuest && !compact && (
           <div className="flex items-center gap-1.5 px-2 pb-1.5 text-xs">
             {canUseHumanChat && (
-              <div
-                role="radiogroup"
-                aria-label="Composer target"
-                className="inline-flex items-center rounded border border-line bg-sunken p-0.5 text-2xs"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={chatMode === "agent"}
-                  className={cn(
-                    "rounded px-1.5 py-0.5 transition-colors",
-                    chatMode === "agent" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
-                  )}
-                  onClick={() => setComposerChatMode(tabId, "agent")}
-                >
-                  Agent
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={chatMode === "people"}
-                  className={cn(
-                    "rounded px-1.5 py-0.5 transition-colors",
-                    chatMode === "people" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
-                  )}
-                  onClick={() => setComposerChatMode(tabId, "people")}
-                >
-                  People
-                </button>
-              </div>
+              <ComposerTargetToggle
+                chatMode={chatMode}
+                onChange={(mode) => setComposerChatMode(tabId, mode)}
+              />
             )}
             <ComposerPlusMenu
               tabId={tabId}
@@ -2807,6 +2810,12 @@ export const Composer = memo(function Composer({
           {!isGuest && compact && (
             <div className="flex min-h-11 items-center gap-1.5 px-1.5 pb-1.5">
               <AttachmentButton compact disabled={unavailable} label="Attach files" onClick={() => filePicker.current?.click()} />
+              {canUseHumanChat && (
+                <ComposerTargetToggle
+                  chatMode={chatMode}
+                  onChange={(mode) => setComposerChatMode(tabId, mode)}
+                />
+              )}
               {/* Same exclusive slot in the compact row (issue #805). */}
               {liveSupported ? (liveVoiceVisible && (
                 <LiveVoiceControl
@@ -3180,6 +3189,47 @@ const UI_SWARM_COMMAND: SlashCommandInfo = {
   input: { hint: "<task>" },
   subcommands: [],
 };
+
+function ComposerTargetToggle({
+  chatMode,
+  onChange,
+}: {
+  chatMode: "agent" | "people";
+  onChange: (mode: "agent" | "people") => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Composer target"
+      className="inline-flex items-center rounded border border-line bg-sunken p-0.5 text-2xs"
+    >
+      <button
+        type="button"
+        role="radio"
+        aria-checked={chatMode === "agent"}
+        className={cn(
+          "rounded px-1.5 py-0.5 transition-colors",
+          chatMode === "agent" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
+        )}
+        onClick={() => onChange("agent")}
+      >
+        Agent
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={chatMode === "people"}
+        className={cn(
+          "rounded px-1.5 py-0.5 transition-colors",
+          chatMode === "people" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
+        )}
+        onClick={() => onChange("people")}
+      >
+        People
+      </button>
+    </div>
+  );
+}
 
 /** Stable empties keep the per-field selectors from firing on every store tick. */
 const NO_COMMANDS: never[] = [];

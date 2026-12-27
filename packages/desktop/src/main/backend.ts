@@ -3683,9 +3683,10 @@ export class MainBackend {
           return this.nativeShare.uploadGuestAttachment(tabId, auth.guestId, req);
         },
         [CH.nativeShareDiff]: async (tabId: string): Promise<GuestBranchDiff> => {
-          const cwd = this.sharedTabCwd(tabId);
-          const diff = await readBranchDiff(cwd, null);
+          const { cwd, base } = this.sharedTabDiffContext(tabId);
+          const diff = await readBranchDiff(cwd, base);
           return {
+            isRepo: diff.repoRoot !== null,
             branch: diff.branch,
             baseRef: diff.baseRef,
             mergeBase: diff.mergeBase,
@@ -3694,9 +3695,10 @@ export class MainBackend {
           };
         },
         [CH.nativeShareDiffStat]: async (tabId: string): Promise<GuestBranchDiffStat> => {
-          const cwd = this.sharedTabCwd(tabId);
-          const stat = await readBranchDiffStat(cwd, null);
+          const { cwd, base } = this.sharedTabDiffContext(tabId);
+          const stat = await readBranchDiffStat(cwd, base);
           return {
+            isRepo: stat.repoRoot !== null,
             added: stat.added,
             removed: stat.removed,
             uncommittedFiles: stat.uncommittedFiles,
@@ -5916,6 +5918,13 @@ export class MainBackend {
     return cwd;
   }
 
+  /** Resolves cwd and optional worktree base ref for a shared tab's diff queries. */
+  private sharedTabDiffContext(tabId: string): { cwd: string; base: string | null } {
+    const cwd = this.sharedTabCwd(tabId);
+    const base = this.registry.findSession(tabId)?.worktree?.base ?? null;
+    return { cwd, base };
+  }
+
   /** Emits `native-share:diffChanged` for every actively shared tab matching `projectCwd`. */
   private notifySharedDiffChanged(projectCwd: string): void {
     for (const tabId of this.nativeShare.activeSharedTabIds()) {
@@ -6109,8 +6118,8 @@ export class MainBackend {
               if (entry.kind === "image") {
                 images.push(readGuestUploadImage(entry));
               } else {
-                const safeName = entry.name.replace(/"/g, "&quot;");
-                docBlocks.push(`<document name="${safeName}" path="${entry.absPath}" />`);
+                const safeName = entry.name.replace(/[<>\r\n]/g, "").trim() || "document";
+                docBlocks.push(`${safeName}: ${entry.absPath}`);
               }
             }
           } catch (err) {
