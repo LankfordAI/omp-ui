@@ -6238,6 +6238,9 @@ export class MainBackend {
     if (!resolved || resolved.status === "ineligible") {
       throw new Error("Session is not eligible for shared access.");
     }
+    if (resolved.ownerInstanceId !== null && resolved.status !== "live-eligible") {
+      throw new Error("Remote host is currently unreachable or the session is hibernated.");
+    }
     if (!resolved.cwd) throw new Error("Session has no working directory.");
     return {
       cwd: resolved.cwd,
@@ -6554,7 +6557,7 @@ export class MainBackend {
         ? (remoteSession?.turnRunning ?? false)
         : this.sessions.isTurnRunning(tabId);
     if (ownerInstanceId !== null) {
-      if (remoteSession === null || remoteSession.status !== "live-eligible") {
+      if (auth?.kind === "guest" && (remoteSession === null || remoteSession.status !== "live-eligible")) {
         throw new Error("Remote session is not live or its host is unreachable.");
       }
       const dispatched = this.remoteInstances.tryNotify(ownerInstanceId, CH.rpcSend, [
@@ -6562,7 +6565,10 @@ export class MainBackend {
         finalCmd as RpcFrame,
       ]);
       if (!dispatched) {
-        throw new Error("Remote host connection dropped before sending the command.");
+        if (auth?.kind === "guest") {
+          throw new Error("Remote host connection dropped before sending the command.");
+        }
+        return;
       }
     } else {
       const dispatched = this.sessions.clientRpcSend(tabId, finalCmd as RpcFrame);
