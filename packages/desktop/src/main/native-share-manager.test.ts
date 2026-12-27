@@ -157,6 +157,22 @@ describe("NativeShareManager chat digest ack-gated settlement", () => {
     expect(delivered).toEqual([[m1.id]]);
     expect(manager.peekUnreadChatDigest("tab-1")).toBeNull();
   });
+
+  it("releases stale in-flight digests after the 30s TTL if no response arrives", () => {
+    let clock = 1_700_000_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const { manager } = harness();
+      const m1 = manager.appendChatMessage("tab-1", { kind: "guest", id: "g1", name: "Alex" }, "ping");
+      manager.markChatDigestInFlight("tab-1", "cmd-lost", [m1.id]);
+      expect(manager.peekUnreadChatDigest("tab-1")).toBeNull();
+
+      clock += 31_000;
+      expect(manager.peekUnreadChatDigest("tab-1")?.messageIds).toEqual([m1.id]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });
 
 describe("NativeShareManager", () => {

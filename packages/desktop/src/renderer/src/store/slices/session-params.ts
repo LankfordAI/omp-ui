@@ -907,7 +907,9 @@ export function createSessionParamsSlice(
   };
 
   const abortAgent = async (tabId: string): Promise<void> => {
-    if (get().state?.guestSession != null) {
+    const guestSession = get().state?.guestSession ?? null;
+    if (guestSession !== null) {
+      if (guestSession.role !== "participant") return;
       try {
         const drafts = await backend.nativeShareAbort(tabId);
         get().applyRestoredDrafts(tabId, drafts);

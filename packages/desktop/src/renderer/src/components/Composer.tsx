@@ -2610,7 +2610,7 @@ export const Composer = memo(function Composer({
               <ComposerActions
                 layout={compact ? "compact" : "desktop"}
                 atReset={undefined}
-                running={running}
+                running={running && guestSession.role === "participant"}
                 isSlash={false}
                 canSend={canSend && guestSession.role === "participant"}
                 contextRing={null}

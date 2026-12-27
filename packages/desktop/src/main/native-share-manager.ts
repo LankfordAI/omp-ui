@@ -170,8 +170,8 @@ export class NativeShareManager {
   readonly #liveUrls = new Map<string, string>();
   /** Bounded in-memory human chat messages per tab (never persisted to session .jsonl). */
   readonly #chatByTab = new Map<string, NativeShareChatMessage[]>();
-  /** In-flight `<chat>` digests awaiting omp RPC response ack, keyed by tabId -> cmdId -> messageIds. */
-  readonly #pendingDigestsByTab = new Map<string, Map<string, string[]>>();
+  /** In-flight `<chat>` digests awaiting omp RPC response ack, keyed by tabId -> cmdId -> { messageIds, expiresAtMs }. */
+  readonly #pendingDigestsByTab = new Map<string, Map<string, { messageIds: string[]; expiresAtMs: number }>>();
   /** Per-tab session-scoped guest uploads. */
   readonly #uploadsByTab = new Map<string, Map<string, GuestUploadDiskEntry>>();
   readonly #uploadBytesByTab = new Map<string, number>();
@@ -756,9 +756,15 @@ export class NativeShareManager {
     const pending = this.#pendingDigestsByTab.get(tabId);
     const inFlightIds = new Set<string>();
     if (pending) {
-      for (const ids of pending.values()) {
-        for (const id of ids) inFlightIds.add(id);
+      const now = this.now();
+      for (const [cmdId, entry] of pending) {
+        if (entry.expiresAtMs <= now) {
+          pending.delete(cmdId);
+          continue;
+        }
+        for (const id of entry.messageIds) inFlightIds.add(id);
       }
+      if (pending.size === 0) this.#pendingDigestsByTab.delete(tabId);
     }
     const unread = list.filter((m) => !m.deliveredToAgent && !inFlightIds.has(m.id));
     if (unread.length === 0) return null;
@@ -771,7 +777,7 @@ export class NativeShareManager {
     };
   }
 
-  /** Marks peeked message IDs in-flight for `cmdId` until omp's RPC response settles. */
+  /** Marks peeked message IDs in-flight for `cmdId` until omp's RPC response settles (30s TTL). */
   markChatDigestInFlight(tabId: string, cmdId: string, messageIds: readonly string[]): void {
     if (messageIds.length === 0) return;
     let map = this.#pendingDigestsByTab.get(tabId);
@@ -779,7 +785,7 @@ export class NativeShareManager {
       map = new Map();
       this.#pendingDigestsByTab.set(tabId, map);
     }
-    map.set(cmdId, [...messageIds]);
+    map.set(cmdId, { messageIds: [...messageIds], expiresAtMs: this.now() + 30_000 });
   }
 
   /**
@@ -789,12 +795,12 @@ export class NativeShareManager {
   settleChatDigest(tabId: string, cmdId: string, accepted: boolean): void {
     const map = this.#pendingDigestsByTab.get(tabId);
     if (!map) return;
-    const ids = map.get(cmdId);
-    if (!ids) return;
+    const entry = map.get(cmdId);
+    if (!entry) return;
     map.delete(cmdId);
     if (map.size === 0) this.#pendingDigestsByTab.delete(tabId);
     if (accepted) {
-      this.commitChatDigestDelivered(tabId, ids);
+      this.commitChatDigestDelivered(tabId, entry.messageIds);
     }
   }
 
