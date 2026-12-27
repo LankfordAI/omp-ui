@@ -2802,6 +2802,10 @@ export function TranscriptView({
   const visible = useMemo(() => (start === 0 ? items : items.slice(start)), [items, start]);
   const sharePresence = useStore((s) => (tabId ? s.nativeSharePresence[tabId] : undefined));
   const guestSession = useStore((s) => s.state?.guestSession ?? null);
+  const mentionPeopleRef = useRef<{
+    key: string;
+    value: { knownPeople: readonly string[]; selfName: string | null };
+  }>({ key: "", value: { knownPeople: [], selfName: null } });
   const mentionPeopleCtx = useMemo(() => {
     const seen = new Set<string>();
     const names: string[] = [];
@@ -2832,10 +2836,12 @@ export function TranscriptView({
       }
     }
     if (hasShareContext) push("omp");
-    return {
-      knownPeople: names,
-      selfName: guestSession ? guestSession.displayName : null,
-    };
+    const selfName = guestSession ? guestSession.displayName : null;
+    const key = `${selfName ?? ""}\0${names.join("\0")}`;
+    if (mentionPeopleRef.current.key === key) return mentionPeopleRef.current.value;
+    const value = { knownPeople: names, selfName };
+    mentionPeopleRef.current = { key, value };
+    return value;
   }, [guestSession, sharePresence, items]);
   const citationStateRef = useRef<{
     users: readonly UserItem[];
