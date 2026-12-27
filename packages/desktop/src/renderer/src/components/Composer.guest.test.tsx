@@ -203,4 +203,51 @@ describe("Composer guest participant mode", () => {
     expect(container!.textContent).toContain("This session is currently held by the host.");
     expect(textarea.value).toBe("hello");
   });
+
+  it("refuses sending with an inline message when the session is unavailable", async () => {
+    useStore.setState({
+      state: backendState({
+        guestSession: {
+          guestId: "g-1",
+          shareId: "s-1",
+          tabId: "tab-shared",
+          role: "participant",
+          displayName: "Alex",
+          hostLabel: "devbox",
+        },
+        projects: [
+          {
+            project: { path: "", name: "repo" } as never,
+            sessions: [
+              {
+                tabId: "tab-shared",
+                mode: "rpc-ui",
+                live: "exited",
+                thinkingLevel: "medium",
+                modelHold: null,
+                private: false,
+                chat: false,
+                pendingDialogs: [],
+              } as never,
+            ],
+          },
+        ],
+      }),
+    });
+    act(() => {
+      root!.render(<Composer tabId="tab-shared" active />);
+    });
+    const textarea = container!.querySelector("textarea")!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(textarea, "still here");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(sendPromptMock).not.toHaveBeenCalled();
+    expect(container!.textContent).toContain("This session is not accepting messages right now.");
+    expect(textarea.value).toBe("still here");
+  });
 });

@@ -998,18 +998,13 @@ export const Composer = memo(function Composer({
       let docRefs: DocumentRef[] = [];
       // An image, PDF, or annotation with no words is a legitimate prompt
       // ("what is this?"), so emptiness is judged on the whole draft.
-      if (
-        (message === "" &&
-          payload.length === 0 &&
-          documents.length === 0 &&
-          annotations.length === 0 &&
-          references.length === 0 && artifactReferences.length === 0 && artifactRefreshes.length === 0) ||
-        unavailable ||
-        converting ||
-        moving !== null
-      )
-        return;
       if (isGuest) {
+        if (message === "") return;
+        if (unavailable || converting || moving !== null) {
+          setPasteError("This session is not accepting messages right now.");
+          editor.current?.focus({ preventScroll: true });
+          return;
+        }
         if (message.startsWith("/")) {
           setPasteError("Slash commands are host-only in shared sessions.");
           editor.current?.focus({ preventScroll: true });
@@ -1025,7 +1020,6 @@ export const Composer = memo(function Composer({
           editor.current?.focus({ preventScroll: true });
           return;
         }
-        if (message === "") return;
         if (history.current[history.current.length - 1] !== message) {
           history.current.push(message);
         }
@@ -1047,6 +1041,17 @@ export const Composer = memo(function Composer({
         }
         return;
       }
+      if (
+        (message === "" &&
+          payload.length === 0 &&
+          documents.length === 0 &&
+          annotations.length === 0 &&
+          references.length === 0 && artifactReferences.length === 0 && artifactRefreshes.length === 0) ||
+        unavailable ||
+        converting ||
+        moving !== null
+      )
+        return;
       // #932: a held session starts no turn; the notice says why, and the
       // draft stays. Slash and bash commands still go out, and so does a side
       // question: it starts no turn on this session (#1233), like /btw today.
@@ -2029,12 +2034,15 @@ export const Composer = memo(function Composer({
       }}
       onDropCapture={(e) => {
         if (isGuest) {
+          e.preventDefault();
+          e.stopPropagation();
           setDropping(false);
-          if (e.dataTransfer.files.length > 0) {
-            e.preventDefault();
-            setPasteError("Attachments are not supported for shared-session guests yet.");
-            editor.current?.focus({ preventScroll: true });
-          }
+          setPasteError(
+            e.dataTransfer.files.length > 0
+              ? "Attachments are not supported for shared-session guests yet."
+              : "Drag-and-drop is not supported for shared-session guests yet.",
+          );
+          editor.current?.focus({ preventScroll: true });
           return;
         }
         const artifact = parseArtifactDrag(e.dataTransfer.getData(ARTIFACT_DRAG_MIME));
