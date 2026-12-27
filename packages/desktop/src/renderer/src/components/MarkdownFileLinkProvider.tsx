@@ -240,7 +240,7 @@ export function MarkdownFileLinkProvider({
           let promise: Promise<string[]>;
           try {
             promise = backendFor(null).nativeShareCheckFiles(
-              guestSession.tabId,
+              useStore.getState().activeTabId ?? guestSession.tabId,
               chunk.map((candidate) => candidate.path),
             );
           } catch {

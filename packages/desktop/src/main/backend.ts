@@ -325,17 +325,23 @@ import {
   NativeShareManager,
   classifyNativeShareSessionStatus,
   resolveShareOrigin,
+  type NativeShareProjectInfo,
+  type NativeShareSessionStatus,
 } from "./native-share-manager";
 import {
+  guestCanAccessTab,
+  parsePublicShareOrigin,
   sanitizeGuestRpcCommand,
   splitChatDigestContext,
   splitGuestPromptPrefix,
+  validateStrictGuestRelPath,
   type GuestBranchDiff,
   type GuestBranchDiffStat,
   type GuestUploadRequest,
   type NativeShareChatMessage,
   type NativeShareCreateOptions,
   type NativeSharePresenceEntry,
+  type NativeShareProjectSummary,
   type NativeShareQueueOwners,
   type NativeShareRestoredDrafts,
   type NativeShareRestoredEntry,
@@ -1208,38 +1214,37 @@ export class MainBackend {
       resolveShareOrigin: (remoteState) =>
         resolveShareOrigin(remoteState),
       hostLabel: () => os.hostname(),
-      sessionTitle: (tabId) => {
-        const record = this.registry.findSession(tabId);
-        return record?.cachedTitle?.trim() || "New session";
-      },
+      sessionTitle: (tabId) => this.resolveShareSession(tabId)?.title ?? "New session",
       sessionEligibility: (tabId) => {
-        const entry = this.sessions.liveEntry(tabId);
-        if (entry === undefined || entry.kind !== "rpc-ui") return null;
-        // Read the live registry record (entry.record is a spawn-time snapshot)
-        // so toggling private/chat revokes immediately.
-        const record = this.registry.findSession(tabId);
-        if (record === undefined) return null;
+        const resolved = this.resolveShareSession(tabId);
+        if (resolved === null || resolved.status === "ineligible") return null;
         return {
-          live: true,
+          live: resolved.status === "live-eligible",
           owned: true,
-          // Only this instance's own registry sessions are local; joined
-          // remote sessions live in their owning instance's registry.
           local: true,
-          private: record.private === true,
-          chat: record.chat === true,
+          remoteInstanceId: resolved.ownerInstanceId,
+          projectKey: `${resolved.ownerInstanceId ?? "local"}\0${resolved.projectCwd}`,
+          needsWriteApprovalPin: resolved.needsWriteApprovalPin,
+          private: false,
+          chat: false,
           mode: "rpc",
         };
       },
-      sessionStatus: (tabId) =>
-        classifyNativeShareSessionStatus(
-          this.registry.findSession(tabId),
-          this.sessions.liveEntry(tabId)?.kind,
-        ),
-      needsWriteApprovalPin: (tabId) => {
-        const record = this.registry.findSession(tabId);
-        return record !== undefined && (record.approvalMode === null || record.approvalMode === "yolo");
+      sessionStatus: (tabId) => this.resolveShareSession(tabId)?.status ?? "ineligible",
+      needsWriteApprovalPin: (tabId) => this.resolveShareSession(tabId)?.needsWriteApprovalPin ?? false,
+      pinWriteApproval: async (tabId) => {
+        const resolved = this.resolveShareSession(tabId);
+        if (resolved?.ownerInstanceId) {
+          await this.remoteInstances.request(
+            resolved.ownerInstanceId,
+            CH.setSessionApprovalMode,
+            [tabId, "write"],
+          );
+          return;
+        }
+        await this.sessions.setSessionApprovalMode(tabId, "write");
       },
-      pinWriteApproval: (tabId) => this.sessions.setSessionApprovalMode(tabId, "write"),
+      resolveProject: (projectCwd, instanceId) => this.resolveShareProject(projectCwd, instanceId),
       disconnectGuest: (guestId, reason) => this.remote.disconnectGuest(guestId, reason),
       disconnectAllGuests: (reason) => this.remote.disconnectAllGuests(reason),
       refreshGuestRole: (guestId, role) => this.remote.refreshGuestRole(guestId, role),
@@ -1249,6 +1254,8 @@ export class MainBackend {
       // local desktop renderer, never to remote/peer WS sinks.
       publishState: (tabs: NativeShareTabSummary[]) =>
         this.sendToRenderers(CH.onNativeShareState, [tabs]),
+      publishProjectsState: (projects: NativeShareProjectSummary[]) =>
+        this.sendToRenderers(CH.onNativeShareProjectsState, [projects]),
       publishPresence: (tabId: string, guests: NativeSharePresenceEntry[]) =>
         this.send(CH.onNativeSharePresence, tabId, guests),
       publishChat: (tabId: string, message: NativeShareChatMessage) =>
@@ -1283,6 +1290,7 @@ export class MainBackend {
         passwordSalt: this.registry.getSetting("remotePasswordSalt"),
         tlsMode: this.registry.getSetting("remoteTlsMode"),
         advertiseLan: this.registry.getSetting("remoteAdvertiseLan"),
+        publicOrigin: this.registry.getSetting("remotePublicOrigin"),
       }),
       setToken: (token) => this.registry.setSetting("remoteToken", token),
       send: (state) => {
@@ -1357,8 +1365,21 @@ export class MainBackend {
       },
       localVersion: this.appVersion,
       send: (ch, args) => {
-        if (ch === CH.onRpcFrame && typeof args[0] === "string" && args[1] !== undefined && this.swarms?.ownsTab(args[0])) {
-          this.swarms.onRpcFrame(args[0], args[1] as RpcFrame);
+        if (ch === CH.onRpcFrame && typeof args[0] === "string" && args[1] !== undefined) {
+          const frame = args[1] as RpcFrame;
+          if (typeof frame.id === "string") {
+            const waiter = this.#remoteRpcWaiters.get(frame.id);
+            if (waiter !== undefined) {
+              this.#remoteRpcWaiters.delete(frame.id);
+              waiter(frame);
+            }
+          }
+          if (this.swarms?.ownsTab(args[0])) {
+            this.swarms.onRpcFrame(args[0], frame);
+          }
+          const transformed = this.transformOutboundRpcFrame(args[0], frame);
+          this.send(ch, args[0], transformed);
+          return;
         }
         this.send(ch, ...args);
       },
@@ -3235,6 +3256,17 @@ export class MainBackend {
           this.registry.setSetting("remoteAdvertiseLan", on);
           await this.remote.apply();
         },
+        [CH.setRemotePublicOrigin]: async (origin: string) => {
+          const parsed = parsePublicShareOrigin(origin);
+          if (parsed === "invalid") {
+            throw new Error(
+              "Public share URL must be a bare http:// or https:// origin (no path, query, or fragment).",
+            );
+          }
+          this.registry.setSetting("remotePublicOrigin", parsed ?? "");
+          this.remote.refreshPublicOrigin();
+          this.nativeShare.publishAll();
+        },
         [CH.remoteTailscaleInfo]: () =>
           detectTailscaleServeInfo(
             this.registry.getSetting("remotePort"),
@@ -3614,10 +3646,23 @@ export class MainBackend {
         [CH.nativeShareStop]: (tabId: string) => this.nativeShare.stopShare(tabId),
         [CH.nativeShareKick]: (guestId: string) => this.nativeShare.kickGuest(guestId),
         [CH.nativeShareList]: () => this.nativeShare.list(),
+        [CH.nativeShareCreateProject]: (
+          projectCwd: string,
+          instanceId: string | null,
+          role: NativeShareRole,
+          ttlMs: number,
+          opts?: NativeShareCreateOptions,
+        ) => this.nativeShare.createProjectShare(projectCwd, instanceId, role, ttlMs, opts),
+        [CH.nativeShareStopProject]: (projectCwd: string, instanceId: string | null) =>
+          this.nativeShare.stopProjectShare(projectCwd, instanceId),
+        [CH.nativeShareListProjects]: () => this.nativeShare.listProjects(),
         [CH.nativeShareSendChat]: (tabId: string, text: string) => {
           const auth = currentRemoteAuth();
           if (auth?.kind === "guest") {
-            if (auth.role !== "participant" || auth.tabId !== tabId) {
+            if (
+              auth.role !== "participant" ||
+              !guestCanAccessTab(auth, tabId, this.nativeShare.isEligibleSession)
+            ) {
               throw new Error("Forbidden");
             }
             return this.nativeShare.appendChatMessage(
@@ -3636,25 +3681,41 @@ export class MainBackend {
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
         [CH.nativeShareAbort]: async (tabId: string): Promise<NativeShareRestoredDrafts> => {
           const auth = currentRemoteAuth();
-          if (auth?.kind !== "guest" || auth.role !== "participant" || auth.tabId !== tabId) {
+          if (
+            auth?.kind !== "guest" ||
+            auth.role !== "participant" ||
+            !guestCanAccessTab(auth, tabId, this.nativeShare.isEligibleSession)
+          ) {
             throw new Error("Forbidden");
           }
+          const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
           const owned = this.nativeShare.queueLedger.entriesOwnedBy(tabId, "guest", auth.guestId);
           const steering: NativeShareRestoredEntry[] = [];
           const followUp: NativeShareRestoredEntry[] = [];
           let imagesDropped = false;
           let truncated = false;
           const replies = await Promise.all(
-            owned.map((item) =>
-              this.sessions
-                .internalRpcRequest(tabId, {
-                  type: "remove_queued_message",
-                  message: item.rawText,
-                  queue: item.queue,
-                })
-                .then((reply) => ({ item, reply })),
-            ),
+            owned.map((item) => {
+              const reqPromise =
+                ownerInstanceId !== null
+                  ? this.remoteInternalRpcRequest(ownerInstanceId, tabId, {
+                      type: "remove_queued_message",
+                      message: item.rawText,
+                      queue: item.queue,
+                    })
+                  : this.sessions.internalRpcRequest(tabId, {
+                      type: "remove_queued_message",
+                      message: item.rawText,
+                      queue: item.queue,
+                    });
+              return reqPromise.then((reply) => ({ item, reply }));
+            }),
           );
+          if (ownerInstanceId !== null && replies.some(({ reply }) => reply === null)) {
+            throw new Error(
+              "Timed out withdrawing queued messages from the remote host before aborting.",
+            );
+          }
           for (const { item, reply } of replies) {
             const data =
               reply && typeof reply.data === "object" && reply.data !== null
@@ -3672,19 +3733,33 @@ export class MainBackend {
               (item.queue === "steering" ? steering : followUp).push({ text: cleaned, images });
             }
           }
-          this.sessions.clientRpcSend(tabId, { type: "abort" });
+          if (ownerInstanceId !== null) {
+            if (!this.remoteInstances.tryNotify(ownerInstanceId, CH.rpcSend, [tabId, { type: "abort" }])) {
+              throw new Error("Remote host connection dropped before sending abort.");
+            }
+          } else {
+            this.sessions.clientRpcSend(tabId, { type: "abort" });
+          }
           return { steering, followUp, imagesDropped, truncated };
         },
         [CH.nativeShareUploadAttachment]: (tabId: string, req: GuestUploadRequest) => {
           const auth = currentRemoteAuth();
-          if (auth?.kind !== "guest" || auth.role !== "participant" || auth.tabId !== tabId) {
+          if (
+            auth?.kind !== "guest" ||
+            auth.role !== "participant" ||
+            !guestCanAccessTab(auth, tabId, this.nativeShare.isEligibleSession)
+          ) {
             throw new Error("Forbidden");
           }
           return this.nativeShare.uploadGuestAttachment(tabId, auth.guestId, req);
         },
         [CH.nativeShareDiff]: async (tabId: string): Promise<GuestBranchDiff> => {
-          const { cwd, base } = this.sharedTabDiffContext(tabId);
-          const diff = await readBranchDiff(cwd, base);
+          const { cwd, base, ownerInstanceId } = this.sharedTabDiffContext(tabId);
+          const diff = (
+            ownerInstanceId !== null
+              ? await this.remoteInstances.request(ownerInstanceId, CH.getBranchDiff, [cwd, base])
+              : await readBranchDiff(cwd, base)
+          ) as Awaited<ReturnType<typeof readBranchDiff>>;
           return {
             isRepo: diff.repoRoot !== null,
             branch: diff.branch,
@@ -3695,8 +3770,12 @@ export class MainBackend {
           };
         },
         [CH.nativeShareDiffStat]: async (tabId: string): Promise<GuestBranchDiffStat> => {
-          const { cwd, base } = this.sharedTabDiffContext(tabId);
-          const stat = await readBranchDiffStat(cwd, base);
+          const { cwd, base, ownerInstanceId } = this.sharedTabDiffContext(tabId);
+          const stat = (
+            ownerInstanceId !== null
+              ? await this.remoteInstances.request(ownerInstanceId, CH.getBranchDiffStat, [cwd, base])
+              : await readBranchDiffStat(cwd, base)
+          ) as Awaited<ReturnType<typeof readBranchDiffStat>>;
           return {
             isRepo: stat.repoRoot !== null,
             added: stat.added,
@@ -3710,34 +3789,71 @@ export class MainBackend {
           startLine: number,
           endLine: number,
         ) => {
-          const cwd = this.sharedTabCwd(tabId);
-          return readBranchFileLines(cwd, relPath, startLine, endLine, { strictRoot: true });
+          const safeRel = validateStrictGuestRelPath(relPath);
+          const { cwd, ownerInstanceId } = this.sharedTabDiffContext(tabId);
+          if (ownerInstanceId !== null) {
+            return (await this.remoteInstances.request(ownerInstanceId, CH.getBranchFileLines, [
+              cwd,
+              safeRel,
+              startLine,
+              endLine,
+            ])) as Awaited<ReturnType<typeof readBranchFileLines>>;
+          }
+          return readBranchFileLines(cwd, safeRel, startLine, endLine, { strictRoot: true });
         },
         [CH.nativeShareReadFile]: async (tabId: string, filePath: string) => {
-          const cwd = this.sharedTabCwd(tabId);
-          const result = await readProjectFile(cwd, filePath, {
-            strictRoot: true,
-            allowOutside: false,
-          });
+          const safeRel = validateStrictGuestRelPath(filePath);
+          const { cwd, ownerInstanceId } = this.sharedTabDiffContext(tabId);
+          const result = (
+            ownerInstanceId !== null
+              ? await this.remoteInstances.request(ownerInstanceId, CH.readProjectFile, [cwd, safeRel])
+              : await readProjectFile(cwd, safeRel, {
+                  strictRoot: true,
+                  allowOutside: false,
+                })
+          ) as Awaited<ReturnType<typeof readProjectFile>>;
           if (!result.ok) return result;
           return { ...result, absPath: "" };
         },
         [CH.nativeShareReadFileBytes]: async (tabId: string, filePath: string) => {
-          const cwd = this.sharedTabCwd(tabId);
-          const result = await readProjectFileBytes(cwd, filePath, {
-            strictRoot: true,
-            allowOutside: false,
-            forbiddenRoots: this.editorForbiddenWriteRoots(),
-          });
+          const safeRel = validateStrictGuestRelPath(filePath);
+          const { cwd, ownerInstanceId } = this.sharedTabDiffContext(tabId);
+          const result = (
+            ownerInstanceId !== null
+              ? await this.remoteInstances.request(ownerInstanceId, CH.readProjectFileBytes, [
+                  cwd,
+                  safeRel,
+                ])
+              : await readProjectFileBytes(cwd, safeRel, {
+                  strictRoot: true,
+                  allowOutside: false,
+                  forbiddenRoots: this.editorForbiddenWriteRoots(),
+                })
+          ) as Awaited<ReturnType<typeof readProjectFileBytes>>;
           if (!result.ok) return result;
           return { ...result, absPath: "" };
         },
         [CH.nativeShareCheckFiles]: async (tabId: string, filePaths: string[]) => {
-          const cwd = this.sharedTabCwd(tabId);
-          return checkProjectFiles(cwd, filePaths, { strictRoot: true, allowOutside: false });
+          const safePaths = filePaths.map((p) => validateStrictGuestRelPath(p));
+          const { cwd, ownerInstanceId } = this.sharedTabDiffContext(tabId);
+          if (ownerInstanceId !== null) {
+            return (await this.remoteInstances.request(ownerInstanceId, CH.checkProjectFiles, [
+              cwd,
+              safePaths,
+            ])) as string[];
+          }
+          return checkProjectFiles(cwd, safePaths, { strictRoot: true, allowOutside: false });
         },
         [CH.nativeShareListFiles]: async (tabId: string) => {
-          const cwd = this.sharedTabCwd(tabId);
+          const { cwd, ownerInstanceId } = this.sharedTabDiffContext(tabId);
+          if (ownerInstanceId !== null) {
+            const result = (await this.remoteInstances.request(
+              ownerInstanceId,
+              CH.listProjectFiles,
+              [cwd],
+            )) as Awaited<ReturnType<typeof listProjectFiles>>;
+            return result.files;
+          }
           const result = await listProjectFiles(cwd);
           return result.files;
         },
@@ -3774,6 +3890,9 @@ export class MainBackend {
           [CH.setRemoteAdvertiseLan]: () => {
             throw new Error("Changing LAN discovery advertisement is only available in the desktop app.");
           },
+          [CH.setRemotePublicOrigin]: () => {
+            throw new Error("Changing Public share URL is only available in the desktop app.");
+          },
           [CH.remoteTailscaleInfo]: () => {
             throw new Error("Tailscale Serve info is only available in the desktop app.");
           },
@@ -3787,6 +3906,15 @@ export class MainBackend {
             throw new Error("Picking a Fleet project root folder is only available in the desktop app.");
           },
           [CH.nativeShareCreate]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareCreateProject]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareStopProject]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareListProjects]: () => {
             throw new Error("Native session sharing can only be managed in the desktop app.");
           },
           [CH.nativeShareRevokeLink]: () => {
@@ -3831,7 +3959,17 @@ export class MainBackend {
         [CH.devicePaneSetOpen]: (tabId: string, open: boolean) =>
           this.sessions.devicePaneSetOpen(tabId, open),
         [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => {
-          void this.handleClientRpcSend(tabId, cmd, currentRemoteAuth());
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest") {
+            const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
+            if (ownerInstanceId !== null && !this.nativeShare.hasTabActivity(tabId)) {
+              this.remoteInstances.notify(ownerInstanceId, CH.rpcSend, [tabId, cmd]);
+              return;
+            }
+          }
+          void this.handleClientRpcSend(tabId, cmd, auth).catch((err) => {
+            console.error("[rpc:send] unhandled dispatch error:", err);
+          });
         },
         [CH.agentsProposalConsumed]: (tabId: string) => {
           this.sessions.forgetAgentProposal(tabId);
@@ -3854,7 +3992,37 @@ export class MainBackend {
     // Tab-scoped channels reach the instance that owns the tab; a local tab stays local.
     // Per-socket guest gating happens in startRemoteServer's authorizeGuestChannelTable,
     // which knows the authenticated RemoteAuthContext for that connection.
-    return routeByTab(table, (id) => this.remoteInstances.ownerOf(id), this.remoteInstances);
+    const routed = routeByTab(table, (id) => this.remoteInstances.ownerOf(id), this.remoteInstances);
+    const routedViewed = routed.notify[CH.tabViewed];
+    return {
+      request: routed.request,
+      notify: {
+        ...routed.notify,
+        // Always run rpc:send through handleClientRpcSend locally first so guest
+        // chat digests, queue attribution, attachments, and mentions work on both
+        // local and joined remote Fleet tabs.
+        [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest") {
+            const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
+            if (ownerInstanceId !== null && !this.nativeShare.hasTabActivity(tabId)) {
+              this.remoteInstances.notify(ownerInstanceId, CH.rpcSend, [tabId, cmd]);
+              return;
+            }
+          }
+          void this.handleClientRpcSend(tabId, cmd, auth).catch((err) => {
+            console.error("[rpc:send] unhandled dispatch error:", err);
+          });
+        },
+        [CH.tabViewed]: (clientId: string, tabId: string | null) => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind === "guest" && tabId !== null) {
+            this.nativeShare.setGuestViewedTab(auth.guestId, tabId);
+          }
+          routedViewed(clientId, tabId);
+        },
+      },
+    };
   }
 
   registerIpc(): void {
@@ -5831,6 +5999,7 @@ export class MainBackend {
 
   /** Fans state to every sink; the window sink self-guards, so remote clients survive a closed window. */
   private broadcast(): Promise<void> {
+    this.#remoteShareSessionIndex = null;
     if (this.disposed) return Promise.resolve();
     const waiter = { order: ++this.broadcastRequests, settle: Promise.withResolvers<void>() };
     this.broadcastWaiters.push(waiter);
@@ -5900,29 +6069,184 @@ export class MainBackend {
     for (const w of [...this.#broadcastWaiters]) w();
   }
 
-  /** Resolves the effective session cwd for an eligible shared tab (never trusts client paths). */
-  private sharedTabCwd(tabId: string): string {
-    const rec = this.registry.findSession(tabId);
-    if (
-      !rec ||
-      rec.private ||
-      rec.chat ||
-      rec.mode !== "rpc-ui" ||
-      rec.movedTo != null ||
-      rec.settledAtMs != null
-    ) {
-      throw new Error("Session is not eligible for shared access.");
+  readonly #remoteRpcWaiters = new Map<string, (frame: RpcFrame) => void>();
+  /** Per-broadcast O(1) index of remote Fleet sessions for Native Live Share lookups. */
+  #remoteShareSessionIndex: Map<
+    string,
+    {
+      ownerInstanceId: string;
+      projectCwd: string;
+      cwd: string;
+      base: string | null;
+      title: string;
+      status: NativeShareSessionStatus;
+      needsWriteApprovalPin: boolean;
+      turnRunning: boolean;
     }
-    const cwd = rec.worktree?.path || rec.projectCwd;
-    if (!cwd) throw new Error("Session has no working directory.");
-    return cwd;
+  > | null = null;
+
+  private remoteInternalRpcRequest(
+    instanceId: string,
+    tabId: string,
+    cmd: Record<string, unknown>,
+    timeoutMs = 5_000,
+  ): Promise<RpcFrame | null> {
+    const id = `ns_rm_${randomUUID()}`;
+    const { promise, resolve } = Promise.withResolvers<RpcFrame | null>();
+    const timer = setTimeout(() => {
+      this.#remoteRpcWaiters.delete(id);
+      resolve(null);
+    }, timeoutMs);
+    timer.unref?.();
+    this.#remoteRpcWaiters.set(id, (frame) => {
+      clearTimeout(timer);
+      resolve(frame);
+    });
+    if (!this.remoteInstances.tryNotify(instanceId, CH.rpcSend, [tabId, { ...cmd, id }])) {
+      clearTimeout(timer);
+      this.#remoteRpcWaiters.delete(id);
+      resolve(null);
+    }
+    return promise;
   }
 
-  /** Resolves cwd and optional worktree base ref for a shared tab's diff queries. */
-  private sharedTabDiffContext(tabId: string): { cwd: string; base: string | null } {
-    const cwd = this.sharedTabCwd(tabId);
-    const base = this.registry.findSession(tabId)?.worktree?.base ?? null;
-    return { cwd, base };
+  private resolveShareSession(tabId: string): {
+    ownerInstanceId: string | null;
+    projectCwd: string;
+    cwd: string;
+    base: string | null;
+    title: string;
+    status: NativeShareSessionStatus;
+    needsWriteApprovalPin: boolean;
+    turnRunning: boolean;
+  } | null {
+    const localRec = this.registry.findSession(tabId);
+    if (localRec !== undefined) {
+      const liveEntry = this.sessions.liveEntry(tabId);
+      const status = classifyNativeShareSessionStatus(localRec, liveEntry?.kind);
+      return {
+        ownerInstanceId: null,
+        projectCwd: localRec.projectCwd,
+        cwd: localRec.worktree?.path || localRec.projectCwd,
+        base: localRec.worktree?.base ?? null,
+        title: localRec.cachedTitle?.trim() || "New session",
+        status,
+        needsWriteApprovalPin: localRec.approvalMode === null || localRec.approvalMode === "yolo",
+        turnRunning: this.sessions.isTurnRunning(tabId),
+      };
+    }
+    if (this.#remoteShareSessionIndex === null) {
+      const index = new Map<
+        string,
+        {
+          ownerInstanceId: string;
+          projectCwd: string;
+          cwd: string;
+          base: string | null;
+          title: string;
+          status: NativeShareSessionStatus;
+          needsWriteApprovalPin: boolean;
+          turnRunning: boolean;
+        }
+      >();
+      for (const inst of this.remoteInstances.summaries()) {
+        for (const group of inst.projects) {
+          for (const session of group.sessions) {
+            let status: NativeShareSessionStatus;
+            if (inst.status === "joined") {
+              status = classifyNativeShareSessionStatus(
+                session,
+                session.live === "live" ? "rpc-ui" : undefined,
+              );
+            } else if (inst.status === "connecting" || inst.status === "unreachable") {
+              const baseStatus = classifyNativeShareSessionStatus(session, undefined);
+              status = baseStatus === "ineligible" ? "ineligible" : "dormant-eligible";
+            } else {
+              status = "ineligible";
+            }
+            index.set(session.tabId, {
+              ownerInstanceId: inst.id,
+              projectCwd: group.project.path,
+              cwd: session.worktree?.path || group.project.path,
+              base: session.worktree?.base ?? null,
+              title: session.title?.trim() || session.cachedTitle?.trim() || "New session",
+              status,
+              needsWriteApprovalPin: session.approvalMode === null || session.approvalMode === "yolo",
+              turnRunning: session.turnRunning === true,
+            });
+          }
+        }
+      }
+      this.#remoteShareSessionIndex = index;
+    }
+    return this.#remoteShareSessionIndex.get(tabId) ?? null;
+  }
+
+  private resolveShareProject(
+    projectCwd: string,
+    instanceId: string | null,
+  ): NativeShareProjectInfo | null {
+    if (instanceId === null) {
+      const proj = this.registry.projects.find((p) => p.path === projectCwd);
+      if (!proj) return null;
+      const liveEligibleTabIds = this.registry.sessions
+        .filter(
+          (s) =>
+            s.projectCwd === projectCwd &&
+            classifyNativeShareSessionStatus(s, this.sessions.liveEntry(s.tabId)?.kind) ===
+              "live-eligible",
+        )
+        .map((s) => s.tabId);
+      return {
+        projectCwd,
+        instanceId: null,
+        projectName: proj.name,
+        liveEligibleTabIds,
+      };
+    }
+    const inst = this.remoteInstances.summaries().find((r) => r.id === instanceId);
+    if (!inst || inst.status !== "joined") return null;
+    const group = inst.projects.find((g) => g.project.path === projectCwd);
+    if (!group) return null;
+    const liveEligibleTabIds = group.sessions
+      .filter(
+        (s) =>
+          classifyNativeShareSessionStatus(s, s.live === "live" ? "rpc-ui" : undefined) ===
+          "live-eligible",
+      )
+      .map((s) => s.tabId);
+    return {
+      projectCwd,
+      instanceId,
+      projectName: group.project.name,
+      liveEligibleTabIds,
+    };
+  }
+
+  /** Resolves the effective session cwd for an eligible shared tab (never trusts client paths). */
+  private sharedTabCwd(tabId: string): string {
+    return this.sharedTabDiffContext(tabId).cwd;
+  }
+
+  /** Resolves cwd, optional worktree base ref, and owning instance for a shared tab's diff/file queries. */
+  private sharedTabDiffContext(tabId: string): {
+    cwd: string;
+    base: string | null;
+    ownerInstanceId: string | null;
+  } {
+    const resolved = this.resolveShareSession(tabId);
+    if (!resolved || resolved.status === "ineligible") {
+      throw new Error("Session is not eligible for shared access.");
+    }
+    if (resolved.ownerInstanceId !== null && resolved.status !== "live-eligible") {
+      throw new Error("Remote host is currently unreachable or the session is hibernated.");
+    }
+    if (!resolved.cwd) throw new Error("Session has no working directory.");
+    return {
+      cwd: resolved.cwd,
+      base: resolved.base,
+      ownerInstanceId: resolved.ownerInstanceId,
+    };
   }
 
   /** Emits `native-share:diffChanged` for every actively shared tab matching `projectCwd`. */
@@ -6041,6 +6365,7 @@ export class MainBackend {
       await this.#dispatchClientRpcSend(tabId, cmd, auth);
     } catch (err) {
       const rec = cmd as Record<string, unknown>;
+      console.error("[rpc:send] dispatch failed:", err);
       if (typeof rec.id === "string") {
         const errorFrame: RpcFrame = {
           type: "response",
@@ -6109,6 +6434,7 @@ export class MainBackend {
         const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
         const docBlocks: string[] = [];
 
+        const ownerInstanceIdForAttach = this.remoteInstances.ownerOf(tabId);
         if (Array.isArray(finalCmd.guestAttachmentIds)) {
           const uploadIds = finalCmd.guestAttachmentIds as string[];
           delete finalCmd.guestAttachmentIds;
@@ -6120,7 +6446,30 @@ export class MainBackend {
               } else {
                 const safeName =
                   entry.name.replace(/[<>\r\n]/g, "").replace(/:\s+/g, " - ").trim() || "document";
-                docBlocks.push(`${safeName}: ${entry.absPath}`);
+                let targetPath = entry.absPath;
+                if (ownerInstanceIdForAttach !== null) {
+                  const data = fs.readFileSync(entry.absPath).toString("base64");
+                  const attached = await this.remoteInstances.request(
+                    ownerInstanceIdForAttach,
+                    CH.attachDocument,
+                    [
+                      tabId,
+                      [
+                        {
+                          type: "document",
+                          name: entry.name,
+                          mimeType: entry.mimeType,
+                          data,
+                        },
+                      ],
+                    ],
+                  );
+                  if (!Array.isArray(attached) || typeof attached[0]?.path !== "string" || attached[0].path.length === 0) {
+                    throw new Error("Failed to transfer document attachment to remote host.");
+                  }
+                  targetPath = attached[0].path;
+                }
+                docBlocks.push(`${safeName}: ${targetPath}`);
               }
             }
           } catch (err) {
@@ -6144,14 +6493,25 @@ export class MainBackend {
           message = message.trim().length > 0 ? `${message}\n\n${block}` : block;
         }
 
-        if (this.sessions.isTurnRunning(tabId) && message.includes("@")) {
+        const isTurnBusyNow =
+          ownerInstanceIdForAttach !== null
+            ? (this.resolveShareSession(tabId)?.turnRunning ?? false)
+            : this.sessions.isTurnRunning(tabId);
+        if (isTurnBusyNow && message.includes("@")) {
           try {
-            const cwd = this.sharedTabCwd(tabId);
+            const { cwd, ownerInstanceId } = this.sharedTabDiffContext(tabId);
             const { text: rawBody } = splitGuestPromptPrefix(message);
-            const resolved = await resolveFileMentions(cwd, rawBody, {
-              realpathConfine: true,
-              skipNames: this.nativeShare.activeParticipantSkipNames(tabId),
-            });
+            const resolved = (
+              ownerInstanceId !== null
+                ? await this.remoteInstances.request(ownerInstanceId, CH.resolveFileMentions, [
+                    cwd,
+                    rawBody,
+                  ])
+                : await resolveFileMentions(cwd, rawBody, {
+                    realpathConfine: true,
+                    skipNames: this.nativeShare.activeParticipantSkipNames(tabId),
+                  })
+            ) as Awaited<ReturnType<typeof resolveFileMentions>>;
             if (resolved.contextText) {
               message = `${message}${resolved.contextText}`;
             }
@@ -6190,9 +6550,30 @@ export class MainBackend {
       }
     }
 
-    const turnBusy = this.sessions.isTurnRunning(tabId);
-    const dispatched = this.sessions.clientRpcSend(tabId, finalCmd as RpcFrame);
-    if (!dispatched) return;
+    const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
+    const remoteSession = ownerInstanceId !== null ? this.resolveShareSession(tabId) : null;
+    const turnBusy =
+      ownerInstanceId !== null
+        ? (remoteSession?.turnRunning ?? false)
+        : this.sessions.isTurnRunning(tabId);
+    if (ownerInstanceId !== null) {
+      if (auth?.kind === "guest" && (remoteSession === null || remoteSession.status !== "live-eligible")) {
+        throw new Error("Remote session is not live or its host is unreachable.");
+      }
+      const dispatched = this.remoteInstances.tryNotify(ownerInstanceId, CH.rpcSend, [
+        tabId,
+        finalCmd as RpcFrame,
+      ]);
+      if (!dispatched) {
+        if (auth?.kind === "guest") {
+          throw new Error("Remote host connection dropped before sending the command.");
+        }
+        return;
+      }
+    } else {
+      const dispatched = this.sessions.clientRpcSend(tabId, finalCmd as RpcFrame);
+      if (!dispatched) return;
+    }
 
     if (pendingDigest !== null) {
       if (typeof finalCmd.id === "string") {

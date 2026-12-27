@@ -341,6 +341,8 @@ describe("NativeShareManager", () => {
     expect(second.lookupShare(created.link.shareId)).toEqual({
       status: "paused",
       hostLabel: "devbox",
+      sessionTitle: "Fix bug",
+      scopeKind: "tab",
     });
     expect(second.resolveGuestToken(redeemed.token)).toBeNull();
 

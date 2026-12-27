@@ -23,6 +23,7 @@ import {
   formatChatDigest,
   parseShareLabel,
   parseShareMaxUses,
+  resolveShareOriginFromState,
   type GuestSessionResolver,
   type GuestUploadHandle,
   type GuestUploadRequest,
@@ -33,8 +34,10 @@ import {
   type NativeShareGuestSummary,
   type NativeShareLinkSummary,
   type NativeSharePresenceEntry,
+  type NativeShareProjectSummary,
   type NativeShareQueueOwners,
   type NativeShareRole,
+  type NativeShareScopeKind,
   type NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
 import { NativeShareQueueLedger } from "@omp-ui/core/native-share-queue";
@@ -45,7 +48,11 @@ import {
   type GuestUploadDiskEntry,
 } from "@omp-ui/core";
 import type { RemoteState } from "@omp-ui/core/types";
-import type { NativeShareLookupInfo, NativeShareRedeemResult } from "@omp-ui/server";
+import type {
+  NativeShareGuestTokenStatus,
+  NativeShareLookupInfo,
+  NativeShareRedeemResult,
+} from "@omp-ui/server";
 import {
   loadNativeShares,
   saveNativeShares,
@@ -107,10 +114,20 @@ export function classifyNativeShareSessionStatus(
   return liveEntryKind === "rpc-ui" ? "live-eligible" : "dormant-eligible";
 }
 
+function makeProjectKey(instanceId: string | null, projectCwd: string): string {
+  return `${instanceId ?? "local"}\0${projectCwd}`;
+}
+
 interface GuestRecord {
   guestId: string;
   shareId: string | null;
+  scopeKind: NativeShareScopeKind;
   tabId: string;
+  projectCwd?: string;
+  instanceId?: string | null;
+  projectName?: string;
+  /** Last tab viewed by a project-scoped guest (for per-tab presence). */
+  viewedTabId?: string | null;
   role: NativeShareRole;
   displayName: string;
   hostLabel: string;
@@ -122,7 +139,11 @@ interface GuestRecord {
 
 interface LinkRecord {
   shareId: string;
+  scopeKind: NativeShareScopeKind;
   tabId: string;
+  projectCwd?: string;
+  instanceId?: string | null;
+  projectName?: string;
   role: NativeShareRole;
   label: string;
   secretHash: Buffer;
@@ -130,6 +151,14 @@ interface LinkRecord {
   usesCount: number;
   createdAtMs: number;
   expiresAtMs: number;
+}
+
+export interface NativeShareProjectInfo {
+  projectCwd: string;
+  instanceId: string | null;
+  projectName: string;
+  /** Currently live eligible tabIds in this project (for ADR-0038 write pinning). */
+  liveEligibleTabIds: string[];
 }
 
 export interface NativeShareManagerDeps {
@@ -155,7 +184,10 @@ export interface NativeShareManagerDeps {
   refreshGuestRole(guestId: string, role: NativeShareRole): void;
   /** Clears `shareId` on live WS auth contexts for `guestId` when its link is revoked with keep-guests. */
   detachGuestLink?: (guestId: string) => void;
+  /** Resolves a registered project (local or joined remote) for project-scoped shares. */
+  resolveProject?: (projectCwd: string, instanceId: string | null) => NativeShareProjectInfo | null;
   publishState(tabs: NativeShareTabSummary[]): void;
+  publishProjectsState?: (projects: NativeShareProjectSummary[]) => void;
   publishPresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
   publishChat?: (tabId: string, message: NativeShareChatMessage) => void;
   publishChatDelivered?: (tabId: string, messageIds: string[]) => void;
@@ -166,8 +198,8 @@ export interface NativeShareManagerDeps {
 
 export class NativeShareManager {
   readonly #links = new Map<string, LinkRecord>();
-  /** Copyable `#secret` URLs for links created during this process run only (never persisted). */
-  readonly #liveUrls = new Map<string, string>();
+  /** Copyable `#secret` values for links created during this process run only (never persisted). */
+  readonly #liveSecrets = new Map<string, string>();
   /** Bounded in-memory human chat messages per tab (never persisted to session .jsonl). */
   readonly #chatByTab = new Map<string, NativeShareChatMessage[]>();
   /** In-flight `<chat>` digests awaiting omp RPC response ack, keyed by tabId -> cmdId -> { messageIds, expiresAtMs }. */
@@ -208,7 +240,11 @@ export class NativeShareManager {
     for (const l of loaded.links) {
       this.#links.set(l.shareId, {
         shareId: l.shareId,
+        scopeKind: l.scopeKind ?? "tab",
         tabId: l.tabId,
+        projectCwd: l.projectCwd,
+        instanceId: l.instanceId,
+        projectName: l.projectName,
         role: l.role,
         label: l.label,
         secretHash: Buffer.from(l.secretHashHex, "hex"),
@@ -223,7 +259,12 @@ export class NativeShareManager {
       this.#guests.set(g.guestId, {
         guestId: g.guestId,
         shareId: g.shareId,
+        scopeKind: g.scopeKind ?? "tab",
         tabId: g.tabId,
+        projectCwd: g.projectCwd,
+        instanceId: g.instanceId,
+        projectName: g.projectName,
+        viewedTabId: null,
         role: g.role,
         displayName: g.displayName,
         hostLabel: g.hostLabel,
@@ -247,7 +288,12 @@ export class NativeShareManager {
     for (const l of this.#links.values()) {
       links.push({
         shareId: l.shareId,
+        scopeKind: l.scopeKind,
         tabId: l.tabId,
+        ...(l.projectCwd !== undefined
+          ? { projectCwd: l.projectCwd, instanceId: l.instanceId ?? null }
+          : {}),
+        ...(l.projectName !== undefined ? { projectName: l.projectName } : {}),
         role: l.role,
         label: l.label,
         secretHashHex: l.secretHash.toString("hex"),
@@ -262,7 +308,12 @@ export class NativeShareManager {
       guests.push({
         guestId: g.guestId,
         shareId: g.shareId,
+        scopeKind: g.scopeKind,
         tabId: g.tabId,
+        ...(g.projectCwd !== undefined
+          ? { projectCwd: g.projectCwd, instanceId: g.instanceId ?? null }
+          : {}),
+        ...(g.projectName !== undefined ? { projectName: g.projectName } : {}),
         role: g.role,
         displayName: g.displayName,
         hostLabel: g.hostLabel,
@@ -271,7 +322,7 @@ export class NativeShareManager {
         expiresAtMs: g.expiresAtMs,
       });
     }
-    const data: NativeSharesFile = { schemaVersion: 1, links, guests };
+    const data: NativeSharesFile = { schemaVersion: 2, links, guests };
     try {
       saveNativeShares(file, data);
       this.#loadUnreadable = false;
@@ -287,14 +338,19 @@ export class NativeShareManager {
     return this.deps.enabled() && this.deps.remoteState().status === "listening";
   }
 
-  /** implements NativeShareAuth.isEligibleSession */
+  /**
+   * implements NativeShareAuth.isEligibleSession
+   * Reports both live-eligible (`live: true`) and dormant-eligible (`live: false`)
+   * sessions so `guestCanAccessTab(..., { allowDormant: true })` can authorize
+   * `tab:viewed` on sleeping project tabs while all live channels stay denied.
+   */
   readonly isEligibleSession: GuestSessionResolver = (tabId) => {
     if (!this.enabled()) return null;
-    if (this.deps.sessionStatus(tabId) !== "live-eligible") return null;
+    const status = this.deps.sessionStatus(tabId);
+    if (status !== "live-eligible" && status !== "dormant-eligible") return null;
     const session = this.deps.sessionEligibility(tabId);
     if (
       session === null ||
-      !session.live ||
       !session.owned ||
       !session.local ||
       session.private ||
@@ -303,12 +359,42 @@ export class NativeShareManager {
     ) {
       return null;
     }
-    return session;
+    return { ...session, live: status === "live-eligible" && session.live };
   };
+
+  #scopeKeyOf(record: { scopeKind: NativeShareScopeKind; tabId: string; projectCwd?: string; instanceId?: string | null }): string {
+    return record.scopeKind === "project"
+      ? `project:${makeProjectKey(record.instanceId ?? null, record.projectCwd ?? "")}`
+      : `tab:${record.tabId}`;
+  }
+
+  #isProjectEligible(projectCwd: string | undefined, instanceId: string | null | undefined): NativeShareProjectInfo | null {
+    if (!projectCwd) return null;
+    return this.deps.resolveProject?.(projectCwd, instanceId ?? null) ?? null;
+  }
 
   #isGuestValidLive(guest: GuestRecord): boolean {
     if (guest.expiresAtMs <= this.now()) return false;
-    if (this.isEligibleSession(guest.tabId) === null) return false;
+    if (guest.scopeKind === "project") {
+      return this.#isProjectEligible(guest.projectCwd, guest.instanceId) !== null;
+    }
+    const session = this.isEligibleSession(guest.tabId);
+    if (session === null || !session.live) return false;
+    if (guest.role === "participant" && this.deps.needsWriteApprovalPin(guest.tabId)) return false;
+    return true;
+  }
+
+  #isGuestSocketPermitted(guest: GuestRecord): boolean {
+    if (guest.expiresAtMs <= this.now()) return false;
+    if (guest.scopeKind === "project") {
+      return this.#isProjectEligible(guest.projectCwd, guest.instanceId) !== null;
+    }
+    const status = this.deps.sessionStatus(guest.tabId);
+    if (status === "dormant-eligible") {
+      return true;
+    }
+    const session = this.isEligibleSession(guest.tabId);
+    if (status !== "live-eligible" || session === null || !session.live) return false;
     if (guest.role === "participant" && this.deps.needsWriteApprovalPin(guest.tabId)) return false;
     return true;
   }
@@ -316,31 +402,35 @@ export class NativeShareManager {
   #isLinkValidLive(link: LinkRecord): boolean {
     if (link.expiresAtMs <= this.now()) return false;
     if (link.maxUses !== null && link.usesCount >= link.maxUses) return false;
-    if (this.isEligibleSession(link.tabId) === null) return false;
+    if (link.scopeKind === "project") {
+      return this.#isProjectEligible(link.projectCwd, link.instanceId) !== null;
+    }
+    const session = this.isEligibleSession(link.tabId);
+    if (session === null || !session.live) return false;
     if (link.role === "participant" && this.deps.needsWriteApprovalPin(link.tabId)) return false;
     return true;
   }
 
-  #connectedCountForTab(tabId: string): number {
+  #connectedCountForScope(scopeKey: string): number {
     let count = 0;
     for (const g of this.#guests.values()) {
-      if (g.tabId === tabId && g.connected) count += 1;
+      if (this.#scopeKeyOf(g) === scopeKey && g.connected) count += 1;
     }
     return count;
   }
 
-  #guestsForTab(tabId: string): GuestRecord[] {
+  #guestsForScope(scopeKey: string): GuestRecord[] {
     const out: GuestRecord[] = [];
     for (const g of this.#guests.values()) {
-      if (g.tabId === tabId) out.push(g);
+      if (this.#scopeKeyOf(g) === scopeKey) out.push(g);
     }
     return out;
   }
 
-  #usableLinksForTab(tabId: string): LinkRecord[] {
+  #usableLinksForScope(scopeKey: string): LinkRecord[] {
     const out: LinkRecord[] = [];
     for (const l of this.#links.values()) {
-      if (l.tabId === tabId && (l.maxUses === null || l.usesCount < l.maxUses)) {
+      if (this.#scopeKeyOf(l) === scopeKey && (l.maxUses === null || l.usesCount < l.maxUses)) {
         out.push(l);
       }
     }
@@ -351,17 +441,27 @@ export class NativeShareManager {
   isGuestActive(auth: NativeShareGuestAuth): boolean {
     if (!this.enabled()) return false;
     const guest = this.#guests.get(auth.guestId);
-    if (guest === undefined || guest.tabId !== auth.tabId) return false;
+    if (guest === undefined) return false;
+    if (guest.scopeKind === "tab" && guest.tabId !== auth.tabId) return false;
     return this.#isGuestValidLive(guest);
   }
 
-  /** implements NativeShareAuth.canConnectGuest — enforces per-tab connected guest cap on WS upgrade. */
+  /** implements NativeShareAuth.isGuestSocketAllowed — true when active OR paused/hibernated. */
+  isGuestSocketAllowed(auth: NativeShareGuestAuth): boolean {
+    if (!this.enabled()) return false;
+    const guest = this.#guests.get(auth.guestId);
+    if (guest === undefined) return false;
+    if (guest.scopeKind === "tab" && guest.tabId !== auth.tabId) return false;
+    return this.#isGuestSocketPermitted(guest);
+  }
+
+  /** implements NativeShareAuth.canConnectGuest — enforces per-scope connected guest cap on WS upgrade. */
   canConnectGuest(guestId: string): boolean {
     if (!this.enabled()) return false;
     const guest = this.#guests.get(guestId);
-    if (guest === undefined || !this.#isGuestValidLive(guest)) return false;
+    if (guest === undefined || !this.#isGuestSocketPermitted(guest)) return false;
     if (guest.connected) return true;
-    return this.#connectedCountForTab(guest.tabId) < NATIVE_SHARE_MAX_GUESTS_PER_TAB;
+    return this.#connectedCountForScope(this.#scopeKeyOf(guest)) < NATIVE_SHARE_MAX_GUESTS_PER_TAB;
   }
 
   /** implements NativeShareAuth.lookupShare — read-only, safe for unfurlers. */
@@ -371,11 +471,28 @@ export class NativeShareManager {
     if (link === undefined) return null;
     if (link.expiresAtMs <= this.now()) return null;
     if (link.maxUses !== null && link.usesCount >= link.maxUses) return null;
+    if (link.scopeKind === "project") {
+      const proj = this.#isProjectEligible(link.projectCwd, link.instanceId);
+      if (proj === null) return null;
+      return {
+        status: "active",
+        shareId,
+        hostLabel: this.deps.hostLabel(),
+        sessionTitle: proj.projectName,
+        role: link.role,
+        scopeKind: "project",
+      };
+    }
     const status = this.deps.sessionStatus(link.tabId);
     if (status === "dormant-eligible") {
-      return { status: "paused", hostLabel: this.deps.hostLabel() };
+      return {
+        status: "paused",
+        hostLabel: this.deps.hostLabel(),
+        sessionTitle: this.deps.sessionTitle(link.tabId),
+        scopeKind: "tab",
+      };
     }
-    if (status !== "live-eligible" || this.isEligibleSession(link.tabId) === null) return null;
+    if (status !== "live-eligible" || !this.isEligibleSession(link.tabId)?.live) return null;
     if (link.role === "participant" && this.deps.needsWriteApprovalPin(link.tabId)) return null;
     return {
       status: "active",
@@ -383,6 +500,7 @@ export class NativeShareManager {
       hostLabel: this.deps.hostLabel(),
       sessionTitle: this.deps.sessionTitle(link.tabId),
       role: link.role,
+      scopeKind: "tab",
     };
   }
 
@@ -411,30 +529,40 @@ export class NativeShareManager {
     if (!this.#isLinkValidLive(link)) {
       return { status: 404, error: "This session is no longer shareable." };
     }
-    if (this.#connectedCountForTab(link.tabId) >= NATIVE_SHARE_MAX_GUESTS_PER_TAB) {
-      return { status: 429, error: "This session has reached its guest limit." };
+    const scopeKey = this.#scopeKeyOf(link);
+    if (this.#connectedCountForScope(scopeKey) >= NATIVE_SHARE_MAX_GUESTS_PER_TAB) {
+      return { status: 429, error: "This share has reached its guest limit." };
     }
-    const tabGuests = this.#guestsForTab(link.tabId);
-    if (tabGuests.length >= NATIVE_SHARE_MAX_RECORDS_PER_SHARE) {
-      const evictable = tabGuests
+    const scopeGuests = this.#guestsForScope(scopeKey);
+    if (scopeGuests.length >= NATIVE_SHARE_MAX_RECORDS_PER_SHARE) {
+      const evictable = scopeGuests
         .filter((g) => !g.connected)
         .sort((a, b) => a.joinedAtMs - b.joinedAtMs);
-      const evictCount = tabGuests.length - NATIVE_SHARE_MAX_RECORDS_PER_SHARE + 1;
+      const evictCount = scopeGuests.length - NATIVE_SHARE_MAX_RECORDS_PER_SHARE + 1;
       if (evictable.length < evictCount) {
-        return { status: 429, error: "This session has reached its guest limit." };
+        return { status: 429, error: "This share has reached its guest limit." };
       }
       for (let i = 0; i < evictCount; i++) {
         this.#deleteGuest(evictable[i]!.guestId);
       }
     }
 
+    const projInfo =
+      link.scopeKind === "project"
+        ? this.#isProjectEligible(link.projectCwd, link.instanceId)
+        : null;
     const token = randomSecret(NATIVE_SHARE_TOKEN_PREFIX);
     const guestId = randomBytes(16).toString("base64url");
     const tokenHash = digest(token);
     const guest: GuestRecord = {
       guestId,
       shareId: link.shareId,
+      scopeKind: link.scopeKind,
       tabId: link.tabId,
+      projectCwd: link.projectCwd,
+      instanceId: link.instanceId,
+      projectName: projInfo?.projectName ?? link.projectName,
+      viewedTabId: null,
       role: link.role,
       displayName: req.displayName,
       hostLabel: this.deps.hostLabel(),
@@ -452,8 +580,8 @@ export class NativeShareManager {
     return { token, auth: this.#guestAuth(guest) };
   }
 
-  /** implements NativeShareAuth.resolveGuestToken; always re-checks guest expiry and session eligibility. */
-  resolveGuestToken(token: string): NativeShareGuestAuth | null {
+  /** implements NativeShareAuth.resolveGuestTokenStatus; distinguishes active, paused/hibernated, and invalid. */
+  resolveGuestTokenStatus(token: string): NativeShareGuestTokenStatus | null {
     if (!this.enabled()) return null;
     const guestId = this.#tokens.get(digestHex(token));
     if (guestId === undefined) return null;
@@ -466,10 +594,43 @@ export class NativeShareManager {
       this.publishAll();
       return null;
     }
-    if (!this.#isGuestValidLive(guest)) {
+    if (guest.scopeKind === "project") {
+      if (this.#isProjectEligible(guest.projectCwd, guest.instanceId) === null) return null;
+      return { status: "active", auth: this.#guestAuth(guest) };
+    }
+    const status = this.deps.sessionStatus(guest.tabId);
+    if (status === "dormant-eligible") {
+      return {
+        status: "paused",
+        auth: this.#guestAuth(guest),
+        hostLabel: guest.hostLabel,
+        sessionTitle: this.deps.sessionTitle(guest.tabId),
+      };
+    }
+    if (status !== "live-eligible" || !this.isEligibleSession(guest.tabId)?.live) {
       return null;
     }
-    return this.#guestAuth(guest);
+    if (guest.role === "participant" && this.deps.needsWriteApprovalPin(guest.tabId)) {
+      return null;
+    }
+    return { status: "active", auth: this.#guestAuth(guest) };
+  }
+
+  /** implements NativeShareAuth.resolveGuestToken; always re-checks guest expiry and session eligibility. */
+  resolveGuestToken(token: string): NativeShareGuestAuth | null {
+    const resolved = this.resolveGuestTokenStatus(token);
+    return resolved?.status === "active" ? resolved.auth : null;
+  }
+
+  /** Tracks which tab a project-scoped guest is currently viewing (for per-tab presence). */
+  setGuestViewedTab(guestId: string, tabId: string): void {
+    const guest = this.#guests.get(guestId);
+    if (guest === undefined || guest.scopeKind !== "project") return;
+    if (guest.viewedTabId === tabId) return;
+    const prev = guest.viewedTabId;
+    guest.viewedTabId = tabId;
+    if (prev) this.publishTabPresence(prev);
+    this.publishTabPresence(tabId);
   }
 
   /** implements NativeShareAuth.onGuestConnected */
@@ -522,8 +683,9 @@ export class NativeShareManager {
     opts?: NativeShareCreateOptions,
   ): Promise<NativeShareCreateResult> {
     if (!this.enabled()) throw new Error("Enable native sharing and Remote access first.");
-    if (this.isEligibleSession(tabId) === null) {
-      throw new Error("Sharing requires a live, local, non-private native session.");
+    const initialStatus = this.deps.sessionStatus(tabId);
+    if (initialStatus !== "live-eligible" && initialStatus !== "dormant-eligible") {
+      throw new Error("Sharing requires a non-private, non-chat native session on this computer or a joined Fleet host.");
     }
     const label = parseShareLabel(opts?.label);
     if (label === null) {
@@ -538,7 +700,8 @@ export class NativeShareManager {
       throw new Error("Expiry must be between 1 minute and 30 days.");
     }
     this.#pruneExpired();
-    if (this.#usableLinksForTab(tabId).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
+    const scopeKey = `tab:${tabId}`;
+    if (this.#usableLinksForScope(scopeKey).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
       throw new Error(`A session can have at most ${NATIVE_SHARE_MAX_LINKS_PER_TAB} active share links.`);
     }
     if (this.deps.resolveShareOrigin(this.deps.remoteState()) === null) {
@@ -549,27 +712,28 @@ export class NativeShareManager {
     if (role === "participant" && this.deps.needsWriteApprovalPin(tabId)) {
       await this.deps.pinWriteApproval(tabId);
     }
+    const postStatus = this.deps.sessionStatus(tabId);
     if (
       !this.enabled() ||
       this.#globalGeneration !== globalGen ||
       (this.#tabGeneration.get(tabId) ?? 0) !== tabGen ||
-      this.isEligibleSession(tabId) === null ||
-      (role === "participant" && this.deps.needsWriteApprovalPin(tabId))
+      (postStatus !== "live-eligible" && postStatus !== "dormant-eligible") ||
+      (role === "participant" && postStatus === "live-eligible" && this.deps.needsWriteApprovalPin(tabId))
     ) {
       throw new Error("Native sharing was disabled while creating the share.");
     }
     const origin = this.deps.resolveShareOrigin(this.deps.remoteState());
     if (origin === null) throw new Error("No shareable Remote access URL is available.");
-    if (this.#usableLinksForTab(tabId).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
+    if (this.#usableLinksForScope(scopeKey).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
       throw new Error(`A session can have at most ${NATIVE_SHARE_MAX_LINKS_PER_TAB} active share links.`);
     }
 
     const now = this.now();
     const shareId = randomBytes(16).toString("base64url");
     const secret = randomSecret("ompui_shr_");
-    const url = `${origin.replace(/\/+$/, "")}${NATIVE_SHARE_PATH_PREFIX}${shareId}#${secret}`;
     const link: LinkRecord = {
       shareId,
+      scopeKind: "tab",
       tabId,
       role,
       label,
@@ -580,11 +744,120 @@ export class NativeShareManager {
       expiresAtMs: now + effectiveTtl,
     };
     this.#links.set(shareId, link);
-    this.#liveUrls.set(shareId, url);
+    this.#liveSecrets.set(shareId, secret);
     this.#persist();
     this.#scheduleExpiryTimer();
     this.publishAll();
+    const url = this.#computeLinkUrl(shareId) ?? `${origin.replace(/\/+$/, "")}${NATIVE_SHARE_PATH_PREFIX}${shareId}#${secret}`;
     return { link: this.#linkSummary(link), url };
+  }
+
+  /** Owner channel: create a project-scoped invite link (host-started sessions only). */
+  async createProjectShare(
+    projectCwd: string,
+    instanceId: string | null,
+    role: NativeShareRole,
+    ttlMs: number,
+    opts?: NativeShareCreateOptions,
+  ): Promise<NativeShareCreateResult> {
+    const lockKey = `project:${makeProjectKey(instanceId, projectCwd)}`;
+    return this.#withTabLock(lockKey, async () => {
+      if (!this.enabled()) throw new Error("Enable native sharing and Remote access first.");
+      const proj = this.#isProjectEligible(projectCwd, instanceId);
+      if (proj === null) {
+        throw new Error("Project is not available for live sharing.");
+      }
+      const label = parseShareLabel(opts?.label);
+      if (label === null) {
+        throw new Error("Share label must be at most 64 characters with no control characters.");
+      }
+      const maxUses = parseShareMaxUses(opts?.maxUses);
+      if (maxUses === "invalid") {
+        throw new Error("Use limit must be empty (unlimited) or a whole number from 1 to 1000.");
+      }
+      const effectiveTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : NATIVE_SHARE_DEFAULT_TTL_MS;
+      if (effectiveTtl < NATIVE_SHARE_MIN_TTL_MS || effectiveTtl > NATIVE_SHARE_MAX_TTL_MS) {
+        throw new Error("Expiry must be between 1 minute and 30 days.");
+      }
+      this.#pruneExpired();
+      if (this.#usableLinksForScope(lockKey).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
+        throw new Error(`A project can have at most ${NATIVE_SHARE_MAX_LINKS_PER_TAB} active share links.`);
+      }
+      if (this.deps.resolveShareOrigin(this.deps.remoteState()) === null) {
+        throw new Error("No shareable Remote access URL is available.");
+      }
+      const globalGen = this.#globalGeneration;
+      if (role === "participant") {
+        for (const tabId of proj.liveEligibleTabIds) {
+          if (this.deps.needsWriteApprovalPin(tabId)) {
+            await this.deps.pinWriteApproval(tabId);
+          }
+        }
+      }
+      const postProj = this.#isProjectEligible(projectCwd, instanceId);
+      if (!this.enabled() || this.#globalGeneration !== globalGen || postProj === null) {
+        throw new Error("Native sharing was disabled while creating the share.");
+      }
+      const origin = this.deps.resolveShareOrigin(this.deps.remoteState());
+      if (origin === null) throw new Error("No shareable Remote access URL is available.");
+      const now = this.now();
+      const shareId = randomBytes(16).toString("base64url");
+      const secret = randomSecret("ompui_shr_");
+      const link: LinkRecord = {
+        shareId,
+        scopeKind: "project",
+        tabId: "",
+        projectCwd,
+        instanceId,
+        projectName: postProj.projectName,
+        role,
+        label,
+        secretHash: digest(secret),
+        maxUses,
+        usesCount: 0,
+        createdAtMs: now,
+        expiresAtMs: now + effectiveTtl,
+      };
+      this.#links.set(shareId, link);
+      this.#liveSecrets.set(shareId, secret);
+      this.#persist();
+      this.#scheduleExpiryTimer();
+      this.publishAll();
+      const url = this.#computeLinkUrl(shareId) ?? `${origin.replace(/\/+$/, "")}${NATIVE_SHARE_PATH_PREFIX}${shareId}#${secret}`;
+      return { link: this.#linkSummary(link), url };
+    });
+  }
+
+  /** Owner channel: stop all project-scoped links and kick all guests for one project. */
+  stopProjectShare(projectCwd: string, instanceId: string | null): void {
+    const scopeKey = `project:${makeProjectKey(instanceId, projectCwd)}`;
+    let changed = false;
+    const revokedGuests: string[] = [];
+    for (const link of [...this.#links.values()]) {
+      if (this.#scopeKeyOf(link) !== scopeKey) continue;
+      this.#links.delete(link.shareId);
+      this.#liveSecrets.delete(link.shareId);
+      changed = true;
+    }
+    for (const guest of [...this.#guests.values()]) {
+      if (this.#scopeKeyOf(guest) !== scopeKey) continue;
+      revokedGuests.push(guest.guestId);
+      this.#deleteGuest(guest.guestId);
+      changed = true;
+    }
+    if (!changed) return;
+    this.#persist();
+    this.#scheduleExpiryTimer();
+    for (const guestId of revokedGuests) {
+      this.deps.disconnectGuest(guestId, "share-stopped");
+    }
+    this.publishAll();
+  }
+
+  /** Lists active project-scoped shares (owner only). */
+  listProjects(): NativeShareProjectSummary[] {
+    this.#pruneExpired();
+    return this.#buildProjectSummaries();
   }
 
   /** Owner channel: revoke one invite link, optionally kicking guests who joined via it. */
@@ -592,7 +865,7 @@ export class NativeShareManager {
     const link = this.#links.get(shareId);
     if (link === undefined) return;
     this.#links.delete(shareId);
-    this.#liveUrls.delete(shareId);
+    this.#liveSecrets.delete(shareId);
     const kicked: string[] = [];
     const detached: string[] = [];
     for (const guest of [...this.#guests.values()]) {
@@ -624,9 +897,32 @@ export class NativeShareManager {
       throw new Error("Guest session not found or expired.");
     }
     if (initial.role === nextRole) return;
+    if (initial.scopeKind === "project") {
+      const proj = this.#isProjectEligible(initial.projectCwd, initial.instanceId);
+      if (proj === null) {
+        throw new Error("Project is no longer available for live sharing.");
+      }
+      if (nextRole === "participant") {
+        for (const tabId of proj.liveEligibleTabIds) {
+          if (this.deps.needsWriteApprovalPin(tabId)) {
+            await this.deps.pinWriteApproval(tabId);
+          }
+        }
+      }
+      const current = this.#guests.get(guestId);
+      if (!this.enabled() || current === undefined || current.expiresAtMs <= this.now()) {
+        throw new Error("Guest session not found or expired.");
+      }
+      current.role = nextRole;
+      this.#persist();
+      this.deps.refreshGuestRole(guestId, nextRole);
+      this.publishAll();
+      return;
+    }
     const tabId = initial.tabId;
-    if (this.isEligibleSession(tabId) === null) {
-      throw new Error("Sharing requires a live, local, non-private native session.");
+    const status = this.deps.sessionStatus(tabId);
+    if (status !== "live-eligible" && status !== "dormant-eligible") {
+      throw new Error("Sharing requires a non-private, non-chat native session.");
     }
 
     if (nextRole === "participant" && this.deps.needsWriteApprovalPin(tabId)) {
@@ -891,13 +1187,13 @@ export class NativeShareManager {
     let changed = false;
     const revokedGuests: string[] = [];
     for (const link of [...this.#links.values()]) {
-      if (link.tabId !== tabId) continue;
+      if (link.scopeKind !== "tab" || link.tabId !== tabId) continue;
       this.#links.delete(link.shareId);
-      this.#liveUrls.delete(link.shareId);
+      this.#liveSecrets.delete(link.shareId);
       changed = true;
     }
     for (const guest of [...this.#guests.values()]) {
-      if (guest.tabId !== tabId) continue;
+      if (guest.scopeKind !== "tab" || guest.tabId !== tabId) continue;
       revokedGuests.push(guest.guestId);
       this.#deleteGuest(guest.guestId);
       changed = true;
@@ -969,7 +1265,7 @@ export class NativeShareManager {
     }
     clearAllGuestUploads();
     this.#links.clear();
-    this.#liveUrls.clear();
+    this.#liveSecrets.clear();
     this.#guests.clear();
     this.#tokens.clear();
     this.#persist(true);
@@ -977,28 +1273,64 @@ export class NativeShareManager {
     if (hadAny) this.publishAll();
   }
 
-  /** Re-evaluates all tabs against live/dormant/ineligible status and approval posture. */
+  /** Re-evaluates all tabs and projects against live/dormant/ineligible status and approval posture. */
   revokeIneligible(): void {
     const tabIds = new Set<string>();
-    for (const l of this.#links.values()) tabIds.add(l.tabId);
-    for (const g of this.#guests.values()) tabIds.add(g.tabId);
+    const projectScopes = new Map<string, { projectCwd: string; instanceId: string | null }>();
+    for (const l of this.#links.values()) {
+      if (l.scopeKind === "project" && l.projectCwd) {
+        projectScopes.set(this.#scopeKeyOf(l), {
+          projectCwd: l.projectCwd,
+          instanceId: l.instanceId ?? null,
+        });
+      } else if (l.scopeKind === "tab") {
+        tabIds.add(l.tabId);
+      }
+    }
+    for (const g of this.#guests.values()) {
+      if (g.scopeKind === "project" && g.projectCwd) {
+        projectScopes.set(this.#scopeKeyOf(g), {
+          projectCwd: g.projectCwd,
+          instanceId: g.instanceId ?? null,
+        });
+      } else if (g.scopeKind === "tab") {
+        tabIds.add(g.tabId);
+      }
+    }
 
     let persistedChanged = false;
-    let presenceChanged = false;
     const disconnects: Array<{ guestId: string; reason: string }> = [];
+
+    for (const [scopeKey, target] of projectScopes) {
+      if (this.#isProjectEligible(target.projectCwd, target.instanceId) !== null) continue;
+      for (const l of [...this.#links.values()]) {
+        if (this.#scopeKeyOf(l) === scopeKey) {
+          this.#links.delete(l.shareId);
+          this.#liveSecrets.delete(l.shareId);
+          persistedChanged = true;
+        }
+      }
+      for (const g of [...this.#guests.values()]) {
+        if (this.#scopeKeyOf(g) === scopeKey) {
+          this.#deleteGuest(g.guestId);
+          disconnects.push({ guestId: g.guestId, reason: "session-unavailable" });
+          persistedChanged = true;
+        }
+      }
+    }
 
     for (const tabId of tabIds) {
       const status = this.deps.sessionStatus(tabId);
       if (status === "ineligible") {
         for (const l of [...this.#links.values()]) {
-          if (l.tabId === tabId) {
+          if (l.scopeKind === "tab" && l.tabId === tabId) {
             this.#links.delete(l.shareId);
-            this.#liveUrls.delete(l.shareId);
+            this.#liveSecrets.delete(l.shareId);
             persistedChanged = true;
           }
         }
         for (const g of [...this.#guests.values()]) {
-          if (g.tabId === tabId) {
+          if (g.scopeKind === "tab" && g.tabId === tabId) {
             this.#deleteGuest(g.guestId);
             disconnects.push({ guestId: g.guestId, reason: "session-unavailable" });
             persistedChanged = true;
@@ -1008,27 +1340,22 @@ export class NativeShareManager {
         continue;
       }
       if (status === "dormant-eligible") {
-        for (const g of this.#guests.values()) {
-          if (g.tabId === tabId && g.connected) {
-            g.connected = false;
-            disconnects.push({ guestId: g.guestId, reason: "going-away" });
-            presenceChanged = true;
-          }
-        }
+        // Keep links, guests, and guest WebSockets open across hibernation so
+        // state:changed delivers the paused state cleanly without wiping cookies.
         continue;
       }
       // live-eligible: if approvalMode was unpinned (e.g. switched to yolo),
       // revoke only participant links & guests, leaving viewer links & guests intact.
       if (this.deps.needsWriteApprovalPin(tabId)) {
         for (const l of [...this.#links.values()]) {
-          if (l.tabId === tabId && l.role === "participant") {
+          if (l.scopeKind === "tab" && l.tabId === tabId && l.role === "participant") {
             this.#links.delete(l.shareId);
-            this.#liveUrls.delete(l.shareId);
+            this.#liveSecrets.delete(l.shareId);
             persistedChanged = true;
           }
         }
         for (const g of [...this.#guests.values()]) {
-          if (g.tabId === tabId && g.role === "participant") {
+          if (g.scopeKind === "tab" && g.tabId === tabId && g.role === "participant") {
             this.#deleteGuest(g.guestId);
             disconnects.push({ guestId: g.guestId, reason: "approval-unpinned" });
             persistedChanged = true;
@@ -1044,7 +1371,7 @@ export class NativeShareManager {
     for (const { guestId, reason } of disconnects) {
       this.deps.disconnectGuest(guestId, reason);
     }
-    if (persistedChanged || presenceChanged) {
+    if (persistedChanged) {
       this.publishAll();
     }
   }
@@ -1056,7 +1383,7 @@ export class NativeShareManager {
     for (const link of [...this.#links.values()]) {
       if (link.expiresAtMs > now) continue;
       this.#links.delete(link.shareId);
-      this.#liveUrls.delete(link.shareId);
+      this.#liveSecrets.delete(link.shareId);
       changed = true;
     }
     for (const guest of [...this.#guests.values()]) {
@@ -1106,12 +1433,25 @@ export class NativeShareManager {
     this.#tokens.delete(guest.tokenHash.toString("hex"));
   }
 
+  #computeLinkUrl(shareId: string): string | null {
+    const secret = this.#liveSecrets.get(shareId);
+    if (secret === undefined) return null;
+    const origin = this.deps.resolveShareOrigin(this.deps.remoteState());
+    if (origin === null) return null;
+    return `${origin.replace(/\/+$/, "")}${NATIVE_SHARE_PATH_PREFIX}${shareId}#${secret}`;
+  }
+
   #guestAuth(guest: GuestRecord): NativeShareGuestAuth {
     return {
       kind: "guest",
       guestId: guest.guestId,
       shareId: guest.shareId,
+      scopeKind: guest.scopeKind,
       tabId: guest.tabId,
+      ...(guest.projectName !== undefined ? { projectName: guest.projectName } : {}),
+      ...(guest.scopeKind === "project" && guest.projectCwd !== undefined
+        ? { projectKey: makeProjectKey(guest.instanceId ?? null, guest.projectCwd) }
+        : {}),
       role: guest.role,
       displayName: guest.displayName,
       hostLabel: guest.hostLabel,
@@ -1125,7 +1465,7 @@ export class NativeShareManager {
       tabId: link.tabId,
       role: link.role,
       label: link.label,
-      url: this.#liveUrls.get(link.shareId) ?? null,
+      url: this.#computeLinkUrl(link.shareId),
       maxUses: link.maxUses,
       usesCount: link.usesCount,
       createdAtMs: link.createdAtMs,
@@ -1158,29 +1498,77 @@ export class NativeShareManager {
       return row;
     };
     for (const link of this.#links.values()) {
-      if (link.expiresAtMs <= now) continue;
+      if (link.scopeKind !== "tab" || link.expiresAtMs <= now) continue;
       ensure(link.tabId).links.push(this.#linkSummary(link));
     }
     for (const guest of this.#guests.values()) {
-      if (guest.expiresAtMs <= now) continue;
+      if (guest.scopeKind !== "tab" || guest.expiresAtMs <= now) continue;
       ensure(guest.tabId).guests.push(this.#guestSummary(guest));
     }
     return [...byTab.values()];
   }
 
+  #buildProjectSummaries(): NativeShareProjectSummary[] {
+    const now = this.now();
+    const byKey = new Map<string, NativeShareProjectSummary>();
+    const ensure = (
+      projectCwd: string,
+      instanceId: string | null,
+      fallbackName?: string,
+    ): NativeShareProjectSummary => {
+      const key = makeProjectKey(instanceId, projectCwd);
+      let row = byKey.get(key);
+      if (row === undefined) {
+        const liveInfo = this.#isProjectEligible(projectCwd, instanceId);
+        row = {
+          projectCwd,
+          instanceId,
+          projectName: liveInfo?.projectName ?? fallbackName ?? projectCwd,
+          links: [],
+          guests: [],
+        };
+        byKey.set(key, row);
+      }
+      return row;
+    };
+    for (const link of this.#links.values()) {
+      if (link.scopeKind !== "project" || !link.projectCwd || link.expiresAtMs <= now) continue;
+      ensure(link.projectCwd, link.instanceId ?? null, link.projectName).links.push(
+        this.#linkSummary(link),
+      );
+    }
+    for (const guest of this.#guests.values()) {
+      if (guest.scopeKind !== "project" || !guest.projectCwd || guest.expiresAtMs <= now) continue;
+      ensure(guest.projectCwd, guest.instanceId ?? null, guest.projectName).guests.push(
+        this.#guestSummary(guest),
+      );
+    }
+    return [...byKey.values()];
+  }
+
   publishAll(): void {
     const tabs = this.#buildTabSummaries();
     this.deps.publishState(tabs);
+    this.deps.publishProjectsState?.(this.#buildProjectSummaries());
+    const now = this.now();
     const byTab = new Map<string, NativeSharePresenceEntry[]>();
     for (const tab of tabs) {
-      const connected = tab.guests
-        .filter((g) => g.connected)
-        .map((g) => ({
-          guestId: g.guestId,
-          displayName: g.displayName,
-          role: g.role,
-        }));
-      byTab.set(tab.tabId, connected);
+      byTab.set(tab.tabId, []);
+    }
+    for (const guest of this.#guests.values()) {
+      if (guest.expiresAtMs <= now || !guest.connected) continue;
+      const targetTabId = guest.scopeKind === "project" ? guest.viewedTabId : guest.tabId;
+      if (!targetTabId) continue;
+      let list = byTab.get(targetTabId);
+      if (list === undefined) {
+        list = [];
+        byTab.set(targetTabId, list);
+      }
+      list.push({
+        guestId: guest.guestId,
+        displayName: guest.displayName,
+        role: guest.role,
+      });
     }
     for (const tabId of [...this.#publishedPresenceTabs]) {
       if (!byTab.has(tabId)) {
@@ -1200,7 +1588,9 @@ export class NativeShareManager {
     const now = this.now();
     const entries: NativeSharePresenceEntry[] = [];
     for (const guest of this.#guests.values()) {
-      if (guest.tabId !== tabId || guest.expiresAtMs <= now || !guest.connected) continue;
+      if (guest.expiresAtMs <= now || !guest.connected) continue;
+      const targetTabId = guest.scopeKind === "project" ? guest.viewedTabId : guest.tabId;
+      if (targetTabId !== tabId) continue;
       entries.push({
         guestId: guest.guestId,
         displayName: guest.displayName,
@@ -1213,16 +1603,7 @@ export class NativeShareManager {
   }
 }
 
-/** Picks the best shareable origin from Remote access URLs (Tailscale/LAN/custom before loopback). */
+/** Picks the best shareable origin from RemoteState (configured publicOrigin > non-loopback > loopback). */
 export function resolveShareOrigin(remoteState: RemoteState): string | null {
-  if (remoteState.status !== "listening" || remoteState.urls.length === 0) return null;
-  const preferred =
-    remoteState.urls.find((u) => !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(u)) ??
-    remoteState.urls[0];
-  if (!preferred) return null;
-  try {
-    return new URL(preferred).origin;
-  } catch {
-    return null;
-  }
+  return resolveShareOriginFromState(remoteState);
 }

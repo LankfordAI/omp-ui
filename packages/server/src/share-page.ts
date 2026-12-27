@@ -15,14 +15,61 @@ function safeScriptJson(value: unknown): string {
  * Friendly HTML status page for inactive or paused share links.
  * Uses the same dark card styling and strict CSP with no scripts.
  */
-export function shareStatusPage(kind: "unavailable" | "paused", hostLabel?: string): string {
+export function shareStatusPage(
+  kind: "unavailable" | "paused",
+  hostLabel?: string,
+  sessionTitle?: string,
+  shareId?: string,
+  nonce?: string,
+): string {
   const isPaused = kind === "paused";
-  const badge = isPaused ? "Session paused" : "Link unavailable";
-  const heading = isPaused ? "This session is paused on the host" : "This share link is unavailable";
+  const badge = isPaused ? "Session hibernated" : "Link unavailable";
+  const heading = isPaused
+    ? "Session hibernated — waiting for host to resume"
+    : "This share link is unavailable";
   const hostText = hostLabel ? ` on ${escapeHtml(hostLabel)}` : "";
+  const titleText = sessionTitle ? ` (${escapeHtml(sessionTitle)})` : "";
   const body = isPaused
-    ? `The shared session${hostText} is currently paused. Refresh this page once the host resumes it.`
+    ? `The shared session${titleText}${hostText} is currently hibernated. Keep this tab open or bookmark it — this page will reconnect automatically when the host resumes it.`
     : "This link may have expired, reached its use limit, or been revoked by the host. Ask the host for a new invite link.";
+  const pollScript =
+    isPaused && shareId && nonce
+      ? `<div class="actions"><button id="check-btn" type="button">Check again</button></div>
+<script nonce="${escapeHtml(nonce)}">
+(function() {
+  var statusUrl = ${safeScriptJson(`/share/${encodeURIComponent(shareId)}/status`)};
+  var btn = document.getElementById("check-btn");
+  var badgeEl = document.getElementById("status-badge");
+  var headingEl = document.getElementById("status-heading");
+  var bodyEl = document.getElementById("status-body");
+  var timer = null;
+  function check() {
+    fetch(statusUrl, { cache: "no-store" })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(data) {
+        if (!data) return;
+        if (data.status === "active") {
+          location.reload();
+        } else if (data.status === "unavailable") {
+          if (timer) clearInterval(timer);
+          if (badgeEl) badgeEl.textContent = "Link unavailable";
+          if (headingEl) headingEl.textContent = "This share link is unavailable";
+          if (bodyEl) bodyEl.textContent = "This link may have expired, reached its use limit, or been revoked by the host. Ask the host for a new invite link.";
+          if (btn) btn.style.display = "none";
+        }
+      })
+      .catch(function() {});
+  }
+  if (btn) btn.addEventListener("click", check);
+  timer = setInterval(function() {
+    if (!document.hidden) check();
+  }, 4000);
+  document.addEventListener("visibilitychange", function() {
+    if (!document.hidden) check();
+  });
+})();
+</script>`
+      : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -38,13 +85,18 @@ export function shareStatusPage(kind: "unavailable" | "paused", hostLabel?: stri
   p { font-size:13px; color:#8b95a3; line-height:1.5; }
   .badge { display:inline-block; border:1px solid #2a3038; border-radius:999px;
     padding:1px 8px; font-size:11px; color:#8b95a3; margin-bottom:12px; }
+  .actions { margin-top:16px; }
+  button { background:#181c22; color:#e6ebf2; border:1px solid #2a3038; border-radius:6px;
+    padding:6px 12px; font-size:13px; cursor:pointer; }
+  button:hover { background:#222831; }
 </style>
 </head>
 <body>
 <div class="card" role="status">
-  <span class="badge">${badge}</span>
-  <h1>${heading}</h1>
-  <p>${body}</p>
+  <span id="status-badge" class="badge">${badge}</span>
+  <h1 id="status-heading">${heading}</h1>
+  <p id="status-body">${body}</p>
+  ${pollScript}
 </div>
 </body>
 </html>`;

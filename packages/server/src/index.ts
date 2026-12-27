@@ -67,6 +67,7 @@ import {
   GUEST_ALLOWED_EVENTS,
   GUEST_CONTROL_NOTIFIES,
   GUEST_MAX_FRAME_BYTES,
+  guestCanAccessTab,
   NATIVE_SHARE_COOKIE,
   NATIVE_SHARE_MAX_SOCKETS_PER_GUEST,
   NATIVE_SHARE_PATH_PREFIX,
@@ -79,6 +80,7 @@ import {
   type GuestSessionResolver,
   type NativeShareGuestAuth,
   type NativeShareRole,
+  type NativeShareScopeKind,
 } from "@omp-ui/core/native-share";
 
 /** What the transport needs from MainBackend — nothing about sessions, Electron, or the registry. */
@@ -129,6 +131,8 @@ export interface RemoteServerOptions {
   instanceId?: string;
   /** Experimental single-session guest access; absent means `/share/…` is not mounted. */
   nativeShare?: NativeShareAuth | null;
+  /** Optional live getter for the owner-configured Public share URL (used for Origin normalization). */
+  publicOrigin?: () => string | null;
 }
 
 export type NativeShareLookupInfo =
@@ -138,11 +142,18 @@ export type NativeShareLookupInfo =
       hostLabel: string;
       sessionTitle: string;
       role: NativeShareRole;
+      scopeKind?: NativeShareScopeKind;
     }
   | {
       status: "paused";
       hostLabel: string;
+      sessionTitle?: string;
+      scopeKind?: NativeShareScopeKind;
     };
+
+export type NativeShareGuestTokenStatus =
+  | { status: "active"; auth: NativeShareGuestAuth }
+  | { status: "paused"; auth: NativeShareGuestAuth; hostLabel: string; sessionTitle: string };
 
 export interface NativeShareRedeemRequest {
   shareId: string;
@@ -161,9 +172,13 @@ export interface NativeShareAuth {
   lookupShare(shareId: string): NativeShareLookupInfo | null;
   redeem(req: NativeShareRedeemRequest): NativeShareRedeemResult;
   resolveGuestToken(token: string): NativeShareGuestAuth | null;
+  /** Distinguishes active live guest, paused/hibernated valid guest, and invalid/revoked (null). */
+  resolveGuestTokenStatus?(token: string): NativeShareGuestTokenStatus | null;
   isEligibleSession?: GuestSessionResolver;
   /** Re-verifies share expiry, guest revocation, and session eligibility on active sockets. */
   isGuestActive?(auth: NativeShareGuestAuth): boolean;
+  /** True when the guest may maintain a WS connection (active OR paused/hibernated). */
+  isGuestSocketAllowed?(auth: NativeShareGuestAuth): boolean;
   /** True when accepting another WS connection for `guestId` stays within the per-tab guest cap. */
   canConnectGuest?(guestId: string): boolean;
   onGuestConnected?(guestId: string): void;
@@ -332,56 +347,182 @@ type TokenSource = "header" | "query" | "cookie" | null;
 /** One shared Set-Cookie builder so the TLS-earned `Secure` attribute exists exactly once
  *  (security review, finding 1, incremental): emits `Secure` whenever the listener speaks TLS
  *  directly or behind a reverse proxy advertising `X-Forwarded-Proto: https`. */
-function cookieAttributes(sessionCred: string, req: IncomingMessage, tlsEnabled: boolean): string {
-  const forwardedProto = singleHeader(req, "x-forwarded-proto");
-  const secure = tlsEnabled || forwardedProto === "https" ? "; Secure" : "";
+/** True when the TCP peer is loopback (local reverse proxy like Tailscale Funnel/Serve, cloudflared, nginx/Caddy). */
+function isLoopbackPeer(req: IncomingMessage): boolean {
+  const raw = req.socket?.remoteAddress;
+  if (typeof raw !== "string" || raw.length === 0) return false;
+  const addr = raw.toLowerCase();
+  if (addr === "::1" || addr === "127.0.0.1") return true;
+  if (addr.startsWith("127.")) return true;
+  if (addr.startsWith("::ffff:127.")) return true;
+  return false;
+}
+
+function firstForwardedToken(req: IncomingMessage, name: string): string | null {
+  const raw = singleHeader(req, name);
+  if (raw === null) return null;
+  const first = raw.split(",")[0]?.trim() ?? "";
+  return first.length > 0 ? first : null;
+}
+
+function parseRfc7239ForwardedFirst(req: IncomingMessage): { proto?: string; host?: string } {
+  const first = firstForwardedToken(req, "forwarded");
+  if (first === null) return {};
+  const out: { proto?: string; host?: string } = {};
+  for (const part of first.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq).trim().toLowerCase();
+    let val = part.slice(eq + 1).trim();
+    if (val.startsWith("\"") && val.endsWith("\"") && val.length >= 2) {
+      val = val.slice(1, -1);
+    }
+    if (key === "proto" && out.proto === undefined) out.proto = val.toLowerCase();
+    if (key === "host" && out.host === undefined) out.host = val;
+  }
+  return out;
+}
+
+function normalizeOrigin(raw: string): string | null {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.username !== "" || url.password !== "") return null;
+    if (url.pathname !== "/" && url.pathname !== "") return null;
+    if (url.search !== "" || url.hash !== "") return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function cookieAttributes(
+  sessionCred: string,
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
   return `${REMOTE_COOKIE}=${encodeURIComponent(sessionCred)}; Path=/; HttpOnly; SameSite=Strict${secure}; Max-Age=${COOKIE_MAX_AGE}`;
 }
 
-/** True when the request arrived over TLS or an HTTPS-terminating reverse proxy. */
-function isHttpsRequest(req: IncomingMessage, tlsEnabled: boolean): boolean {
-  return tlsEnabled || singleHeader(req, "x-forwarded-proto") === "https";
+/**
+ * True when the request arrived over TLS, a loopback HTTPS-terminating reverse
+ * proxy, or matches an owner-configured `https://` Public share URL (via
+ * `Origin` or `Host` so sidecar/off-host proxies that strip forwarded headers
+ * still emit `Secure` cookies without breaking direct LAN HTTP access).
+ */
+export function isHttpsRequest(
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): boolean {
+  if (tlsEnabled) return true;
+  if (isLoopbackPeer(req)) {
+    if (firstForwardedToken(req, "x-forwarded-proto")?.toLowerCase() === "https") return true;
+    if (parseRfc7239ForwardedFirst(req).proto === "https") return true;
+  }
+  if (configuredPublicOrigin) {
+    const pubNorm = normalizeOrigin(configuredPublicOrigin);
+    if (pubNorm !== null && pubNorm.startsWith("https://")) {
+      const origin = req.headers.origin;
+      if (typeof origin === "string" && normalizeOrigin(origin) === pubNorm) return true;
+      const pubHost = new URL(pubNorm).host.toLowerCase();
+      const rawHost = typeof req.headers.host === "string" ? req.headers.host.trim().toLowerCase() : "";
+      if (rawHost !== "" && rawHost === pubHost) return true;
+    }
+  }
+  return false;
 }
 
 /** One builder for the guest cookie; never promotes a guest to owner access. */
-function guestCookieAttributes(token: string, req: IncomingMessage, tlsEnabled: boolean): string {
-  const secure = isHttpsRequest(req, tlsEnabled) ? "; Secure" : "";
+function guestCookieAttributes(
+  token: string,
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
   return `${NATIVE_SHARE_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
-function clearGuestCookieAttributes(req: IncomingMessage, tlsEnabled: boolean): string {
-  const secure = isHttpsRequest(req, tlsEnabled) ? "; Secure" : "";
+function clearGuestCookieAttributes(
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
   return `${NATIVE_SHARE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
 }
 
 /** Non-HttpOnly guest probe cookie; matches TLS Secure posture. */
-function guestProbeCookieAttributes(active: boolean, req: IncomingMessage, tlsEnabled: boolean): string {
-  const secure = isHttpsRequest(req, tlsEnabled) ? "; Secure" : "";
+function guestProbeCookieAttributes(
+  active: boolean,
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
   return active
     ? `omp_ui_guest_probe=1; Path=/; SameSite=Lax${secure}`
     : `omp_ui_guest_probe=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }
 
-/** Validates that a browser `Origin` header strictly matches this request's scheme, host, and effective port. */
-function isSameOriginRequest(req: IncomingMessage, tlsEnabled: boolean): boolean {
+/**
+ * Validates that a browser `Origin` header strictly matches this request's
+ * scheme, host, and effective port. Forwarded proxy headers (`X-Forwarded-*`,
+ * RFC 7239 `Forwarded`) are honored ONLY when the TCP peer is loopback (a local
+ * reverse proxy like Tailscale Funnel, cloudflared, or nginx/Caddy) so direct
+ * non-loopback LAN clients cannot spoof forwarded headers. An explicit
+ * owner-configured `configuredPublicOrigin` is always accepted as an exact match.
+ */
+export function isSameOriginRequest(
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): boolean {
   const origin = req.headers.origin;
   if (origin === undefined) return true;
-  const rawHost = req.headers.host;
-  if (typeof rawHost !== "string" || rawHost === "") return false;
-  try {
-    const expectedProto = isHttpsRequest(req, tlsEnabled) ? "https:" : "http:";
-    const originUrl = new URL(origin);
-    if (originUrl.protocol !== expectedProto) return false;
-    const hostUrl = new URL(`${expectedProto}//${rawHost}`);
-    const effectivePort = (url: URL): string =>
-      url.port === "" ? (url.protocol === "https:" ? "443" : "80") : url.port;
-    return (
-      originUrl.hostname === hostUrl.hostname &&
-      effectivePort(originUrl) === effectivePort(hostUrl)
-    );
-  } catch {
-    return false;
+  const originNorm = normalizeOrigin(origin);
+  if (originNorm === null) return false;
+  const expectedProto = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "https:" : "http:";
+  const allowed = new Set<string>();
+
+  const addHostCandidate = (rawHost: string, forwardedPort?: string | null): void => {
+    if (!rawHost || /[\s/@?#]/.test(rawHost)) return;
+    let hostWithPort = rawHost;
+    const hasExplicitPort = rawHost.startsWith("[")
+      ? rawHost.includes("]:")
+      : rawHost.includes(":");
+    if (!hasExplicitPort && forwardedPort && /^\d{1,5}$/.test(forwardedPort)) {
+      const portNum = Number(forwardedPort);
+      if (portNum >= 1 && portNum <= 65535) {
+        hostWithPort = `${rawHost}:${portNum}`;
+      }
+    }
+    const norm = normalizeOrigin(`${expectedProto}//${hostWithPort}`);
+    if (norm !== null) allowed.add(norm);
+  };
+
+  if (typeof req.headers.host === "string" && req.headers.host.length > 0) {
+    addHostCandidate(req.headers.host);
   }
+  if (isLoopbackPeer(req)) {
+    const fwdHost = firstForwardedToken(req, "x-forwarded-host");
+    const fwdPort = firstForwardedToken(req, "x-forwarded-port");
+    if (fwdHost !== null) {
+      addHostCandidate(fwdHost, fwdPort);
+    } else {
+      const rfcHost = parseRfc7239ForwardedFirst(req).host;
+      if (rfcHost) addHostCandidate(rfcHost, fwdPort);
+    }
+  }
+  if (configuredPublicOrigin) {
+    const pubNorm = normalizeOrigin(configuredPublicOrigin);
+    if (pubNorm !== null) allowed.add(pubNorm);
+  }
+
+  return allowed.has(originNorm);
 }
 
 function presentedToken(
@@ -525,6 +666,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     const shared = acceptedCredentialDigest(value);
     if (shared !== null) return { kind: "shared", credentialDigest: shared };
     if (nativeShare !== null && nativeShare.enabled() && value !== null && value.startsWith(NATIVE_SHARE_TOKEN_PREFIX)) {
+      if (nativeShare.resolveGuestTokenStatus !== undefined) {
+        return nativeShare.resolveGuestTokenStatus(value)?.auth ?? null;
+      }
       return nativeShare.resolveGuestToken(value);
     }
     if (fleetPeers !== null && value !== null && value.startsWith(FLEET_PEER_TOKEN_PREFIX)) {
@@ -545,6 +689,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   // documented v1 behavior.
   const loginThrottle = new LoginThrottle();
   const shareRedeemThrottle = new LoginThrottle();
+  const shareStatusRateByIp = new Map<string, { count: number; resetAt: number }>();
+  const SHARE_STATUS_WINDOW_MS = 60_000;
+  const SHARE_STATUS_MAX_PER_WINDOW = 60;
   /** Per-IP burst limiter for successful share redemptions (max 30 / 60s) to prevent guest-table churn. */
   const shareRedeemBurst = new Map<string, number[]>();
   const SHARE_REDEEM_BURST_MAX = 30;
@@ -686,7 +833,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       }
       loginThrottle.clear(ip);
       res.writeHead(302, {
-        "Set-Cookie": cookieAttributes(sessionCred!, req, tlsEnabled),
+        "Set-Cookie": cookieAttributes(sessionCred!, req, tlsEnabled, opts.publicOrigin?.() ?? null),
         Location: "/",
       });
       res.end();
@@ -895,7 +1042,19 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       return;
     }
     if (info.status === "paused") {
-      sendShareStatusHtml(res, 503, shareStatusPage("paused", info.hostLabel));
+      const nonce = randomBytes(16).toString("base64url");
+      const html = shareStatusPage("paused", info.hostLabel, info.sessionTitle, shareId, nonce);
+      res.writeHead(503, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Length": Buffer.byteLength(html),
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Frame-Options": "DENY",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy":
+          `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'`,
+      });
+      res.end(html);
       return;
     }
     const alreadySignedInAsHost = credentialMatches(cookieToken(req.headers.cookie));
@@ -936,7 +1095,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       return;
     }
     if (req.headers.origin !== undefined) {
-      if (!isSameOriginRequest(req, tlsEnabled)) {
+      if (!isSameOriginRequest(req, tlsEnabled, opts.publicOrigin?.() ?? null)) {
         json(403, { error: "forbidden origin" });
         return;
       }
@@ -1014,7 +1173,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       }
       if ("token" in outcome) {
         shareRedeemThrottle.clear(ip);
-        res.setHeader("Set-Cookie", guestCookieAttributes(outcome.token, req, tlsEnabled));
+        res.setHeader(
+          "Set-Cookie",
+          guestCookieAttributes(outcome.token, req, tlsEnabled, opts.publicOrigin?.() ?? null),
+        );
         // Strip credentialDigest — browsers receive only NativeShareGuestView.
         json(200, { guest: toGuestView(outcome.auth) });
         return;
@@ -1078,7 +1240,51 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         return;
       }
       if (req.method === "GET") {
-        handleShareGet(req, res, url.pathname.slice(NATIVE_SHARE_PATH_PREFIX.length));
+        const rest = url.pathname.slice(NATIVE_SHARE_PATH_PREFIX.length);
+        if (rest.endsWith("/status")) {
+          const ip = req.socket.remoteAddress ?? "?";
+          const now = Date.now();
+          let bucket = shareStatusRateByIp.get(ip);
+          if (bucket === undefined || bucket.resetAt <= now) {
+            if (shareStatusRateByIp.size > 1024) {
+              for (const [k, v] of shareStatusRateByIp) {
+                if (v.resetAt <= now) shareStatusRateByIp.delete(k);
+              }
+            }
+            bucket = { count: 0, resetAt: now + SHARE_STATUS_WINDOW_MS };
+            shareStatusRateByIp.set(ip, bucket);
+          }
+          bucket.count += 1;
+          if (bucket.count > SHARE_STATUS_MAX_PER_WINDOW) {
+            const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+            const errBody = JSON.stringify({ error: "Too many requests" });
+            res.writeHead(429, {
+              "Content-Type": "application/json; charset=utf-8",
+              "Content-Length": Buffer.byteLength(errBody),
+              "Cache-Control": "no-store",
+              "Retry-After": String(retryAfter),
+            });
+            res.end(errBody);
+            return;
+          }
+          const shareId = rest.slice(0, -"/status".length);
+          const info =
+            nativeShare.enabled() && shareId.length > 0 && !shareId.includes("/")
+              ? nativeShare.lookupShare(shareId)
+              : null;
+          const status = info === null ? "unavailable" : info.status === "paused" ? "paused" : "active";
+          const body = JSON.stringify({ status });
+          res.writeHead(200, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Length": Buffer.byteLength(body),
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+          });
+          res.end(body);
+          return;
+        }
+        handleShareGet(req, res, rest);
         return;
       }
     }
@@ -1092,7 +1298,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       if (from === "query" && value !== null) {
         // A query hit re-sets the cookie to the exact credential presented, so a pairing link
         // (token) and the login page (session credential) both work for the WS upgrade.
-        res.setHeader("Set-Cookie", cookieAttributes(value, req, tlsEnabled));
+        res.setHeader("Set-Cookie", cookieAttributes(value, req, tlsEnabled, opts.publicOrigin?.() ?? null));
       }
       if (url.pathname === "/healthz") {
         send(res, 200, "ok");
@@ -1107,20 +1313,27 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       return;
     }
     const guestToken = guestCookieToken(req.headers.cookie, nativeShare);
-    // A valid guest cookie loads only the static web bundle (the same React
-    // source the desktop window runs); it never satisfies credentialMatches,
-    // and every WS request it makes is still gated by resolveWsAuth.
-    if (
+    const guestTokenValid =
       guestToken !== null &&
       nativeShare !== null &&
-      nativeShare.resolveGuestToken(guestToken) !== null &&
+      (nativeShare.resolveGuestTokenStatus !== undefined
+        ? nativeShare.resolveGuestTokenStatus(guestToken) !== null
+        : nativeShare.resolveGuestToken(guestToken) !== null);
+    // A valid guest cookie (active or paused/hibernated) loads only the static
+    // web bundle; it never satisfies credentialMatches, and every WS request is
+    // still gated by resolveWsAuth + authorizeGuestChannelTable.
+    if (
+      guestTokenValid &&
       req.method === "GET" &&
       (url.pathname === "/healthz" || url.pathname === "/" || url.pathname === "/index.html" ||
        url.pathname.startsWith("/assets/") || url.pathname === "/icon.png" ||
        url.pathname === "/manifest.webmanifest")
     ) {
       if (url.pathname === "/healthz") {
-        res.setHeader("Set-Cookie", guestProbeCookieAttributes(true, req, tlsEnabled));
+        res.setHeader(
+          "Set-Cookie",
+          guestProbeCookieAttributes(true, req, tlsEnabled, opts.publicOrigin?.() ?? null),
+        );
         send(res, 200, "ok");
         return;
       }
@@ -1136,15 +1349,16 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // "server down" from "credential revoked". Clear the guest probe marker on 401 so a
     // revoked guest sees the session-ended strip rather than looping reconnect.
     const clearProbeOn401 = (): void => {
+      const pubOrigin = opts.publicOrigin?.() ?? null;
       const cookies: string[] = [];
       if (url.pathname === "/healthz") {
-        cookies.push(guestProbeCookieAttributes(false, req, tlsEnabled));
+        cookies.push(guestProbeCookieAttributes(false, req, tlsEnabled, pubOrigin));
       }
       if (
         namedCookie(req.headers.cookie, NATIVE_SHARE_COOKIE) !== null &&
         (url.pathname === "/healthz" || url.pathname === "/")
       ) {
-        cookies.push(clearGuestCookieAttributes(req, tlsEnabled));
+        cookies.push(clearGuestCookieAttributes(req, tlsEnabled, pubOrigin));
       }
       if (cookies.length > 0) {
         res.setHeader("Set-Cookie", cookies);
@@ -1223,14 +1437,22 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   let guestStateTick: unknown = null;
   const isGuestSocketActive = (auth: NativeShareGuestAuth): boolean => {
     if (nativeShare === null || !nativeShare.enabled()) return false;
+    if (nativeShare.isGuestSocketAllowed !== undefined) return nativeShare.isGuestSocketAllowed(auth);
     if (nativeShare.isGuestActive !== undefined) return nativeShare.isGuestActive(auth);
     return nativeShare.isEligibleSession?.(auth.tabId) != null;
+  };
+  const guestCanAccessEventTab = (auth: NativeShareGuestAuth, tabId: unknown): boolean => {
+    if (typeof tabId !== "string" || tabId.length === 0) return false;
+    if (nativeShare?.isEligibleSession !== undefined) {
+      return guestCanAccessTab(auth, tabId, nativeShare.isEligibleSession);
+    }
+    return (auth.scopeKind ?? "tab") === "tab" && tabId === auth.tabId;
   };
   const guestEventAllowed = (channel: string, args: unknown[], auth: NativeShareGuestAuth): boolean => {
     if (!GUEST_ALLOWED_EVENTS.has(channel)) return false;
     if (!isGuestSocketActive(auth)) return false;
     if (channel === "state:changed") return true;
-    return args[0] === auth.tabId;
+    return guestCanAccessEventTab(auth, args[0]);
   };
   const closeWithDrain = (ws: WebSocket, reason: string): void => {
     const code = reason === "going-away" ? 1001 : REMOTE_CLOSE_REVOKED;
@@ -1364,7 +1586,13 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     let { value, from } = presentedToken(req, url, true, nativeShare);
     if (resolveWsAuth(value, false) === null) {
       const guest = guestCookieToken(req.headers.cookie, nativeShare);
-      if (guest !== null && nativeShare !== null && nativeShare.resolveGuestToken(guest) !== null) {
+      const guestAllowed =
+        guest !== null &&
+        nativeShare !== null &&
+        (nativeShare.resolveGuestTokenStatus !== undefined
+          ? nativeShare.resolveGuestTokenStatus(guest) !== null
+          : nativeShare.resolveGuestToken(guest) !== null);
+      if (guestAllowed) {
         value = guest;
         from = "cookie";
       }
@@ -1382,7 +1610,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // Block cross-site WebSocket hijacking (CSWSH) on cookie-authenticated or
     // guest upgrades whenever a browser sends an Origin header.
     if (req.headers.origin !== undefined && (from === "cookie" || authContext.kind === "guest")) {
-      if (!isSameOriginRequest(req, tlsEnabled)) {
+      if (!isSameOriginRequest(req, tlsEnabled, opts.publicOrigin?.() ?? null)) {
         socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
         socket.destroy();
         return;
@@ -1493,7 +1721,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             const liveAuth = wsAuthContext.get(ws);
             if (liveAuth?.kind === "guest") {
               if (!GUEST_CONTROL_NOTIFIES.has(pane.subscribe)) return;
-              if (tabId !== liveAuth.tabId || !isGuestSocketActive(liveAuth)) return;
+              if (!isGuestSocketActive(liveAuth) || !guestCanAccessEventTab(liveAuth, tabId)) return;
               // Isolate guest subscriptions under a server-assigned id so a guest
               // holds at most one slot and can never spoof another viewer's clientId.
               effectiveClientId = `guest:${liveAuth.guestId}:${key}`;
@@ -1657,7 +1885,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         if (!pair.subscriptions.has(subKey) || pair.reliable.readyState !== WebSocket.OPEN) continue;
         const pairAuth = wsAuthContext.get(pair.reliable) ?? null;
         if (pairAuth?.kind === "guest") {
-          if (!GUEST_ALLOWED_EVENTS.has(channel) || tabId !== pairAuth.tabId || !isGuestSocketActive(pairAuth)) continue;
+          if (!GUEST_ALLOWED_EVENTS.has(channel) || !isGuestSocketActive(pairAuth) || !guestCanAccessEventTab(pairAuth, tabId)) continue;
         }
         if (frame === null) {
           nextFrameId = nextFrameId === 0xffffffff ? 1 : nextFrameId + 1;

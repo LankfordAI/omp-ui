@@ -258,6 +258,7 @@ describe("lite member remote settings channels (issue #1010)", () => {
         "error",
         "hasPassword",
         "port",
+        "publicOrigin",
         "status",
         "tlsFingerprint",
         "tlsMode",

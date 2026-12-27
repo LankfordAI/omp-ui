@@ -8,9 +8,186 @@
  * owner-only setting.
  */
 
-import type { BackendState, ProjectRecord, SessionSummary } from "./types";
+import type { BackendState, ProjectGroup, ProjectRecord, RemoteState, SessionSummary } from "./types";
 
 export type NativeShareRole = "viewer" | "participant";
+export type NativeShareScopeKind = "tab" | "project";
+
+export type ShareOriginReachability =
+  | "public-https"
+  | "public-http"
+  | "lan"
+  | "loopback";
+
+/**
+ * Validates and normalizes an optional Public share URL.
+ * - null / undefined / "" / whitespace-only => null (unset)
+ * - http(s)://host[:port][/] with no userinfo, no subpath, no query, no hash => url.origin
+ * - anything else => "invalid"
+ */
+export function parsePublicShareOrigin(value: unknown): string | null | "invalid" {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "string") return "invalid";
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "invalid";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return "invalid";
+  if (parsed.username !== "" || parsed.password !== "") return "invalid";
+  if (parsed.pathname !== "/" && parsed.pathname !== "") return "invalid";
+  if (parsed.search !== "" || parsed.hash !== "") return "invalid";
+  if (!parsed.hostname) return "invalid";
+  return parsed.origin;
+}
+
+/**
+ * Picks the effective share origin from RemoteState:
+ * 1. remoteState.status !== "listening" => null
+ * 2. remoteState.publicOrigin (if valid http/https origin) => normalized origin
+ * 3. first non-loopback URL in remoteState.urls, else remoteState.urls[0] => url.origin
+ */
+export function resolveShareOriginFromState(
+  remoteState: Pick<RemoteState, "status" | "urls" | "publicOrigin">,
+): string | null {
+  if (remoteState.status !== "listening") return null;
+  const configured = parsePublicShareOrigin(remoteState.publicOrigin);
+  if (configured !== null && configured !== "invalid") return configured;
+  if (remoteState.urls.length === 0) return null;
+  const parsedOrigins: string[] = [];
+  for (const raw of remoteState.urls) {
+    try {
+      const u = new URL(raw);
+      if (u.protocol === "http:" || u.protocol === "https:") {
+        parsedOrigins.push(u.origin);
+      }
+    } catch {
+      // skip malformed entries
+    }
+  }
+  if (parsedOrigins.length === 0) return null;
+  const nonLoopback = parsedOrigins.find(
+    (origin) => classifyShareOriginReachability(origin) !== "loopback",
+  );
+  return nonLoopback ?? parsedOrigins[0]!;
+}
+
+function parseIpv4Octets(host: string): [number, number, number, number] | null {
+  const parts = host.split(".");
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const n = Number(part);
+    if (n < 0 || n > 255) return null;
+    octets.push(n);
+  }
+  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
+}
+
+function classifyIpv4(octets: [number, number, number, number]): "loopback" | "lan" | "public" {
+  const [a, b] = octets;
+  if (a === 127 || a === 0) return "loopback";
+  if (a === 10) return "lan";
+  if (a === 172 && b >= 16 && b <= 31) return "lan";
+  if (a === 192 && b === 168) return "lan";
+  if (a === 169 && b === 254) return "lan";
+  if (a === 100 && b >= 64 && b <= 127) return "lan";
+  return "public";
+}
+
+/** Classifies a normalized origin for honest reachability UX in NativeShareDialog. */
+export function classifyShareOriginReachability(origin: string): ShareOriginReachability {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return "loopback";
+  }
+  const protocol = parsed.protocol;
+  let host = parsed.hostname.toLowerCase();
+  if (host.startsWith("[") && host.endsWith("]")) {
+    host = host.slice(1, -1);
+  }
+  if (host === "localhost" || host.endsWith(".localhost")) {
+    return "loopback";
+  }
+  if (host === "::1" || host === "::" || host === "0:0:0:0:0:0:0:1" || host === "0:0:0:0:0:0:0:0") {
+    return "loopback";
+  }
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (host.startsWith("::ffff:")) {
+    const rest = host.slice("::ffff:".length);
+    const dotted = parseIpv4Octets(rest);
+    if (dotted) {
+      const cls = classifyIpv4(dotted);
+      if (cls === "loopback") return "loopback";
+      if (cls === "lan") return "lan";
+      return protocol === "https:" ? "public-https" : "public-http";
+    }
+    const hexMatch = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1]!, 16);
+      const lo = parseInt(hexMatch[2]!, 16);
+      const cls = classifyIpv4([(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff]);
+      if (cls === "loopback") return "loopback";
+      if (cls === "lan") return "lan";
+      return protocol === "https:" ? "public-https" : "public-http";
+    }
+  }
+  const ipv4 = parseIpv4Octets(host);
+  if (ipv4) {
+    const cls = classifyIpv4(ipv4);
+    if (cls === "loopback") return "loopback";
+    if (cls === "lan") return "lan";
+    return protocol === "https:" ? "public-https" : "public-http";
+  }
+  if (host.includes(":")) {
+    // IPv6: ULA fc00::/7 (fc.. or fd..) or link-local fe80::/10 (fe80..febf)
+    const firstHextet = host.split(":")[0] ?? "";
+    if (/^f[cd][0-9a-f]{0,2}$/.test(firstHextet) || /^fe[89ab][0-9a-f]{0,1}$/.test(firstHextet)) {
+      return "lan";
+    }
+    return protocol === "https:" ? "public-https" : "public-http";
+  }
+  if (
+    !host.includes(".") ||
+    host.endsWith(".local") ||
+    host.endsWith(".lan") ||
+    host.endsWith(".home.arpa") ||
+    host.endsWith(".internal")
+  ) {
+    return "lan";
+  }
+  return protocol === "https:" ? "public-https" : "public-http";
+}
+
+/**
+ * Validates a guest-supplied relative path before forwarding to any local or
+ * remote file/diff handler. Rejects empty paths, NUL bytes, leading slashes,
+ * Windows drive prefixes, and any `..` traversal segment.
+ */
+export function validateStrictGuestRelPath(filePath: string): string {
+  if (typeof filePath !== "string" || filePath.length === 0) {
+    throw new Error("Invalid file path");
+  }
+  if (filePath.includes("\0")) {
+    throw new Error("Invalid file path");
+  }
+  if (filePath.startsWith("/") || filePath.startsWith("\\") || /^[A-Za-z]:/.test(filePath)) {
+    throw new Error("Invalid file path");
+  }
+  const normalized = filePath.replace(/\\/g, "/");
+  for (const seg of normalized.split("/")) {
+    if (seg === "..") {
+      throw new Error("Invalid file path");
+    }
+  }
+  return normalized;
+}
 
 export const NATIVE_SHARE_COOKIE = "omp_ui_guest";
 export const NATIVE_SHARE_TOKEN_PREFIX = "ompui_gst_";
@@ -48,7 +225,12 @@ export interface NativeShareGuestView {
   guestId: string;
   /** Originating link id; may be null if that link was revoked with keep-guests. */
   shareId: string | null;
+  /** Defaults to "tab" for single-session shares; "project" for project-scoped invites. */
+  scopeKind?: NativeShareScopeKind;
+  /** Bound tabId for tab scope; "" (or initial live tabId) for project scope. */
   tabId: string;
+  /** Safe display name of the shared project (NEVER a filesystem path). */
+  projectName?: string;
   role: NativeShareRole;
   displayName: string;
   hostLabel: string;
@@ -86,6 +268,15 @@ export interface NativeShareTabSummary {
   guests: NativeShareGuestSummary[];
 }
 
+/** Per-project aggregate published to the owner desktop renderer. */
+export interface NativeShareProjectSummary {
+  projectCwd: string;
+  instanceId: string | null;
+  projectName: string;
+  links: NativeShareLinkSummary[];
+  guests: NativeShareGuestSummary[];
+}
+
 export interface NativeShareCreateResult {
   link: NativeShareLinkSummary;
   /** Always non-null on creation so the dialog can copy and render a QR immediately. */
@@ -102,6 +293,8 @@ export interface NativeSharePresenceEntry {
 export interface NativeShareGuestAuth extends NativeShareGuestView {
   kind: "guest";
   credentialDigest: string;
+  /** Server-only opaque scope key (`${instanceId ?? "local"}\0${projectCwd}`); stripped by toGuestView(). */
+  projectKey?: string;
 }
 
 /** Auth object handed to `authorizeGuestChannelTable` by @omp-ui/server. */
@@ -109,16 +302,25 @@ export interface GuestAuthSource {
   getAuth(): NativeShareGuestAuth | null;
 }
 
+export interface GuestSessionInfo {
+  live: boolean;
+  owned: boolean;
+  /** True for local host sessions OR sessions on a joined remote Fleet instance. */
+  local: boolean;
+  /** Non-null when hosted on a joined remote Fleet instance. */
+  remoteInstanceId?: string | null;
+  /** Opaque internal project key (`${instanceId ?? "local"}\0${projectCwd}`); never sent to guests. */
+  projectKey?: string;
+  /** True when approvalMode is null or "yolo" (blocks participant writes under ADR-0038). */
+  needsWriteApprovalPin?: boolean;
+  private: boolean;
+  chat: boolean;
+  mode: string;
+}
+
 /** Read-only view of one shared session's eligibility, used by the gate. */
 export interface GuestSessionResolver {
-  (tabId: string): {
-    live: boolean;
-    owned: boolean;
-    local: boolean;
-    private: boolean;
-    chat: boolean;
-    mode: string;
-  } | null;
+  (tabId: string): GuestSessionInfo | null;
 }
 
 /** Request channels a guest may invoke on their own bound tab (verified against CH). */
@@ -292,12 +494,14 @@ export interface GuestUploadHandle {
 
 const GUEST_RPC_ID_MAX = 128;
 
-/** Strips `credentialDigest` and `kind` before returning guest identity to a browser. */
+/** Strips `credentialDigest`, `kind`, and `projectKey` before returning guest identity to a browser. */
 export function toGuestView(auth: NativeShareGuestAuth): NativeShareGuestView {
   return {
     guestId: auth.guestId,
     shareId: auth.shareId,
+    scopeKind: auth.scopeKind ?? "tab",
     tabId: auth.tabId,
+    ...(auth.projectName !== undefined ? { projectName: auth.projectName } : {}),
     role: auth.role,
     displayName: auth.displayName,
     hostLabel: auth.hostLabel,
@@ -821,15 +1025,28 @@ export function withGuestCommandMessage(cmd: unknown, message: string): unknown 
   return { ...(cmd as Record<string, unknown>), message };
 }
 
-/** True when the session summary describes a shareable live local native session. */
-function isSessionEligible(
+/**
+ * Returns true when `guest` is authorized to access `tabId` under its scope
+ * (`"tab"` or `"project"`) and the session is eligible.
+ */
+export function guestCanAccessTab(
+  guest: NativeShareGuestAuth,
   tabId: string,
   resolveSession: GuestSessionResolver,
+  opts?: { allowDormant?: boolean },
 ): boolean {
+  if (typeof tabId !== "string" || tabId.length === 0) return false;
+  const scopeKind = guest.scopeKind ?? "tab";
+  if (scopeKind === "tab") {
+    if (tabId !== guest.tabId) return false;
+  } else {
+    if (!guest.projectKey) return false;
+  }
   const session = resolveSession(tabId);
+  if (session === null) return false;
+  if (scopeKind === "project" && session.projectKey !== guest.projectKey) return false;
+  if (!opts?.allowDormant && !session.live) return false;
   return (
-    session !== null &&
-    session.live &&
     session.owned &&
     session.local &&
     !session.private &&
@@ -840,8 +1057,7 @@ function isSessionEligible(
 
 /**
  * Returns true when a read channel's arguments target one eligible shared
- * native session: args[0] === guest.tabId and the session is live/owned,
- * local, non-private, non-chat, native (`mode === "rpc"`).
+ * native session within the guest's scope.
  */
 export function guestReadAllowed(
   channel: string,
@@ -850,12 +1066,13 @@ export function guestReadAllowed(
   resolveSession: GuestSessionResolver,
 ): boolean {
   if (!GUEST_READ_CHANNELS.has(channel) && channel !== "rpc:send") return false;
-  if (args[0] !== guest.tabId) return false;
-  return isSessionEligible(guest.tabId, resolveSession);
+  const tabId = args[0];
+  if (typeof tabId !== "string") return false;
+  return guestCanAccessTab(guest, tabId, resolveSession);
 }
 
 /**
- * Wraps a ChannelTable so guest sockets fail closed to their one bound tab.
+ * Wraps a ChannelTable so guest sockets fail closed to their authorized scope.
  * Follows `routeByTab`: returns a new table with copies of request/notify maps,
  * leaving non-guest callers untouched.
  *
@@ -872,11 +1089,10 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
   const initial = getAuth();
   if (initial?.kind !== "guest") return table;
 
-  const activeGuest = (): NativeShareGuestAuth | null => {
+  const connectedGuest = (): NativeShareGuestAuth | null => {
     const auth = getAuth();
     if (auth?.kind !== "guest") return null;
     if (isGuestActive !== undefined && !isGuestActive(auth)) return null;
-    if (!isSessionEligible(auth.tabId, resolveSession)) return null;
     return auth;
   };
 
@@ -891,24 +1107,42 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
     const local = request[channel]!;
     if (channel === "state:get") {
       request[channel] = () => {
-        if (activeGuest() === null) throw new Error("Forbidden");
+        if (connectedGuest() === null) throw new Error("Forbidden");
         return local();
       };
       continue;
     }
     if (GUEST_READ_CHANNELS.has(channel)) {
       request[channel] = (...args) => {
-        const auth = activeGuest();
-        if (auth === null || args[0] !== auth.tabId) throw new Error("Forbidden");
+        const auth = connectedGuest();
+        const tabId = args[0];
+        if (
+          auth === null ||
+          typeof tabId !== "string" ||
+          !guestCanAccessTab(auth, tabId, resolveSession)
+        ) {
+          throw new Error("Forbidden");
+        }
         return local(...args);
       };
       continue;
     }
     if (GUEST_PARTICIPANT_REQUEST_CHANNELS.has(channel)) {
       request[channel] = (...args) => {
-        const auth = activeGuest();
-        if (auth === null || auth.role !== "participant" || args[0] !== auth.tabId) {
+        const auth = connectedGuest();
+        const tabId = args[0];
+        if (
+          auth === null ||
+          auth.role !== "participant" ||
+          typeof tabId !== "string" ||
+          !guestCanAccessTab(auth, tabId, resolveSession)
+        ) {
           throw new Error("Forbidden");
+        }
+        if (resolveSession(tabId)?.needsWriteApprovalPin === true) {
+          throw new Error(
+            "Collaborate access on this session requires write-approval pinning on the host.",
+          );
         }
         return local(...args);
       };
@@ -923,21 +1157,41 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
     const local = notify[channel]!;
     if (channel === "rpc:send") {
       notify[channel] = (...args) => {
-        const auth = activeGuest();
-        if (auth === null || args[0] !== auth.tabId) return;
+        const auth = connectedGuest();
+        const tabId = args[0];
+        if (
+          auth === null ||
+          typeof tabId !== "string" ||
+          !guestCanAccessTab(auth, tabId, resolveSession)
+        ) {
+          return;
+        }
         const sanitized = sanitizeGuestRpcCommand(args[1], auth.role, auth.displayName);
         if (sanitized === null) return;
-        local(auth.tabId, sanitized);
+        if (
+          GUEST_PARTICIPANT_RPC_TYPES.has(String(sanitized.type)) &&
+          resolveSession(tabId)?.needsWriteApprovalPin === true
+        ) {
+          return;
+        }
+        local(tabId, sanitized);
       };
       continue;
     }
     if (GUEST_CONTROL_NOTIFIES.has(channel)) {
       notify[channel] = (...args) => {
-        const auth = activeGuest();
+        const auth = connectedGuest();
         if (auth === null) return;
         // `tab:viewed` carries [clientId, tabId]; `browser-pane:subscribe` carries [tabId, ...].
         const tabId = channel === "tab:viewed" ? args[1] : args[0];
-        if (tabId !== auth.tabId) return;
+        if (
+          typeof tabId !== "string" ||
+          !guestCanAccessTab(auth, tabId, resolveSession, {
+            allowDormant: channel === "tab:viewed",
+          })
+        ) {
+          return;
+        }
         local(...args);
       };
       continue;
@@ -963,15 +1217,78 @@ export interface ChannelTableShape {
  * host paths, shell hooks, secrets metadata, remote instances, fleet state,
  * and every other host-wide surface.
  */
+function isProjectScopeEligibleSession(session: SessionSummary): boolean {
+  return (
+    session.mode === "rpc-ui" &&
+    !session.private &&
+    !session.chat &&
+    session.movedTo == null &&
+    session.settledAtMs == null
+  );
+}
+
+function findGuestProjectGroup(
+  state: BackendState,
+  guest: NativeShareGuestAuth,
+): { group: ProjectGroup; sessions: SessionSummary[] } | null {
+  const scopeKind = guest.scopeKind ?? "tab";
+  if (scopeKind === "project") {
+    const key = guest.projectKey;
+    if (!key) return null;
+    const sep = key.indexOf("\0");
+    if (sep < 0) return null;
+    const instanceId = key.slice(0, sep);
+    const projectCwd = key.slice(sep + 1);
+    let matched: ProjectGroup | undefined;
+    if (instanceId === "local") {
+      matched = state.projects.find((g) => g.project.path === projectCwd);
+    } else {
+      const inst = state.remoteInstances.find(
+        (r) => r.id === instanceId && r.status === "joined",
+      );
+      matched = inst?.projects.find((g) => g.project.path === projectCwd);
+    }
+    if (!matched) return null;
+    const eligible = matched.sessions
+      .filter(isProjectScopeEligibleSession)
+      .map(projectGuestSession);
+    return { group: matched, sessions: eligible };
+  }
+
+  const localProject = state.projects.find((group) =>
+    group.sessions.some((session) => session.tabId === guest.tabId),
+  );
+  if (localProject) {
+    const session = localProject.sessions.find((s) => s.tabId === guest.tabId) ?? null;
+    if (!session) return null;
+    return { group: localProject, sessions: [projectGuestSession(session)] };
+  }
+
+  for (const inst of state.remoteInstances) {
+    if (inst.status !== "joined" && inst.status !== "connecting" && inst.status !== "unreachable") {
+      continue;
+    }
+    const remoteProject = inst.projects.find((group) =>
+      group.sessions.some((session) => session.tabId === guest.tabId),
+    );
+    if (!remoteProject) continue;
+    const session = remoteProject.sessions.find((s) => s.tabId === guest.tabId) ?? null;
+    if (!session) continue;
+    const projected = projectGuestSession(session);
+    if (inst.status !== "joined") {
+      projected.live = "dormant";
+      projected.turnRunning = false;
+    }
+    return { group: remoteProject, sessions: [projected] };
+  }
+  return null;
+}
+
 export function projectStateForGuest(
   state: BackendState,
   guest: NativeShareGuestAuth,
 ): BackendState {
-  const project = state.projects.find((group) =>
-    group.sessions.some((session) => session.tabId === guest.tabId),
-  );
-  const session = project?.sessions.find((s) => s.tabId === guest.tabId) ?? null;
-  const safeSession = session === null ? null : projectGuestSession(session);
+  const matched = findGuestProjectGroup(state, guest);
   // Strictly typed browser-safe BackendState: every required field is checked
   // at compile time without importing registry.ts's node:fs parsers, and every
   // script-executing or native-capability gate fails closed for guest browsers.
@@ -1064,8 +1381,8 @@ export function projectStateForGuest(
     remoteVsCodeEnabled: false,
     guestSession: toGuestView(guest),
     projects:
-      project !== null && project !== undefined && safeSession !== null
-        ? [{ project: projectGuestProject(project.project), sessions: [safeSession] }]
+      matched !== null
+        ? [{ project: projectGuestProject(matched.group.project), sessions: matched.sessions }]
         : [],
     chats: [],
     ephemeralSessions: [],

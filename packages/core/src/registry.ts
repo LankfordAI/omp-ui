@@ -79,6 +79,7 @@ import {
   parseProjectMcpOverrides,
   type ProjectMcpPreference,
 } from "./mcp-preferences";
+import { parsePublicShareOrigin } from "./native-share";
 import type {
   AgentMode,
   ApprovalMode,
@@ -315,6 +316,8 @@ export interface RegistrySettings {
   remoteTlsMode: RemoteTlsMode;
   /** Advertise on LAN over mDNS when remoteEnabled && remoteBind === "lan". */
   remoteAdvertiseLan: boolean;
+  /** Optional HTTPS/HTTP base URL for Live Share invite links; "" = unset. */
+  remotePublicOrigin: string;
   /** Bearer token; "" until first minted. */
   remoteToken: string;
   /** Salted scrypt hash (hex) of the remote sign-in password; "" = password auth off. */
@@ -812,6 +815,13 @@ export const SETTINGS: SettingDescriptors = {
     () => false,
     (value): value is boolean => typeof value === "boolean",
   ),
+  remotePublicOrigin: {
+    fallback: () => "",
+    parse: (value: unknown): string => {
+      const parsed = parsePublicShareOrigin(value);
+      return parsed === "invalid" || parsed === null ? "" : parsed;
+    },
+  },
   remoteToken: validatedSetting(
     () => "",
     (value): value is string => typeof value === "string",

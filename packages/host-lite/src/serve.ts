@@ -426,6 +426,7 @@ export async function startLiteFleetMember(opts: LiteServeOptions = {}): Promise
         passwordSalt: loadedRegistry.getSetting("remotePasswordSalt"),
         tlsMode: loadedRegistry.getSetting("remoteTlsMode"),
         advertiseLan: loadedRegistry.getSetting("remoteAdvertiseLan"),
+        publicOrigin: loadedRegistry.getSetting("remotePublicOrigin"),
       }),
       setToken: (token) => loadedRegistry.setSetting("remoteToken", token),
       send: (state: RemoteState) => {

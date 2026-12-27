@@ -32,6 +32,7 @@ import type {
   NativeSharePresenceEntry,
   NativeShareQueueOwners,
   NativeShareRestoredDrafts,
+  NativeShareProjectSummary,
   NativeShareRole,
   NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
@@ -1092,6 +1093,7 @@ export interface SettingsSlice {
   setRemotePort(port: number): Promise<void>;
   setRemoteTlsMode(mode: RemoteTlsMode): Promise<void>;
   setRemoteAdvertiseLan(on: boolean): Promise<void>;
+  setRemotePublicOrigin(origin: string): Promise<void>;
   regenerateRemoteToken(): Promise<void>;
   setRemotePassword(password: string): Promise<void>;
   clearRemotePassword(): Promise<void>;
@@ -1500,13 +1502,16 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   /** The tab whose Share-live dialog is open (issue #686); null = closed. */
   shareLiveTab: string | null;
   nativeShares: NativeShareTabSummary[];
+  nativeProjectShares: NativeShareProjectSummary[];
   nativeSharePresence: Record<string, NativeSharePresenceEntry[]>;
   nativeShareQueueOwners: Record<string, NativeShareQueueOwners>;
   composerChatMode: Record<string, "agent" | "people">;
   guestDiffRevision: Record<string, number>;
   nativeShareDialogTab: string | null;
+  nativeShareDialogProject: { projectCwd: string; instanceId: string | null } | null;
   guestRevokedReason: string | null;
   openNativeShareDialog(tabId: string): void;
+  openNativeProjectShareDialog(projectCwd: string, instanceId: string | null): void;
   closeNativeShareDialog(): void;
   createNativeShare(
     tabId: string,
@@ -1514,11 +1519,20 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     ttlMs: number,
     opts?: NativeShareCreateOptions,
   ): Promise<NativeShareCreateResult | null>;
+  createNativeProjectShare(
+    projectCwd: string,
+    instanceId: string | null,
+    role: NativeShareRole,
+    ttlMs: number,
+    opts?: NativeShareCreateOptions,
+  ): Promise<NativeShareCreateResult | null>;
+  stopNativeProjectShare(projectCwd: string, instanceId: string | null): Promise<void>;
   revokeNativeShareLink(shareId: string, removeGuests: boolean): Promise<void>;
   setNativeShareGuestRole(guestId: string, role: NativeShareRole): Promise<void>;
   stopNativeShare(tabId: string): Promise<void>;
   kickNativeShareGuest(guestId: string): Promise<void>;
   replaceNativeShares(tabs: NativeShareTabSummary[]): void;
+  replaceNativeProjectShares(projects: NativeShareProjectSummary[]): void;
   replaceNativeSharePresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
   setComposerChatMode(tabId: string, mode: "agent" | "people"): void;
   sendNativeShareChat(tabId: string, text: string): Promise<boolean>;

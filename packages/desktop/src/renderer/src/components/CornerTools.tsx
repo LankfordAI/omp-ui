@@ -368,6 +368,16 @@ export function CornerTools() {
                   </MenuItem>
                 )}
               <MenuSeparator />
+              {state?.nativeSharingEnabled === true && (
+                <MenuItem
+                  glyph={<IconOpenIn className="size-3" />}
+                  onSelect={() =>
+                    pick(() => useStore.getState().openNativeProjectShareDialog(p, i))
+                  }
+                >
+                  Share project live…
+                </MenuItem>
+              )}
               <MenuItem glyph={<IconTune className="size-3" />} onSelect={() => pick(() => openProjectSettings(p, i))}>
                 Project settings…
               </MenuItem>

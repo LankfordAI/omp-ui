@@ -6,6 +6,10 @@ import {
   GUEST_MAX_MESSAGE_CHARS,
   GUEST_READ_CHANNELS,
   authorizeGuestChannelTable,
+  classifyShareOriginReachability,
+  parsePublicShareOrigin,
+  resolveShareOriginFromState,
+  validateStrictGuestRelPath,
   extractPersonMentions,
   formatPersonMentionToken,
   parseGuestDisplayName,
@@ -283,9 +287,62 @@ describe("authorizeGuestChannelTable", () => {
       table,
       () => GUEST,
       () => ({ live: true, owned: true, local: true, private: true, chat: false, mode: "rpc" }),
+      () => false,
     );
     expect(() => (gated.request["state:get"] as () => unknown)()).toThrow("Forbidden");
     expect(() => (gated.request["plan:read"] as (t: string) => unknown)("tab-shared")).toThrow("Forbidden");
+  });
+
+  it("allows state:get while hibernated but denies live read/write channels", () => {
+    const { table } = fakeTable();
+    const gated = authorizeGuestChannelTable(
+      table,
+      () => GUEST,
+      () => ({ live: false, owned: true, local: true, private: false, chat: false, mode: "rpc" }),
+      () => true,
+    );
+    expect((gated.request["state:get"] as () => unknown)()).toEqual({ ok: true });
+    expect(() => (gated.request["plan:read"] as (t: string) => unknown)("tab-shared")).toThrow("Forbidden");
+  });
+
+  it("authorizes project-scoped guests across eligible tabs in the same project and blocks unpinned writes", () => {
+    const { table, calls } = fakeTable();
+    const projectGuest: NativeShareGuestAuth = {
+      ...GUEST,
+      scopeKind: "project",
+      tabId: "",
+      projectName: "Alpha",
+      projectKey: "local\0/proj/alpha",
+      role: "participant",
+    };
+    const gated = authorizeGuestChannelTable(
+      table,
+      () => projectGuest,
+      (tabId) => {
+        if (tabId === "tab-a") {
+          return { live: true, owned: true, local: true, projectKey: "local\0/proj/alpha", needsWriteApprovalPin: false, private: false, chat: false, mode: "rpc" };
+        }
+        if (tabId === "tab-yolo") {
+          return { live: true, owned: true, local: true, projectKey: "local\0/proj/alpha", needsWriteApprovalPin: true, private: false, chat: false, mode: "rpc" };
+        }
+        if (tabId === "tab-other") {
+          return { live: true, owned: true, local: true, projectKey: "local\0/proj/beta", needsWriteApprovalPin: false, private: false, chat: false, mode: "rpc" };
+        }
+        return null;
+      },
+      () => true,
+    );
+    expect((gated.request["plan:read"] as (t: string) => unknown)("tab-a")).toBe("plan");
+    expect((gated.request["plan:read"] as (t: string) => unknown)("tab-yolo")).toBe("plan");
+    expect(() => (gated.request["plan:read"] as (t: string) => unknown)("tab-other")).toThrow("Forbidden");
+    // Unpinned yolo tab rejects participant rpc:send mutating commands but allows read commands
+    (gated.notify["rpc:send"] as (t: string, c: unknown) => void)("tab-yolo", { type: "prompt", message: "hi" });
+    (gated.notify["rpc:send"] as (t: string, c: unknown) => void)("tab-yolo", { type: "get_state" });
+    expect(calls).toEqual([
+      "plan:read:tab-a",
+      "plan:read:tab-yolo",
+      'rpc:send:tab-yolo:{"type":"get_state"}',
+    ]);
   });
 });
 
@@ -506,5 +563,67 @@ describe("projectStateForGuest", () => {
     expect(redactGuestAttachmentPaths(withColon)).toContain(
       "TODO: notes.md: upload://gst_upl_1234567890abcdef",
     );
+  });
+});
+
+describe("M3 origin parsing, reachability, and strict rel paths", () => {
+  it("parses and normalizes Public share URLs", () => {
+    expect(parsePublicShareOrigin("")).toBeNull();
+    expect(parsePublicShareOrigin("   ")).toBeNull();
+    expect(parsePublicShareOrigin(null)).toBeNull();
+    expect(parsePublicShareOrigin("https://OMP.Example.com:443/")).toBe("https://omp.example.com");
+    expect(parsePublicShareOrigin("http://example.com:80")).toBe("http://example.com");
+    expect(parsePublicShareOrigin("https://omp.example.com:8443")).toBe("https://omp.example.com:8443");
+    expect(parsePublicShareOrigin("https://omp.example.com/subpath")).toBe("invalid");
+    expect(parsePublicShareOrigin("https://omp.example.com?a=1")).toBe("invalid");
+    expect(parsePublicShareOrigin("https://omp.example.com#frag")).toBe("invalid");
+    expect(parsePublicShareOrigin("https://user:pass@omp.example.com")).toBe("invalid");
+    expect(parsePublicShareOrigin("ftp://omp.example.com")).toBe("invalid");
+  });
+
+  it("classifies origin reachability accurately", () => {
+    expect(classifyShareOriginReachability("http://localhost:4677")).toBe("loopback");
+    expect(classifyShareOriginReachability("http://127.0.0.1:4677")).toBe("loopback");
+    expect(classifyShareOriginReachability("http://[::1]:4677")).toBe("loopback");
+    expect(classifyShareOriginReachability("http://192.168.1.42:4677")).toBe("lan");
+    expect(classifyShareOriginReachability("http://10.0.0.5:4677")).toBe("lan");
+    expect(classifyShareOriginReachability("http://100.64.0.1:4677")).toBe("lan");
+    expect(classifyShareOriginReachability("https://devbox.local:4677")).toBe("lan");
+    expect(classifyShareOriginReachability("http://omp.example.com")).toBe("public-http");
+    expect(classifyShareOriginReachability("https://devbox.tailnet.ts.net")).toBe("public-https");
+  });
+
+  it("prefers configured publicOrigin in resolveShareOriginFromState", () => {
+    expect(
+      resolveShareOriginFromState({
+        status: "listening",
+        urls: ["http://127.0.0.1:4677", "http://192.168.1.5:4677"],
+        publicOrigin: "https://share.example.com",
+      }),
+    ).toBe("https://share.example.com");
+    expect(
+      resolveShareOriginFromState({
+        status: "listening",
+        urls: ["http://127.0.0.1:4677", "http://192.168.1.5:4677"],
+        publicOrigin: null,
+      }),
+    ).toBe("http://192.168.1.5:4677");
+    expect(
+      resolveShareOriginFromState({
+        status: "stopped",
+        urls: ["https://share.example.com"],
+        publicOrigin: "https://share.example.com",
+      }),
+    ).toBeNull();
+  });
+
+  it("rejects traversal, absolute, and NUL paths in validateStrictGuestRelPath", () => {
+    expect(validateStrictGuestRelPath("src/index.ts")).toBe("src/index.ts");
+    expect(() => validateStrictGuestRelPath("")).toThrow();
+    expect(() => validateStrictGuestRelPath("/etc/passwd")).toThrow();
+    expect(() => validateStrictGuestRelPath("../secret")).toThrow();
+    expect(() => validateStrictGuestRelPath("src/../../secret")).toThrow();
+    expect(() => validateStrictGuestRelPath("C:\\Windows\\win.ini")).toThrow();
+    expect(() => validateStrictGuestRelPath("a\0b")).toThrow();
   });
 });
