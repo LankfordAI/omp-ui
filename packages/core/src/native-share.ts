@@ -576,21 +576,71 @@ export function redactGuestAttachmentPaths(text: string): string {
   return out;
 }
 
+const SHARE_UPLOAD_PATH_RE = /(?:[A-Za-z]:)?[^\s"'`<>]*[/\\]omp-ui-share-uploads[/\\][^\s"'`<>]+/g;
+
+function redactGuestStringsDeep(value: unknown, depth = 0): unknown {
+  if (depth > 8) return value;
+  if (typeof value === "string") {
+    let out = redactGuestAttachmentPaths(value);
+    if (out.includes("omp-ui-share-uploads")) {
+      out = out.replace(SHARE_UPLOAD_PATH_RE, (m) => `upload://${basenameOfPath(m)}`);
+    }
+    return out;
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((item) => {
+      const r = redactGuestStringsDeep(item, depth + 1);
+      if (r !== item) changed = true;
+      return r;
+    });
+    return changed ? next : value;
+  }
+  if (value && typeof value === "object") {
+    const rec = value as Record<string, unknown>;
+    let changed = false;
+    const next: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rec)) {
+      const r = redactGuestStringsDeep(v, depth + 1);
+      if (r !== v) changed = true;
+      next[k] = r;
+    }
+    return changed ? next : value;
+  }
+  return value;
+}
+
 function redactMessageContent(content: unknown): unknown {
   if (typeof content === "string") {
-    return redactGuestAttachmentPaths(content);
+    return redactGuestStringsDeep(content);
   }
   if (!Array.isArray(content)) return content;
   let changed = false;
   const next = content.map((block) => {
-    if (block && typeof block === "object" && (block as Record<string, unknown>).type === "text") {
-      const text = (block as Record<string, unknown>).text;
-      if (typeof text === "string") {
-        const redacted = redactGuestAttachmentPaths(text);
-        if (redacted !== text) {
-          changed = true;
-          return { ...(block as Record<string, unknown>), text: redacted };
-        }
+    if (!block || typeof block !== "object") return block;
+    const rec = block as Record<string, unknown>;
+    if (rec.type === "text" && typeof rec.text === "string") {
+      const redacted = redactGuestStringsDeep(rec.text);
+      if (redacted !== rec.text) {
+        changed = true;
+        return { ...rec, text: redacted };
+      }
+    } else if (rec.type === "tool_use" || rec.type === "toolCall") {
+      const nextInput = redactGuestStringsDeep(rec.input);
+      const nextArgs = redactGuestStringsDeep(rec.arguments);
+      if (nextInput !== rec.input || nextArgs !== rec.arguments) {
+        changed = true;
+        return {
+          ...rec,
+          ...(rec.input !== undefined ? { input: nextInput } : {}),
+          ...(rec.arguments !== undefined ? { arguments: nextArgs } : {}),
+        };
+      }
+    } else if (rec.type === "tool_result") {
+      const nextSub = redactGuestStringsDeep(rec.content);
+      if (nextSub !== rec.content) {
+        changed = true;
+        return { ...rec, content: nextSub };
       }
     }
     return block;
@@ -661,7 +711,12 @@ export function projectGuestRpcFrame(
       }
       return { ...rec, data };
     }
-    if (command === "get_messages" && rec.data && typeof rec.data === "object" && !Array.isArray(rec.data)) {
+    if (
+      (command === "get_messages" || command === "get_subagent_messages") &&
+      rec.data &&
+      typeof rec.data === "object" &&
+      !Array.isArray(rec.data)
+    ) {
       const data = rec.data as Record<string, unknown>;
       if (Array.isArray(data.messages)) {
         let changed = false;

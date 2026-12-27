@@ -197,6 +197,45 @@ describe("chat digest, @omp mention, frame projection, and queue ledger", () => 
     ) as { message: { content: string } };
     expect(msgFrame.message.content).not.toContain("/tmp/omp-ui-share-uploads");
     expect(msgFrame.message.content).toContain("upload://uuid.txt");
+
+    const subagentFrame = projectGuestRpcFrame(
+      {
+        type: "response",
+        command: "get_subagent_messages",
+        id: "3",
+        data: {
+          messages: [
+            {
+              role: "assistant",
+              content: [
+                { type: "tool_use", name: "read", input: { path: "/tmp/omp-ui-share-uploads/t1/doc.pdf" } },
+                { type: "tool_result", content: "Read /tmp/omp-ui-share-uploads/t1/doc.pdf" },
+              ],
+            },
+          ],
+        },
+      },
+      "g1",
+      () => "g1",
+    ) as { data: { messages: Array<{ content: Array<Record<string, unknown>> }> } };
+    expect(JSON.stringify(subagentFrame)).not.toContain("/tmp/omp-ui-share-uploads");
+    expect((subagentFrame.data.messages[0]!.content[0]!.input as { path: string }).path).toBe("upload://doc.pdf");
+    expect(subagentFrame.data.messages[0]!.content[1]!.content).toBe("Read upload://doc.pdf");
+  });
+
+  it("matches guest-redacted attachment queue text back to raw wire text for ownership", () => {
+    const ledger = new NativeShareQueueLedger();
+    const raw =
+      '[From Alex]\nCheck this\n\n<attached documents>\n<document name="a.txt" path="/tmp/omp-ui-share-uploads/t1/uuid.txt" />\n</attached documents>';
+    const redacted =
+      '[From Alex]\nCheck this\n\n<attached documents>\n<document name="a.txt" path="upload://uuid.txt" />\n</attached documents>';
+    ledger.recordEnqueue("t1", "followUp", raw, {
+      senderKind: "guest",
+      senderId: "g1",
+      senderName: "Alex",
+    });
+    expect(ledger.resolveOwnedRawText("t1", "followUp", redacted, "guest", "g1")).toBe(raw);
+    expect(ledger.resolveOwnedRawText("t1", "followUp", redacted, "guest", "g2")).toBeNull();
   });
 
   it("partitions restored drafts by FIFO sender ownership even with duplicate wire text", () => {

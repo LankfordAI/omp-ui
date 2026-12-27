@@ -7,6 +7,7 @@
  */
 
 import {
+  redactGuestAttachmentPaths,
   splitChatDigestContext,
   splitGuestPromptPrefix,
   type NativeShareQueueOwners,
@@ -139,6 +140,34 @@ export class NativeShareQueueLedger {
     };
   }
 
+  /**
+   * Resolves a caller-supplied queue string (either exact raw wire text or the
+   * guest-redacted projection from `projectGuestRpcFrame`) to the exact unredacted
+   * raw wire string owned by `(senderKind, senderId)`, or `null` if not owned.
+   */
+  resolveOwnedRawText(
+    tabId: string,
+    queue: NativeShareQueueKind,
+    wireOrRedactedText: string,
+    senderKind: "host" | "guest",
+    senderId: string,
+  ): string | null {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return null;
+    const map = queue === "steering" ? tab.steering : tab.followUp;
+    const exact = map.get(wireOrRedactedText);
+    if (exact && exact.some((o) => o.senderKind === senderKind && o.senderId === senderId)) {
+      return wireOrRedactedText;
+    }
+    for (const [rawText, owners] of map) {
+      if (!owners.some((o) => o.senderKind === senderKind && o.senderId === senderId)) continue;
+      if (redactGuestAttachmentPaths(rawText) === wireOrRedactedText) {
+        return rawText;
+      }
+    }
+    return null;
+  }
+
   /** True iff at least one live entry for `(queue, wireText)` belongs to `(senderKind, senderId)`. */
   isOwnedBy(
     tabId: string,
@@ -147,11 +176,7 @@ export class NativeShareQueueLedger {
     senderKind: "host" | "guest",
     senderId: string,
   ): boolean {
-    const tab = this.tabs.get(tabId);
-    if (!tab) return false;
-    const bucket = (queue === "steering" ? tab.steering : tab.followUp).get(wireText);
-    if (!bucket || bucket.length === 0) return false;
-    return bucket.some((o) => o.senderKind === senderKind && o.senderId === senderId);
+    return this.resolveOwnedRawText(tabId, queue, wireText, senderKind, senderId) !== null;
   }
 
   /** Lists exact queued wire entries owned by one sender for selective abort withdrawal. */

@@ -1094,11 +1094,11 @@ function UserBubble({
               <button
                 key={path}
                 type="button"
-                className="inline-flex cursor-pointer border-0 bg-transparent p-0"
+                className="inline-flex max-w-full cursor-pointer border-0 bg-transparent p-0"
                 onClick={() => { if (tabId) useStore.getState().openEditorPane(tabId, { path }); }}
-                title={`Open ${path}`}
+                aria-label={`Open ${path}`}
               >
-                <Chip tone="iris" mono truncate>
+                <Chip tone="iris" mono truncate title={path}>
                   @{path}
                 </Chip>
               </button>

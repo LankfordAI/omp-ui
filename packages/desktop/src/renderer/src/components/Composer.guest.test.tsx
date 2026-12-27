@@ -119,13 +119,16 @@ afterEach(() => {
 });
 
 describe("Composer guest participant mode", () => {
-  it("hides owner-only menus/file inputs and shows read-only model + Owner-approved Build badge", () => {
+  it("hides owner-only menus, scopes participant file input, and shows read-only model + Owner-approved Build badge", () => {
     act(() => {
       root!.render(<Composer tabId="tab-shared" active />);
     });
     expect(container!.textContent).toContain("Claude Sonnet · medium");
     expect(container!.textContent).toContain("Owner-approved Build");
-    expect(container!.querySelector('input[type="file"]')).toBeNull();
+    const picker = container!.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(picker).not.toBeNull();
+    expect(picker!.accept).toContain("image/png");
+    expect(picker!.accept).not.toContain("video/mp4");
     const textarea = container!.querySelector("textarea")!;
     expect(textarea.placeholder).toBe("Message the session as Alex…");
   });

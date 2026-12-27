@@ -1027,16 +1027,13 @@ export const Composer = memo(function Composer({
       let message = draftText;
       let payload = images;
       let docRefs: DocumentRef[] = [];
-      if (
-        inPeopleMode &&
-        !opts?.forceAgent &&
-        route !== "interrupt" &&
-        payload.length === 0 &&
-        documents.length === 0
-      ) {
-        if (message === "") return;
+      if (inPeopleMode && !opts?.forceAgent && route !== "interrupt") {
+        if (message === "" && payload.length === 0 && documents.length === 0) return;
         if (hasAgentMention(message)) {
           message = stripLeadingAgentMention(message);
+        } else if (payload.length > 0 || documents.length > 0) {
+          setPasteError("Attachments are only sent to the agent — switch to Agent mode or press Mod+Enter.");
+          return;
         } else {
           setText("");
           editor.current?.focus({ preventScroll: true });
@@ -1087,6 +1084,7 @@ export const Composer = memo(function Composer({
         recall.current = null;
         setLeadingBangPasted(false);
         setText("");
+        clearDraft();
         editor.current?.focus({ preventScroll: true });
         try {
           const guestAttachmentIds: string[] = [];
@@ -1100,13 +1098,14 @@ export const Composer = memo(function Composer({
             guestAttachmentIds.push(handle.uploadId);
           }
           for (const doc of savedDocuments) {
-            const dataBase64 = "data" in doc && typeof doc.data === "string" ? doc.data : "";
-            if (!dataBase64) continue;
+            if (typeof doc.data !== "string" || doc.data.length === 0) {
+              throw new Error(`Could not upload "${doc.name}": file bytes unavailable.`);
+            }
             const handle = await backend.nativeShareUploadAttachment(tabId, {
               kind: "file",
               name: doc.name,
               mimeType: doc.mimeType,
-              dataBase64,
+              dataBase64: doc.data,
             });
             guestAttachmentIds.push(handle.uploadId);
           }
@@ -1124,10 +1123,14 @@ export const Composer = memo(function Composer({
                 );
           if (!ok) {
             setText((current) => (current === "" ? message : current));
+            if (savedImages.length > 0) addImages(savedImages);
+            if (savedDocuments.length > 0) addDocuments(savedDocuments);
             setPasteError("Could not send message. Your access may have changed.");
           }
         } catch (err) {
           setText((current) => (current === "" ? message : current));
+          if (savedImages.length > 0) addImages(savedImages);
+          if (savedDocuments.length > 0) addDocuments(savedDocuments);
           setPasteError(displayMessage(err));
         }
         return;
@@ -2853,11 +2856,15 @@ export const Composer = memo(function Composer({
               />
             </div>
           )}
-          {!isGuest && (
+          {(!isGuest || guestSession.role === "participant") && (
           <input
             ref={filePicker}
             type="file"
-            accept={DOCUMENT_ACCEPT}
+            accept={
+              isGuest
+                ? "image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/markdown,text/csv,application/json,application/xml,text/yaml,.txt,.md,.csv,.json,.xml,.yaml,.yml"
+                : DOCUMENT_ACCEPT
+            }
             multiple
             disabled={unavailable}
             tabIndex={-1}

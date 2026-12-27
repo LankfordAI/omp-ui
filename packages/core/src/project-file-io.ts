@@ -53,6 +53,12 @@ function isConfinedWithin(rootReal: string, targetReal: string): boolean {
   );
 }
 
+function hasGitSegmentRelative(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return false;
+  return rel.split(/[\\/]/).some((seg) => seg.toLowerCase() === ".git");
+}
+
 function toPosix(p: string): string {
   return p.split(path.sep).join("/");
 }
@@ -162,9 +168,11 @@ function resolveConfinedTargetWithRoots(
   if (!effectiveAllowOutside && isTildePath(filePath)) return { ok: false, reason: "outside" };
 
   const { projectReal, allowedRoot } = roots;
-  if (strictRoot && path.isAbsolute(filePath)) {
-    const normalized = path.resolve(filePath);
-    if (!isConfinedWithin(projectReal, normalized)) {
+  if (strictRoot) {
+    const normalized = path.isAbsolute(filePath)
+      ? path.resolve(filePath)
+      : path.resolve(projectReal, filePath);
+    if (!isConfinedWithin(projectReal, normalized) || hasGitSegmentRelative(projectReal, normalized)) {
       return { ok: false, reason: "outside" };
     }
   }
@@ -180,6 +188,9 @@ function resolveConfinedTargetWithRoots(
     try {
       const resolved = fs.realpathSync.native(candidate);
       if (isConfinedWithin(allowedRoot, resolved)) {
+        if (strictRoot && hasGitSegmentRelative(projectReal, resolved)) {
+          return { ok: false, reason: "outside" };
+        }
         const displayPath = isConfinedWithin(projectReal, resolved)
           ? toPosix(path.relative(projectReal, resolved))
           : toPosix(path.relative(allowedRoot, resolved));

@@ -1258,7 +1258,7 @@ export class MainBackend {
       publishQueueOwners: (tabId: string, owners: NativeShareQueueOwners) =>
         this.send(CH.onNativeShareQueueOwners, tabId, owners),
     });
-    this.sessions.setOutboundRpcTransform((tabId, frame) =>
+    this.sessions.setOutboundRpcTransform?.((tabId, frame) =>
       this.transformOutboundRpcFrame(tabId, frame),
     );
     this.remote = new RemoteServerManager({
@@ -3703,7 +3703,7 @@ export class MainBackend {
           endLine: number,
         ) => {
           const cwd = this.sharedTabCwd(tabId);
-          return readBranchFileLines(cwd, relPath, startLine, endLine);
+          return readBranchFileLines(cwd, relPath, startLine, endLine, { strictRoot: true });
         },
         [CH.nativeShareReadFile]: async (tabId: string, filePath: string) => {
           const cwd = this.sharedTabCwd(tabId);
@@ -6032,7 +6032,14 @@ export class MainBackend {
             ? (finalCmd.queue as "steering" | "followUp")
             : "followUp";
         const msg = finalCmd.message as string;
-        if (!this.nativeShare.queueLedger.isOwnedBy(tabId, queue, msg, "guest", auth.guestId)) {
+        const matchedRaw = this.nativeShare.queueLedger.resolveOwnedRawText(
+          tabId,
+          queue,
+          msg,
+          "guest",
+          auth.guestId,
+        );
+        if (matchedRaw === null) {
           this.remote.sendToGuest(auth.guestId, CH.onRpcFrame, [
             tabId,
             {
@@ -6045,6 +6052,7 @@ export class MainBackend {
           ]);
           return;
         }
+        finalCmd.message = matchedRaw;
       }
 
       const isPromptLike =

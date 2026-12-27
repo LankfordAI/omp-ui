@@ -253,9 +253,11 @@ export async function readBranchFileLines(
   filePath: string,
   startLine: number,
   endLine: number,
+  opts?: { strictRoot?: boolean },
 ): Promise<BranchFileLines | null> {
   if (!filePath || filePath.includes("\0")) return null;
   if (!Number.isFinite(startLine) || !Number.isFinite(endLine)) return null;
+  const strictRoot = opts?.strictRoot === true;
 
   let projectReal: string;
   try {
@@ -266,16 +268,25 @@ export async function readBranchFileLines(
     return null;
   }
 
+  if (strictRoot && path.isAbsolute(filePath)) return null;
+
   let allowedRoot = projectReal;
-  try {
-    const gitRoot = (await git(projectReal, ["rev-parse", "--show-toplevel"])).trim();
-    if (gitRoot) {
-      const gitReal = fs.realpathSync.native(gitRoot);
-      if (isConfinedWithin(gitReal, projectReal)) allowedRoot = gitReal;
+  if (!strictRoot) {
+    try {
+      const gitRoot = (await git(projectReal, ["rev-parse", "--show-toplevel"])).trim();
+      if (gitRoot) {
+        const gitReal = fs.realpathSync.native(gitRoot);
+        if (isConfinedWithin(gitReal, projectReal)) allowedRoot = gitReal;
+      }
+    } catch {
+      // Not a git repo — confine strictly to projectCwd.
     }
-  } catch {
-    // Not a git repo — confine strictly to projectCwd.
   }
+
+  const hasGitSegment = (root: string, target: string): boolean => {
+    const rel = path.relative(root, target);
+    return rel.split(/[\\/]/).some((seg) => seg.toLowerCase() === ".git");
+  };
 
   const candidates = path.isAbsolute(filePath)
     ? [filePath]
@@ -285,9 +296,13 @@ export async function readBranchFileLines(
 
   let targetReal: string | null = null;
   for (const candidate of candidates) {
+    if (strictRoot && (!isConfinedWithin(projectReal, candidate) || hasGitSegment(projectReal, candidate))) {
+      continue;
+    }
     try {
       const resolved = fs.realpathSync.native(candidate);
       if (isConfinedWithin(allowedRoot, resolved)) {
+        if (strictRoot && hasGitSegment(projectReal, resolved)) continue;
         targetReal = resolved;
         break;
       }
