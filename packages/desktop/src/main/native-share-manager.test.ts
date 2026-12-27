@@ -312,16 +312,22 @@ describe("NativeShareManager", () => {
     expect(manager.list()[0]!.guests).toHaveLength(0);
   });
 
-  it("logs load errors without clobbering an unreadable store file even after new shares", async () => {
-    const storeFile = tempStoreFile();
-    fs.writeFileSync(storeFile, "{corrupt json", { mode: 0o600 });
+  it("recovers from corrupt JSON on next share while refusing to clobber unreadable files", async () => {
+    const corruptFile = tempStoreFile();
+    fs.writeFileSync(corruptFile, "{corrupt json", { mode: 0o600 });
+    // Directory at store path triggers EISDIR (a read error, not ENOENT/corrupt).
+    const unreadableFile = tempStoreFile();
+    fs.mkdirSync(unreadableFile);
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
-      const { manager } = harness({ storeFile });
+      const { manager: corruptMgr } = harness({ storeFile: corruptFile });
       expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("failed to load"));
-      manager.revokeIneligible();
-      await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
-      expect(fs.readFileSync(storeFile, "utf8")).toBe("{corrupt json");
+      await corruptMgr.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+      expect(JSON.parse(fs.readFileSync(corruptFile, "utf8")).links).toHaveLength(1);
+
+      const { manager: unreadableMgr } = harness({ storeFile: unreadableFile });
+      await unreadableMgr.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+      expect(fs.statSync(unreadableFile).isDirectory()).toBe(true);
     } finally {
       errSpy.mockRestore();
     }

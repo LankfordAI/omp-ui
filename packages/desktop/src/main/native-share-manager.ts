@@ -133,8 +133,8 @@ export class NativeShareManager {
   /** Tracks tabs whose presence was last published as non-empty so stop/expiry clears them. */
   readonly #publishedPresenceTabs = new Set<string>();
   #expiryTimer: ReturnType<typeof setTimeout> | null = null;
-  /** True when initial load hit a non-ENOENT read/parse failure; prevents empty clobbering. */
-  #loadFailed = false;
+  /** True when initial load hit a non-ENOENT I/O read error; prevents clobbering an unreadable file. */
+  #loadUnreadable = false;
 
   constructor(private readonly deps: NativeShareManagerDeps) {
     if (deps.storeFile) {
@@ -143,9 +143,9 @@ export class NativeShareManager {
   }
 
   #loadFromDisk(file: string): void {
-    const { data: loaded, error } = loadNativeShares(file, this.now());
+    const { data: loaded, error, errorKind } = loadNativeShares(file, this.now());
     if (error !== null) {
-      this.#loadFailed = true;
+      if (errorKind === "read") this.#loadUnreadable = true;
       console.error(`[native-share] failed to load ${file}: ${error}`);
       return;
     }
@@ -184,7 +184,7 @@ export class NativeShareManager {
   #persist(force = false): void {
     const file = this.deps.storeFile;
     if (!file) return;
-    if (this.#loadFailed && !force) {
+    if (this.#loadUnreadable && !force) {
       return;
     }
     const links: PersistedNativeShareLink[] = [];
@@ -218,7 +218,7 @@ export class NativeShareManager {
     const data: NativeSharesFile = { schemaVersion: 1, links, guests };
     try {
       saveNativeShares(file, data);
-      this.#loadFailed = false;
+      this.#loadUnreadable = false;
     } catch (err) {
       console.error(
         `[native-share] failed to persist ${file}: ${err instanceof Error ? err.message : String(err)}`,

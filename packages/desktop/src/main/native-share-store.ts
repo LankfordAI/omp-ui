@@ -121,6 +121,8 @@ export interface LoadNativeSharesResult {
   data: NativeSharesFile;
   /** Non-null when the file existed but could not be read or parsed cleanly. */
   error: string | null;
+  /** Distinguishes transient/permission read failures from corrupt/unparseable content. */
+  errorKind: "read" | "corrupt" | null;
 }
 
 export function loadNativeShares(file: string, nowMs: number = Date.now()): LoadNativeSharesResult {
@@ -130,21 +132,33 @@ export function loadNativeShares(file: string, nowMs: number = Date.now()): Load
     text = fs.readFileSync(file, "utf8");
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | null)?.code;
-    if (code === "ENOENT") return { data: empty, error: null };
-    return { data: empty, error: err instanceof Error ? err.message : String(err) };
+    if (code === "ENOENT") return { data: empty, error: null, errorKind: null };
+    return {
+      data: empty,
+      error: err instanceof Error ? err.message : String(err),
+      errorKind: "read",
+    };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (err) {
-    return { data: empty, error: err instanceof Error ? err.message : String(err) };
+    return {
+      data: empty,
+      error: err instanceof Error ? err.message : String(err),
+      errorKind: "corrupt",
+    };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { data: empty, error: "Invalid native-shares.json root shape" };
+    return { data: empty, error: "Invalid native-shares.json root shape", errorKind: "corrupt" };
   }
   const raw = parsed as Partial<NativeSharesFile>;
   if (raw.schemaVersion !== 1) {
-    return { data: empty, error: `Unsupported native-shares.json schemaVersion: ${String(raw.schemaVersion)}` };
+    return {
+      data: empty,
+      error: `Unsupported native-shares.json schemaVersion: ${String(raw.schemaVersion)}`,
+      errorKind: "corrupt",
+    };
   }
 
   const links: PersistedNativeShareLink[] = [];
@@ -177,7 +191,7 @@ export function loadNativeShares(file: string, nowMs: number = Date.now()): Load
     }
   }
 
-  return { data: { schemaVersion: 1, links, guests }, error: null };
+  return { data: { schemaVersion: 1, links, guests }, error: null, errorKind: null };
 }
 
 export function saveNativeShares(file: string, data: NativeSharesFile): void {

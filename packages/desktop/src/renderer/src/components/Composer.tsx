@@ -1000,6 +1000,10 @@ export const Composer = memo(function Composer({
       // ("what is this?"), so emptiness is judged on the whole draft.
       if (isGuest) {
         if (message === "") return;
+        if (guestSession.role !== "participant") {
+          setPasteError("Your access is View-only.");
+          return;
+        }
         if (unavailable || converting || moving !== null) {
           setPasteError("This session is not accepting messages right now.");
           editor.current?.focus({ preventScroll: true });
@@ -2458,7 +2462,7 @@ export const Composer = memo(function Composer({
                 atReset={undefined}
                 running={running}
                 isSlash={false}
-                canSend={canSend}
+                canSend={canSend && guestSession.role === "participant"}
                 contextRing={null}
                 onSubmit={(route) => void submit(route)}
                 onAbort={() => void abortAgent(tabId)}
