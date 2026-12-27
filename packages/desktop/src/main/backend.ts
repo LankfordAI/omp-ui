@@ -5931,6 +5931,9 @@ export class MainBackend {
   private transformOutboundRpcFrame(tabId: string, frame: RpcFrame): RpcFrame {
     if (!this.nativeShare.hasTabActivity(tabId)) return frame;
     const rec = frame as Record<string, unknown>;
+    if (rec.type === "response" && typeof rec.id === "string") {
+      this.nativeShare.settleChatDigest(tabId, rec.id, rec.success !== false);
+    }
     if (rec.type === "queue_update") {
       const steering = Array.isArray(rec.steering)
         ? rec.steering.filter((s): s is string => typeof s === "string")
@@ -6150,10 +6153,22 @@ export class MainBackend {
     if (!dispatched) return;
 
     if (pendingDigest !== null) {
-      this.nativeShare.commitChatDigestDelivered(tabId, pendingDigest.messageIds);
+      if (typeof finalCmd.id === "string") {
+        this.nativeShare.markChatDigestInFlight(tabId, finalCmd.id, pendingDigest.messageIds);
+      } else {
+        this.nativeShare.commitChatDigestDelivered(tabId, pendingDigest.messageIds);
+      }
     }
 
     if (this.nativeShare.hasTabActivity(tabId) && typeof finalCmd.message === "string") {
+      if (finalCmd.type === "promote_queued_message") {
+        this.nativeShare.queueLedger.recordPromote(
+          tabId,
+          finalCmd.message,
+          auth?.kind === "guest" ? "guest" : "host",
+          auth?.kind === "guest" ? auth.guestId : "host",
+        );
+      }
       let queue: "steering" | "followUp" | null = null;
       if (finalCmd.type === "steer") {
         queue = "steering";

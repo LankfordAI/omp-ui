@@ -238,6 +238,19 @@ describe("chat digest, @omp mention, frame projection, and queue ledger", () => 
     expect(ledger.resolveOwnedRawText("t1", "followUp", redacted, "guest", "g2")).toBeNull();
   });
 
+  it("preserves guest ownership when a follow-up entry is promoted to steering", () => {
+    const ledger = new NativeShareQueueLedger();
+    ledger.recordEnqueue("t1", "followUp", "[From Alex]\nnext", {
+      senderKind: "guest",
+      senderId: "g1",
+      senderName: "Alex",
+    });
+    // Cross-queue reconcile without explicit recordPromote still preserves ownership.
+    const owners = ledger.reconcile("t1", { steering: ["[From Alex]\nnext"], followUp: [] }, "Host");
+    expect(owners.steering[0]!.senderId).toBe("g1");
+    expect(ledger.isOwnedBy("t1", "steering", "[From Alex]\nnext", "guest", "g1")).toBe(true);
+  });
+
   it("partitions restored drafts by FIFO sender ownership even with duplicate wire text", () => {
     const ledger = new NativeShareQueueLedger();
     ledger.recordEnqueue("t1", "followUp", "same", {

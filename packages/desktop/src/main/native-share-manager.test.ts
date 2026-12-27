@@ -131,6 +131,34 @@ describe("classifyNativeShareSessionStatus (#1922)", () => {
   });
 });
 
+describe("NativeShareManager chat digest ack-gated settlement", () => {
+  it("keeps unread chat messages recoverable when omp rejects a prompt and commits on accept", () => {
+    const delivered: string[][] = [];
+    const { manager } = harness({
+      publishChatDelivered: (_tabId, ids) => delivered.push(ids),
+    });
+    const m1 = manager.appendChatMessage("tab-1", { kind: "guest", id: "g1", name: "Alex" }, "check tests");
+    const peek1 = manager.peekUnreadChatDigest("tab-1");
+    expect(peek1?.messageIds).toEqual([m1.id]);
+
+    // While in-flight, a concurrent prompt does not duplicate the same digest.
+    manager.markChatDigestInFlight("tab-1", "cmd-1", peek1!.messageIds);
+    expect(manager.peekUnreadChatDigest("tab-1")).toBeNull();
+
+    // Rejection releases the message back to unread.
+    manager.settleChatDigest("tab-1", "cmd-1", false);
+    expect(delivered).toEqual([]);
+    const peek2 = manager.peekUnreadChatDigest("tab-1");
+    expect(peek2?.messageIds).toEqual([m1.id]);
+
+    // Acceptance commits delivery and publishes chatDelivered.
+    manager.markChatDigestInFlight("tab-1", "cmd-2", peek2!.messageIds);
+    manager.settleChatDigest("tab-1", "cmd-2", true);
+    expect(delivered).toEqual([[m1.id]]);
+    expect(manager.peekUnreadChatDigest("tab-1")).toBeNull();
+  });
+});
+
 describe("NativeShareManager", () => {
   it("supports multiple concurrent links on one tab with labels and use caps", async () => {
     const { manager } = harness();

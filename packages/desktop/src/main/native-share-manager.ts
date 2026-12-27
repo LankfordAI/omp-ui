@@ -170,6 +170,8 @@ export class NativeShareManager {
   readonly #liveUrls = new Map<string, string>();
   /** Bounded in-memory human chat messages per tab (never persisted to session .jsonl). */
   readonly #chatByTab = new Map<string, NativeShareChatMessage[]>();
+  /** In-flight `<chat>` digests awaiting omp RPC response ack, keyed by tabId -> cmdId -> messageIds. */
+  readonly #pendingDigestsByTab = new Map<string, Map<string, string[]>>();
   /** Per-tab session-scoped guest uploads. */
   readonly #uploadsByTab = new Map<string, Map<string, GuestUploadDiskEntry>>();
   readonly #uploadBytesByTab = new Map<string, number>();
@@ -662,6 +664,7 @@ export class NativeShareManager {
 
   #clearTabEphemeral(tabId: string): void {
     this.#chatByTab.delete(tabId);
+    this.#pendingDigestsByTab.delete(tabId);
     this.#uploadsByTab.delete(tabId);
     this.#uploadBytesByTab.delete(tabId);
     this.queueLedger.clearTab(tabId);
@@ -750,7 +753,14 @@ export class NativeShareManager {
   } | null {
     const list = this.#chatByTab.get(tabId);
     if (!list || list.length === 0) return null;
-    const unread = list.filter((m) => !m.deliveredToAgent);
+    const pending = this.#pendingDigestsByTab.get(tabId);
+    const inFlightIds = new Set<string>();
+    if (pending) {
+      for (const ids of pending.values()) {
+        for (const id of ids) inFlightIds.add(id);
+      }
+    }
+    const unread = list.filter((m) => !m.deliveredToAgent && !inFlightIds.has(m.id));
     if (unread.length === 0) return null;
     const digest = formatChatDigest(unread);
     if (!digest) return null;
@@ -759,6 +769,33 @@ export class NativeShareManager {
       messageIds: unread.map((m) => m.id),
       upToTimestamp: unread[unread.length - 1]!.timestamp,
     };
+  }
+
+  /** Marks peeked message IDs in-flight for `cmdId` until omp's RPC response settles. */
+  markChatDigestInFlight(tabId: string, cmdId: string, messageIds: readonly string[]): void {
+    if (messageIds.length === 0) return;
+    let map = this.#pendingDigestsByTab.get(tabId);
+    if (!map) {
+      map = new Map();
+      this.#pendingDigestsByTab.set(tabId, map);
+    }
+    map.set(cmdId, [...messageIds]);
+  }
+
+  /**
+   * Settles an in-flight `<chat>` digest on omp's RPC `response` frame:
+   * commits delivery when `accepted` is true, or releases the IDs back to unread when false.
+   */
+  settleChatDigest(tabId: string, cmdId: string, accepted: boolean): void {
+    const map = this.#pendingDigestsByTab.get(tabId);
+    if (!map) return;
+    const ids = map.get(cmdId);
+    if (!ids) return;
+    map.delete(cmdId);
+    if (map.size === 0) this.#pendingDigestsByTab.delete(tabId);
+    if (accepted) {
+      this.commitChatDigestDelivered(tabId, ids);
+    }
   }
 
   /** Phase 2 of two-phase unread chat digest drain: commits delivery and notifies clients. */
