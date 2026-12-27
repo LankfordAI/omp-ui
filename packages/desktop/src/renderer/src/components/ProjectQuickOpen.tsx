@@ -295,6 +295,11 @@ export function ProjectQuickOpen() {
       action("lab", "Experiments", () => openLab(p, i));
       action("newExperiment", "New experiment…", () => openExperimentDialog(p, i));
     }
+    if (state?.nativeSharingEnabled === true) {
+      action("shareProject", "Share project live…", () =>
+        useStore.getState().openNativeProjectShareDialog(p, i),
+      );
+    }
     action("settings", "Project settings…", () => openProjectSettings(p, i));
     // Project copy (issue #992): this computer's checkout only, while at
     // least one joined member could receive it.

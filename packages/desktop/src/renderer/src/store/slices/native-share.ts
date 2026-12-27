@@ -18,20 +18,26 @@ import { splitQueuedWireText } from "../../lib/queue-restore";
 export type NativeShareSlice = Pick<
   UiStore,
   | "nativeShares"
+  | "nativeProjectShares"
   | "nativeSharePresence"
   | "nativeShareQueueOwners"
   | "composerChatMode"
   | "guestDiffRevision"
   | "nativeShareDialogTab"
+  | "nativeShareDialogProject"
   | "guestRevokedReason"
   | "openNativeShareDialog"
+  | "openNativeProjectShareDialog"
   | "closeNativeShareDialog"
   | "createNativeShare"
+  | "createNativeProjectShare"
+  | "stopNativeProjectShare"
   | "revokeNativeShareLink"
   | "setNativeShareGuestRole"
   | "stopNativeShare"
   | "kickNativeShareGuest"
   | "replaceNativeShares"
+  | "replaceNativeProjectShares"
   | "replaceNativeSharePresence"
   | "setComposerChatMode"
   | "sendNativeShareChat"
@@ -59,19 +65,25 @@ function toHumanChatItem(msg: NativeShareChatMessage): HumanChatItem {
 export function createNativeShareSlice(set: SetState, get: GetState): NativeShareSlice {
   return {
     nativeShares: [],
+    nativeProjectShares: [],
     nativeSharePresence: {},
     nativeShareQueueOwners: {},
     composerChatMode: {},
     guestDiffRevision: {},
     nativeShareDialogTab: null,
+    nativeShareDialogProject: null,
     guestRevokedReason: null,
 
     openNativeShareDialog(tabId) {
-      set({ nativeShareDialogTab: tabId });
+      set({ nativeShareDialogTab: tabId, nativeShareDialogProject: null });
+    },
+
+    openNativeProjectShareDialog(projectCwd, instanceId) {
+      set({ nativeShareDialogTab: null, nativeShareDialogProject: { projectCwd, instanceId } });
     },
 
     closeNativeShareDialog() {
-      set({ nativeShareDialogTab: null });
+      set({ nativeShareDialogTab: null, nativeShareDialogProject: null });
     },
 
     async createNativeShare(
@@ -99,6 +111,38 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
         get().reportError(err);
         return null;
       }
+    },
+
+    async createNativeProjectShare(
+      projectCwd: string,
+      instanceId: string | null,
+      role: NativeShareRole,
+      ttlMs: number,
+      opts?: NativeShareCreateOptions,
+    ): Promise<NativeShareCreateResult | null> {
+      try {
+        return await backend.nativeShareCreateProject(projectCwd, instanceId, role, ttlMs, opts);
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+
+    async stopNativeProjectShare(projectCwd: string, instanceId: string | null) {
+      try {
+        await backend.nativeShareStopProject(projectCwd, instanceId);
+        set((s) => ({
+          nativeProjectShares: s.nativeProjectShares.filter(
+            (x) => !(x.projectCwd === projectCwd && x.instanceId === instanceId),
+          ),
+        }));
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    replaceNativeProjectShares(projects) {
+      set({ nativeProjectShares: projects });
     },
 
     async revokeNativeShareLink(shareId: string, removeGuests: boolean) {

@@ -1,6 +1,8 @@
 import { createElement, lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
 import type { NativeSharePresenceEntry } from "@omp-ui/core/native-share";
+import type { SessionSummary } from "@omp-ui/core/types";
+import { backend } from "./backend";
 import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
 import { AppUpdateCard } from "./components/AppUpdateCard";
@@ -16,7 +18,7 @@ import { SettleToast } from "./components/SettleToast";
 import { GpuCrashCard } from "./components/GpuCrashCard";
 import { BackgroundSeedToast } from "./components/BackgroundSeedToast";
 import { Sidebar } from "./components/Sidebar";
-import { Button, Chevron, Chip, IconButton, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
+import { Button, Chevron, Chip, Dot, IconButton, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
 import { cn } from "./lib/cn";
 import { AndroidBackTab, useAndroidBack } from "./lib/android-back";
 import { formatHotkey } from "./lib/hotkeys";
@@ -45,6 +47,7 @@ const HINTS: [action: KeybindingActionId, what: string][] = [
 /** Stable fallback so the selector never hands App a fresh array before state lands. */
 const EMPTY_FLEET_TERMINALS: FleetTerminalRecord[] = [];
 const EMPTY_PRESENCE: NativeSharePresenceEntry[] = [];
+const EMPTY_SESSIONS: SessionSummary[] = [];
 
 /**
  * React.lazy that stops suspending once its chunk has loaded. A plain lazy
@@ -353,16 +356,48 @@ function guestRevokedMessage(reason: string): string {
   }
 }
 
-/** Chrome-minimal shell for a browser guest viewing one shared native session. */
+/** Chrome-minimal shell for a browser guest viewing one shared native session or project. */
 function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.getState>["state"]>["guestSession"] }) {
   const guestSession = guest!;
-  const tabId = guestSession.tabId;
+  const isProjectScope = guestSession.scopeKind === "project";
+  const projectSessions = useStore((s) => s.state?.projects[0]?.sessions ?? EMPTY_SESSIONS);
+  const [selectedTabId, setSelectedTabId] = useState<string | null>(() => {
+    if (!isProjectScope) return guestSession.tabId;
+    const firstLive = projectSessions.find((s) => s.live === "live");
+    return firstLive?.tabId ?? projectSessions[0]?.tabId ?? null;
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  useEffect(() => {
+    if (!isProjectScope) {
+      setSelectedTabId(guestSession.tabId);
+      return;
+    }
+    if (selectedTabId && projectSessions.some((s) => s.tabId === selectedTabId)) return;
+    const firstLive = projectSessions.find((s) => s.live === "live");
+    setSelectedTabId(firstLive?.tabId ?? projectSessions[0]?.tabId ?? null);
+  }, [isProjectScope, guestSession.tabId, projectSessions, selectedTabId]);
+
+  const activeTabId = isProjectScope ? selectedTabId : guestSession.tabId;
+  const activeSession = useStore((s) =>
+    activeTabId ? (s.state?.projects.flatMap((g) => g.sessions).find((row) => row.tabId === activeTabId) ?? null) : null,
+  );
+  const isHibernated = activeSession !== null && activeSession.live !== "live";
+  const unpinnedWriteTab =
+    guestSession.role === "participant" &&
+    activeSession !== null &&
+    activeSession.live === "live" &&
+    (activeSession.approvalMode === null || activeSession.approvalMode === "yolo");
+
   const setTabPainting = useStore((s) => s.setTabPainting);
-  const title = useStore((s) => tabTitle(s.state, tabId));
-  const presence = useStore((s) => s.nativeSharePresence[tabId]) ?? EMPTY_PRESENCE;
-  const pendingApproval = useStore((s) => s.rpc[tabId]?.approvalPrompt !== null && s.rpc[tabId]?.approvalPrompt !== undefined);
+  const title = useStore((s) => (activeTabId ? tabTitle(s.state, activeTabId) : null));
+  const presence = useStore((s) => (activeTabId ? s.nativeSharePresence[activeTabId] : undefined)) ?? EMPTY_PRESENCE;
+  const pendingApproval = useStore((s) =>
+    activeTabId ? (s.rpc[activeTabId]?.approvalPrompt !== null && s.rpc[activeTabId]?.approvalPrompt !== undefined) : false,
+  );
   const guestRevokedReason = useStore((s) => s.guestRevokedReason);
   const prevRoleRef = useRef(guestSession.role);
+  const prevLiveRef = useRef<string | null>(activeSession?.live ?? null);
   const [roleNotice, setRoleNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -379,47 +414,75 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
     return undefined;
   }, [guestSession.role]);
 
+  // Automatically re-hydrate transcript when a hibernated session wakes up.
   useEffect(() => {
-    setTabPainting(tabId, true);
-    return () => setTabPainting(tabId, false);
-  }, [tabId, setTabPainting]);
+    const curLive = activeSession?.live ?? null;
+    if (activeTabId && prevLiveRef.current !== null && prevLiveRef.current !== "live" && curLive === "live") {
+      useStore.getState().bootRpcTab(activeTabId);
+    }
+    prevLiveRef.current = curLive;
+  }, [activeTabId, activeSession?.live]);
 
-  // Attach the one shared tab directly into local renderer state without
+  useEffect(() => {
+    if (!activeTabId) return undefined;
+    setTabPainting(activeTabId, true);
+    return () => setTabPainting(activeTabId, false);
+  }, [activeTabId, setTabPainting]);
+
+  // Attach the active shared tab directly into local renderer state without
   // calling openSession (session:spawn is owner-only and Forbidden for guests).
   // RpcTab calls bootRpcTab(tabId) on mount to hydrate transcript history.
   useEffect(() => {
+    if (!activeTabId) return;
     const s = useStore.getState();
-    const tab = s.tabs.find((t) => t.tabId === tabId);
+    const tab = s.tabs.find((t) => t.tabId === activeTabId);
     if (tab === undefined || tab.hidden) {
       useStore.setState((prev) => ({
         tabs: [
-          ...prev.tabs.filter((t) => t.tabId !== tabId),
-          { tabId, mode: "rpc-ui", projectCwd: "", hidden: false, instanceId: null },
+          ...prev.tabs.filter((t) => t.tabId !== activeTabId),
+          { tabId: activeTabId, mode: "rpc-ui", projectCwd: "", hidden: false, instanceId: null },
         ],
-        activeTabId: tabId,
+        activeTabId,
       }));
-    } else if (s.activeTabId !== tabId) {
-      useStore.setState({ activeTabId: tabId });
+    } else if (s.activeTabId !== activeTabId) {
+      useStore.setState({ activeTabId });
     }
-  }, [tabId, guestSession.shareId]);
+    if (isProjectScope) {
+      backend.tabViewed(`guest:${guestSession.guestId}`, activeTabId);
+    }
+  }, [activeTabId, guestSession.shareId, guestSession.guestId, isProjectScope]);
+
+  const showLiveControls = guestRevokedReason === null && activeTabId !== null && !isHibernated;
 
   return (
     <div className="relative flex h-[var(--app-viewport-height,100dvh)] flex-col overflow-hidden backdrop-wash font-sans text-ink">
       <BackdropLayer />
       <header className="flex min-h-11 shrink-0 items-center gap-3 border-b border-line chrome-void px-4">
-        <span className="min-w-0 truncate text-sm font-semibold text-ink">{title ?? "Shared session"}</span>
+        {isProjectScope && (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title="Toggle project sessions"
+          >
+            Sessions
+          </Button>
+        )}
+        <span className="min-w-0 truncate text-sm font-semibold text-ink">
+          {title ?? guestSession.projectName ?? "Shared session"}
+        </span>
         <span className="text-xs text-ink-mid">{guestSession.hostLabel}</span>
         {guestRevokedReason === null && (
           <Chip tone={guestSession.role === "viewer" ? "copper" : "signal"}>
             {guestSession.role === "viewer" ? "View-only" : `Collaborating as ${guestSession.displayName}`}
           </Chip>
         )}
-        {guestRevokedReason === null && (
+        {showLiveControls && (
           <div className="flex items-center gap-1.5">
             <Button
               size="xs"
               variant="ghost"
-              onClick={() => useStore.getState().openDiffPane(tabId, { scope: "branch" })}
+              onClick={() => useStore.getState().openDiffPane(activeTabId, { scope: "branch" })}
               title="View branch changes (read-only)"
             >
               Changes
@@ -427,7 +490,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
             <Button
               size="xs"
               variant="ghost"
-              onClick={() => useStore.getState().openEditorPane(tabId)}
+              onClick={() => useStore.getState().openEditorPane(activeTabId)}
               title="Browse session files (read-only)"
             >
               Files
@@ -441,7 +504,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                   if (store.compactSurface === "session-card") store.closeCompactSurface();
                   else store.showCompactSurface("session-card");
                 } else {
-                  store.toggleSessionCard(tabId);
+                  store.toggleSessionCard(activeTabId);
                 }
               }}
               title="Toggle session card"
@@ -459,36 +522,110 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
           </div>
         )}
       </header>
-      <div className="relative min-h-0 flex-1" data-tab-id={tabId}>
-        {guestRevokedReason !== null ? (
-          <div className="flex h-full items-center justify-center p-6">
-            <div
-              role="alert"
-              className="w-full max-w-md rounded-xl border border-line bg-raised p-6 text-center shadow-lg"
-            >
-              <Chip tone="copper" className="mb-3">Access ended</Chip>
-              <h1 className="text-base font-semibold text-ink">Shared session ended</h1>
-              <p className="mt-2 text-sm text-ink-mid">{guestRevokedMessage(guestRevokedReason)}</p>
-              <p className="mt-3 text-xs text-ink-lo">Host: {guestSession.hostLabel}</p>
+      <div className="relative flex min-h-0 flex-1">
+        {isProjectScope && sidebarOpen && guestRevokedReason === null && (
+          <aside
+            aria-label="Shared project sessions"
+            className="flex w-60 shrink-0 flex-col border-r border-line chrome-void"
+          >
+            <div className="border-b border-line px-3 py-2 text-xs font-medium text-ink-mid">
+              {guestSession.projectName ?? "Shared project"}
             </div>
-          </div>
-        ) : (
-          <>
-            {roleNotice && (
-              <p role="status" className="absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink">
-                {roleNotice}
-              </p>
-            )}
-            {guestSession.role === "participant" && pendingApproval && (
-              <p role="status" className="absolute top-10 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink-mid">
-                Waiting on the host to approve a tool action.
-              </p>
-            )}
-            <AndroidBackTab.Provider value={tabId}>
-              <Deferred><RpcTab tabId={tabId} active /></Deferred>
-            </AndroidBackTab.Provider>
-          </>
+            <ul className="flex-1 overflow-y-auto p-1.5 space-y-1">
+              {projectSessions.map((session) => {
+                const isSelected = session.tabId === activeTabId;
+                const isLive = session.live === "live";
+                return (
+                  <li key={session.tabId}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTabId(session.tabId)}
+                      className={`flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs transition ${
+                        isSelected
+                          ? "bg-raised text-ink font-medium"
+                          : "text-ink-mid hover:bg-raised/60 hover:text-ink"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                        <Dot tone={isLive ? "signal" : "neutral"} />
+                        <span className="truncate">{session.title || session.cachedTitle || "Session"}</span>
+                      </span>
+                      {!isLive && (
+                        <span className="shrink-0 rounded border border-line px-1 py-0.5 text-[10px] text-ink-faint">
+                          Sleeping
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </aside>
         )}
+        <div className="relative min-h-0 flex-1" data-tab-id={activeTabId ?? ""}>
+          {guestRevokedReason !== null ? (
+            <div className="flex h-full items-center justify-center p-6">
+              <div
+                role="alert"
+                className="w-full max-w-md rounded-xl border border-line bg-raised p-6 text-center shadow-lg"
+              >
+                <Chip tone="copper" className="mb-3">Access ended</Chip>
+                <h1 className="text-base font-semibold text-ink">Shared session ended</h1>
+                <p className="mt-2 text-sm text-ink-mid">{guestRevokedMessage(guestRevokedReason)}</p>
+                <p className="mt-3 text-xs text-ink-lo">Host: {guestSession.hostLabel}</p>
+              </div>
+            </div>
+          ) : isProjectScope && projectSessions.length === 0 ? (
+            <div className="flex h-full items-center justify-center p-6">
+              <div
+                role="status"
+                className="w-full max-w-md rounded-xl border border-line bg-raised p-6 text-center shadow-lg"
+              >
+                <Chip tone="neutral" className="mb-3">Waiting for host</Chip>
+                <h1 className="text-base font-semibold text-ink">
+                  No active sessions in {guestSession.projectName ?? "this project"} yet
+                </h1>
+                <p className="mt-2 text-sm text-ink-mid">
+                  Waiting for {guestSession.hostLabel} to start a native session.
+                </p>
+              </div>
+            </div>
+          ) : isHibernated || activeTabId === null ? (
+            <div className="flex h-full items-center justify-center p-6">
+              <div
+                role="status"
+                className="w-full max-w-md rounded-xl border border-line bg-raised p-6 text-center shadow-lg"
+              >
+                <Chip tone="neutral" className="mb-3">Session hibernated</Chip>
+                <h1 className="text-base font-semibold text-ink">Waiting for host to resume</h1>
+                <p className="mt-2 text-sm text-ink-mid">
+                  This session is currently hibernated on {guestSession.hostLabel}. Keep this tab open or bookmark it — you will reconnect automatically as soon as the host resumes it.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {roleNotice && (
+                <p role="status" className="absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink">
+                  {roleNotice}
+                </p>
+              )}
+              {unpinnedWriteTab && (
+                <p role="status" className="absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded border border-copper/40 bg-raised px-3 py-1 text-xs text-ink-mid">
+                  View-only on this session — write-approval pinning is off on the host.
+                </p>
+              )}
+              {guestSession.role === "participant" && pendingApproval && (
+                <p role="status" className="absolute top-10 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink-mid">
+                  Waiting on the host to approve a tool action.
+                </p>
+              )}
+              <AndroidBackTab.Provider value={activeTabId}>
+                <Deferred><RpcTab tabId={activeTabId} active /></Deferred>
+              </AndroidBackTab.Provider>
+            </>
+          )}
+        </div>
       </div>
       <TooltipLayer />
       <ImageViewerHost />
@@ -539,6 +676,7 @@ function OwnerShell() {
   const scheduleDialogTab = useStore((s) => s.scheduleDialogTab);
   const shareLiveTab = useStore((s) => s.shareLiveTab);
   const nativeShareDialogTab = useStore((s) => s.nativeShareDialogTab);
+  const nativeShareDialogProject = useStore((s) => s.nativeShareDialogProject);
   const shareLiveConfirm = useStore((s) => s.shareLiveConfirmTab);
   const newSessionDialog = useStore((s) => s.newSessionDialog);
   const projectQuickOpen = useStore((s) => s.projectQuickOpen);
@@ -1072,6 +1210,9 @@ function OwnerShell() {
       {scheduleDialogTab !== null && <ScheduleDialog tabId={scheduleDialogTab} />}
       {shareLiveTab !== null && <ShareLiveDialog tabId={shareLiveTab} />}
       {nativeShareDialogTab !== null && <NativeShareDialog tabId={nativeShareDialogTab} />}
+      {nativeShareDialogProject !== null && (
+        <NativeShareDialog target={{ kind: "project", ...nativeShareDialogProject }} />
+      )}
       {shareLiveConfirm !== null && <ShareLiveConfirmDialog />}
       </Deferred>
       <Deferred>

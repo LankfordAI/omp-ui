@@ -12,11 +12,16 @@ import {
   parseShareLabel,
   parseShareMaxUses,
   type NativeShareRole,
+  type NativeShareScopeKind,
 } from "@omp-ui/core/native-share";
 
 export interface PersistedNativeShareLink {
   shareId: string;
+  scopeKind?: NativeShareScopeKind;
   tabId: string;
+  projectCwd?: string;
+  instanceId?: string | null;
+  projectName?: string;
   role: NativeShareRole;
   label: string;
   /** 64-char lowercase SHA-256 hex digest of the invite secret. */
@@ -30,7 +35,11 @@ export interface PersistedNativeShareLink {
 export interface PersistedNativeShareGuest {
   guestId: string;
   shareId: string | null;
+  scopeKind?: NativeShareScopeKind;
   tabId: string;
+  projectCwd?: string;
+  instanceId?: string | null;
+  projectName?: string;
   role: NativeShareRole;
   displayName: string;
   hostLabel: string;
@@ -41,7 +50,7 @@ export interface PersistedNativeShareGuest {
 }
 
 export interface NativeSharesFile {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   links: PersistedNativeShareLink[];
   guests: PersistedNativeShareGuest[];
 }
@@ -63,7 +72,24 @@ function isFiniteTime(value: unknown): value is number {
 function parsePersistedLink(raw: unknown, nowMs: number): PersistedNativeShareLink | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  if (!isNonEmptyId(r.shareId) || !isNonEmptyId(r.tabId)) return null;
+  const scopeKind: NativeShareScopeKind =
+    r.scopeKind === "project" ? "project" : r.scopeKind === undefined || r.scopeKind === "tab" ? "tab" : (null as never);
+  if (scopeKind !== "tab" && scopeKind !== "project") return null;
+  if (!isNonEmptyId(r.shareId)) return null;
+  let tabId: string;
+  let projectCwd: string | undefined;
+  let instanceId: string | null | undefined;
+  let projectName: string | undefined;
+  if (scopeKind === "tab") {
+    if (!isNonEmptyId(r.tabId)) return null;
+    tabId = r.tabId;
+  } else {
+    if (typeof r.projectCwd !== "string" || r.projectCwd.length === 0) return null;
+    projectCwd = r.projectCwd;
+    instanceId = typeof r.instanceId === "string" && r.instanceId.length > 0 ? r.instanceId : null;
+    projectName = typeof r.projectName === "string" ? r.projectName : undefined;
+    tabId = typeof r.tabId === "string" ? r.tabId : "";
+  }
   if (!isValidRole(r.role)) return null;
   const label = parseShareLabel(r.label);
   if (label === null) return null;
@@ -77,7 +103,10 @@ function parsePersistedLink(raw: unknown, nowMs: number): PersistedNativeShareLi
   if (r.expiresAtMs <= nowMs) return null;
   return {
     shareId: r.shareId,
-    tabId: r.tabId,
+    scopeKind,
+    tabId,
+    ...(projectCwd !== undefined ? { projectCwd, instanceId: instanceId ?? null } : {}),
+    ...(projectName !== undefined ? { projectName } : {}),
     role: r.role,
     label,
     secretHashHex: r.secretHashHex,
@@ -91,7 +120,24 @@ function parsePersistedLink(raw: unknown, nowMs: number): PersistedNativeShareLi
 function parsePersistedGuest(raw: unknown, nowMs: number): PersistedNativeShareGuest | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  if (!isNonEmptyId(r.guestId) || !isNonEmptyId(r.tabId)) return null;
+  const scopeKind: NativeShareScopeKind =
+    r.scopeKind === "project" ? "project" : r.scopeKind === undefined || r.scopeKind === "tab" ? "tab" : (null as never);
+  if (scopeKind !== "tab" && scopeKind !== "project") return null;
+  if (!isNonEmptyId(r.guestId)) return null;
+  let tabId: string;
+  let projectCwd: string | undefined;
+  let instanceId: string | null | undefined;
+  let projectName: string | undefined;
+  if (scopeKind === "tab") {
+    if (!isNonEmptyId(r.tabId)) return null;
+    tabId = r.tabId;
+  } else {
+    if (typeof r.projectCwd !== "string" || r.projectCwd.length === 0) return null;
+    projectCwd = r.projectCwd;
+    instanceId = typeof r.instanceId === "string" && r.instanceId.length > 0 ? r.instanceId : null;
+    projectName = typeof r.projectName === "string" ? r.projectName : undefined;
+    tabId = typeof r.tabId === "string" ? r.tabId : "";
+  }
   let shareId: string | null = null;
   if (r.shareId !== null && r.shareId !== undefined) {
     if (!isNonEmptyId(r.shareId)) return null;
@@ -107,7 +153,10 @@ function parsePersistedGuest(raw: unknown, nowMs: number): PersistedNativeShareG
   return {
     guestId: r.guestId,
     shareId,
-    tabId: r.tabId,
+    scopeKind,
+    tabId,
+    ...(projectCwd !== undefined ? { projectCwd, instanceId: instanceId ?? null } : {}),
+    ...(projectName !== undefined ? { projectName } : {}),
     role: r.role,
     displayName,
     hostLabel: r.hostLabel,
@@ -126,7 +175,7 @@ export interface LoadNativeSharesResult {
 }
 
 export function loadNativeShares(file: string, nowMs: number = Date.now()): LoadNativeSharesResult {
-  const empty: NativeSharesFile = { schemaVersion: 1, links: [], guests: [] };
+  const empty: NativeSharesFile = { schemaVersion: 2, links: [], guests: [] };
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
@@ -153,7 +202,7 @@ export function loadNativeShares(file: string, nowMs: number = Date.now()): Load
     return { data: empty, error: "Invalid native-shares.json root shape", errorKind: "corrupt" };
   }
   const raw = parsed as Partial<NativeSharesFile>;
-  if (raw.schemaVersion !== 1) {
+  if (raw.schemaVersion !== 1 && raw.schemaVersion !== 2) {
     return {
       data: empty,
       error: `Unsupported native-shares.json schemaVersion: ${String(raw.schemaVersion)}`,
@@ -191,7 +240,7 @@ export function loadNativeShares(file: string, nowMs: number = Date.now()): Load
     }
   }
 
-  return { data: { schemaVersion: 1, links, guests }, error: null, errorKind: null };
+  return { data: { schemaVersion: 2, links, guests }, error: null, errorKind: null };
 }
 
 export function saveNativeShares(file: string, data: NativeSharesFile): void {

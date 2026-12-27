@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { parsePublicShareOrigin } from "@omp-ui/core/native-share";
 import type { TailscaleServeInfo } from "@omp-ui/core/fleet-discovery";
 import type { RemoteState, RemoteTlsMode } from "@omp-ui/core/types";
 import { backend } from "../../backend";
@@ -157,9 +158,35 @@ export function RemotePage() {
   const setRemotePort = useStore((s) => s.setRemotePort);
   const setRemoteTlsMode = useStore((s) => s.setRemoteTlsMode);
   const setRemoteAdvertiseLan = useStore((s) => s.setRemoteAdvertiseLan);
+  const setRemotePublicOrigin = useStore((s) => s.setRemotePublicOrigin);
   const regenerateRemoteToken = useStore((s) => s.regenerateRemoteToken);
   const [revealed, setRevealed] = useState(false);
   const [tailscaleInfo, setTailscaleInfo] = useState<TailscaleServeInfo | null>(null);
+  const [publicOriginDraft, setPublicOriginDraft] = useState(remote.publicOrigin ?? "");
+  const [publicOriginError, setPublicOriginError] = useState<string | null>(null);
+  const [publicOriginSaving, setPublicOriginSaving] = useState(false);
+
+  useEffect(() => {
+    setPublicOriginDraft(remote.publicOrigin ?? "");
+    setPublicOriginError(null);
+  }, [remote.publicOrigin]);
+
+  const commitPublicOrigin = async (raw: string): Promise<void> => {
+    const parsed = parsePublicShareOrigin(raw);
+    if (parsed === "invalid") {
+      setPublicOriginError("Enter a bare http:// or https:// origin (no path, query, or fragment).");
+      return;
+    }
+    setPublicOriginError(null);
+    setPublicOriginSaving(true);
+    try {
+      await setRemotePublicOrigin(parsed ?? "");
+    } catch (err) {
+      setPublicOriginError(err instanceof Error ? err.message : "Could not save Public share URL.");
+    } finally {
+      setPublicOriginSaving(false);
+    }
+  };
 
   const primaryUrl = remote.urls[0] ?? null;
   const tlsMode: RemoteTlsMode = remote.tlsMode ?? "off";
@@ -308,6 +335,69 @@ export function RemotePage() {
             </div>
           </Row>
         )}
+        <Row
+          title="Public share URL"
+          hint="Optional HTTPS base URL (Tailscale Funnel, Cloudflare Tunnel, or reverse proxy) used for Live Share invite links. Updating this does not restart Remote access."
+          stacked
+        >
+          <div className="flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="url"
+                aria-label="Public share URL"
+                placeholder="https://omp.example.com"
+                value={publicOriginDraft}
+                disabled={publicOriginSaving}
+                onChange={(e) => {
+                  setPublicOriginDraft(e.target.value);
+                  if (publicOriginError !== null) setPublicOriginError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void commitPublicOrigin(publicOriginDraft);
+                  }
+                }}
+                className="min-w-0 flex-1 rounded border border-line bg-surface px-2 py-1 font-mono text-xs text-ink placeholder:text-ink-faint"
+              />
+              <Button
+                size="xs"
+                variant="solid"
+                disabled={publicOriginSaving || publicOriginDraft.trim() === (remote.publicOrigin ?? "")}
+                onClick={() => void commitPublicOrigin(publicOriginDraft)}
+              >
+                Save
+              </Button>
+              {(remote.publicOrigin ?? "") !== "" && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={publicOriginSaving}
+                  onClick={() => void commitPublicOrigin("")}
+                >
+                  Clear
+                </Button>
+              )}
+              {tailscaleInfo !== null && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={publicOriginSaving}
+                  onClick={() => {
+                    const tsUrl = `https://${tailscaleInfo.dnsName}`;
+                    setPublicOriginDraft(tsUrl);
+                    void commitPublicOrigin(tsUrl);
+                  }}
+                >
+                  Use Tailscale URL
+                </Button>
+              )}
+            </div>
+            {publicOriginError !== null && (
+              <p role="alert" className="text-xs text-rose">{publicOriginError}</p>
+            )}
+          </div>
+        </Row>
         <Row title="Port" hint="A whole number between 1024 and 65535.">
           <CommitField
             current={String(remote.port)}

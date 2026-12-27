@@ -36,6 +36,8 @@ export interface RemoteSettings {
   tlsMode?: RemoteTlsMode;
   /** Whether mDNS LAN advertisement is enabled when bound to LAN; defaults to false. */
   advertiseLan?: boolean;
+  /** Optional HTTPS/HTTP base URL for Live Share invite links; "" = unset. */
+  publicOrigin?: string;
 }
 
 import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
@@ -74,6 +76,11 @@ function effectiveAdvertiseLan(s: RemoteSettings): boolean {
   return s.advertiseLan ?? false;
 }
 
+function effectivePublicOrigin(s: RemoteSettings): string | null {
+  const trimmed = (s.publicOrigin ?? "").trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 /** True when both tuples name the same listener. */
 function sameTarget(a: RemoteSettings, b: RemoteSettings): boolean {
   return (
@@ -110,6 +117,7 @@ export class RemoteServerManager {
       tlsMode: effectiveTlsMode(s),
       tlsFingerprint: null,
       advertiseLan: effectiveAdvertiseLan(s),
+      publicOrigin: effectivePublicOrigin(s),
       token: s.token,
       hasPassword: s.passwordHash !== "",
       urls: [],
@@ -133,6 +141,13 @@ export class RemoteServerManager {
     return this.#queue(false);
   }
 
+  /** Publishes an updated Public share URL without restarting the listener or dropping sockets. */
+  refreshPublicOrigin(): void {
+    const next = effectivePublicOrigin(this.deps.getSettings());
+    if (this.#state.publicOrigin === next) return;
+    this.#publish({ ...this.#state, publicOrigin: next });
+  }
+
   /** Stops and restarts even when settings are unchanged (token regeneration). */
   restart(): Promise<void> {
     return this.#queue(true);
@@ -150,6 +165,7 @@ export class RemoteServerManager {
         tlsMode: effectiveTlsMode(s),
         tlsFingerprint: null,
         advertiseLan: effectiveAdvertiseLan(s),
+        publicOrigin: effectivePublicOrigin(s),
         token: s.token,
         hasPassword: s.passwordHash !== "",
         urls: [],
@@ -240,8 +256,14 @@ export class RemoteServerManager {
     const desired = this.deps.getSettings();
     const tlsMode = effectiveTlsMode(desired);
     const advertiseLan = effectiveAdvertiseLan(desired);
+    const publicOrigin = effectivePublicOrigin(desired);
 
-    if (!force && this.#running !== null && sameTarget(this.#running, desired)) return;
+    if (!force && this.#running !== null && sameTarget(this.#running, desired)) {
+      if (this.#state.publicOrigin !== publicOrigin) {
+        this.#publish({ ...this.#state, publicOrigin });
+      }
+      return;
+    }
 
     await this.#closeRunning();
 
@@ -254,6 +276,7 @@ export class RemoteServerManager {
         tlsMode,
         tlsFingerprint: null,
         advertiseLan,
+        publicOrigin,
         token: desired.token,
         hasPassword: desired.passwordHash !== "",
         urls: [],
@@ -272,6 +295,7 @@ export class RemoteServerManager {
       tlsMode,
       tlsFingerprint: null,
       advertiseLan,
+      publicOrigin,
       token: desired.token,
       hasPassword: desired.passwordHash !== "",
       urls: [],
@@ -302,6 +326,7 @@ export class RemoteServerManager {
         agentPeer: this.deps.agentPeer,
         agentIntake: this.deps.agentIntake,
         nativeShare: this.deps.nativeShare ?? null,
+        publicOrigin: () => this.#state.publicOrigin ?? null,
         tls,
         instanceId,
       });
@@ -327,6 +352,7 @@ export class RemoteServerManager {
         tlsMode,
         tlsFingerprint: handle.tlsFingerprint,
         advertiseLan,
+        publicOrigin,
         token: desired.token,
         hasPassword: desired.passwordHash !== "",
         // Primary URLs are bare once a password exists; the token fallback then
@@ -352,6 +378,7 @@ export class RemoteServerManager {
         tlsMode,
         tlsFingerprint: null,
         advertiseLan,
+        publicOrigin,
         token: desired.token,
         hasPassword: desired.passwordHash !== "",
         urls: [],

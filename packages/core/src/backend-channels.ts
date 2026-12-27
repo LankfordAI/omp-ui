@@ -163,6 +163,7 @@ import type {
   NativeShareCreateOptions,
   NativeShareCreateResult,
   NativeSharePresenceEntry,
+  NativeShareProjectSummary,
   NativeShareQueueOwners,
   NativeShareRestoredDrafts,
   NativeShareRole,
@@ -2690,6 +2691,41 @@ export const BACKEND_CHANNELS = {
     channel: "native-share:state",
     ...event<[tabs: NativeShareTabSummary[]]>(),
   },
+  /** Creates a project-scoped native share link (host-started sessions only). */
+  nativeShareCreateProject: {
+    channel: "native-share:createProject",
+    ...request<
+      [
+        projectCwd: string,
+        instanceId: string | null,
+        role: NativeShareRole,
+        ttlMs: number,
+        opts?: NativeShareCreateOptions,
+      ],
+      NativeShareCreateResult
+    >([
+      str(),
+      nullable(str()),
+      oneOf("viewer", "participant"),
+      num(),
+      trailingOptional(nativeShareCreateOptionsCodec),
+    ]),
+  },
+  /** Stops every project-scoped share on a project and disconnects its guests. */
+  nativeShareStopProject: {
+    channel: "native-share:stopProject",
+    ...request<[projectCwd: string, instanceId: string | null], void>([str(), nullable(str())]),
+  },
+  /** Lists active project-scoped shares on this host (owner only). */
+  nativeShareListProjects: {
+    channel: "native-share:listProjects",
+    ...request<[], NativeShareProjectSummary[]>([]),
+  },
+  /** Active project share summaries changed; owner only. */
+  onNativeShareProjectsState: {
+    channel: "native-share:projectsState",
+    ...event<[projects: NativeShareProjectSummary[]]>(),
+  },
   /** Sends a human-only chat message on a shared tab (host or participant). */
   nativeShareSendChat: {
     channel: "native-share:sendChat",
@@ -3059,6 +3095,11 @@ export const BACKEND_CHANNELS = {
   setRemoteAdvertiseLan: {
     channel: "remote:setAdvertiseLan",
     ...request<[on: boolean], void>([bool()]),
+  },
+  /** Sets or clears the optional Public share URL for Live Share links. Local only. */
+  setRemotePublicOrigin: {
+    channel: "remote:setPublicOrigin",
+    ...request<[origin: string], void>([str()]),
   },
   /** Returns Tailscale Serve hint (DNS name + copyable serve command), or null if unavailable. Local only. */
   remoteTailscaleInfo: {

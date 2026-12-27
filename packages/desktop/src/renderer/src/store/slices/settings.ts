@@ -969,6 +969,15 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       }
     },
 
+    async setRemotePublicOrigin(origin) {
+      try {
+        await backend.setRemotePublicOrigin(origin);
+      } catch (err) {
+        reportRemoteError(err);
+        throw err;
+      }
+    },
+
     async regenerateRemoteToken() {
       try {
         await backend.regenerateRemoteToken();

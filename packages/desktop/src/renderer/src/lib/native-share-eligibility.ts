@@ -14,15 +14,21 @@ export type NativeShareEligibility =
 export function nativeShareEligibility(s: UiStore, tabId: string): NativeShareEligibility {
   if (s.state?.nativeSharingEnabled !== true) return { kind: "flag-off" };
   const tab = s.tabs.find((t) => t.tabId === tabId);
-  if (!tab || tab.mode !== "rpc-ui" || tab.instanceId !== null) return { kind: "ineligible" };
-  const record = s.state.projects.flatMap((g) => g.sessions).find((row) => row.tabId === tabId);
+  if (!tab || tab.mode !== "rpc-ui") return { kind: "ineligible" };
+  let record = s.state.projects.flatMap((g) => g.sessions).find((row) => row.tabId === tabId);
+  if (tab.instanceId !== null) {
+    const inst = s.state.remoteInstances.find((r) => r.id === tab.instanceId);
+    if (!inst || inst.status !== "joined") return { kind: "ineligible" };
+    record = inst.projects.flatMap((g) => g.sessions).find((row) => row.tabId === tabId);
+  }
   if (
     !record ||
+    record.mode !== "rpc-ui" ||
     record.private ||
     record.chat ||
     record.movedTo != null ||
     record.settledAtMs != null ||
-    record.live !== "live"
+    (record.live !== "live" && record.live !== "dormant")
   ) {
     return { kind: "ineligible" };
   }
@@ -35,7 +41,7 @@ export function nativeShareUnavailableReason(reason: NativeShareEligibility): st
     return "Enable Remote access in Settings to share this native session with coworkers in a browser.";
   }
   if (reason.kind === "ineligible") {
-    return "Live sharing needs a local, live, non-private, non-chat native session.";
+    return "Live sharing needs a non-private, non-chat native session on this computer or a joined Fleet host.";
   }
   return null;
 }

@@ -1,8 +1,10 @@
 import { useId, useState } from "react";
 import {
+  classifyShareOriginReachability,
   NATIVE_SHARE_LABEL_MAX,
   NATIVE_SHARE_MAX_USES_LIMIT,
   NATIVE_SHARE_TTL_CHOICES,
+  resolveShareOriginFromState,
   type NativeShareRole,
 } from "@omp-ui/core/native-share";
 import { useStore } from "../store";
@@ -19,7 +21,18 @@ type UsesMode = "unlimited" | "one" | "custom";
  * with or without kicking its guests; promote/demote or kick individual guests;
  * or stop all sharing on the tab.
  */
-export function NativeShareDialog({ tabId }: { tabId: string }) {
+export type NativeShareDialogTarget =
+  | { kind: "tab"; tabId: string }
+  | { kind: "project"; projectCwd: string; instanceId: string | null };
+
+export function NativeShareDialog(
+  props: { tabId: string; target?: undefined } | { target: NativeShareDialogTarget; tabId?: undefined },
+) {
+  const target: NativeShareDialogTarget =
+    props.target ?? { kind: "tab", tabId: props.tabId };
+  const isProject = target.kind === "project";
+  const tabId = target.kind === "tab" ? target.tabId : "";
+
   const titleId = useId();
   const close = useStore((s) => s.closeNativeShareDialog);
   const closeShareLive = useStore((s) => s.closeShareLive);
@@ -29,17 +42,72 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
     close();
   };
 
-  const shareTab = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId) ?? null);
-  const links = shareTab?.links ?? [];
-  const guests = shareTab?.guests ?? [];
+  const remote = useStore((s) => s.remote);
+  const shareOrigin = resolveShareOriginFromState(remote);
+  const reachability = shareOrigin ? classifyShareOriginReachability(shareOrigin) : null;
+
+  const shareTab = useStore((s) =>
+    target.kind === "tab"
+      ? (s.nativeShares.find((row) => row.tabId === target.tabId) ?? null)
+      : null,
+  );
+  const shareProject = useStore((s) =>
+    target.kind === "project"
+      ? (s.nativeProjectShares.find(
+          (row) => row.projectCwd === target.projectCwd && row.instanceId === target.instanceId,
+        ) ?? null)
+      : null,
+  );
+  const links = isProject ? (shareProject?.links ?? []) : (shareTab?.links ?? []);
+  const guests = isProject ? (shareProject?.guests ?? []) : (shareTab?.guests ?? []);
   const hasAny = links.length > 0 || guests.length > 0;
 
-  const gateKind = useStore((s) => nativeShareEligibility(s, tabId).kind);
+  const projectName = useStore((s) => {
+    if (target.kind !== "project") return null;
+    const inst =
+      target.instanceId !== null
+        ? s.state?.remoteInstances.find((r) => r.id === target.instanceId) ?? null
+        : null;
+    const group = (inst ? inst.projects : s.state?.projects ?? []).find(
+      (g) => g.project.path === target.projectCwd,
+    );
+    return group?.project.name ?? shareProject?.projectName ?? target.projectCwd;
+  });
+  const remoteNickname = useStore((s) => {
+    const instId =
+      target.kind === "project"
+        ? target.instanceId
+        : (s.tabs.find((t) => t.tabId === target.tabId)?.instanceId ?? null);
+    if (instId === null) return null;
+    return s.state?.remoteInstances.find((r) => r.id === instId)?.nickname ?? null;
+  });
+  const isDormant = useStore((s) => {
+    if (target.kind !== "tab") return false;
+    const tab = s.tabs.find((t) => t.tabId === target.tabId);
+    const inst =
+      tab?.instanceId != null
+        ? s.state?.remoteInstances.find((r) => r.id === tab.instanceId) ?? null
+        : null;
+    const record = (inst ? inst.projects : s.state?.projects ?? [])
+      .flatMap((g) => g.sessions)
+      .find((row) => row.tabId === target.tabId);
+    return record?.live === "dormant";
+  });
+  const targetMeta = { projectName, remoteNickname, isDormant };
+
+  const gateKind = useStore((s) => {
+    if (target.kind === "tab") return nativeShareEligibility(s, target.tabId).kind;
+    if (s.state?.nativeSharingEnabled !== true) return "flag-off" as const;
+    if (s.remote.status !== "listening") return "remote-off" as const;
+    return "ready" as const;
+  });
   const enabled = useStore((s) => s.state?.nativeSharingEnabled === true);
   const createNativeShare = useStore((s) => s.createNativeShare);
+  const createNativeProjectShare = useStore((s) => s.createNativeProjectShare);
   const revokeNativeShareLink = useStore((s) => s.revokeNativeShareLink);
   const setNativeShareGuestRole = useStore((s) => s.setNativeShareGuestRole);
   const stopNativeShare = useStore((s) => s.stopNativeShare);
+  const stopNativeProjectShare = useStore((s) => s.stopNativeProjectShare);
   const kickNativeShareGuest = useStore((s) => s.kickNativeShareGuest);
 
   const [showCreate, setShowCreate] = useState(links.length === 0);
@@ -73,10 +141,16 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
     setUsesError(null);
     setBusy(true);
     try {
-      const created = await createNativeShare(tabId, role, ttlEntry.ms, {
-        label: label.trim() || undefined,
-        maxUses,
-      });
+      const created =
+        target.kind === "project"
+          ? await createNativeProjectShare(target.projectCwd, target.instanceId, role, ttlEntry.ms, {
+              label: label.trim() || undefined,
+              maxUses,
+            })
+          : await createNativeShare(tabId, role, ttlEntry.ms, {
+              label: label.trim() || undefined,
+              maxUses,
+            });
       if (created !== null) {
         setLabel("");
         setShowCreate(false);
@@ -109,11 +183,98 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
     <Modal onClose={closeBoth} labelledBy={titleId} width="w-[38rem]">
       <div className="flex flex-col gap-4">
         <div>
-          <h2 id={titleId} className="text-base font-semibold text-ink">Share live session</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id={titleId} className="text-base font-semibold text-ink">
+              {isProject ? `Share project live${targetMeta.projectName ? ` — ${targetMeta.projectName}` : ""}` : "Share live session"}
+            </h2>
+            {targetMeta.remoteNickname !== null && (
+              <Chip tone="copper">Hosted on {targetMeta.remoteNickname}</Chip>
+            )}
+          </div>
           <p className="mt-1 text-xs text-ink-mid">
-            Coworkers join in any browser over Remote access. Each link carries its own invite secret — treat it like a password.
+            {isProject
+              ? "Coworkers can browse host-started native sessions in this project. Private sessions, Chats, and host settings are never shared."
+              : "Coworkers join in any browser over Remote access. Each link carries its own invite secret — treat it like a password."}
+            {targetMeta.remoteNickname !== null
+              ? " Guest traffic is proxied through this computer."
+              : ""}
           </p>
         </div>
+
+        {targetMeta.isDormant && gateKind === "ready" && (
+          <p role="status" className="rounded border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
+            This session is hibernated. Guests opening the link will wait until you resume it.
+          </p>
+        )}
+
+        {gateKind === "ready" && shareOrigin !== null && reachability === "loopback" && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-copper/40 bg-raised px-3 py-2 text-xs text-ink-mid"
+          >
+            <span>
+              Loopback-only link (<code className="font-mono text-ink">{shareOrigin}</code>) — only reachable on this computer. Set a Public share URL or bind to Local network in Settings → Remote access.
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                closeBoth();
+                openSettings("remote");
+              }}
+            >
+              Open Remote access settings
+            </Button>
+          </div>
+        )}
+
+        {gateKind === "ready" && shareOrigin !== null && reachability === "lan" && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-raised px-3 py-2 text-xs text-ink-mid"
+          >
+            <span>
+              Local network / VPN link (<code className="font-mono text-ink">{shareOrigin}</code>) — coworkers outside your LAN or tailnet cannot open this. Configure a Public share URL in Settings → Remote access for off-network sharing.
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                closeBoth();
+                openSettings("remote");
+              }}
+            >
+              Configure public URL
+            </Button>
+          </div>
+        )}
+
+        {gateKind === "ready" && shareOrigin !== null && reachability === "public-http" && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-copper/40 bg-raised px-3 py-2 text-xs text-ink-mid"
+          >
+            <span>
+              Unencrypted HTTP origin (<code className="font-mono text-ink">{shareOrigin}</code>) — prefer HTTPS so invite cookies stay encrypted.
+            </span>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                closeBoth();
+                openSettings("remote");
+              }}
+            >
+              Remote access settings
+            </Button>
+          </div>
+        )}
+
+        {gateKind === "ready" && shareOrigin !== null && reachability === "public-https" && (
+          <p className="text-xs text-ink-faint">
+            Sharing via <code className="font-mono text-ink-mid">{shareOrigin}</code>
+          </p>
+        )}
 
         {gateKind !== "ready" ? (
           <>
@@ -416,7 +577,14 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={closeBoth}>Done</Button>
               {hasAny && (
-                <Button tone="rose" onClick={() => void stopNativeShare(tabId)}>
+                <Button
+                  tone="rose"
+                  onClick={() =>
+                    void (target.kind === "project"
+                      ? stopNativeProjectShare(target.projectCwd, target.instanceId)
+                      : stopNativeShare(tabId))
+                  }
+                >
                   Stop all sharing
                 </Button>
               )}

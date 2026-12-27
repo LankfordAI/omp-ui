@@ -31,6 +31,7 @@ export interface LiteRemoteSettings {
   passwordSalt: string;
   tlsMode?: RemoteTlsMode;
   advertiseLan?: boolean;
+  publicOrigin?: string;
 }
 
 import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
@@ -250,6 +251,7 @@ export class LiteRemoteServer {
       tlsMode: s.tlsMode ?? "off",
       tlsFingerprint,
       advertiseLan: s.advertiseLan ?? false,
+      publicOrigin: (s.publicOrigin ?? "").trim() || null,
       token: s.token,
       hasPassword: s.passwordHash !== "",
       urls,

@@ -830,6 +830,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       });
       backend.onCollabChanged((tabId, state) => get().applyCollabState(tabId, state));
       backend.onNativeShareState?.((shares) => get().replaceNativeShares(shares));
+      backend.onNativeShareProjectsState?.((projects) => get().replaceNativeProjectShares(projects));
       backend.onNativeSharePresence?.((tabId, guests) => get().replaceNativeSharePresence(tabId, guests));
       backend.onNativeShareChat?.((tabId, msg) => get().appendNativeShareChat(tabId, msg));
       backend.onNativeShareChatDelivered?.((tabId, ids) => get().markNativeShareChatDelivered(tabId, ids));
@@ -842,6 +843,12 @@ export const useStore = create<UiStore>()((set, get, api) => {
           .catch((error: unknown) => {
             if (error instanceof Error && error.message === "Forbidden") return;
             get().reportError(new Error(`Native share list hydration failed: ${displayMessage(error)}`));
+          });
+        void backend.nativeShareListProjects?.()
+          .then((projects) => get().replaceNativeProjectShares(projects))
+          .catch((error: unknown) => {
+            if (error instanceof Error && error.message === "Forbidden") return;
+            get().reportError(new Error(`Native project share list hydration failed: ${displayMessage(error)}`));
           });
       }
       // The GPU process died (performance plan Phase 4): one dismissible

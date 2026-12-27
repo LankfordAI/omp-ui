@@ -1,3 +1,4 @@
+import { parsePublicShareOrigin } from "@omp-ui/core/native-share";
 import {
   CH,
   fleetRungAtLeast,
@@ -91,6 +92,7 @@ type BroadcastSettings = Omit<
   | "remotePort"
   | "remoteTlsMode"
   | "remoteAdvertiseLan"
+  | "remotePublicOrigin"
   | "remoteToken"
   | "remotePasswordHash"
   | "remotePasswordSalt"
@@ -124,6 +126,7 @@ export function broadcastSettings(registry: Registry): BroadcastSettings {
     remotePort: _p,
     remoteTlsMode: _tm,
     remoteAdvertiseLan: _al,
+    remotePublicOrigin: _po,
     remoteToken: _t,
     remotePasswordHash: _ph,
     remotePasswordSalt: _ps,
@@ -310,6 +313,14 @@ export class LiteBackend implements RemoteHost {
         registry.setSetting("remoteAdvertiseLan", on);
         await remote.apply();
       },
+      [CH.setRemotePublicOrigin]: async (origin: string) => {
+        const parsed = parsePublicShareOrigin(origin);
+        if (parsed === "invalid") {
+          throw new Error("Public share URL must be a bare http:// or https:// origin (no path, query, or fragment).");
+        }
+        registry.setSetting("remotePublicOrigin", parsed ?? "");
+        await remote.apply();
+      },
       [CH.regenerateRemoteToken]: async () => {
         registry.setSetting("remoteToken", mintRemoteToken());
         await remote.restart();
@@ -458,6 +469,7 @@ const NEVER_BROADCAST_KEYS: readonly string[] = [
   "remotePort",
   "remoteTlsMode",
   "remoteAdvertiseLan",
+  "remotePublicOrigin",
   "remoteToken",
   "remotePasswordHash",
   "remotePasswordSalt",

@@ -1083,6 +1083,7 @@ type BackendBroadcastSettings = Omit<
   | "remotePort"
   | "remoteTlsMode"
   | "remoteAdvertiseLan"
+  | "remotePublicOrigin"
   | "remoteToken"
   | "remotePasswordHash"
   | "remotePasswordSalt"
@@ -1895,6 +1896,8 @@ export interface RemoteState {
   tlsFingerprint?: string | null;
   /** Whether mDNS LAN advertisement is enabled when bound to LAN. */
   advertiseLan?: boolean;
+  /** Optional owner-configured HTTPS/HTTP base origin used for Live Share invite links. */
+  publicOrigin?: string | null;
   /** The bearer token in the clear — fallback credential; settings page reveals, copies, QRs it. */
   token: string;
   /** True once the user has set a sign-in password; primary pairing URLs then omit the token. */
