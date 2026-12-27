@@ -347,6 +347,17 @@ type TokenSource = "header" | "query" | "cookie" | null;
 /** One shared Set-Cookie builder so the TLS-earned `Secure` attribute exists exactly once
  *  (security review, finding 1, incremental): emits `Secure` whenever the listener speaks TLS
  *  directly or behind a reverse proxy advertising `X-Forwarded-Proto: https`. */
+/** True when the TCP peer is loopback (local reverse proxy like Tailscale Funnel/Serve, cloudflared, nginx/Caddy). */
+function isLoopbackPeer(req: IncomingMessage): boolean {
+  const raw = req.socket?.remoteAddress;
+  if (typeof raw !== "string" || raw.length === 0) return false;
+  const addr = raw.toLowerCase();
+  if (addr === "::1" || addr === "127.0.0.1") return true;
+  if (addr.startsWith("127.")) return true;
+  if (addr.startsWith("::ffff:127.")) return true;
+  return false;
+}
+
 function firstForwardedToken(req: IncomingMessage, name: string): string | null {
   const raw = singleHeader(req, name);
   if (raw === null) return null;
@@ -390,9 +401,10 @@ function cookieAttributes(sessionCred: string, req: IncomingMessage, tlsEnabled:
   return `${REMOTE_COOKIE}=${encodeURIComponent(sessionCred)}; Path=/; HttpOnly; SameSite=Strict${secure}; Max-Age=${COOKIE_MAX_AGE}`;
 }
 
-/** True when the request arrived over TLS or an HTTPS-terminating reverse proxy. */
+/** True when the request arrived over TLS or a loopback HTTPS-terminating reverse proxy. */
 function isHttpsRequest(req: IncomingMessage, tlsEnabled: boolean): boolean {
   if (tlsEnabled) return true;
+  if (!isLoopbackPeer(req)) return false;
   if (firstForwardedToken(req, "x-forwarded-proto")?.toLowerCase() === "https") return true;
   return parseRfc7239ForwardedFirst(req).proto === "https";
 }
@@ -416,8 +428,15 @@ function guestProbeCookieAttributes(active: boolean, req: IncomingMessage, tlsEn
     : `omp_ui_guest_probe=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }
 
-/** Validates that a browser `Origin` header strictly matches this request's scheme, host, and effective port (including reverse-proxy headers and owner-configured Public share URL). */
-function isSameOriginRequest(
+/**
+ * Validates that a browser `Origin` header strictly matches this request's
+ * scheme, host, and effective port. Forwarded proxy headers (`X-Forwarded-*`,
+ * RFC 7239 `Forwarded`) are honored ONLY when the TCP peer is loopback (a local
+ * reverse proxy like Tailscale Funnel, cloudflared, or nginx/Caddy) so direct
+ * non-loopback LAN clients cannot spoof forwarded headers. An explicit
+ * owner-configured `configuredPublicOrigin` is always accepted as an exact match.
+ */
+export function isSameOriginRequest(
   req: IncomingMessage,
   tlsEnabled: boolean,
   configuredPublicOrigin?: string | null,
@@ -448,13 +467,15 @@ function isSameOriginRequest(
   if (typeof req.headers.host === "string" && req.headers.host.length > 0) {
     addHostCandidate(req.headers.host);
   }
-  const fwdHost = firstForwardedToken(req, "x-forwarded-host");
-  const fwdPort = firstForwardedToken(req, "x-forwarded-port");
-  if (fwdHost !== null) {
-    addHostCandidate(fwdHost, fwdPort);
-  } else {
-    const rfcHost = parseRfc7239ForwardedFirst(req).host;
-    if (rfcHost) addHostCandidate(rfcHost, fwdPort);
+  if (isLoopbackPeer(req)) {
+    const fwdHost = firstForwardedToken(req, "x-forwarded-host");
+    const fwdPort = firstForwardedToken(req, "x-forwarded-port");
+    if (fwdHost !== null) {
+      addHostCandidate(fwdHost, fwdPort);
+    } else {
+      const rfcHost = parseRfc7239ForwardedFirst(req).host;
+      if (rfcHost) addHostCandidate(rfcHost, fwdPort);
+    }
   }
   if (configuredPublicOrigin) {
     const pubNorm = normalizeOrigin(configuredPublicOrigin);

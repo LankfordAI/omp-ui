@@ -3952,7 +3952,17 @@ export class MainBackend {
         [CH.devicePaneSetOpen]: (tabId: string, open: boolean) =>
           this.sessions.devicePaneSetOpen(tabId, open),
         [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => {
-          void this.handleClientRpcSend(tabId, cmd, currentRemoteAuth());
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest") {
+            const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
+            if (ownerInstanceId !== null && !this.nativeShare.hasTabActivity(tabId)) {
+              this.remoteInstances.notify(ownerInstanceId, CH.rpcSend, [tabId, cmd]);
+              return;
+            }
+          }
+          void this.handleClientRpcSend(tabId, cmd, auth).catch((err) => {
+            console.error("[rpc:send] unhandled dispatch error:", err);
+          });
         },
         [CH.agentsProposalConsumed]: (tabId: string) => {
           this.sessions.forgetAgentProposal(tabId);
@@ -3985,7 +3995,17 @@ export class MainBackend {
         // chat digests, queue attribution, attachments, and mentions work on both
         // local and joined remote Fleet tabs.
         [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => {
-          void this.handleClientRpcSend(tabId, cmd, currentRemoteAuth());
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest") {
+            const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
+            if (ownerInstanceId !== null && !this.nativeShare.hasTabActivity(tabId)) {
+              this.remoteInstances.notify(ownerInstanceId, CH.rpcSend, [tabId, cmd]);
+              return;
+            }
+          }
+          void this.handleClientRpcSend(tabId, cmd, auth).catch((err) => {
+            console.error("[rpc:send] unhandled dispatch error:", err);
+          });
         },
         [CH.tabViewed]: (clientId: string, tabId: string | null) => {
           const auth = currentRemoteAuth();
@@ -6300,6 +6320,7 @@ export class MainBackend {
       await this.#dispatchClientRpcSend(tabId, cmd, auth);
     } catch (err) {
       const rec = cmd as Record<string, unknown>;
+      console.error("[rpc:send] dispatch failed:", err);
       if (typeof rec.id === "string") {
         const errorFrame: RpcFrame = {
           type: "response",

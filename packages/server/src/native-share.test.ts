@@ -8,7 +8,9 @@ import {
   NATIVE_SHARE_TOKEN_PREFIX,
   type NativeShareGuestAuth,
 } from "@omp-ui/core/native-share";
+import type { IncomingMessage } from "node:http";
 import {
+  isSameOriginRequest,
   REMOTE_CLOSE_REVOKED,
   REMOTE_COOKIE,
   REMOTE_WS_PATH,
@@ -526,5 +528,63 @@ describe("native share transport", () => {
     });
     expect(revokedHealth.status).toBe(401);
     expect(revokedHealth.headers.get("set-cookie") ?? "").toContain(`${NATIVE_SHARE_COOKIE}=; Path=/; Max-Age=0`);
+  });
+
+  it("honors forwarded headers only from loopback peers and always honors configured publicOrigin", () => {
+    const fakeReq = (remoteAddress: string, headers: Record<string, string>): IncomingMessage =>
+      ({ headers, socket: { remoteAddress } }) as unknown as IncomingMessage;
+
+    // Loopback reverse proxy with X-Forwarded-Proto/Host/Port passes
+    expect(
+      isSameOriginRequest(
+        fakeReq("127.0.0.1", {
+          host: "127.0.0.1:4677",
+          origin: "https://omp.example.com",
+          "x-forwarded-proto": "https, http",
+          "x-forwarded-host": "omp.example.com",
+          "x-forwarded-port": "443",
+        }),
+        false,
+        null,
+      ),
+    ).toBe(true);
+
+    // Non-loopback LAN peer cannot spoof X-Forwarded-Host to bypass Origin check
+    expect(
+      isSameOriginRequest(
+        fakeReq("192.168.1.99", {
+          host: "192.168.1.10:4677",
+          origin: "https://evil.example.com",
+          "x-forwarded-proto": "https",
+          "x-forwarded-host": "evil.example.com",
+        }),
+        false,
+        null,
+      ),
+    ).toBe(false);
+
+    // Explicit owner-configured publicOrigin works even when Host is rewritten and peer is non-loopback
+    expect(
+      isSameOriginRequest(
+        fakeReq("10.0.0.5", {
+          host: "127.0.0.1:4677",
+          origin: "https://share.example.com",
+        }),
+        false,
+        "https://share.example.com",
+      ),
+    ).toBe(true);
+
+    // Spoofed origin still fails even with publicOrigin configured
+    expect(
+      isSameOriginRequest(
+        fakeReq("127.0.0.1", {
+          host: "127.0.0.1:4677",
+          origin: "https://evil.example.com",
+        }),
+        false,
+        "https://share.example.com",
+      ),
+    ).toBe(false);
   });
 });
