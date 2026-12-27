@@ -3644,12 +3644,18 @@ export class MainBackend {
           const followUp: NativeShareRestoredEntry[] = [];
           let imagesDropped = false;
           let truncated = false;
-          for (const item of owned) {
-            const reply = await this.sessions.internalRpcRequest(tabId, {
-              type: "remove_queued_message",
-              message: item.rawText,
-              queue: item.queue,
-            });
+          const replies = await Promise.all(
+            owned.map((item) =>
+              this.sessions
+                .internalRpcRequest(tabId, {
+                  type: "remove_queued_message",
+                  message: item.rawText,
+                  queue: item.queue,
+                })
+                .then((reply) => ({ item, reply })),
+            ),
+          );
+          for (const { item, reply } of replies) {
             const data =
               reply && typeof reply.data === "object" && reply.data !== null
                 ? (reply.data as Record<string, unknown>)
@@ -3658,11 +3664,11 @@ export class MainBackend {
               const rawText = typeof data.text === "string" ? data.text : item.rawText;
               const { text: afterPrefix } = splitGuestPromptPrefix(rawText);
               const { text: cleaned } = splitChatDigestContext(afterPrefix);
-              const images = Array.isArray(data?.images)
+              const images = Array.isArray(data.images)
                 ? (data.images as Array<{ type: "image"; data: string; mimeType: string }>)
                 : [];
-              if (data?.imagesDropped === true) imagesDropped = true;
-              if (data?.truncated === true) truncated = true;
+              if (data.imagesDropped === true) imagesDropped = true;
+              if (data.truncated === true) truncated = true;
               (item.queue === "steering" ? steering : followUp).push({ text: cleaned, images });
             }
           }

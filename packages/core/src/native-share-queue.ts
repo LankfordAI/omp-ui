@@ -77,8 +77,6 @@ export class NativeShareQueueLedger {
       map.set(wireText, list);
     }
     list.push({ ...owner });
-    const last = queue === "steering" ? tab.lastSteering : tab.lastFollowUp;
-    last.push({ rawText: wireText, owner: { ...owner } });
   }
 
   /** Transfers one matching owner entry from `followUp` to `steering` when promoted. */
