@@ -6118,7 +6118,8 @@ export class MainBackend {
               if (entry.kind === "image") {
                 images.push(readGuestUploadImage(entry));
               } else {
-                const safeName = entry.name.replace(/[<>\r\n]/g, "").trim() || "document";
+                const safeName =
+                  entry.name.replace(/[<>\r\n]/g, "").replace(/:\s+/g, " - ").trim() || "document";
                 docBlocks.push(`${safeName}: ${entry.absPath}`);
               }
             }

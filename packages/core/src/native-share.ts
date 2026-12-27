@@ -579,7 +579,7 @@ function redactAttachedDocumentsBlock(text: string): string {
       const redactedLines = body.split("\n").map((line) => {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith("<document ")) return line;
-        const sep = line.indexOf(": ");
+        const sep = line.lastIndexOf(": ");
         if (sep <= 0) return line;
         const name = line.slice(0, sep);
         const rawPath = line.slice(sep + 2);

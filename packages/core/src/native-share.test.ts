@@ -492,5 +492,14 @@ describe("projectStateForGuest", () => {
     const redactedUnterminated = redactGuestAttachmentPaths(unterminated);
     expect(redactedUnterminated).toContain("notes.txt: upload://gst_upl_1234567890abcdef");
     expect(redactedUnterminated).not.toContain("/tmp/");
+
+    const withColon = [
+      "<attached documents>",
+      "TODO: notes.md: /tmp/omp-ui-share-uploads-abc/t1/gst_upl_1234567890abcdef.md",
+      "</attached documents>",
+    ].join("\n");
+    expect(redactGuestAttachmentPaths(withColon)).toContain(
+      "TODO: notes.md: upload://gst_upl_1234567890abcdef",
+    );
   });
 });
