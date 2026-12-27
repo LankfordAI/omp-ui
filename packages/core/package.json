@@ -115,6 +115,7 @@
     "./fleet": "./src/fleet.ts",
     "./fleet-peers": "./src/fleet-peers.ts",
     "./native-share": "./src/native-share.ts",
+    "./native-share-queue": "./src/native-share-queue.ts",
     "./session-dispatch": "./src/session-dispatch.ts",
     "./fleet-wake": "./src/fleet-wake.ts",
     "./fleet-discovery": "./src/fleet-discovery.ts",

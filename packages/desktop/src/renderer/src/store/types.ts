@@ -26,9 +26,12 @@ import type {
 import type { FleetPullBranchOptions, FleetPullBranchResult, FleetSyncBaseMode } from "@omp-ui/core/fleet-git-sync";
 import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
 import type {
+  NativeShareChatMessage,
   NativeShareCreateOptions,
   NativeShareCreateResult,
   NativeSharePresenceEntry,
+  NativeShareQueueOwners,
+  NativeShareRestoredDrafts,
   NativeShareRole,
   NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
@@ -1423,6 +1426,8 @@ export interface PromptAttachments {
   references?: SessionReference[];
   artifactReferences?: ArtifactReference[];
   refreshes?: ArtifactRefreshEntry[];
+  /** Opaque session-scoped uploadIds submitted by a Native Live Share participant guest. */
+  guestAttachmentIds?: string[];
 }
 
 export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, AgentParticipationSlice, SwarmSlice, CustomizationsSlice {
@@ -1496,6 +1501,9 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   shareLiveTab: string | null;
   nativeShares: NativeShareTabSummary[];
   nativeSharePresence: Record<string, NativeSharePresenceEntry[]>;
+  nativeShareQueueOwners: Record<string, NativeShareQueueOwners>;
+  composerChatMode: Record<string, "agent" | "people">;
+  guestDiffRevision: Record<string, number>;
   nativeShareDialogTab: string | null;
   guestRevokedReason: string | null;
   openNativeShareDialog(tabId: string): void;
@@ -1512,6 +1520,13 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   kickNativeShareGuest(guestId: string): Promise<void>;
   replaceNativeShares(tabs: NativeShareTabSummary[]): void;
   replaceNativeSharePresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
+  setComposerChatMode(tabId: string, mode: "agent" | "people"): void;
+  sendNativeShareChat(tabId: string, text: string): Promise<boolean>;
+  replaceNativeShareQueueOwners(tabId: string, owners: NativeShareQueueOwners): void;
+  appendNativeShareChat(tabId: string, msg: NativeShareChatMessage): void;
+  markNativeShareChatDelivered(tabId: string, messageIds: string[]): void;
+  bumpGuestDiffRevision(tabId: string): void;
+  applyRestoredDrafts(tabId: string, drafts: NativeShareRestoredDrafts): void;
   markGuestRevoked(reason: string): void;
   /** The tab/access a first live share (issue #686) awaits privacy
    *  confirmation for; null = closed. */
@@ -2189,6 +2204,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    * rejection is recorded and nothing else is sent.
    */
   editQueuedMessage(tabId: string, message: string, queue: "steering" | "followUp"): Promise<void>;
+  /** Withdraws one queued message without restoring it to the composer draft. */
+  cancelQueuedMessage(tabId: string, message: string, queue: "steering" | "followUp"): Promise<void>;
   setInterruptMode(tabId: string, mode: string): Promise<void>;
   setAutoCompaction(tabId: string, enabled: boolean): Promise<void>;
   setFastMode(tabId: string, enabled: boolean): Promise<void>;

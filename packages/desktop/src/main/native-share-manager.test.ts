@@ -11,6 +11,7 @@ import {
 import type { RemoteState } from "@omp-ui/core/types";
 import {
   NativeShareManager,
+  classifyNativeShareSessionStatus,
   resolveShareOrigin,
   type NativeShareManagerDeps,
   type NativeShareSessionStatus,
@@ -77,6 +78,58 @@ function harness(patch: Partial<NativeShareManagerDeps> = {}) {
   };
   return { deps, manager: new NativeShareManager(deps) };
 }
+
+describe("classifyNativeShareSessionStatus (#1922)", () => {
+  it("treats freshly created sessions with movedTo omitted (undefined) as live-eligible", () => {
+    expect(
+      classifyNativeShareSessionStatus(
+        { mode: "rpc-ui", private: false, chat: false, settledAtMs: null },
+        "rpc-ui",
+      ),
+    ).toBe("live-eligible");
+    expect(
+      classifyNativeShareSessionStatus(
+        { mode: "rpc-ui", private: false, chat: false, movedTo: undefined, settledAtMs: null },
+        "rpc-ui",
+      ),
+    ).toBe("live-eligible");
+    expect(
+      classifyNativeShareSessionStatus(
+        { mode: "rpc-ui", private: false, chat: false, movedTo: null, settledAtMs: null },
+        undefined,
+      ),
+    ).toBe("dormant-eligible");
+  });
+
+  it("marks moved, settled, private, chat, or non-rpc-ui sessions ineligible", () => {
+    expect(
+      classifyNativeShareSessionStatus(
+        {
+          mode: "rpc-ui",
+          movedTo: { instanceId: "box", tabId: "t2", label: "box", movedAtMs: 1 },
+          settledAtMs: null,
+        },
+        "rpc-ui",
+      ),
+    ).toBe("ineligible");
+    expect(
+      classifyNativeShareSessionStatus(
+        { mode: "rpc-ui", movedTo: null, settledAtMs: 1_700_000_000_000 },
+        "rpc-ui",
+      ),
+    ).toBe("ineligible");
+    expect(
+      classifyNativeShareSessionStatus({ mode: "rpc-ui", private: true, settledAtMs: null }, "rpc-ui"),
+    ).toBe("ineligible");
+    expect(
+      classifyNativeShareSessionStatus({ mode: "rpc-ui", chat: true, settledAtMs: null }, "rpc-ui"),
+    ).toBe("ineligible");
+    expect(
+      classifyNativeShareSessionStatus({ mode: "pty", settledAtMs: null }, "pty"),
+    ).toBe("ineligible");
+    expect(classifyNativeShareSessionStatus(undefined, "rpc-ui")).toBe("ineligible");
+  });
+});
 
 describe("NativeShareManager", () => {
   it("supports multiple concurrent links on one tab with labels and use caps", async () => {

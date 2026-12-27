@@ -98,6 +98,7 @@ function OpenUiArtifactActions({
   onResolvedDraft: (draft: { draftId: string; stateRevision: number } | null) => void;
   onKept: (kept: boolean) => void;
 }) {
+  const isGuest = useStore((s) => s.state?.guestSession != null);
   const enabled = useStore((s) => s.state?.artifactLibraryEnabled === true);
   const { ownerPresent, native, sessionId } = useStore(
     useShallow((s) => {
@@ -187,6 +188,7 @@ function OpenUiArtifactActions({
     }
   };
 
+  if (isGuest) return null;
   if (!enabled) {
     return item.args && typeof item.args === "object" && "artifact" in item.args ? (
       <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-dim">
@@ -434,6 +436,7 @@ export function OpenUiCard({ item, tabId }: { item: ToolItem; tabId?: string }) 
 
       const verdict = canDispatchOpenUiAction({
         tabId,
+        isGuest: store.state?.guestSession != null,
         isStreaming,
         itemStatus: item.status,
         sending: sendingRef.current,

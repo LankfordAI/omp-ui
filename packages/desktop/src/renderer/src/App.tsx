@@ -414,6 +414,34 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
             {guestSession.role === "viewer" ? "View-only" : `Collaborating as ${guestSession.displayName}`}
           </Chip>
         )}
+        {guestRevokedReason === null && (
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => useStore.getState().openDiffPane(tabId, { scope: "branch" })}
+              title="View branch changes (read-only)"
+            >
+              Changes
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => useStore.getState().openEditorPane(tabId)}
+              title="Browse session files (read-only)"
+            >
+              Files
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => useStore.getState().toggleSessionCard(tabId)}
+              title="Toggle session card"
+            >
+              Session
+            </Button>
+          </div>
+        )}
         <span className="min-w-0 flex-1" />
         {guestRevokedReason === null && (
           <div className="flex items-center gap-1.5">

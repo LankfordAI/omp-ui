@@ -471,6 +471,7 @@ if (!app.requestSingleInstanceLock()) {
             clearScratchOnQuit = () => {
               core.clearImageScratch();
               core.clearDocumentScratch();
+              core.clearAllGuestUploads();
             };
             const be = new MainBackend(win, registryFile, {
               registry: earlyIpc.registry,

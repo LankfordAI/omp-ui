@@ -7,6 +7,7 @@ export const OPENUI_ACTION_PROMPT_MAX_BYTES = 32 * 1024;
 
 export interface OpenUiActionDispatchInput {
   tabId?: string;
+  isGuest?: boolean;
   isStreaming: boolean;
   itemStatus: ToolItem["status"];
   sending: boolean;
@@ -25,6 +26,9 @@ export type OpenUiActionDispatchVerdict = { ok: true } | { ok: false; reason: st
  * be dispatched into the live session right now.
  */
 export function canDispatchOpenUiAction(input: OpenUiActionDispatchInput): OpenUiActionDispatchVerdict {
+  if (input.isGuest === true) {
+    return { ok: false, reason: "Interactive artifact actions are read-only for guests." };
+  }
   if (input.tabId === undefined) {
     return { ok: false, reason: "Actions are unavailable in read-only transcripts." };
   }

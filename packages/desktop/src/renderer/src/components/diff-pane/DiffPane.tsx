@@ -262,22 +262,26 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
   }, [activeExchange]);
 
   // Branch scope data: git working-tree diff.
+  const isGuest = useStore((s) => s.state?.guestSession != null);
+  const guestDiffRevision = useStore((s) => s.guestDiffRevision[tabId] ?? 0);
   const [branchLoad, setBranchLoad] = useState<BranchDiffLoad>({ status: "idle" });
   const requestIdRef = useRef(0);
   const refreshBranch = useCallback(async () => {
     const requestId = ++requestIdRef.current;
-    if (!cwd) {
+    if (!isGuest && !cwd) {
       setBranchLoad({ status: "loaded", repoRoot: null, branch: null, files: [], mergeBase: null });
       return;
     }
     setBranchLoad((prev) => (prev.status === "loaded" ? prev : { status: "loading" }));
     try {
-      const branch = await backendFor(instanceId).getBranchDiff(cwd, base);
+      const branch = isGuest
+        ? await backendFor(null).nativeShareDiff(tabId)
+        : await backendFor(instanceId).getBranchDiff(cwd!, base);
       if (requestId !== requestIdRef.current) return;
       setBranchLoad({
         status: "loaded",
         branch: branch.branch,
-        repoRoot: branch.repoRoot,
+        repoRoot: "repoRoot" in branch && typeof branch.repoRoot === "string" ? branch.repoRoot : null,
         mergeBase: branch.mergeBase,
         baseRef: branch.baseRef,
         files: parseBranchDiff(branch.diff, branch.untracked),
@@ -286,11 +290,11 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
       if (requestId !== requestIdRef.current) return;
       setBranchLoad({ status: "error", message: err instanceof Error ? err.message : String(err) });
     }
-  }, [cwd, base, instanceId]);
+  }, [isGuest, tabId, cwd, base, instanceId]);
 
   useEffect(() => {
     void refreshBranch();
-  }, [refreshBranch, currentBranch, branchDiffRevision]);
+  }, [refreshBranch, currentBranch, branchDiffRevision, guestDiffRevision]);
 
   const branchFiles = useMemo<ReviewFile[]>(() => {
     return (branchLoad.files ?? []).map((f) => {
@@ -577,16 +581,24 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
             isRepo ? "grid" : "hidden",
           )}
         >
-          <BranchChip
-            tabId={tabId}
-            projectCwd={cwd}
-            instanceId={instanceId}
-            finishTabId={finishTabId}
-            placement="flow"
-            triggerVariant="row"
-            density={posture === "sheet" ? "touch" : "desktop"}
-          />
-          <CommitControl tabId={tabId} uncommittedFiles={stat?.uncommittedFiles ?? null} variant="button" />
+          {isGuest ? (
+            <span className="truncate px-1.5 py-0.5 font-mono text-xs text-ink-2">
+              {branchLoad.status === "loaded" && branchLoad.branch ? branchLoad.branch : "Read-only diff"}
+            </span>
+          ) : (
+            <>
+              <BranchChip
+                tabId={tabId}
+                projectCwd={cwd}
+                instanceId={instanceId}
+                finishTabId={finishTabId}
+                placement="flow"
+                triggerVariant="row"
+                density={posture === "sheet" ? "touch" : "desktop"}
+              />
+              <CommitControl tabId={tabId} uncommittedFiles={stat?.uncommittedFiles ?? null} variant="button" />
+            </>
+          )}
         </div>
       )}
 

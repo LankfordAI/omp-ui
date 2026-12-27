@@ -2,6 +2,7 @@
 // wire message back into draft parts, and validate omp's
 // `abort_and_restore_queue` / `remove_queued_message` payloads. No React, no
 // store — the slice composes them.
+import { splitChatDigestContext, splitGuestPromptPrefix } from "@omp-ui/core/native-share";
 import type { ImageAttachment, SessionReference } from "@omp-ui/core/types";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import { type Annotation } from "./annotations";
@@ -38,8 +39,9 @@ export function splitQueuedWireText(raw: string): {
   refreshes: ArtifactRefreshEntry[];
   legacyRefreshRequestId: string | null;
 } {
+  const unprefixed = splitChatDigestContext(splitGuestPromptPrefix(raw).text).text;
   const { text: docless, documents } = splitDocumentContext(
-    stripTrailingAttachmentRoutingContext(raw),
+    stripTrailingAttachmentRoutingContext(unprefixed),
   );
   const stack = splitWireBlockStack(docless);
   return {

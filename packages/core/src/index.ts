@@ -815,6 +815,19 @@ export {
   type SupportedImageMime,
 } from "./images";
 export {
+  clearAllGuestUploads,
+  clearTabGuestUploads,
+  guestUploadTabDir,
+  readGuestUploadImage,
+  writeGuestUpload,
+  type GuestUploadDiskEntry,
+  type GuestUploadUsage,
+} from "./guest-uploads";
+export {
+  NativeShareQueueLedger,
+  type NativeShareQueueKind,
+} from "./native-share-queue";
+export {
   clearDocumentScratch,
   documentExtension,
   documentScratchDir,

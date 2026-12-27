@@ -62,6 +62,7 @@ import type {
   BtwInjectItem,
   CommandItem,
   FleetWakeItem,
+  HumanChatItem,
   SwarmWakeItem,
   PlanReviewWakeItem,
   IrcItem,
@@ -913,6 +914,31 @@ type TranscriptMenuState = { x: number; y: number; text: string; markdown: strin
  */
 const PROSE_MEASURE = "max-w-[var(--prose-max)]";
 
+function HumanChatBubble({ item, first }: { item: HumanChatItem; first: boolean }) {
+  return (
+    <div
+      className={cn("flex flex-col items-start gap-1", !first && "pt-2")}
+      data-human-chat={item.id}
+    >
+      <div className="flex items-center gap-1.5 text-2xs text-ink-3">
+        <span className="font-medium text-ink-2">{item.senderName}</span>
+        <Chip tone="signal">Chat</Chip>
+        <span className="text-ink-3/80">
+          {item.deliveredToAgent ? "shared with agent" : "not sent to agent"}
+        </span>
+      </div>
+      <div
+        className={cn(
+          "max-w-full rounded-md border border-signal-dim/40 bg-sunken/70 px-3 py-1.5 text-sm text-ink",
+          PROSE_MEASURE,
+        )}
+      >
+        <Markdown text={item.text} />
+      </div>
+    </div>
+  );
+}
+
 function UserBubble({
   item,
   first,
@@ -1030,6 +1056,19 @@ function UserBubble({
         {(item.artifactRefreshes?.length ?? 0) > 0 && item.artifactRefreshes!.map((entry) => <ArtifactRefreshCard key={entry.refreshRequestId} entry={entry} tabId={tabId} />)}
         {item.legacyArtifactRefresh !== undefined && <ArtifactRefreshCard entry={item.legacyArtifactRefresh} tabId={tabId} />}
         {annotations.length > 0 && <AnnotationChips annotations={annotations} align="end" />}
+        {item.chatDigest && (
+          <details
+            className="rounded border border-line-soft bg-sunken/60 px-2 py-1 text-xs text-ink-2"
+            data-chat-digest
+          >
+            <summary className="cursor-pointer select-none font-medium text-ink-2 hover:text-ink">
+              Included {item.chatDigest.count} chat {item.chatDigest.count === 1 ? "message" : "messages"}
+            </summary>
+            <pre className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words font-mono text-[11px] text-ink-3">
+              {item.chatDigest.body}
+            </pre>
+          </details>
+        )}
         {draft === null ? (
           item.text !== "" && <Markdown text={item.text} />
         ) : (
@@ -1052,9 +1091,17 @@ function UserBubble({
             className="flex max-w-full flex-wrap justify-end gap-1.5"
           >
             {fileMentions.map((path) => (
-              <Chip key={path} tone="iris" mono truncate title={path}>
-                @{path}
-              </Chip>
+              <button
+                key={path}
+                type="button"
+                className="inline-flex cursor-pointer border-0 bg-transparent p-0"
+                onClick={() => { if (tabId) useStore.getState().openEditorPane(tabId, { path }); }}
+                title={`Open ${path}`}
+              >
+                <Chip tone="iris" mono truncate>
+                  @{path}
+                </Chip>
+              </button>
             ))}
           </div>
         )}
@@ -1093,7 +1140,11 @@ function UserBubble({
                 tone="iris"
                 mono
                 truncate
-                title={`${document.name} — read at ${document.path}`}
+                title={
+                  useStore.getState().state?.guestSession != null
+                    ? document.name
+                    : `${document.name} — read at ${document.path}`
+                }
               >
                 {document.name}
               </Chip>
@@ -2175,6 +2226,7 @@ const SPEAKER: Record<RenderItem["kind"], string> = {
   advisory: "meta",
   notice: "meta",
   irc: "meta",
+  "human-chat": "user",
   btwInject: "meta",
   marker: "meta",
   plan: "tool",
@@ -2511,6 +2563,8 @@ const TranscriptRow = memo(function TranscriptRow({
   switch (item.kind) {
     case "user":
       return <UserBubble item={item} first={first} tabId={tabId} position={userPosition} clean={clean} />;
+    case "human-chat":
+      return <HumanChatBubble item={item} first={first} />;
     case "assistant":
       return (
         <AssistantBlock

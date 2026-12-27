@@ -2276,6 +2276,8 @@ export class SessionManager {
           planReview: req.planReview ? { ...req.planReview } : null,
           ...(ephemeralWorkspace === null ? {} : { ephemeralWorkspace }),
           settledAtMs: null,
+          movedTo: null,
+          movedFrom: null,
           heldPrompt: null,
           scheduledPrompt: null,
           pullRequests: [],
@@ -4225,6 +4227,40 @@ export class SessionManager {
     return { status: "settled" };
   }
 
+  /** Optional outbound frame transformer/observer registered by MainBackend (e.g. Native Live Share). */
+  private outboundRpcTransform: ((tabId: string, frame: RpcFrame) => RpcFrame) | null = null;
+  private readonly internalRpcWaiters = new Map<string, (frame: RpcFrame) => void>();
+
+  setOutboundRpcTransform(fn: ((tabId: string, frame: RpcFrame) => RpcFrame) | null): void {
+    this.outboundRpcTransform = fn;
+  }
+
+  /**
+   * Sends one internal RPC command with a generated `id` and resolves with its
+   * matching `response` frame (or `null` on timeout / refusal). Consumes the
+   * response frame so renderers do not see internal maintenance replies.
+   */
+  internalRpcRequest(tabId: string, cmd: RpcFrame, timeoutMs = 4000): Promise<RpcFrame | null> {
+    const id = `int_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const withId: RpcFrame = { ...cmd, id };
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.internalRpcWaiters.delete(id);
+        resolve(null);
+      }, timeoutMs);
+      this.internalRpcWaiters.set(id, (reply) => {
+        clearTimeout(timer);
+        resolve(reply);
+      });
+      const sent = this.rpcSend(tabId, withId);
+      if (!sent) {
+        clearTimeout(timer);
+        this.internalRpcWaiters.delete(id);
+        resolve(null);
+      }
+    });
+  }
+
   /** The observer fan-out + client broadcast tail of `onFrame` (§5.3). */
   private deliverFrame(tabId: string, frame: RpcFrame, entry: LiveEntry): void {
     if (isStreamingTextDeltaFrame(frame)) {
@@ -4258,12 +4294,23 @@ export class SessionManager {
         void this.deps.broadcast();
       }
     }
+    if (
+      frame.type === "response" &&
+      typeof frame.id === "string" &&
+      this.internalRpcWaiters.has(frame.id)
+    ) {
+      const waiter = this.internalRpcWaiters.get(frame.id)!;
+      this.internalRpcWaiters.delete(frame.id);
+      waiter(frame);
+      return;
+    }
     const before = this.pendingAnswer(tabId);
     const gateBefore = this.planGates.pending(tabId);
     const dialogBefore = this.dialogGates.hasOpen(tabId);
     for (const obs of this.frameObservers) obs.onFrame(tabId, frame, entry);
     this.publishAnswerEdge(tabId, before, gateBefore, dialogBefore);
-    this.deps.send(CH.onRpcFrame, tabId, frame);
+    const outFrame = this.outboundRpcTransform ? this.outboundRpcTransform(tabId, frame) : frame;
+    this.deps.send(CH.onRpcFrame, tabId, outFrame);
   }
 
   /**
@@ -5714,7 +5761,7 @@ export class SessionManager {
    * command ID) while allowing ordinary prose (including text mentioning `omp-ui:agent-advice`).
    * Trusted main-process subsystems (SwarmManager, PlanReviewManager, FleetWake) call `rpcSend` directly.
    */
-  clientRpcSend(tabId: string, cmd: RpcFrame): void {
+  clientRpcSend(tabId: string, cmd: RpcFrame): boolean {
     if (typeof cmd.message === "string") {
       const trimmed = cmd.message.trimStart();
       if (
@@ -5725,7 +5772,7 @@ export class SessionManager {
         trimmed.startsWith(`${FLEET_WAKE_COMMAND_PREFIX}\r`)
       ) {
         this.refuseArtifactPrompt(tabId, cmd, new Error("Internal wake bridge commands are not callable from client RPC."));
-        return;
+        return false;
       }
     }
     const dispatched = this.rpcSend(tabId, cmd);
@@ -5741,6 +5788,7 @@ export class SessionManager {
         this.deps.agents?.()?.onAdmittedClientPrompt?.(rec.sessionId, tabId, cmd.message, typeof cmd.id === "string" ? cmd.id : null);
       }
     }
+    return dispatched;
   }
 
   /**
@@ -6417,6 +6465,8 @@ export class SessionManager {
       reminderAtMs: null,
       pinnedAtMs: null,
       settledAtMs: null,
+      movedTo: null,
+      movedFrom: null,
       heldPrompt: null,
       scheduledPrompt: null,
       pullRequests: [],

@@ -321,14 +321,28 @@ import { hasSecretPayload } from "@omp-ui/core/agents/store-studio";
 import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
-import { NativeShareManager, resolveShareOrigin } from "./native-share-manager";
+import {
+  NativeShareManager,
+  classifyNativeShareSessionStatus,
+  resolveShareOrigin,
+} from "./native-share-manager";
 import {
   sanitizeGuestRpcCommand,
+  splitChatDigestContext,
+  splitGuestPromptPrefix,
+  type GuestBranchDiff,
+  type GuestBranchDiffStat,
+  type GuestUploadRequest,
+  type NativeShareChatMessage,
   type NativeShareCreateOptions,
   type NativeSharePresenceEntry,
+  type NativeShareQueueOwners,
+  type NativeShareRestoredDrafts,
+  type NativeShareRestoredEntry,
   type NativeShareRole,
   type NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
+import { readGuestUploadImage } from "@omp-ui/core";
 import { normalizeProjectIconRaster } from "./project-icon-raster";
 import { HeadWatcherHub } from "./git-head-watchers";
 import { OmpUpdater } from "./omp-update";
@@ -1216,22 +1230,11 @@ export class MainBackend {
           mode: "rpc",
         };
       },
-      sessionStatus: (tabId) => {
-        const record = this.registry.findSession(tabId);
-        if (
-          record === undefined ||
-          record.mode !== "rpc-ui" ||
-          record.private === true ||
-          record.chat === true ||
-          record.movedTo !== null ||
-          record.settledAtMs !== null
-        ) {
-          return "ineligible";
-        }
-        const entry = this.sessions.liveEntry(tabId);
-        if (entry !== undefined && entry.kind === "rpc-ui") return "live-eligible";
-        return "dormant-eligible";
-      },
+      sessionStatus: (tabId) =>
+        classifyNativeShareSessionStatus(
+          this.registry.findSession(tabId),
+          this.sessions.liveEntry(tabId)?.kind,
+        ),
       needsWriteApprovalPin: (tabId) => {
         const record = this.registry.findSession(tabId);
         return record !== undefined && (record.approvalMode === null || record.approvalMode === "yolo");
@@ -1248,7 +1251,16 @@ export class MainBackend {
         this.sendToRenderers(CH.onNativeShareState, [tabs]),
       publishPresence: (tabId: string, guests: NativeSharePresenceEntry[]) =>
         this.send(CH.onNativeSharePresence, tabId, guests),
+      publishChat: (tabId: string, message: NativeShareChatMessage) =>
+        this.send(CH.onNativeShareChat, tabId, message),
+      publishChatDelivered: (tabId: string, messageIds: string[]) =>
+        this.send(CH.onNativeShareChatDelivered, tabId, messageIds),
+      publishQueueOwners: (tabId: string, owners: NativeShareQueueOwners) =>
+        this.send(CH.onNativeShareQueueOwners, tabId, owners),
     });
+    this.sessions.setOutboundRpcTransform((tabId, frame) =>
+      this.transformOutboundRpcFrame(tabId, frame),
+    );
     this.remote = new RemoteServerManager({
       webhooks: this.webhooks,
       mcp: this.mcp,
@@ -1870,7 +1882,10 @@ export class MainBackend {
     // checkout, a commit, a branch made or deleted outside this app moves the
     // chip without a click or a focus change.
     this.headWatchers = new HeadWatcherHub({
-      onChanged: (projectCwd) => this.send(CH.onBranchChanged, projectCwd, null),
+      onChanged: (projectCwd) => {
+        this.send(CH.onBranchChanged, projectCwd, null);
+        this.notifySharedDiffChanged(projectCwd);
+      },
     });
     // Startup hygiene (issue #262): a crash between `git worktree add` and
     // the registry write, or a lost registry, strands checkouts under the
@@ -3599,6 +3614,125 @@ export class MainBackend {
         [CH.nativeShareStop]: (tabId: string) => this.nativeShare.stopShare(tabId),
         [CH.nativeShareKick]: (guestId: string) => this.nativeShare.kickGuest(guestId),
         [CH.nativeShareList]: () => this.nativeShare.list(),
+        [CH.nativeShareSendChat]: (tabId: string, text: string) => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind === "guest") {
+            if (auth.role !== "participant" || auth.tabId !== tabId) {
+              throw new Error("Forbidden");
+            }
+            return this.nativeShare.appendChatMessage(
+              tabId,
+              { kind: "guest", id: auth.guestId, name: auth.displayName },
+              text,
+            );
+          }
+          return this.nativeShare.appendChatMessage(
+            tabId,
+            { kind: "host", id: "host", name: os.hostname() },
+            text,
+          );
+        },
+        [CH.nativeShareGetChat]: (tabId: string) => this.nativeShare.getChatMessages(tabId),
+        [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
+        [CH.nativeShareAbort]: async (tabId: string): Promise<NativeShareRestoredDrafts> => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest" || auth.role !== "participant" || auth.tabId !== tabId) {
+            throw new Error("Forbidden");
+          }
+          const owned = this.nativeShare.queueLedger.entriesOwnedBy(tabId, "guest", auth.guestId);
+          const steering: NativeShareRestoredEntry[] = [];
+          const followUp: NativeShareRestoredEntry[] = [];
+          let imagesDropped = false;
+          let truncated = false;
+          for (const item of owned) {
+            const reply = await this.sessions.internalRpcRequest(tabId, {
+              type: "remove_queued_message",
+              message: item.rawText,
+              queue: item.queue,
+            });
+            const data =
+              reply && typeof reply.data === "object" && reply.data !== null
+                ? (reply.data as Record<string, unknown>)
+                : null;
+            if (reply?.success !== false && data?.removed !== false) {
+              const rawText = typeof data?.text === "string" ? data.text : item.rawText;
+              const { text: afterPrefix } = splitGuestPromptPrefix(rawText);
+              const { text: cleaned } = splitChatDigestContext(afterPrefix);
+              const images = Array.isArray(data?.images)
+                ? (data.images as Array<{ type: "image"; data: string; mimeType: string }>)
+                : [];
+              if (data?.imagesDropped === true) imagesDropped = true;
+              if (data?.truncated === true) truncated = true;
+              (item.queue === "steering" ? steering : followUp).push({ text: cleaned, images });
+            }
+          }
+          this.sessions.clientRpcSend(tabId, { type: "abort" });
+          return { steering, followUp, imagesDropped, truncated };
+        },
+        [CH.nativeShareUploadAttachment]: (tabId: string, req: GuestUploadRequest) => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest" || auth.role !== "participant" || auth.tabId !== tabId) {
+            throw new Error("Forbidden");
+          }
+          return this.nativeShare.uploadGuestAttachment(tabId, auth.guestId, req);
+        },
+        [CH.nativeShareDiff]: async (tabId: string): Promise<GuestBranchDiff> => {
+          const cwd = this.sharedTabCwd(tabId);
+          const diff = await readBranchDiff(cwd, null);
+          return {
+            branch: diff.branch,
+            baseRef: diff.baseRef,
+            mergeBase: diff.mergeBase,
+            diff: diff.diff,
+            untracked: diff.untracked,
+          };
+        },
+        [CH.nativeShareDiffStat]: async (tabId: string): Promise<GuestBranchDiffStat> => {
+          const cwd = this.sharedTabCwd(tabId);
+          const stat = await readBranchDiffStat(cwd, null);
+          return {
+            added: stat.added,
+            removed: stat.removed,
+            uncommittedFiles: stat.uncommittedFiles,
+          };
+        },
+        [CH.nativeShareDiffFileLines]: async (
+          tabId: string,
+          relPath: string,
+          startLine: number,
+          endLine: number,
+        ) => {
+          const cwd = this.sharedTabCwd(tabId);
+          return readBranchFileLines(cwd, relPath, startLine, endLine);
+        },
+        [CH.nativeShareReadFile]: async (tabId: string, filePath: string) => {
+          const cwd = this.sharedTabCwd(tabId);
+          const result = await readProjectFile(cwd, filePath, {
+            strictRoot: true,
+            allowOutside: false,
+          });
+          if (!result.ok) return result;
+          return { ...result, absPath: "" };
+        },
+        [CH.nativeShareReadFileBytes]: async (tabId: string, filePath: string) => {
+          const cwd = this.sharedTabCwd(tabId);
+          const result = await readProjectFileBytes(cwd, filePath, {
+            strictRoot: true,
+            allowOutside: false,
+            forbiddenRoots: this.editorForbiddenWriteRoots(),
+          });
+          if (!result.ok) return result;
+          return { ...result, absPath: "" };
+        },
+        [CH.nativeShareCheckFiles]: async (tabId: string, filePaths: string[]) => {
+          const cwd = this.sharedTabCwd(tabId);
+          return checkProjectFiles(cwd, filePaths, { strictRoot: true, allowOutside: false });
+        },
+        [CH.nativeShareListFiles]: async (tabId: string) => {
+          const cwd = this.sharedTabCwd(tabId);
+          const result = await listProjectFiles(cwd);
+          return result.files;
+        },
         ...(scope === "remote" ? {
           // Desktop-local OS shell actions (finding N4): placed after the main
           // table entries so they override them for remote clients.
@@ -3689,13 +3823,7 @@ export class MainBackend {
         [CH.devicePaneSetOpen]: (tabId: string, open: boolean) =>
           this.sessions.devicePaneSetOpen(tabId, open),
         [CH.rpcSend]: (tabId: string, cmd: RpcFrame) => {
-          const auth = currentRemoteAuth();
-          if (auth?.kind === "guest") {
-            const sanitized = sanitizeGuestRpcCommand(cmd, auth.role, auth.displayName);
-            if (sanitized === null) return;
-            cmd = sanitized as RpcFrame;
-          }
-          this.sessions.clientRpcSend(tabId, cmd);
+          void this.handleClientRpcSend(tabId, cmd, currentRemoteAuth());
         },
         [CH.agentsProposalConsumed]: (tabId: string) => {
           this.sessions.forgetAgentProposal(tabId);
@@ -5762,5 +5890,277 @@ export class MainBackend {
   /** Wakes every long-poll fleet status waiter after a completed broadcast (issue #958). */
   #releaseBroadcastWaiters(): void {
     for (const w of [...this.#broadcastWaiters]) w();
+  }
+
+  /** Resolves the effective session cwd for an eligible shared tab (never trusts client paths). */
+  private sharedTabCwd(tabId: string): string {
+    const rec = this.registry.findSession(tabId);
+    if (
+      !rec ||
+      rec.private ||
+      rec.chat ||
+      rec.mode !== "rpc-ui" ||
+      rec.movedTo != null ||
+      rec.settledAtMs != null
+    ) {
+      throw new Error("Session is not eligible for shared access.");
+    }
+    const cwd = rec.worktree?.path || rec.projectCwd;
+    if (!cwd) throw new Error("Session has no working directory.");
+    return cwd;
+  }
+
+  /** Emits `native-share:diffChanged` for every actively shared tab matching `projectCwd`. */
+  private notifySharedDiffChanged(projectCwd: string): void {
+    for (const tabId of this.nativeShare.activeSharedTabIds()) {
+      const rec = this.registry.findSession(tabId);
+      if (!rec) continue;
+      const cwd = rec.worktree?.path || rec.projectCwd;
+      if (cwd === projectCwd || rec.projectCwd === projectCwd) {
+        this.send(CH.onNativeShareDiffChanged, tabId);
+      }
+    }
+  }
+
+  /**
+   * Observes/transforms outbound `rpc:frame`s for Native Live Share:
+   * - Reconciles `queue_update` and `get_state` queuedMessages into `NativeShareQueueLedger`.
+   * - Partitions `abort_and_restore_queue` responses by sender, unicasting guest drafts via
+   *   `sendToGuest` and returning only host-owned drafts on the host frame.
+   */
+  private transformOutboundRpcFrame(tabId: string, frame: RpcFrame): RpcFrame {
+    if (!this.nativeShare.hasTabActivity(tabId)) return frame;
+    const rec = frame as Record<string, unknown>;
+    if (rec.type === "queue_update") {
+      const steering = Array.isArray(rec.steering)
+        ? rec.steering.filter((s): s is string => typeof s === "string")
+        : [];
+      const followUp = Array.isArray(rec.followUp)
+        ? rec.followUp.filter((s): s is string => typeof s === "string")
+        : [];
+      this.nativeShare.reconcileQueue(tabId, { steering, followUp });
+      return frame;
+    }
+    if (rec.type === "response" && rec.command === "get_state" && rec.data && typeof rec.data === "object") {
+      const data = rec.data as Record<string, unknown>;
+      if (data.queuedMessages && typeof data.queuedMessages === "object") {
+        const q = data.queuedMessages as Record<string, unknown>;
+        const steering = Array.isArray(q.steering)
+          ? q.steering.filter((s): s is string => typeof s === "string")
+          : [];
+        const followUp = Array.isArray(q.followUp)
+          ? q.followUp.filter((s): s is string => typeof s === "string")
+          : [];
+        this.nativeShare.reconcileQueue(tabId, { steering, followUp });
+      }
+      return frame;
+    }
+    if (
+      rec.type === "response" &&
+      rec.command === "abort_and_restore_queue" &&
+      rec.success !== false &&
+      rec.data &&
+      typeof rec.data === "object"
+    ) {
+      const data = rec.data as Record<string, unknown>;
+      const parseEntries = (raw: unknown): NativeShareRestoredEntry[] => {
+        if (!Array.isArray(raw)) return [];
+        const out: NativeShareRestoredEntry[] = [];
+        for (const item of raw) {
+          if (typeof item === "string") {
+            out.push({ text: item, images: [] });
+          } else if (item && typeof item === "object" && typeof (item as Record<string, unknown>).text === "string") {
+            const obj = item as Record<string, unknown>;
+            const images = Array.isArray(obj.images)
+              ? (obj.images as Array<{ type: "image"; data: string; mimeType: string }>)
+              : [];
+            out.push({ text: obj.text as string, images });
+          }
+        }
+        return out;
+      };
+      const restored: NativeShareRestoredDrafts = {
+        steering: parseEntries(data.steering),
+        followUp: parseEntries(data.followUp),
+        imagesDropped: data.imagesDropped === true,
+        truncated: data.truncated === true,
+      };
+      const partitioned = this.nativeShare.queueLedger.partitionRestored(
+        tabId,
+        restored,
+        os.hostname(),
+      );
+      for (const [guestId, guestDrafts] of partitioned.byGuest) {
+        if (guestDrafts.steering.length > 0 || guestDrafts.followUp.length > 0) {
+          this.remote.sendToGuest(guestId, CH.onNativeShareRestoredDrafts, [tabId, guestDrafts]);
+        }
+      }
+      return {
+        ...frame,
+        data: {
+          ...data,
+          steering: partitioned.host.steering,
+          followUp: partitioned.host.followUp,
+        },
+      };
+    }
+    return frame;
+  }
+
+  /**
+   * Orchestrates `CH.rpcSend` for both owner and participant guest callers:
+   * - Enforces per-sender queue ownership on `remove_queued_message` / `promote_queued_message`.
+   * - Resolves guest `guestAttachmentIds` and busy-route `@file` mentions server-side.
+   * - Atomically prepends unread `<chat>` digest (two-phase peek/commit).
+   * - Records queue ownership in `NativeShareQueueLedger` on accepted enqueues.
+   */
+  private async handleClientRpcSend(
+    tabId: string,
+    cmd: RpcFrame,
+    auth: ReturnType<typeof currentRemoteAuth>,
+  ): Promise<void> {
+    let finalCmd: Record<string, unknown> = { ...(cmd as Record<string, unknown>) };
+
+    if (auth?.kind === "guest") {
+      const sanitized = sanitizeGuestRpcCommand(cmd, auth.role, auth.displayName);
+      if (sanitized === null) return;
+      finalCmd = sanitized;
+
+      if (finalCmd.type === "remove_queued_message" || finalCmd.type === "promote_queued_message") {
+        const queue =
+          finalCmd.type === "remove_queued_message"
+            ? (finalCmd.queue as "steering" | "followUp")
+            : "followUp";
+        const msg = finalCmd.message as string;
+        if (!this.nativeShare.queueLedger.isOwnedBy(tabId, queue, msg, "guest", auth.guestId)) {
+          this.remote.sendToGuest(auth.guestId, CH.onRpcFrame, [
+            tabId,
+            {
+              type: "response",
+              ...(typeof finalCmd.id === "string" ? { id: finalCmd.id } : {}),
+              command: finalCmd.type,
+              success: false,
+              error: "You can only edit or cancel your own queued messages.",
+            },
+          ]);
+          return;
+        }
+      }
+
+      const isPromptLike =
+        finalCmd.type === "prompt" ||
+        finalCmd.type === "follow_up" ||
+        finalCmd.type === "steer" ||
+        finalCmd.type === "abort_and_prompt";
+
+      if (isPromptLike) {
+        const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
+        const docBlocks: string[] = [];
+
+        if (Array.isArray(finalCmd.guestAttachmentIds)) {
+          const uploadIds = finalCmd.guestAttachmentIds as string[];
+          delete finalCmd.guestAttachmentIds;
+          try {
+            const entries = this.nativeShare.resolveGuestUploads(tabId, auth.guestId, uploadIds);
+            for (const entry of entries) {
+              if (entry.kind === "image") {
+                images.push(readGuestUploadImage(entry));
+              } else {
+                const safeName = entry.name.replace(/"/g, "&quot;");
+                docBlocks.push(`<document name="${safeName}" path="${entry.absPath}" />`);
+              }
+            }
+          } catch (err) {
+            this.remote.sendToGuest(auth.guestId, CH.onRpcFrame, [
+              tabId,
+              {
+                type: "response",
+                ...(typeof finalCmd.id === "string" ? { id: finalCmd.id } : {}),
+                command: finalCmd.type,
+                success: false,
+                error: err instanceof Error ? err.message : "Invalid guest attachment.",
+              },
+            ]);
+            return;
+          }
+        }
+
+        let message = typeof finalCmd.message === "string" ? finalCmd.message : "";
+        if (docBlocks.length > 0) {
+          const block = `<attached documents>\n${docBlocks.join("\n")}\n</attached documents>`;
+          message = message.trim().length > 0 ? `${message}\n\n${block}` : block;
+        }
+
+        if (this.sessions.isTurnRunning(tabId) && message.includes("@")) {
+          try {
+            const cwd = this.sharedTabCwd(tabId);
+            const { text: rawBody } = splitGuestPromptPrefix(message);
+            const resolved = await resolveFileMentions(cwd, rawBody, {
+              realpathConfine: true,
+              skipNames: this.nativeShare.activeParticipantSkipNames(tabId),
+            });
+            if (resolved.contextText) {
+              message = `${message}${resolved.contextText}`;
+            }
+            for (const img of resolved.images) {
+              images.push(img);
+            }
+          } catch {
+            // Non-fatal: mention stays literal.
+          }
+        }
+
+        finalCmd.message = message;
+        if (images.length > 0) {
+          finalCmd.images = images;
+        }
+      }
+    }
+
+    const isPromptCommand =
+      finalCmd.type === "prompt" ||
+      finalCmd.type === "follow_up" ||
+      finalCmd.type === "steer" ||
+      finalCmd.type === "abort_and_prompt";
+
+    let pendingDigest: { digest: string; messageIds: string[] } | null = null;
+    if (isPromptCommand && typeof finalCmd.message === "string") {
+      const peeked = this.nativeShare.peekUnreadChatDigest(tabId);
+      if (peeked !== null) {
+        pendingDigest = peeked;
+        const { sender, text: body } = splitGuestPromptPrefix(finalCmd.message);
+        if (sender !== null) {
+          finalCmd.message = `[From ${sender}]\n${peeked.digest}\n\n${body}`;
+        } else {
+          finalCmd.message = `${peeked.digest}\n\n${finalCmd.message}`;
+        }
+      }
+    }
+
+    const turnBusy = this.sessions.isTurnRunning(tabId);
+    const dispatched = this.sessions.clientRpcSend(tabId, finalCmd as RpcFrame);
+    if (!dispatched) return;
+
+    if (pendingDigest !== null) {
+      this.nativeShare.commitChatDigestDelivered(tabId, pendingDigest.messageIds);
+    }
+
+    if (this.nativeShare.hasTabActivity(tabId) && typeof finalCmd.message === "string") {
+      let queue: "steering" | "followUp" | null = null;
+      if (finalCmd.type === "steer") {
+        queue = "steering";
+      } else if (finalCmd.type === "follow_up") {
+        queue = "followUp";
+      } else if (finalCmd.type === "prompt" && (turnBusy || finalCmd.streamingBehavior)) {
+        queue = finalCmd.streamingBehavior === "steer" ? "steering" : "followUp";
+      }
+      if (queue !== null) {
+        const owner =
+          auth?.kind === "guest"
+            ? { senderKind: "guest" as const, senderId: auth.guestId, senderName: auth.displayName }
+            : { senderKind: "host" as const, senderId: "host", senderName: os.hostname() };
+        this.nativeShare.queueLedger.recordEnqueue(tabId, queue, finalCmd.message, owner);
+      }
+    }
   }
 }

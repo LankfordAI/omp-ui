@@ -1,18 +1,26 @@
 import type {
+  NativeShareChatMessage,
   NativeShareCreateOptions,
   NativeShareCreateResult,
   NativeSharePresenceEntry,
+  NativeShareQueueOwners,
+  NativeShareRestoredDrafts,
   NativeShareRole,
   NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
 import type { UiStore } from "../types";
 import type { GetState, SetState } from "./shared";
 import { backend } from "../../backend";
+import { noticeItem, type HumanChatItem } from "../../lib/transcript";
+import { splitQueuedWireText } from "../../lib/queue-restore";
 
 export type NativeShareSlice = Pick<
   UiStore,
   | "nativeShares"
   | "nativeSharePresence"
+  | "nativeShareQueueOwners"
+  | "composerChatMode"
+  | "guestDiffRevision"
   | "nativeShareDialogTab"
   | "guestRevokedReason"
   | "openNativeShareDialog"
@@ -24,13 +32,36 @@ export type NativeShareSlice = Pick<
   | "kickNativeShareGuest"
   | "replaceNativeShares"
   | "replaceNativeSharePresence"
+  | "setComposerChatMode"
+  | "sendNativeShareChat"
+  | "replaceNativeShareQueueOwners"
+  | "appendNativeShareChat"
+  | "markNativeShareChatDelivered"
+  | "bumpGuestDiffRevision"
+  | "applyRestoredDrafts"
   | "markGuestRevoked"
 >;
+
+function toHumanChatItem(msg: NativeShareChatMessage): HumanChatItem {
+  return {
+    kind: "human-chat",
+    id: msg.id,
+    senderKind: msg.senderKind,
+    senderId: msg.senderId,
+    senderName: msg.senderName,
+    text: msg.text,
+    timestamp: msg.timestamp,
+    deliveredToAgent: msg.deliveredToAgent,
+  };
+}
 
 export function createNativeShareSlice(set: SetState, get: GetState): NativeShareSlice {
   return {
     nativeShares: [],
     nativeSharePresence: {},
+    nativeShareQueueOwners: {},
+    composerChatMode: {},
+    guestDiffRevision: {},
     nativeShareDialogTab: null,
     guestRevokedReason: null,
 
@@ -109,7 +140,130 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
     },
 
     replaceNativeSharePresence(tabId: string, guests: NativeSharePresenceEntry[]) {
-      set((s) => ({ nativeSharePresence: { ...s.nativeSharePresence, [tabId]: guests } }));
+      set((s) => {
+        const isGuest = s.state?.guestSession != null;
+        const hasParticipant = guests.some((g) => g.role === "participant");
+        const nextChatMode =
+          !isGuest && !hasParticipant && s.composerChatMode[tabId] === "people"
+            ? { ...s.composerChatMode, [tabId]: "agent" as const }
+            : s.composerChatMode;
+        return {
+          nativeSharePresence: { ...s.nativeSharePresence, [tabId]: guests },
+          composerChatMode: nextChatMode,
+        };
+      });
+    },
+
+    setComposerChatMode(tabId: string, mode: "agent" | "people") {
+      set((s) => ({ composerChatMode: { ...s.composerChatMode, [tabId]: mode } }));
+    },
+
+    async sendNativeShareChat(tabId: string, text: string): Promise<boolean> {
+      try {
+        const msg = await backend.nativeShareSendChat(tabId, text);
+        get().appendNativeShareChat(tabId, msg);
+        return true;
+      } catch (err) {
+        get().reportError(err);
+        return false;
+      }
+    },
+
+    replaceNativeShareQueueOwners(tabId: string, owners: NativeShareQueueOwners) {
+      set((s) => ({
+        nativeShareQueueOwners: { ...s.nativeShareQueueOwners, [tabId]: owners },
+      }));
+    },
+
+    appendNativeShareChat(tabId: string, msg: NativeShareChatMessage) {
+      set((s) => {
+        const tab = s.rpc[tabId];
+        if (!tab) return s;
+        if (tab.items.some((item) => item.kind === "human-chat" && item.id === msg.id)) {
+          return s;
+        }
+        return {
+          rpc: {
+            ...s.rpc,
+            [tabId]: {
+              ...tab,
+              items: [...tab.items, toHumanChatItem(msg)],
+            },
+          },
+        };
+      });
+    },
+
+    markNativeShareChatDelivered(tabId: string, messageIds: string[]) {
+      if (messageIds.length === 0) return;
+      const idSet = new Set(messageIds);
+      set((s) => {
+        const tab = s.rpc[tabId];
+        if (!tab) return s;
+        let changed = false;
+        const items = tab.items.map((item) => {
+          if (item.kind === "human-chat" && !item.deliveredToAgent && idSet.has(item.id)) {
+            changed = true;
+            return { ...item, deliveredToAgent: true };
+          }
+          return item;
+        });
+        if (!changed) return s;
+        return {
+          rpc: {
+            ...s.rpc,
+            [tabId]: { ...tab, items },
+          },
+        };
+      });
+    },
+
+    bumpGuestDiffRevision(tabId: string) {
+      set((s) => ({
+        guestDiffRevision: {
+          ...s.guestDiffRevision,
+          [tabId]: (s.guestDiffRevision[tabId] ?? 0) + 1,
+        },
+      }));
+    },
+
+    applyRestoredDrafts(tabId: string, drafts: NativeShareRestoredDrafts) {
+      for (const entry of [...drafts.steering, ...drafts.followUp]) {
+        const { text } = splitQueuedWireText(entry.text);
+        if (text !== "") get().queueComposerText(tabId, text);
+        for (const image of entry.images) {
+          get().queueComposerAttachment(tabId, image, "");
+        }
+      }
+      if (drafts.imagesDropped || drafts.truncated) {
+        set((s) => {
+          const tab = s.rpc[tabId];
+          if (!tab) return s;
+          const notices = [];
+          if (drafts.imagesDropped) {
+            notices.push(
+              noticeItem(
+                "queued messages returned to the draft without their images — they exceeded the transport limit",
+                "info",
+              ),
+            );
+          }
+          if (drafts.truncated) {
+            notices.push(
+              noticeItem(
+                "queued messages were cleared — only the oldest fit the transport limit and returned to the draft",
+                "info",
+              ),
+            );
+          }
+          return {
+            rpc: {
+              ...s.rpc,
+              [tabId]: { ...tab, items: [...tab.items, ...notices] },
+            },
+          };
+        });
+      }
     },
 
     markGuestRevoked(reason: string) {

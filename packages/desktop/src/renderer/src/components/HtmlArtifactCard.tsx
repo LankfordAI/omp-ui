@@ -218,6 +218,7 @@ function ArtifactActions({
   surfaceHandleRef: React.MutableRefObject<ArtifactSurfaceReadyHandle | null>;
 }) {
   const theme = useTheme();
+  const isGuest = useStore((s) => s.state?.guestSession != null);
   const enabled = useStore((s) => s.state?.artifactLibraryEnabled === true);
   const { ownerPresent, native, sessionId } = useStore(
     useShallow((s) => {
@@ -283,6 +284,7 @@ function ArtifactActions({
     } catch (reason) { setError(artifactFailure(reason)?.error === "over-limit" ? "Library is over its size limit — free space in Artifacts → Data or History, then try again." : displayMessage(reason)); }
     finally { setBusy(false); }
   };
+  if (isGuest) return null;
   if (!enabled) {
     return item.args && typeof item.args === "object" && "artifact" in item.args ? (
       <p className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-dim">

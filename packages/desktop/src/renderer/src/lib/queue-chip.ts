@@ -1,3 +1,4 @@
+import { splitChatDigestContext, splitGuestPromptPrefix } from "@omp-ui/core/native-share";
 import { compareVersions } from "@omp-ui/core/semver";
 import { annotationQuotePreview } from "./annotations";
 import { stripTrailingAttachmentRoutingContext } from "./attachment-routing";
@@ -80,7 +81,8 @@ export function queueChipCount(session: SessionRuntime): number {
  * Promote still sends the RAW text — omp matches it exactly.
  */
 export function queueEntryDisplayText(raw: string): string {
-  const routed = stripTrailingAttachmentRoutingContext(raw);
+  const unprefixed = splitChatDigestContext(splitGuestPromptPrefix(raw).text).text;
+  const routed = stripTrailingAttachmentRoutingContext(unprefixed);
   const { text: docless } = splitDocumentContext(routed);
   const stack = splitWireBlockStack(docless);
   const text = splitResolvedMentionContext(stack.text).text;

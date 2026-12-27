@@ -183,6 +183,10 @@ export class RemoteServerManager {
   detachGuestLink(guestId: string): void {
     this.#handle?.detachGuestLink(guestId);
   }
+  /** Sends one unicast event frame to all active sockets belonging to `guestId`. */
+  sendToGuest(guestId: string, channel: string, args: unknown[]): void {
+    this.#handle?.sendToGuest(guestId, channel, args);
+  }
 
   #queue(force: boolean): Promise<void> {
     return this.#enqueue(() => this.#reconcile(force));

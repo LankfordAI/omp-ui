@@ -22,6 +22,12 @@ export const MAX_EDITOR_FILE_BYTES = 2 * 1024 * 1024;
 export interface ProjectFileIoOptions {
   /** Allow accessing existing regular files outside projectCwd / enclosing git root. Default false. */
   allowOutside?: boolean;
+  /**
+   * Confine strictly to `projectCwd` (never widen to an enclosing parent git repo root),
+   * force `allowOutside = false`, and return `"outside"` uniformly for any external
+   * absolute path to avoid existence oracles. Used for guest Native Live Share reads.
+   */
+  strictRoot?: boolean;
 }
 
 export interface ProjectFileBytesOptions extends ProjectFileIoOptions {
@@ -105,7 +111,10 @@ interface ResolvedRoots {
   allowedRoot: string;
 }
 
-async function resolveAllowedRoots(projectCwd: string): Promise<ResolvedRoots | null> {
+async function resolveAllowedRoots(
+  projectCwd: string,
+  strictRoot = false,
+): Promise<ResolvedRoots | null> {
   let projectReal: string;
   try {
     // Native realpath expands Windows 8.3 short names (e.g. RUNNER~1) so it
@@ -116,14 +125,16 @@ async function resolveAllowedRoots(projectCwd: string): Promise<ResolvedRoots | 
   }
 
   let allowedRoot = projectReal;
-  try {
-    const gitRoot = (await git(projectReal, ["rev-parse", "--show-toplevel"])).trim();
-    if (gitRoot) {
-      const gitReal = fs.realpathSync.native(gitRoot);
-      if (isConfinedWithin(gitReal, projectReal)) allowedRoot = gitReal;
+  if (!strictRoot) {
+    try {
+      const gitRoot = (await git(projectReal, ["rev-parse", "--show-toplevel"])).trim();
+      if (gitRoot) {
+        const gitReal = fs.realpathSync.native(gitRoot);
+        if (isConfinedWithin(gitReal, projectReal)) allowedRoot = gitReal;
+      }
+    } catch {
+      // Not a git repo — confine strictly to projectCwd.
     }
-  } catch {
-    // Not a git repo — confine strictly to projectCwd.
   }
 
   return { projectReal, allowedRoot };
@@ -144,12 +155,20 @@ function resolveConfinedTargetWithRoots(
   roots: ResolvedRoots,
   filePath: string,
   allowOutside = false,
+  strictRoot = false,
 ): ConfinedTarget {
   if (!filePath || filePath.includes("\0")) return { ok: false, reason: "outside" };
-  if (!allowOutside && isTildePath(filePath)) return { ok: false, reason: "outside" };
+  const effectiveAllowOutside = strictRoot ? false : allowOutside;
+  if (!effectiveAllowOutside && isTildePath(filePath)) return { ok: false, reason: "outside" };
 
   const { projectReal, allowedRoot } = roots;
-  const effectivePath = allowOutside ? expandHomePath(filePath) : filePath;
+  if (strictRoot && path.isAbsolute(filePath)) {
+    const normalized = path.resolve(filePath);
+    if (!isConfinedWithin(projectReal, normalized)) {
+      return { ok: false, reason: "outside" };
+    }
+  }
+  const effectivePath = effectiveAllowOutside ? expandHomePath(filePath) : filePath;
   const candidates = path.isAbsolute(effectivePath)
     ? [effectivePath]
     : allowedRoot === projectReal
@@ -174,7 +193,7 @@ function resolveConfinedTargetWithRoots(
           outsideProject: false,
         };
       }
-      if (allowOutside) {
+      if (effectiveAllowOutside) {
         return {
           ok: true,
           absPath: resolved,
@@ -186,7 +205,7 @@ function resolveConfinedTargetWithRoots(
       }
       sawExistingOutside = true;
     } catch {
-      if (!allowOutside) {
+      if (!effectiveAllowOutside) {
         // Candidate does not exist — check whether lexical path escapes allowedRoot.
         const normalized = path.resolve(candidate);
         if (!isConfinedWithin(allowedRoot, normalized)) {
@@ -203,11 +222,12 @@ async function resolveConfinedTarget(
   projectCwd: string,
   filePath: string,
   allowOutside = false,
+  strictRoot = false,
 ): Promise<ConfinedTarget> {
   if (!filePath || filePath.includes("\0")) return { ok: false, reason: "outside" };
-  const roots = await resolveAllowedRoots(projectCwd);
+  const roots = await resolveAllowedRoots(projectCwd, strictRoot);
   if (roots === null) return { ok: false, reason: "not-found" };
-  return resolveConfinedTargetWithRoots(roots, filePath, allowOutside);
+  return resolveConfinedTargetWithRoots(roots, filePath, allowOutside, strictRoot);
 }
 
 /**
@@ -222,10 +242,11 @@ export async function checkProjectFiles(
   opts?: ProjectFileIoOptions,
 ): Promise<string[]> {
   if (filePaths.length === 0) return [];
-  const roots = await resolveAllowedRoots(projectCwd);
+  const strictRoot = opts?.strictRoot === true;
+  const roots = await resolveAllowedRoots(projectCwd, strictRoot);
   if (roots === null) return [];
 
-  const allowOutside = opts?.allowOutside === true;
+  const allowOutside = strictRoot ? false : opts?.allowOutside === true;
   const seen = new Set<string>();
   const existing: string[] = [];
   for (const raw of filePaths) {
@@ -233,7 +254,7 @@ export async function checkProjectFiles(
     seen.add(raw);
     if (seen.size > MAX_CHECK_PROJECT_FILES) break;
 
-    const target = resolveConfinedTargetWithRoots(roots, raw, allowOutside);
+    const target = resolveConfinedTargetWithRoots(roots, raw, allowOutside, strictRoot);
     if (!target.ok) continue;
     try {
       if (fs.statSync(target.absPath).isFile()) existing.push(raw);
@@ -305,7 +326,13 @@ export async function readProjectFile(
   filePath: string,
   opts?: ProjectFileIoOptions,
 ): Promise<ProjectFileReadResult> {
-  const target = await resolveConfinedTarget(projectCwd, filePath, opts?.allowOutside === true);
+  const strictRoot = opts?.strictRoot === true;
+  const target = await resolveConfinedTarget(
+    projectCwd,
+    filePath,
+    strictRoot ? false : opts?.allowOutside === true,
+    strictRoot,
+  );
   if (!target.ok) return { ok: false, reason: target.reason };
 
   let fd: number | undefined;
@@ -368,7 +395,13 @@ export async function readProjectFileBytes(
   filePath: string,
   opts?: ProjectFileBytesOptions,
 ): Promise<ProjectFileBytesResult> {
-  const target = await resolveConfinedTarget(projectCwd, filePath, opts?.allowOutside === true);
+  const strictRoot = opts?.strictRoot === true;
+  const target = await resolveConfinedTarget(
+    projectCwd,
+    filePath,
+    strictRoot ? false : opts?.allowOutside === true,
+    strictRoot,
+  );
   if (!target.ok) return { ok: false, reason: target.reason };
 
   if (target.outsideProject) {

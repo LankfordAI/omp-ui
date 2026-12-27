@@ -230,8 +230,35 @@ export function MarkdownFileLinkProvider({
     };
 
     const projectCandidates = allPending.filter((candidate) => candidate.scope === "project");
+    const guestSession = useStore.getState().state?.guestSession ?? null;
     if (projectCandidates.length > 0) {
-      if (!projectCwd || typeof host.checkProjectFiles !== "function") {
+      if (guestSession !== null) {
+        for (let i = 0; i < projectCandidates.length; i += MAX_CHECK_PROJECT_FILES) {
+          const chunk = projectCandidates.slice(i, i + MAX_CHECK_PROJECT_FILES);
+          const keys = chunk.map((candidate) => candidate.path);
+          for (const key of keys) inFlightRef.current.add(key);
+          let promise: Promise<string[]>;
+          try {
+            promise = backendFor(null).nativeShareCheckFiles(
+              guestSession.tabId,
+              chunk.map((candidate) => candidate.path),
+            );
+          } catch {
+            failChunk(keys);
+            continue;
+          }
+          void promise.then(
+            (existing) => {
+              if (projectEpochRef.current !== projectEpoch) return;
+              succeedChunk(keys, new Set(existing), projectEpochRef, projectEpoch);
+            },
+            () => {
+              if (projectEpochRef.current !== projectEpoch) return;
+              failChunk(keys);
+            },
+          );
+        }
+      } else if (!projectCwd || typeof host.checkProjectFiles !== "function") {
         failChunk(projectCandidates.map((candidate) => candidate.path));
       } else {
         for (let i = 0; i < projectCandidates.length; i += MAX_CHECK_PROJECT_FILES) {

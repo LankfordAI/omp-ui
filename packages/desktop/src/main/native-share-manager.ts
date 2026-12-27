@@ -8,9 +8,11 @@
  * sinks.
  */
 
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   NATIVE_SHARE_DEFAULT_TTL_MS,
+  NATIVE_SHARE_MAX_CHAT_CHARS,
+  NATIVE_SHARE_MAX_CHAT_MESSAGES,
   NATIVE_SHARE_MAX_GUESTS_PER_TAB,
   NATIVE_SHARE_MAX_LINKS_PER_TAB,
   NATIVE_SHARE_MAX_RECORDS_PER_SHARE,
@@ -18,18 +20,30 @@ import {
   NATIVE_SHARE_MIN_TTL_MS,
   NATIVE_SHARE_PATH_PREFIX,
   NATIVE_SHARE_TOKEN_PREFIX,
+  formatChatDigest,
   parseShareLabel,
   parseShareMaxUses,
   type GuestSessionResolver,
+  type GuestUploadHandle,
+  type GuestUploadRequest,
+  type NativeShareChatMessage,
   type NativeShareCreateOptions,
   type NativeShareCreateResult,
   type NativeShareGuestAuth,
   type NativeShareGuestSummary,
   type NativeShareLinkSummary,
   type NativeSharePresenceEntry,
+  type NativeShareQueueOwners,
   type NativeShareRole,
   type NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
+import { NativeShareQueueLedger } from "@omp-ui/core/native-share-queue";
+import {
+  clearAllGuestUploads,
+  clearTabGuestUploads,
+  writeGuestUpload,
+  type GuestUploadDiskEntry,
+} from "@omp-ui/core";
 import type { RemoteState } from "@omp-ui/core/types";
 import type { NativeShareLookupInfo, NativeShareRedeemResult } from "@omp-ui/server";
 import {
@@ -62,6 +76,36 @@ function randomSecret(prefix: string): string {
 }
 
 export type NativeShareSessionStatus = "live-eligible" | "dormant-eligible" | "ineligible";
+
+/**
+ * Classifies an `OwnedSessionRecord` + optional live entry kind for Native Live Share.
+ * Uses loose null checks on optional fields (`movedTo`, `settledAtMs`) because freshly
+ * spawned sessions omit `movedTo` (`undefined`) until `Registry.load()` normalizes it.
+ */
+export function classifyNativeShareSessionStatus(
+  record:
+    | {
+        mode: string;
+        private?: boolean;
+        chat?: boolean;
+        movedTo?: unknown;
+        settledAtMs?: number | null;
+      }
+    | undefined,
+  liveEntryKind: string | undefined,
+): NativeShareSessionStatus {
+  if (
+    record === undefined ||
+    record.mode !== "rpc-ui" ||
+    record.private === true ||
+    record.chat === true ||
+    record.movedTo != null ||
+    record.settledAtMs != null
+  ) {
+    return "ineligible";
+  }
+  return liveEntryKind === "rpc-ui" ? "live-eligible" : "dormant-eligible";
+}
 
 interface GuestRecord {
   guestId: string;
@@ -113,6 +157,9 @@ export interface NativeShareManagerDeps {
   detachGuestLink?: (guestId: string) => void;
   publishState(tabs: NativeShareTabSummary[]): void;
   publishPresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
+  publishChat?: (tabId: string, message: NativeShareChatMessage) => void;
+  publishChatDelivered?: (tabId: string, messageIds: string[]) => void;
+  publishQueueOwners?: (tabId: string, owners: NativeShareQueueOwners) => void;
   /** Optional path to `native-shares.json` for atomic 0600 persistence. */
   storeFile?: string;
 }
@@ -121,6 +168,13 @@ export class NativeShareManager {
   readonly #links = new Map<string, LinkRecord>();
   /** Copyable `#secret` URLs for links created during this process run only (never persisted). */
   readonly #liveUrls = new Map<string, string>();
+  /** Bounded in-memory human chat messages per tab (never persisted to session .jsonl). */
+  readonly #chatByTab = new Map<string, NativeShareChatMessage[]>();
+  /** Per-tab session-scoped guest uploads. */
+  readonly #uploadsByTab = new Map<string, Map<string, GuestUploadDiskEntry>>();
+  readonly #uploadBytesByTab = new Map<string, number>();
+  /** Per-tab FIFO queue ownership ledger. */
+  readonly queueLedger = new NativeShareQueueLedger();
   /** Injectable clock for deterministic expiry tests; defaults to wall time. */
   now: () => number = () => Date.now();
   readonly #guests = new Map<string, GuestRecord>();
@@ -606,6 +660,188 @@ export class NativeShareManager {
     this.publishAll();
   }
 
+  #clearTabEphemeral(tabId: string): void {
+    this.#chatByTab.delete(tabId);
+    this.#uploadsByTab.delete(tabId);
+    this.#uploadBytesByTab.delete(tabId);
+    this.queueLedger.clearTab(tabId);
+    clearTabGuestUploads(tabId);
+  }
+
+  /** True when `tabId` has any active links, guests, chat messages, or uploads. */
+  hasTabActivity(tabId: string): boolean {
+    if (this.#chatByTab.has(tabId) || this.#uploadsByTab.has(tabId)) return true;
+    for (const l of this.#links.values()) {
+      if (l.tabId === tabId) return true;
+    }
+    for (const g of this.#guests.values()) {
+      if (g.tabId === tabId) return true;
+    }
+    return false;
+  }
+
+  /** Returns all tabIds that currently have connected guests. */
+  activeSharedTabIds(): string[] {
+    const out = new Set<string>();
+    for (const g of this.#guests.values()) {
+      if (g.connected) out.add(g.tabId);
+    }
+    return [...out];
+  }
+
+  /** Lowercased names of active participants + `"omp"` for mention-resolve `skipNames`. */
+  activeParticipantSkipNames(tabId: string): ReadonlySet<string> {
+    const names = new Set<string>(["omp", this.deps.hostLabel().trim().toLowerCase()]);
+    for (const g of this.#guests.values()) {
+      if (g.tabId === tabId && g.connected) {
+        names.add(g.displayName.trim().toLowerCase());
+      }
+    }
+    return names;
+  }
+
+  /** Appends one human chat message to `tabId`'s bounded ring buffer and broadcasts it. */
+  appendChatMessage(
+    tabId: string,
+    sender: { kind: "host" | "guest"; id: string; name: string },
+    rawText: string,
+  ): NativeShareChatMessage {
+    const cleaned = rawText.replace(/\0/g, "").trim();
+    if (cleaned.length === 0 || cleaned.length > NATIVE_SHARE_MAX_CHAT_CHARS) {
+      throw new Error(`Chat message must be 1..${NATIVE_SHARE_MAX_CHAT_CHARS} characters.`);
+    }
+    let list = this.#chatByTab.get(tabId);
+    if (!list) {
+      list = [];
+      this.#chatByTab.set(tabId, list);
+    }
+    const msg: NativeShareChatMessage = {
+      id: `chat_${randomUUID().replace(/-/g, "")}`,
+      tabId,
+      senderKind: sender.kind,
+      senderId: sender.id,
+      senderName: sender.name,
+      text: cleaned,
+      timestamp: this.now(),
+      deliveredToAgent: false,
+    };
+    list.push(msg);
+    if (list.length > NATIVE_SHARE_MAX_CHAT_MESSAGES) {
+      list.splice(0, list.length - NATIVE_SHARE_MAX_CHAT_MESSAGES);
+    }
+    this.deps.publishChat?.(tabId, msg);
+    return msg;
+  }
+
+  /** Returns a shallow copy of the in-memory human chat history for `tabId`. */
+  getChatMessages(tabId: string): NativeShareChatMessage[] {
+    const list = this.#chatByTab.get(tabId);
+    return list ? list.map((m) => ({ ...m })) : [];
+  }
+
+  /**
+   * Phase 1 of two-phase unread chat digest drain: peeks unread messages without
+   * marking them delivered so a refused prompt (`modelHold`, swarm lock) never drops them.
+   */
+  peekUnreadChatDigest(tabId: string): {
+    digest: string;
+    messageIds: string[];
+    upToTimestamp: number;
+  } | null {
+    const list = this.#chatByTab.get(tabId);
+    if (!list || list.length === 0) return null;
+    const unread = list.filter((m) => !m.deliveredToAgent);
+    if (unread.length === 0) return null;
+    const digest = formatChatDigest(unread);
+    if (!digest) return null;
+    return {
+      digest,
+      messageIds: unread.map((m) => m.id),
+      upToTimestamp: unread[unread.length - 1]!.timestamp,
+    };
+  }
+
+  /** Phase 2 of two-phase unread chat digest drain: commits delivery and notifies clients. */
+  commitChatDigestDelivered(tabId: string, messageIds: readonly string[]): void {
+    const list = this.#chatByTab.get(tabId);
+    if (!list || messageIds.length === 0) return;
+    const idSet = new Set(messageIds);
+    const marked: string[] = [];
+    for (const msg of list) {
+      if (!msg.deliveredToAgent && idSet.has(msg.id)) {
+        msg.deliveredToAgent = true;
+        marked.push(msg.id);
+      }
+    }
+    if (marked.length > 0) {
+      this.deps.publishChatDelivered?.(tabId, marked);
+    }
+  }
+
+  /** Reconciles omp's authoritative queue arrays and publishes owner updates. */
+  reconcileQueue(
+    tabId: string,
+    queued: { steering: readonly string[]; followUp: readonly string[] },
+  ): NativeShareQueueOwners {
+    const owners = this.queueLedger.reconcile(tabId, queued, this.deps.hostLabel());
+    this.deps.publishQueueOwners?.(tabId, owners);
+    return owners;
+  }
+
+  /** Returns the latest reconciled queue owners for `tabId`. */
+  getQueueOwners(tabId: string): NativeShareQueueOwners {
+    return this.queueLedger.getOwners(tabId);
+  }
+
+  /** Validates and stores one session-scoped guest upload, returning an opaque handle. */
+  uploadGuestAttachment(
+    tabId: string,
+    guestId: string,
+    req: GuestUploadRequest,
+  ): GuestUploadHandle {
+    if (this.deps.sessionStatus(tabId) !== "live-eligible") {
+      throw new Error("Session is not eligible for guest uploads.");
+    }
+    let map = this.#uploadsByTab.get(tabId);
+    if (!map) {
+      map = new Map();
+      this.#uploadsByTab.set(tabId, map);
+    }
+    const bytes = this.#uploadBytesByTab.get(tabId) ?? 0;
+    const entry = writeGuestUpload(tabId, guestId, req, { bytes, count: map.size });
+    map.set(entry.uploadId, entry);
+    this.#uploadBytesByTab.set(tabId, bytes + entry.size);
+    return {
+      uploadId: entry.uploadId,
+      kind: entry.kind,
+      name: entry.name,
+      mimeType: entry.mimeType,
+      size: entry.size,
+    };
+  }
+
+  /**
+   * Resolves a list of `uploadId`s for `(tabId, guestId)`. Throws if any id is
+   * missing or belongs to another tab or guest.
+   */
+  resolveGuestUploads(
+    tabId: string,
+    guestId: string,
+    uploadIds: readonly string[],
+  ): GuestUploadDiskEntry[] {
+    const map = this.#uploadsByTab.get(tabId);
+    if (!map) throw new Error("Unknown guest upload.");
+    const entries: GuestUploadDiskEntry[] = [];
+    for (const id of uploadIds) {
+      const entry = map.get(id);
+      if (!entry || entry.tabId !== tabId || entry.guestId !== guestId) {
+        throw new Error("Unknown or unauthorized guest upload.");
+      }
+      entries.push(entry);
+    }
+    return entries;
+  }
+
   /** Owner channel: stop all links and kick all guests on one tab. */
   stopShare(tabId: string): void {
     this.#tabGeneration.set(tabId, (this.#tabGeneration.get(tabId) ?? 0) + 1);
@@ -623,6 +859,7 @@ export class NativeShareManager {
       this.#deleteGuest(guest.guestId);
       changed = true;
     }
+    this.#clearTabEphemeral(tabId);
     if (!changed) return;
     this.#persist();
     this.#scheduleExpiryTimer();
@@ -684,6 +921,10 @@ export class NativeShareManager {
       this.#links.size > 0 ||
       this.#guests.size > 0 ||
       this.#publishedPresenceTabs.size > 0;
+    for (const tabId of new Set([...this.#chatByTab.keys(), ...this.#uploadsByTab.keys()])) {
+      this.#clearTabEphemeral(tabId);
+    }
+    clearAllGuestUploads();
     this.#links.clear();
     this.#liveUrls.clear();
     this.#guests.clear();
@@ -720,6 +961,7 @@ export class NativeShareManager {
             persistedChanged = true;
           }
         }
+        this.#clearTabEphemeral(tabId);
         continue;
       }
       if (status === "dormant-eligible") {

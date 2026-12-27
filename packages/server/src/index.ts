@@ -73,6 +73,7 @@ import {
   NATIVE_SHARE_REDEEM_PATH,
   NATIVE_SHARE_TOKEN_PREFIX,
   parseGuestDisplayName,
+  projectGuestRpcFrame,
   projectStateForGuest,
   toGuestView,
   type GuestSessionResolver,
@@ -246,6 +247,8 @@ export interface RemoteServerHandle {
   refreshGuestRole(guestId: string, role: NativeShareRole): void;
   /** Clears `shareId` on live WS auth contexts for `guestId` and pushes a newly projected state frame. */
   detachGuestLink(guestId: string): void;
+  /** Sends one unicast event frame to all active sockets belonging to `guestId`. */
+  sendToGuest(guestId: string, channel: string, args: unknown[]): void;
 }
 
 /** Matches core/rpc's maximum reassembled logical frame. */
@@ -1194,6 +1197,27 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   const peerSockets = new Map<string, Set<WebSocket>>();
   /** Live guest reliable sockets, keyed by guestId, for immediate kick/stop/disable. */
   const guestSockets = new Map<string, Set<WebSocket>>();
+  /** Tracks guest-originated `rpc:send` command IDs for response scoping (5-minute TTL). */
+  const GUEST_RPC_OWNER_TTL_MS = 5 * 60 * 1000;
+  const guestRpcOwners = new Map<string, { guestId: string; expiresAt: number }>();
+  const recordGuestRpcOwner = (id: string, guestId: string): void => {
+    const now = Date.now();
+    if (guestRpcOwners.size > 512) {
+      for (const [k, v] of guestRpcOwners) {
+        if (v.expiresAt <= now) guestRpcOwners.delete(k);
+      }
+    }
+    guestRpcOwners.set(id, { guestId, expiresAt: now + GUEST_RPC_OWNER_TTL_MS });
+  };
+  const lookupGuestRpcOwner = (id: string): string | null => {
+    const entry = guestRpcOwners.get(id);
+    if (!entry) return null;
+    if (entry.expiresAt <= Date.now()) {
+      guestRpcOwners.delete(id);
+      return null;
+    }
+    return entry.guestId;
+  };
   /** Memoized per-tick state projection, keyed by guestId; zero work when no guests are connected. */
   const guestStateCache = new Map<string, string>();
   let guestStateTick: unknown = null;
@@ -1554,7 +1578,19 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       const run = (): void => {
         if (frame.t === "notify") {
           if (machineSockets.has(ws)) return;
-          if (authContext?.kind === "guest" && !isGuestSocketActive(authContext)) return;
+          if (authContext?.kind === "guest") {
+            if (!isGuestSocketActive(authContext)) return;
+            if (frame.ch === "rpc:send") {
+              const rpcCmd = frame.args[1];
+              if (
+                rpcCmd &&
+                typeof rpcCmd === "object" &&
+                typeof (rpcCmd as Record<string, unknown>).id === "string"
+              ) {
+                recordGuestRpcOwner((rpcCmd as Record<string, unknown>).id as string, authContext.guestId);
+              }
+            }
+          }
           const paneSubscribe = PANE_FRAME_CHANNELS.some((row) => row.subscribe === frame.ch);
           dispatchNotify(paneSubscribe ? subscriptionTable : activeTable, frame.ch, frame.args);
           return;
@@ -1649,6 +1685,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       if (client.readyState !== WebSocket.OPEN || machineSockets.has(client)) continue;
       const auth = wsAuthContext.get(client) ?? null;
       if (auth?.kind === "guest") {
+        if (channel === CH.onNativeShareRestoredDrafts) continue;
         if (!guestEventAllowed(channel, args, auth)) continue;
         if (channel === "state:changed") {
           if (state === undefined || state === null || typeof state !== "object") continue;
@@ -1663,6 +1700,15 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             guestStateCache.set(cacheKey, projected);
           }
           client.send(projected);
+        } else if (channel === "rpc:frame") {
+          const rawRpc = args[1];
+          const projected = projectGuestRpcFrame(rawRpc, auth.guestId, lookupGuestRpcOwner);
+          if (projected === null) continue;
+          if (projected === rawRpc) {
+            client.send(frame);
+          } else {
+            client.send(JSON.stringify(makeServerEventFrame(channel, [args[0], projected])));
+          }
         } else {
           client.send(frame);
         }
@@ -1756,6 +1802,17 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         },
         detachGuestLink: (guestId: string) => {
           updateGuestSocketAuth(guestId, { shareId: null });
+        },
+        sendToGuest: (guestId: string, channel: string, args: unknown[]) => {
+          const sockets = guestSockets.get(guestId);
+          if (sockets === undefined || sockets.size === 0) return;
+          const serialized = JSON.stringify(makeServerEventFrame(channel, args));
+          for (const ws of sockets) {
+            if (ws.readyState !== WebSocket.OPEN) continue;
+            const auth = wsAuthContext.get(ws);
+            if (auth?.kind !== "guest" || !isGuestSocketActive(auth)) continue;
+            ws.send(serialized);
+          }
         },
         close: async () => {
           closing = true;

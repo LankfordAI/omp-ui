@@ -49,6 +49,12 @@ import { DOCUMENT_ACCEPT } from "../lib/clipboard-image";
 import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
 import { contextReadout } from "../lib/context-readout";
 import type { DocumentRef } from "../lib/document-context";
+import {
+  GUEST_MAX_ATTACHMENTS_PER_PROMPT,
+  hasAgentMention,
+  stripLeadingAgentMention,
+  type NativeSharePresenceEntry,
+} from "@omp-ui/core/native-share";
 import { queueChipCount, queueChipView } from "../lib/queue-chip";
 import type { PromptRoute, SlashCommandInfo } from "../lib/rpc-types";
 import { slashCompletion } from "../lib/slash-completion";
@@ -162,6 +168,14 @@ export const Composer = memo(function Composer({
   const commands = useStore((s) => s.rpc[tabId]?.commands ?? NO_COMMANDS);
   const guestSession = useStore((s) => s.state?.guestSession ?? null);
   const isGuest = guestSession !== null;
+  const nativeSharePresence = useStore((s) => s.nativeSharePresence[tabId]);
+  const chatMode = useStore((s) => s.composerChatMode[tabId] ?? "agent");
+  const setComposerChatMode = useStore((s) => s.setComposerChatMode);
+  const sendNativeShareChat = useStore((s) => s.sendNativeShareChat);
+  const canUseHumanChat = isGuest
+    ? guestSession.role === "participant"
+    : (nativeSharePresence?.some((g: NativeSharePresenceEntry) => g.role === "participant") ?? false);
+  const inPeopleMode = canUseHumanChat && chatMode === "people";
   const activeModel = useStore((s) => s.rpc[tabId]?.model ?? null);
   const guestThinkingLevel = useStore((s) => findRecord(s.state, tabId)?.thinkingLevel ?? null);
   // The send button's context ring: same source and math as the gauge chip.
@@ -700,7 +714,11 @@ export const Composer = memo(function Composer({
   // lead its word, and `/@x` has no boundary before it.
   const atQuery = inCode ? null : detectAtQuery(text, caret);
   const mentionKey = atQuery === null ? null : `${atQuery.start}:${atQuery.query}`;
-  const mentionOpen = !isGuest && !unavailable && mentionKey !== null && mentionKey !== mentionDismissedFor;
+  const mentionOpen =
+    (!isGuest || guestSession.role === "participant") &&
+    !unavailable &&
+    mentionKey !== null &&
+    mentionKey !== mentionDismissedFor;
   const agentAddresses = useAgentAddresses(tabId, active && mentionOpen && mentionOrigin !== null &&
     mentionOrigin === recordSessionId && !literal && !pendingAsk && !converting && moving === null && !recipient && !suspended);
   /**
@@ -826,7 +844,20 @@ export const Composer = memo(function Composer({
   // The listing is refetched on every open so files created mid-session
   // appear; the previous list stays on screen while the new one is in flight.
   useEffect(() => {
-    if (!mentionOpen || cwd === undefined) return;
+    if (!mentionOpen) return;
+    if (isGuest) {
+      let alive = true;
+      void backend
+        .nativeShareListFiles(tabId)
+        .then((list) => {
+          if (alive) setFiles({ list, truncated: false });
+        })
+        .catch(() => {});
+      return () => {
+        alive = false;
+      };
+    }
+    if (cwd === undefined) return;
     let alive = true;
     void backendFor(instanceId)
       .listProjectFiles(cwd)
@@ -837,7 +868,7 @@ export const Composer = memo(function Composer({
     return () => {
       alive = false;
     };
-  }, [mentionOpen, cwd, instanceId]);
+  }, [mentionOpen, isGuest, tabId, cwd, instanceId]);
 
   // The @-palette's session rows (issue #984): saved sessions this one may
   // reference — the same instance only (the path must exist on this
@@ -991,15 +1022,35 @@ export const Composer = memo(function Composer({
   }, [workspace, runWorktreeConversion]);
 
   const submit = useCallback(
-    async (route: SubmitRoute) => {
+    async (route: SubmitRoute, opts?: { forceAgent?: boolean }) => {
       const draftText = text.trim();
       let message = draftText;
       let payload = images;
       let docRefs: DocumentRef[] = [];
+      if (
+        inPeopleMode &&
+        !opts?.forceAgent &&
+        route !== "interrupt" &&
+        payload.length === 0 &&
+        documents.length === 0
+      ) {
+        if (message === "") return;
+        if (hasAgentMention(message)) {
+          message = stripLeadingAgentMention(message);
+        } else {
+          setText("");
+          editor.current?.focus({ preventScroll: true });
+          const ok = await sendNativeShareChat(tabId, message);
+          if (!ok) {
+            setText((current) => (current === "" ? message : current));
+          }
+          return;
+        }
+      }
       // An image, PDF, or annotation with no words is a legitimate prompt
       // ("what is this?"), so emptiness is judged on the whole draft.
       if (isGuest) {
-        if (message === "") return;
+        if (message === "" && payload.length === 0 && documents.length === 0) return;
         if (guestSession.role !== "participant") {
           setPasteError("Your access is View-only.");
           return;
@@ -1024,7 +1075,13 @@ export const Composer = memo(function Composer({
           editor.current?.focus({ preventScroll: true });
           return;
         }
-        if (history.current[history.current.length - 1] !== message) {
+        if (payload.length + documents.length > GUEST_MAX_ATTACHMENTS_PER_PROMPT) {
+          setPasteError(`Up to ${GUEST_MAX_ATTACHMENTS_PER_PROMPT} attachments per message.`);
+          return;
+        }
+        const savedImages = payload;
+        const savedDocuments = documents;
+        if (message !== "" && history.current[history.current.length - 1] !== message) {
           history.current.push(message);
         }
         recall.current = null;
@@ -1032,10 +1089,39 @@ export const Composer = memo(function Composer({
         setText("");
         editor.current?.focus({ preventScroll: true });
         try {
+          const guestAttachmentIds: string[] = [];
+          for (const img of savedImages) {
+            const handle = await backend.nativeShareUploadAttachment(tabId, {
+              kind: "image",
+              name: `image.${img.mimeType.split("/")[1] || "png"}`,
+              mimeType: img.mimeType,
+              dataBase64: img.data,
+            });
+            guestAttachmentIds.push(handle.uploadId);
+          }
+          for (const doc of savedDocuments) {
+            const dataBase64 = "data" in doc && typeof doc.data === "string" ? doc.data : "";
+            if (!dataBase64) continue;
+            const handle = await backend.nativeShareUploadAttachment(tabId, {
+              kind: "file",
+              name: doc.name,
+              mimeType: doc.mimeType,
+              dataBase64,
+            });
+            guestAttachmentIds.push(handle.uploadId);
+          }
+          const guestAttachments = guestAttachmentIds.length > 0 ? { guestAttachmentIds } : undefined;
           const ok =
             route === "interrupt"
-              ? await abortAndPrompt(tabId, message)
-              : await sendPrompt(tabId, message, route === "at-reset" ? "prompt" : route);
+              ? await abortAndPrompt(tabId, message, undefined, undefined, guestAttachments)
+              : await sendPrompt(
+                  tabId,
+                  message,
+                  route === "at-reset" ? "prompt" : route,
+                  undefined,
+                  undefined,
+                  guestAttachments,
+                );
           if (!ok) {
             setText((current) => (current === "" ? message : current));
             setPasteError("Could not send message. Your access may have changed.");
@@ -1867,7 +1953,7 @@ export const Composer = memo(function Composer({
     }
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      void submit(e.shiftKey ? "interrupt" : "follow_up");
+      void submit(e.shiftKey ? "interrupt" : "follow_up", { forceAgent: true });
       return;
     }
     if (e.key === "Enter" && (enterInCode || e.shiftKey)) {
@@ -2452,10 +2538,71 @@ export const Composer = memo(function Composer({
           )}
           {isGuest && (
             <div className="flex items-center gap-2 px-2 pb-1.5 text-xs">
+              {guestSession.role === "participant" && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={unavailable}
+                  title="Attach image or file (up to 5 MiB)"
+                  aria-label="Attach image or file"
+                  onClick={() => filePicker.current?.click()}
+                >
+                  Attach
+                </Button>
+              )}
+              {canUseHumanChat && (
+                <div
+                  role="radiogroup"
+                  aria-label="Composer target"
+                  className="inline-flex items-center rounded border border-line bg-sunken p-0.5 text-2xs"
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={chatMode === "agent"}
+                    className={cn(
+                      "rounded px-1.5 py-0.5 transition-colors",
+                      chatMode === "agent" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
+                    )}
+                    onClick={() => setComposerChatMode(tabId, "agent")}
+                  >
+                    Agent
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={chatMode === "people"}
+                    className={cn(
+                      "rounded px-1.5 py-0.5 transition-colors",
+                      chatMode === "people" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
+                    )}
+                    onClick={() => setComposerChatMode(tabId, "people")}
+                  >
+                    People
+                  </button>
+                </div>
+              )}
               <span className="min-w-0 truncate text-ink-dim">
                 {[activeModel?.name ?? activeModel?.id ?? null, guestThinkingLevel].filter(Boolean).join(" · ") || "Shared session"}
               </span>
               <Chip mono tone="copper">Owner-approved Build</Chip>
+              {queueChip && queueListed && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    className="inline-flex cursor-pointer border-0 bg-transparent p-0"
+                    title={queueChip.title}
+                    onClick={() => setQueueMenu((open) => !open)}
+                  >
+                    <Chip mono tone="copper">{queueChip.label}</Chip>
+                  </button>
+                  {queueMenu && (
+                    <Menu className="bottom-full left-0 mb-2 w-80 max-w-[90vw] p-2">
+                      <QueuedMessageList tabId={tabId} disabled={unavailable} />
+                    </Menu>
+                  )}
+                </div>
+              )}
               <span className="min-w-0 flex-1" />
               <ComposerActions
                 layout={compact ? "compact" : "desktop"}
@@ -2471,6 +2618,38 @@ export const Composer = memo(function Composer({
           )}
           {!isGuest && !compact && (
           <div className="flex items-center gap-1.5 px-2 pb-1.5 text-xs">
+            {canUseHumanChat && (
+              <div
+                role="radiogroup"
+                aria-label="Composer target"
+                className="inline-flex items-center rounded border border-line bg-sunken p-0.5 text-2xs"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={chatMode === "agent"}
+                  className={cn(
+                    "rounded px-1.5 py-0.5 transition-colors",
+                    chatMode === "agent" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
+                  )}
+                  onClick={() => setComposerChatMode(tabId, "agent")}
+                >
+                  Agent
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={chatMode === "people"}
+                  className={cn(
+                    "rounded px-1.5 py-0.5 transition-colors",
+                    chatMode === "people" ? "bg-raised font-medium text-ink" : "text-ink-3 hover:text-ink",
+                  )}
+                  onClick={() => setComposerChatMode(tabId, "people")}
+                >
+                  People
+                </button>
+              </div>
+            )}
             <ComposerPlusMenu
               tabId={tabId}
               disabled={unavailable}
