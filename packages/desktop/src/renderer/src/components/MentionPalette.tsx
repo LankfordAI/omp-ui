@@ -11,6 +11,7 @@ import { Chip, Label } from "./ui";
 import { PaletteList, usePaletteNav } from "./palette";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
 import type { AgentRef } from "@omp-ui/core/agents/types";
+import type { MentionablePerson } from "@omp-ui/core/native-share";
 import type { AgentAddress } from "./agents/AgentRecipientScope";
 import { AgentMark } from "./agents/AgentMark";
 
@@ -43,12 +44,22 @@ const NO_SESSIONS: readonly MentionSession[] = [];
 const NO_AGENTS: readonly AgentAddress[] = [];
 const NO_ARTIFACTS: readonly ArtifactRecord[] = [];
 const NO_INTEGRATIONS: readonly IntegrationMention[] = [];
+const NO_PEOPLE: readonly MentionablePerson[] = [];
 /** Session rows shown at most above the files. */
 const MAX_SESSION_ROWS = 8;
 /** Integration rows shown at most in locked `@int:` mode. */
 const MAX_INTEGRATION_ROWS = 25;
 
 type Row =
+  | {
+      kind: "person";
+      person: MentionablePerson;
+      path: string;
+      detail: string;
+      isDir: false;
+      hits: number[];
+      score: number;
+    }
   | {
       kind: "agent";
       address: AgentAddress;
@@ -167,14 +178,22 @@ function rankIntegration(
   return null;
 }
 
+function personBadge(person: MentionablePerson): string {
+  if (person.kind === "agent") return "Agent";
+  if (person.kind === "host") return "Host";
+  return person.role === "viewer" ? "Viewer" : "Participant";
+}
+
 export function MentionPalette({
   query,
   files,
   truncated,
   sessions = NO_SESSIONS,
   agents = NO_AGENTS,
+  people = NO_PEOPLE,
   compact = false,
   onPickAgent,
+  onPickPerson,
   artifacts = NO_ARTIFACTS,
   integrations = NO_INTEGRATIONS,
   onPickArtifact,
@@ -194,8 +213,11 @@ export function MentionPalette({
   /** Sessions this one may reference (issue #984), newest first; listed above the files. */
   sessions?: readonly MentionSession[];
   agents?: readonly AgentAddress[];
+  /** People in a shared session (host, connected guests, and `@omp` in People mode). */
+  people?: readonly MentionablePerson[];
   compact?: boolean;
   onPickAgent?(ref: AgentRef): void;
+  onPickPerson?(person: MentionablePerson): void;
   artifacts?: readonly ArtifactRecord[];
   /** Integration mentions (eval preludes + live MCP resources, issue #1720). */
   integrations?: readonly IntegrationMention[];
@@ -290,6 +312,23 @@ export function MentionPalette({
       }
     }
 
+    const personRows: Row[] = [];
+    for (const person of people) {
+      const hit = query === "" ? { hits: [], score: 0 } : fuzzyMatch(person.displayName, query);
+      if (hit !== null) {
+        personRows.push({
+          kind: "person",
+          person,
+          path: person.displayName,
+          detail: personBadge(person),
+          isDir: false,
+          hits: hit.hits,
+          score: hit.score,
+        });
+      }
+    }
+    if (query !== "") personRows.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+
     const agentRows: Row[] = [];
     for (const address of agents) {
       const hit = query === "" ? { hits: [], score: 0 } : fuzzyMatch(address.name, query);
@@ -318,6 +357,7 @@ export function MentionPalette({
       ...deriveDirs(files).map((path) => ({ kind: "file" as const, path, isDir: true, hits: [] as number[] })),
     ];
     const leading = [
+      ...personRows,
       ...integrationRows,
       ...artifactRows.slice(0, MAX_SESSION_ROWS),
       ...sessionRows.slice(0, MAX_SESSION_ROWS),
@@ -337,10 +377,11 @@ export function MentionPalette({
     scored.sort((a, b) => b.score - a.score || a.row.path.localeCompare(b.row.path));
     // Don't steal Enter or Tab from an existing file match, even for namesakes.
     return [...leading, ...scored.slice(0, MAX_ROWS).map((s) => s.row), ...agentRows];
-  }, [files, sessions, agents, artifacts, integrations, integrationsLocked, integrationNeedle, query]);
+  }, [files, sessions, agents, people, artifacts, integrations, integrationsLocked, integrationNeedle, query]);
 
   const pickRow = (row: Row): void => {
-    if (row.kind === "integration") onPickIntegration?.(row.integration.url);
+    if (row.kind === "person") onPickPerson?.(row.person);
+    else if (row.kind === "integration") onPickIntegration?.(row.integration.url);
     else if (row.kind === "namespace") onPickNamespace?.(row.prefix);
     else if (row.kind === "session") onPickSession?.(row.tabId);
     else if (row.kind === "agent") onPickAgent?.(row.address.ref);
@@ -365,7 +406,11 @@ export function MentionPalette({
     return (
       <div className={cn(shell, "px-3 py-2.5")}>
         <p className="text-xs text-ink-dim">
-          {integrationsLocked ? "no integration matches " : "no file matches "}
+          {integrationsLocked
+            ? "no integration matches "
+            : people.length > 0
+              ? "no person or file matches "
+              : "no file matches "}
           <span className="font-mono text-ink-mid">@{query}</span>
         </p>
       </div>
@@ -373,7 +418,7 @@ export function MentionPalette({
   }
 
   const selected = rows[active];
-  const sectionOf = (row: Row): "integration" | "artifact" | "session" | "agent" | "file" =>
+  const sectionOf = (row: Row): "person" | "integration" | "artifact" | "session" | "agent" | "file" =>
     row.kind === "namespace" ? "integration" : row.kind;
   const firstFile = rows.findIndex((row) => row.kind === "file");
   const resolvedFirstFile = firstFile === -1 ? rows.length : firstFile;
@@ -388,31 +433,38 @@ export function MentionPalette({
         const section = sectionOf(row);
         const prevSection = i === 0 ? null : sectionOf(rows[i - 1]!);
         const key =
-          row.kind === "agent"
-            ? `agent:${row.address.ref.hostId}:${row.address.ref.agentId}`
-            : row.kind === "file"
-              ? `file:${row.path}`
-              : row.kind === "integration"
-                ? `integration:${row.integration.id}`
-                : row.kind === "namespace"
-                  ? `namespace:${row.prefix}`
-                  : `${row.kind}:${row.tabId}`;
+          row.kind === "person"
+            ? `person:${row.person.id}`
+            : row.kind === "agent"
+              ? `agent:${row.address.ref.hostId}:${row.address.ref.agentId}`
+              : row.kind === "file"
+                ? `file:${row.path}`
+                : row.kind === "integration"
+                  ? `integration:${row.integration.id}`
+                  : row.kind === "namespace"
+                    ? `namespace:${row.prefix}`
+                    : `${row.kind}:${row.tabId}`;
         return (
           <Fragment key={key}>
             {section !== "file" && section !== prevSection && (
               <div className="px-3 pb-0.5 pt-1">
                 <Label>
-                  {section === "integration"
-                    ? "Integrations"
-                    : section === "artifact"
-                      ? "Artifacts"
-                      : section === "agent" ? "Agents" : "sessions"}
+                  {section === "person"
+                    ? "People"
+                    : section === "integration"
+                      ? "Integrations"
+                      : section === "artifact"
+                        ? "Artifacts"
+                        : section === "agent"
+                          ? "Agents"
+                          : "sessions"}
                 </Label>
               </div>
             )}
             {i === resolvedFirstFile && resolvedFirstFile > 0 && <div className="my-1 border-t border-line" />}
             <button
               type="button"
+              data-mention-person={row.kind === "person" ? row.person.displayName : undefined}
               data-mention-integration={row.kind === "integration" ? row.integration.url : undefined}
               data-mention-namespace={row.kind === "namespace" ? row.prefix : undefined}
               data-mention-session={row.kind === "session" ? row.tabId : undefined}
@@ -443,7 +495,7 @@ export function MentionPalette({
                 className={cn(
                   "min-w-0 truncate text-xs text-ink",
                   row.kind === "file" && "flex-1 font-mono",
-                  (row.kind === "session" || row.kind === "artifact" || row.kind === "agent") && "flex-1",
+                  (row.kind === "person" || row.kind === "session" || row.kind === "artifact" || row.kind === "agent") && "flex-1",
                   (row.kind === "integration" || row.kind === "namespace") && "shrink-0",
                 )}
               >
@@ -467,6 +519,9 @@ export function MentionPalette({
                 <Chip tone="signal" title="Computer use is loaded in this session">
                   Loaded
                 </Chip>
+              )}
+              {row.kind === "person" && (
+                <Chip tone={row.person.kind === "agent" ? "copper" : "signal"}>{row.detail}</Chip>
               )}
               {row.kind === "integration" && <Chip>{row.badge}</Chip>}
               {row.kind === "namespace" && <Chip>{row.prefix}</Chip>}

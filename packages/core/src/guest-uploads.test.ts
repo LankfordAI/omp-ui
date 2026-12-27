@@ -41,6 +41,7 @@ describe("guest-uploads", () => {
       { bytes: 0, count: 0 },
     );
     expect(img.uploadId).toMatch(/^gst_upl_/);
+    expect(img.absPath.endsWith(`${img.uploadId}.png`)).toBe(true);
     expect(fs.existsSync(img.absPath)).toBe(true);
     expect(readGuestUploadImage(img).mimeType).toBe("image/png");
 

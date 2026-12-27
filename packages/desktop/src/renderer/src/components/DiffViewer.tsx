@@ -538,6 +538,8 @@ export interface DiffViewerProps {
   onViewedChange?: (viewed: boolean) => void;
   /** Opens this file in the tab's built-in Editor pane (#1437). */
   onOpenFile?: () => void;
+  /** Optional label for the open-file button (defaults to "Edit"; guests pass "View"). */
+  openFileLabel?: string;
   /** Review-pane single-row sticky header posture (#1430). */
   headerVariant?: "default" | "review";
   /** Stick the file header to the top of its scroll container while open. */
@@ -557,6 +559,7 @@ export function DiffViewer(props: DiffViewerProps) {
     viewed,
     onViewedChange,
     onOpenFile,
+    openFileLabel,
     headerVariant = "default",
     stickyHeader = false,
   } = props;
@@ -738,10 +741,10 @@ export function DiffViewer(props: DiffViewerProps) {
               <button
                 type="button"
                 onClick={onOpenFile}
-                title="Open file in editor"
+                title={openFileLabel ? "Open file (read-only)" : "Open file in editor"}
                 className="rounded-md border border-line bg-raised px-2 py-0.5 text-[11px] font-medium text-ink-dim transition-colors hover:border-line-strong hover:text-ink"
               >
-                Edit
+                {openFileLabel ?? "Edit"}
               </button>
             )}
             {(props.patch !== undefined || expandable) && <CopyButton text={patch} label="Copy" />}

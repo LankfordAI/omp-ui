@@ -11,6 +11,7 @@ import type {
 import type { UiStore } from "../types";
 import type { GetState, SetState } from "./shared";
 import { backend } from "../../backend";
+import { mimeForDocumentPath } from "../../lib/clipboard-image";
 import { noticeItem, type HumanChatItem } from "../../lib/transcript";
 import { splitQueuedWireText } from "../../lib/queue-restore";
 
@@ -229,10 +230,22 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
 
     applyRestoredDrafts(tabId: string, drafts: NativeShareRestoredDrafts) {
       for (const entry of [...drafts.steering, ...drafts.followUp]) {
-        const { text } = splitQueuedWireText(entry.text);
+        const { text, documents } = splitQueuedWireText(entry.text);
         if (text !== "") get().queueComposerText(tabId, text);
         for (const image of entry.images) {
           get().queueComposerAttachment(tabId, image, "");
+        }
+        for (const doc of documents) {
+          get().queueComposerDocument(
+            tabId,
+            {
+              type: "document",
+              mimeType: mimeForDocumentPath(doc.path),
+              name: doc.name,
+              path: doc.path,
+            },
+            "",
+          );
         }
       }
       if (drafts.imagesDropped || drafts.truncated) {

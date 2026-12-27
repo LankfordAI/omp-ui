@@ -260,6 +260,7 @@ export interface NativeShareRestoredDrafts {
 }
 
 export interface GuestBranchDiff {
+  isRepo: boolean;
   branch: string | null;
   baseRef: string | null;
   mergeBase: string | null;
@@ -268,6 +269,7 @@ export interface GuestBranchDiff {
 }
 
 export interface GuestBranchDiffStat {
+  isRepo: boolean;
   added: number;
   removed: number;
   uncommittedFiles: number;
@@ -556,10 +558,37 @@ export function stripLeadingAgentMention(text: string): string {
 
 const ROUTING_SUFFIX_RE = /\[omp-ui attachment routing:[^\]]*\]/g;
 const DOC_PATH_ATTR_RE = /(<document\b[^>]*?\bpath=")([^"]+)(")/g;
+const ATTACHED_DOCS_BLOCK_RE = /(<attached documents>\r?\n)([\s\S]*?)(\r?\n<\/attached documents>|$)/g;
+const GUEST_UPLOAD_BASENAME_RE = /^(gst_upl_[A-Za-z0-9_-]{8,64})(?:\.[A-Za-z0-9]+)?$/;
 
 function basenameOfPath(p: string): string {
   const idx = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
   return idx >= 0 ? p.slice(idx + 1) : p;
+}
+
+function redactUploadTarget(rawPath: string): string {
+  const base = basenameOfPath(rawPath.trim());
+  const m = GUEST_UPLOAD_BASENAME_RE.exec(base);
+  return m ? `upload://${m[1]!}` : `upload://${base}`;
+}
+
+function redactAttachedDocumentsBlock(text: string): string {
+  return text.replace(
+    ATTACHED_DOCS_BLOCK_RE,
+    (_m, open: string, body: string, close: string) => {
+      const redactedLines = body.split("\n").map((line) => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("<document ")) return line;
+        const sep = line.lastIndexOf(": ");
+        if (sep <= 0) return line;
+        const name = line.slice(0, sep);
+        const rawPath = line.slice(sep + 2);
+        if (!rawPath.trim()) return line;
+        return `${name}: ${redactUploadTarget(rawPath)}`;
+      });
+      return `${open}${redactedLines.join("\n")}${close}`;
+    },
+  );
 }
 
 /** Redacts host absolute paths inside attachment routing hints and `<attached documents>` blocks. */
@@ -568,9 +597,12 @@ export function redactGuestAttachmentPaths(text: string): string {
   if (out.includes("[omp-ui attachment routing:")) {
     out = out.replace(ROUTING_SUFFIX_RE, "[omp-ui attachment routing: upload://redacted]");
   }
+  if (out.includes("<attached documents>")) {
+    out = redactAttachedDocumentsBlock(out);
+  }
   if (out.includes("<document ")) {
     out = out.replace(DOC_PATH_ATTR_RE, (_m, pre: string, absPath: string, post: string) => {
-      return `${pre}upload://${basenameOfPath(absPath)}${post}`;
+      return `${pre}${redactUploadTarget(absPath)}${post}`;
     });
   }
   return out;
@@ -583,7 +615,7 @@ function redactGuestStringsDeep(value: unknown, depth = 0): unknown {
   if (typeof value === "string") {
     let out = redactGuestAttachmentPaths(value);
     if (out.includes("omp-ui-share-uploads")) {
-      out = out.replace(SHARE_UPLOAD_PATH_RE, (m) => `upload://${basenameOfPath(m)}`);
+      out = out.replace(SHARE_UPLOAD_PATH_RE, (m) => redactUploadTarget(m));
     }
     return out;
   }
@@ -1146,4 +1178,117 @@ function projectGuestSession(session: SessionSummary): SessionSummary {
     forkSourceTabId: null,
     spend: null,
   };
+}
+
+export interface MentionablePerson {
+  id: string;
+  displayName: string;
+  kind: "host" | "guest" | "agent";
+  role?: NativeShareRole;
+}
+
+export interface PersonMentionMatch {
+  from: number;
+  to: number;
+  name: string;
+}
+
+/** Formats a display name as an `@person` token, quoting names that contain spaces or quotes. */
+export function formatPersonMentionToken(displayName: string): string {
+  const trimmed = displayName.trim();
+  if (!/[\s"']/.test(trimmed)) return `@${trimmed}`;
+  return `@"${trimmed.replace(/"/g, "")}"`;
+}
+
+const MENTION_BEFORE_RE = /[\s([{<"'`]/;
+const MENTION_AFTER_BLOCK_RE = /[\w-]/;
+
+/**
+ * Extracts `@person` mentions matching `knownNames` (case-insensitive) outside
+ * fenced code blocks and inline backtick spans. Emails like `a@b.com` are ignored.
+ */
+export function extractPersonMentions(
+  text: string,
+  knownNames: readonly string[],
+): PersonMentionMatch[] {
+  if (!text.includes("@") || knownNames.length === 0) return [];
+
+  // Deduplicate case-insensitively and sort longest-first for greedy prefix matching.
+  const canonicalByLower = new Map<string, string>();
+  for (const raw of knownNames) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const lower = trimmed.toLowerCase();
+    if (!canonicalByLower.has(lower)) canonicalByLower.set(lower, trimmed);
+  }
+  if (canonicalByLower.size === 0) return [];
+
+  const sortedEntries = [...canonicalByLower.entries()].sort((a, b) => b[0].length - a[0].length);
+  const matches: PersonMentionMatch[] = [];
+  const len = text.length;
+  let i = 0;
+
+  while (i < len) {
+    // Skip fenced code blocks (``` ... ```).
+    if (text[i] === "`" && text[i + 1] === "`" && text[i + 2] === "`") {
+      const close = text.indexOf("```", i + 3);
+      i = close === -1 ? len : close + 3;
+      continue;
+    }
+    // Skip inline code spans (` ... `).
+    if (text[i] === "`") {
+      const close = text.indexOf("`", i + 1);
+      if (close !== -1) {
+        i = close + 1;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (text[i] !== "@") {
+      i += 1;
+      continue;
+    }
+
+    // Must be preceded by start-of-string or a boundary char (excludes emails like a@b.com).
+    if (i > 0 && !MENTION_BEFORE_RE.test(text[i - 1]!)) {
+      i += 1;
+      continue;
+    }
+
+    const next = text[i + 1];
+    if (next === '"' || next === "'") {
+      const close = text.indexOf(next, i + 2);
+      if (close !== -1 && !text.slice(i + 2, close).includes("\n")) {
+        const candidate = text.slice(i + 2, close).trim().toLowerCase();
+        const canonical = canonicalByLower.get(candidate);
+        if (canonical !== undefined) {
+          matches.push({ from: i, to: close + 1, name: canonical });
+          i = close + 1;
+          continue;
+        }
+      }
+      i += 1;
+      continue;
+    }
+
+    let matched = false;
+    for (const [lowerName, canonical] of sortedEntries) {
+      const end = i + 1 + lowerName.length;
+      if (end > len) continue;
+      if (text.slice(i + 1, end).toLowerCase() === lowerName) {
+        const after = text[end];
+        if (after === undefined || !MENTION_AFTER_BLOCK_RE.test(after)) {
+          matches.push({ from: i, to: end, name: canonical });
+          i = end;
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (!matched) i += 1;
+  }
+
+  return matches;
 }

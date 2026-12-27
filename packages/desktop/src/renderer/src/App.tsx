@@ -435,7 +435,15 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
             <Button
               size="xs"
               variant="ghost"
-              onClick={() => useStore.getState().toggleSessionCard(tabId)}
+              onClick={() => {
+                const store = useStore.getState();
+                if (window.matchMedia("(max-width: 899px)").matches) {
+                  if (store.compactSurface === "session-card") store.closeCompactSurface();
+                  else store.showCompactSurface("session-card");
+                } else {
+                  store.toggleSessionCard(tabId);
+                }
+              }}
               title="Toggle session card"
             >
               Session

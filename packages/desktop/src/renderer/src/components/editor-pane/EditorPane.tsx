@@ -435,7 +435,8 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
     async (filePath: string, opts?: { forceReload?: boolean; silent?: boolean }) => {
       const localValue = isLocalUri(filePath) ? localValueFromUri(filePath) : null;
       const scope: FileScope = localValue !== null ? "local" : "project";
-      if (scope === "project" && !cwd) {
+      const isGuestSession = useStore.getState().state?.guestSession != null;
+      if (scope === "project" && !isGuestSession && !cwd) {
         setBuffers((prev) => ({
           ...prev,
           [filePath]: { status: "error", message: "No working directory for this session." },
@@ -813,6 +814,41 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
   const showingTextSource = activeText !== null && !showingViewer;
   const activeIsLocal = activePath !== null && isLocalUri(activePath);
   const isGuest = useStore((s) => s.state?.guestSession != null);
+  const [guestFiles, setGuestFiles] = useState<{
+    status: "idle" | "loading" | "ready" | "error";
+    list: string[];
+  }>({ status: "idle", list: [] });
+  const [guestFileFilter, setGuestFileFilter] = useState("");
+  useEffect(() => {
+    if (!isGuest || openFiles.length > 0) return;
+    let cancelled = false;
+    setGuestFiles((prev) => (prev.status === "ready" ? prev : { status: "loading", list: prev.list }));
+    void backendFor(null)
+      .nativeShareListFiles(tabId)
+      .then((list) => {
+        if (!cancelled) setGuestFiles({ status: "ready", list });
+      })
+      .catch(() => {
+        if (!cancelled) setGuestFiles({ status: "error", list: [] });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isGuest, openFiles.length, tabId]);
+  const filteredGuestFiles = useMemo(() => {
+    if (!isGuest) return [];
+    const q = guestFileFilter.trim().toLowerCase();
+    const source = guestFiles.list;
+    if (!q) return source.slice(0, 100);
+    const out: string[] = [];
+    for (const p of source) {
+      if (p.toLowerCase().includes(q)) {
+        out.push(p);
+        if (out.length >= 100) break;
+      }
+    }
+    return out;
+  }, [isGuest, guestFiles.list, guestFileFilter]);
   const isLocalFile = activeReady?.scope === "local";
   const isOutsideProject = activeReady?.outsideProject === true;
   const isTextReadOnly =
@@ -1346,45 +1382,104 @@ export function EditorPane({ tabId, posture }: { tabId: string; posture: EditorP
       {/* Main editor/viewer canvas / loading / error / empty state */}
       {activePath === null ? (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
-          {sessionFiles.length > 0 ? (
-            <div className="mx-auto w-full max-w-md space-y-3 pt-4">
-              <div>
-                <p className="text-xs font-semibold text-ink">Files touched in this session</p>
-                <p className="mt-0.5 text-xs text-ink-dim">
-                  Pick a file below, or click any file link in the transcript.
-                </p>
-              </div>
-              <div className="divide-y divide-line-soft/60 overflow-hidden rounded-lg border border-line bg-sunken/70">
-                {sessionFiles.slice(0, 24).map((file) => {
-                  const { base, dir } = splitEditorPath(file.path, cwd, false);
-                  return (
-                    <button
-                      key={file.path}
-                      type="button"
-                      onClick={() => openEditorPane(tabId, { path: file.path })}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-hover/70"
-                    >
-                      <FileIcon path={file.path} />
-                      <span className="shrink-0 font-mono font-medium text-ink">{base}</span>
-                      {dir !== "" && (
-                        <span className="min-w-0 flex-1 truncate font-mono text-ink-faint">
-                          {dir.endsWith("/") ? dir : `${dir}/`}
-                        </span>
-                      )}
-                      <span
-                        className={cn(
-                          "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] leading-none",
-                          file.kind === "edit"
-                            ? "bg-copper/15 text-copper"
-                            : "bg-hover text-ink-faint",
-                        )}
-                      >
-                        {file.kind === "edit" ? "edited" : "read"}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+          {sessionFiles.length > 0 || isGuest ? (
+            <div className="mx-auto w-full max-w-md space-y-5 pt-4">
+              {sessionFiles.length > 0 && (
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-xs font-semibold text-ink">Files touched in this session</p>
+                    <p className="mt-0.5 text-xs text-ink-dim">
+                      Pick a file below, or click any file link in the transcript.
+                    </p>
+                  </div>
+                  <div className="divide-y divide-line-soft/60 overflow-hidden rounded-lg border border-line bg-sunken/70">
+                    {sessionFiles.slice(0, 24).map((file) => {
+                      const { base, dir } = splitEditorPath(file.path, cwd, false);
+                      return (
+                        <button
+                          key={file.path}
+                          type="button"
+                          onClick={() => openEditorPane(tabId, { path: file.path })}
+                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-hover/70"
+                        >
+                          <FileIcon path={file.path} />
+                          <span className="shrink-0 font-mono font-medium text-ink">{base}</span>
+                          {dir !== "" && (
+                            <span className="min-w-0 flex-1 truncate font-mono text-ink-faint">
+                              {dir.endsWith("/") ? dir : `${dir}/`}
+                            </span>
+                          )}
+                          <span
+                            className={cn(
+                              "shrink-0 rounded px-1 py-0.5 font-mono text-[10px] leading-none",
+                              file.kind === "edit"
+                                ? "bg-copper/15 text-copper"
+                                : "bg-hover text-ink-faint",
+                            )}
+                          >
+                            {file.kind === "edit" ? "edited" : "read"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {isGuest && (
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-xs font-semibold text-ink">Session files (read-only)</p>
+                    <p className="mt-0.5 text-xs text-ink-dim">
+                      Pick a file or click any file link in the transcript to inspect it (read-only).
+                    </p>
+                  </div>
+                  <input
+                    type="search"
+                    value={guestFileFilter}
+                    onChange={(e) => setGuestFileFilter(e.target.value)}
+                    placeholder="Filter session files…"
+                    aria-label="Filter session files"
+                    className="w-full rounded-md border border-line bg-sunken px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-ink-faint focus:border-line-strong focus:outline-none"
+                  />
+                  {guestFiles.status === "loading" ? (
+                    <p className="text-xs text-ink-dim">Loading files…</p>
+                  ) : guestFiles.status === "error" ? (
+                    <p className="text-xs text-rose">Could not list session files.</p>
+                  ) : filteredGuestFiles.length === 0 ? (
+                    <Empty
+                      title={guestFiles.list.length === 0 ? "No files found" : "No matching files"}
+                      hint={
+                        guestFiles.list.length === 0
+                          ? "Pick a file or click any file link in the transcript to inspect it (read-only)."
+                          : `No session files match “${guestFileFilter}”.`
+                      }
+                    />
+                  ) : (
+                    <div className="divide-y divide-line-soft/60 overflow-hidden rounded-lg border border-line bg-sunken/70">
+                      {filteredGuestFiles.map((filePath) => {
+                        const { base, dir } = splitEditorPath(filePath, "", false);
+                        return (
+                          <button
+                            key={filePath}
+                            type="button"
+                            onClick={() => openEditorPane(tabId, { path: filePath })}
+                            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-hover/70"
+                          >
+                            <FileIcon path={filePath} />
+                            <span className="shrink-0 font-mono font-medium text-ink">{base}</span>
+                            {dir !== "" && (
+                              <span className="min-w-0 flex-1 truncate font-mono text-ink-faint">
+                                {dir.endsWith("/") ? dir : `${dir}/`}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex flex-1 items-center justify-center">
