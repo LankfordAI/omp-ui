@@ -468,6 +468,11 @@ describe("projectStateForGuest", () => {
       '@"alex rivera"',
       "@omp",
     ]);
+
+    // Unicode case-fold expansion (İ U+0130 -> i + combining dot) must not shift indices.
+    const unicodeText = "İ @Alex";
+    const unicodeHits = extractPersonMentions(unicodeText, ["Alex"]);
+    expect(unicodeHits).toEqual([{ from: 2, to: 7, name: "Alex" }]);
   });
 
   it("redacts <attached documents> name: path lines to upload:// handles", () => {

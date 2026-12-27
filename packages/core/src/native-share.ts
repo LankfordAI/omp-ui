@@ -1224,7 +1224,6 @@ export function extractPersonMentions(
   if (canonicalByLower.size === 0) return [];
 
   const sortedEntries = [...canonicalByLower.entries()].sort((a, b) => b[0].length - a[0].length);
-  const lowerText = text.toLowerCase();
   const matches: PersonMentionMatch[] = [];
   const len = text.length;
   let i = 0;
@@ -1262,7 +1261,7 @@ export function extractPersonMentions(
     if (next === '"' || next === "'") {
       const close = text.indexOf(next, i + 2);
       if (close !== -1 && !text.slice(i + 2, close).includes("\n")) {
-        const candidate = lowerText.slice(i + 2, close).trim();
+        const candidate = text.slice(i + 2, close).trim().toLowerCase();
         const canonical = canonicalByLower.get(candidate);
         if (canonical !== undefined) {
           matches.push({ from: i, to: close + 1, name: canonical });
@@ -1278,7 +1277,7 @@ export function extractPersonMentions(
     for (const [lowerName, canonical] of sortedEntries) {
       const end = i + 1 + lowerName.length;
       if (end > len) continue;
-      if (lowerText.startsWith(lowerName, i + 1)) {
+      if (text.slice(i + 1, end).toLowerCase() === lowerName) {
         const after = text[end];
         if (after === undefined || !MENTION_AFTER_BLOCK_RE.test(after)) {
           matches.push({ from: i, to: end, name: canonical });
