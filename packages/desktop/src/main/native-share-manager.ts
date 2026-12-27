@@ -109,6 +109,8 @@ export interface NativeShareManagerDeps {
   disconnectAllGuests(reason?: string): void;
   /** Updates live WS auth context for `guestId` and pushes a newly projected state frame. */
   refreshGuestRole(guestId: string, role: NativeShareRole): void;
+  /** Clears `shareId` on live WS auth contexts for `guestId` when its link is revoked with keep-guests. */
+  detachGuestLink?: (guestId: string) => void;
   publishState(tabs: NativeShareTabSummary[]): void;
   publishPresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
   /** Optional path to `native-shares.json` for atomic 0600 persistence. */
@@ -361,11 +363,11 @@ export class NativeShareManager {
       const evictable = tabGuests
         .filter((g) => !g.connected)
         .sort((a, b) => a.joinedAtMs - b.joinedAtMs);
-      if (evictable.length === 0) {
+      const evictCount = tabGuests.length - NATIVE_SHARE_MAX_RECORDS_PER_SHARE + 1;
+      if (evictable.length < evictCount) {
         return { status: 429, error: "This session has reached its guest limit." };
       }
-      const evictCount = Math.max(1, tabGuests.length - NATIVE_SHARE_MAX_RECORDS_PER_SHARE + 1);
-      for (let i = 0; i < Math.min(evictCount, evictable.length); i++) {
+      for (let i = 0; i < evictCount; i++) {
         this.#deleteGuest(evictable[i]!.guestId);
       }
     }
@@ -536,6 +538,7 @@ export class NativeShareManager {
     this.#links.delete(shareId);
     this.#liveUrls.delete(shareId);
     const kicked: string[] = [];
+    const detached: string[] = [];
     for (const guest of [...this.#guests.values()]) {
       if (guest.shareId !== shareId) continue;
       if (removeGuests) {
@@ -543,12 +546,16 @@ export class NativeShareManager {
         kicked.push(guest.guestId);
       } else {
         guest.shareId = null;
+        detached.push(guest.guestId);
       }
     }
     this.#persist();
     this.#scheduleExpiryTimer();
     for (const guestId of kicked) {
       this.deps.disconnectGuest(guestId, "share-stopped");
+    }
+    for (const guestId of detached) {
+      this.deps.detachGuestLink?.(guestId);
     }
     this.publishAll();
   }

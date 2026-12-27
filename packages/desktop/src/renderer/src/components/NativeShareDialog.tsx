@@ -47,6 +47,7 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
   const [role, setRole] = useState<NativeShareRole>("viewer");
   const [usesMode, setUsesMode] = useState<UsesMode>("unlimited");
   const [customUses, setCustomUses] = useState("5");
+  const [usesError, setUsesError] = useState<string | null>(null);
   const [ttl, setTtl] = useState<TtlLabel>("4h");
   const [busy, setBusy] = useState(false);
   const [qrShareId, setQrShareId] = useState<string | null>(null);
@@ -61,9 +62,15 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
     if (usesMode === "one") {
       maxUses = 1;
     } else if (usesMode === "custom") {
-      const parsed = Number.parseInt(customUses, 10);
-      maxUses = Number.isInteger(parsed) && parsed >= 1 && parsed <= NATIVE_SHARE_MAX_USES_LIMIT ? parsed : 1;
+      const trimmed = customUses.trim();
+      const parsed = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : NaN;
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > NATIVE_SHARE_MAX_USES_LIMIT) {
+        setUsesError(`Enter a whole number from 1 to ${NATIVE_SHARE_MAX_USES_LIMIT}.`);
+        return;
+      }
+      maxUses = parsed;
     }
+    setUsesError(null);
     setBusy(true);
     try {
       const created = await createNativeShare(tabId, role, ttlEntry.ms, {
@@ -316,7 +323,10 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
                         { value: "one", label: "1 use" },
                         { value: "custom", label: "Custom" },
                       ]}
-                      onChange={setUsesMode}
+                      onChange={(next) => {
+                        setUsesMode(next);
+                        setUsesError(null);
+                      }}
                     />
                     {usesMode === "custom" && (
                       <input
@@ -325,11 +335,17 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
                         min={1}
                         max={NATIVE_SHARE_MAX_USES_LIMIT}
                         value={customUses}
-                        onChange={(e) => setCustomUses(e.target.value)}
+                        onChange={(e) => {
+                          setCustomUses(e.target.value);
+                          setUsesError(null);
+                        }}
                         className="w-20 rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
                       />
                     )}
                   </div>
+                  {usesError && (
+                    <p role="alert" className="text-xs text-rose">{usesError}</p>
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-1">

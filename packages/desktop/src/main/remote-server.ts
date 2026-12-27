@@ -179,6 +179,10 @@ export class RemoteServerManager {
   refreshGuestRole(guestId: string, role: "viewer" | "participant"): void {
     this.#handle?.refreshGuestRole(guestId, role);
   }
+  /** Clears `shareId` on live WS auth contexts for `guestId` and pushes updated state. */
+  detachGuestLink(guestId: string): void {
+    this.#handle?.detachGuestLink(guestId);
+  }
 
   #queue(force: boolean): Promise<void> {
     return this.#enqueue(() => this.#reconcile(force));

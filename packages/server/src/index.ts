@@ -244,6 +244,8 @@ export interface RemoteServerHandle {
   disconnectAllGuests(reason?: string): void;
   /** Updates live WS auth context for `guestId` and pushes a newly projected state frame. */
   refreshGuestRole(guestId: string, role: NativeShareRole): void;
+  /** Clears `shareId` on live WS auth contexts for `guestId` and pushes a newly projected state frame. */
+  detachGuestLink(guestId: string): void;
 }
 
 /** Matches core/rpc's maximum reassembled logical frame. */
@@ -1670,6 +1672,43 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     }
   });
 
+  const updateGuestSocketAuth = (
+    guestId: string,
+    patch: Partial<Pick<NativeShareGuestAuth, "role" | "shareId">>,
+  ): void => {
+    const sockets = guestSockets.get(guestId);
+    if (sockets === undefined || sockets.size === 0) return;
+    const updated: Array<{ ws: WebSocket; auth: NativeShareGuestAuth }> = [];
+    for (const ws of sockets) {
+      const current = wsAuthContext.get(ws);
+      if (current?.kind !== "guest") continue;
+      const next: NativeShareGuestAuth = { ...current, ...patch };
+      wsAuthContext.set(ws, next);
+      updated.push({ ws, auth: next });
+    }
+    for (const key of [...guestStateCache.keys()]) {
+      if (key.startsWith(`${guestId}\u0000`)) guestStateCache.delete(key);
+    }
+    if (updated.length === 0) return;
+    const pushState = (latest: GuestStateProjector | null | undefined): void => {
+      if (!latest || typeof latest !== "object") return;
+      for (const { ws, auth } of updated) {
+        if (ws.readyState !== WebSocket.OPEN) continue;
+        const projected = JSON.stringify(
+          makeServerEventFrame("state:changed", [projectStateForGuest(latest, auth)]),
+        );
+        ws.send(projected);
+      }
+    };
+    if (guestStateTick !== null) {
+      pushState(guestStateTick as GuestStateProjector);
+    } else {
+      void Promise.resolve(table.request["state:get"]?.())
+        .then((s) => pushState(s as GuestStateProjector | null | undefined))
+        .catch(() => {});
+    }
+  };
+
   return new Promise<RemoteServerHandle>((resolve, reject) => {
     const onEarlyError = (err: NodeJS.ErrnoException): void => {
       unsink();
@@ -1713,37 +1752,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
           disconnectGuests(() => true, reason);
         },
         refreshGuestRole: (guestId: string, role: NativeShareRole) => {
-          const sockets = guestSockets.get(guestId);
-          if (sockets === undefined || sockets.size === 0) return;
-          const updated: Array<{ ws: WebSocket; auth: NativeShareGuestAuth }> = [];
-          for (const ws of sockets) {
-            const current = wsAuthContext.get(ws);
-            if (current?.kind !== "guest") continue;
-            const next: NativeShareGuestAuth = { ...current, role };
-            wsAuthContext.set(ws, next);
-            updated.push({ ws, auth: next });
-          }
-          for (const key of [...guestStateCache.keys()]) {
-            if (key.startsWith(`${guestId}\u0000`)) guestStateCache.delete(key);
-          }
-          if (updated.length === 0) return;
-          const pushState = (latest: GuestStateProjector | null | undefined): void => {
-            if (!latest || typeof latest !== "object") return;
-            for (const { ws, auth } of updated) {
-              if (ws.readyState !== WebSocket.OPEN) continue;
-              const projected = JSON.stringify(
-                makeServerEventFrame("state:changed", [projectStateForGuest(latest, auth)]),
-              );
-              ws.send(projected);
-            }
-          };
-          if (guestStateTick !== null) {
-            pushState(guestStateTick as GuestStateProjector);
-          } else {
-            void Promise.resolve(table.request["state:get"]?.())
-              .then((s) => pushState(s as GuestStateProjector | null | undefined))
-              .catch(() => {});
-          }
+          updateGuestSocketAuth(guestId, { role });
+        },
+        detachGuestLink: (guestId: string) => {
+          updateGuestSocketAuth(guestId, { shareId: null });
         },
         close: async () => {
           closing = true;

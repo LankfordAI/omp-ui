@@ -70,6 +70,7 @@ function harness(patch: Partial<NativeShareManagerDeps> = {}) {
     disconnectGuest: vi.fn(),
     disconnectAllGuests: vi.fn(),
     refreshGuestRole: vi.fn(),
+    detachGuestLink: vi.fn(),
     publishState: vi.fn(),
     publishPresence: vi.fn(),
     ...patch,
@@ -143,6 +144,7 @@ describe("NativeShareManager", () => {
     expect(authA).not.toBeNull();
     expect(authA!.shareId).toBeNull();
     expect(deps.disconnectGuest).not.toHaveBeenCalled();
+    expect(deps.detachGuestLink).toHaveBeenCalledWith(rA.auth.guestId);
 
     // Revoke linkB kicking guests.
     manager.revokeLink(linkB.link.shareId, true);

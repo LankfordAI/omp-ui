@@ -512,6 +512,12 @@ describe("native share transport", () => {
     ws.send(JSON.stringify({ t: "notify", ch: CH.rpcSend, args: [GUEST.tabId, { type: "prompt", message: "allowed" }] }));
     await new Promise((r) => setTimeout(r, 30));
     expect(host.notifies.filter((n) => n.ch === "rpc:send")).toHaveLength(1);
+
+    // Detaching originating link clears guestSession.shareId live without disconnect
+    const detachedPromise = nextState();
+    handle.detachGuestLink(GUEST.guestId);
+    const detachedState = (await detachedPromise) as { guestSession: { shareId: string | null } };
+    expect(detachedState.guestSession.shareId).toBeNull();
     ws.close();
 
     // Clears stale guest cookie on 401 /healthz

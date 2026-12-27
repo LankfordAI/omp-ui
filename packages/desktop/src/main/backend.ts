@@ -1240,6 +1240,7 @@ export class MainBackend {
       disconnectGuest: (guestId, reason) => this.remote.disconnectGuest(guestId, reason),
       disconnectAllGuests: (reason) => this.remote.disconnectAllGuests(reason),
       refreshGuestRole: (guestId, role) => this.remote.refreshGuestRole(guestId, role),
+      detachGuestLink: (guestId) => this.remote.detachGuestLink(guestId),
       storeFile: path.join(path.dirname(registryFile), "native-shares.json"),
       // Active share summaries carry copyable `#secret` URLs: send only to the
       // local desktop renderer, never to remote/peer WS sinks.
