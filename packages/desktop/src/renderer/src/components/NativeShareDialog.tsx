@@ -282,7 +282,7 @@ export function NativeShareDialog({ tabId }: { tabId: string }) {
                     maxLength={NATIVE_SHARE_LABEL_MAX}
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
-                    placeholder="e.g. Design review or Alex"
+                    placeholder="Design review or Alex"
                     className="rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink outline-none focus:border-line-strong"
                   />
                 </div>

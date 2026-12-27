@@ -117,17 +117,35 @@ function parsePersistedGuest(raw: unknown, nowMs: number): PersistedNativeShareG
   };
 }
 
-export function loadNativeShares(file: string, nowMs: number = Date.now()): NativeSharesFile {
+export interface LoadNativeSharesResult {
+  data: NativeSharesFile;
+  /** Non-null when the file existed but could not be read or parsed cleanly. */
+  error: string | null;
+}
+
+export function loadNativeShares(file: string, nowMs: number = Date.now()): LoadNativeSharesResult {
   const empty: NativeSharesFile = { schemaVersion: 1, links: [], guests: [] };
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT") return { data: empty, error: null };
+    return { data: empty, error: err instanceof Error ? err.message : String(err) };
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return empty;
+    parsed = JSON.parse(text);
+  } catch (err) {
+    return { data: empty, error: err instanceof Error ? err.message : String(err) };
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return empty;
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { data: empty, error: "Invalid native-shares.json root shape" };
+  }
   const raw = parsed as Partial<NativeSharesFile>;
-  if (raw.schemaVersion !== 1) return empty;
+  if (raw.schemaVersion !== 1) {
+    return { data: empty, error: `Unsupported native-shares.json schemaVersion: ${String(raw.schemaVersion)}` };
+  }
 
   const links: PersistedNativeShareLink[] = [];
   const seenShareIds = new Set<string>();
@@ -159,7 +177,7 @@ export function loadNativeShares(file: string, nowMs: number = Date.now()): Nati
     }
   }
 
-  return { schemaVersion: 1, links, guests };
+  return { data: { schemaVersion: 1, links, guests }, error: null };
 }
 
 export function saveNativeShares(file: string, data: NativeSharesFile): void {

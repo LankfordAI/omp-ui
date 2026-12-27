@@ -309,4 +309,19 @@ describe("NativeShareManager", () => {
     expect(deps.publishState).toHaveBeenCalledTimes(1);
     expect(manager.list()[0]!.guests).toHaveLength(0);
   });
+
+  it("logs load errors without clobbering an unreadable store file", () => {
+    const storeFile = tempStoreFile();
+    fs.writeFileSync(storeFile, "{corrupt json", { mode: 0o600 });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { manager } = harness({ storeFile });
+      expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("failed to load"));
+      // Routine maintenance must not overwrite the unreadable file with an empty snapshot.
+      manager.revokeIneligible();
+      expect(fs.readFileSync(storeFile, "utf8")).toBe("{corrupt json");
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
 });

@@ -17,9 +17,12 @@ vi.mock("./ComposerEditor", async () => {
         onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
         onPaste?: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
       },
-      ref: React.Ref<{ focus: () => void }>,
+      ref: React.Ref<{ focus: () => void; read: () => { text: string; from: number; to: number } }>,
     ) {
-      React.useImperativeHandle(ref, () => ({ focus: () => {} }));
+      React.useImperativeHandle(ref, () => ({
+        focus: () => {},
+        read: () => ({ text: props.text, from: props.text.length, to: props.text.length }),
+      }));
       return (
         <textarea
           aria-label="composer-input"
@@ -147,5 +150,57 @@ describe("Composer guest participant mode", () => {
     expect(sendPromptMock).not.toHaveBeenCalled();
     expect(container!.textContent).toContain("Slash commands are host-only in shared sessions.");
     expect(textarea.value).toBe("/plan");
+  });
+
+  it("refuses sending prompts while the session is held by the host", async () => {
+    useStore.setState({
+      state: backendState({
+        guestSession: {
+          guestId: "g-1",
+          shareId: "s-1",
+          tabId: "tab-shared",
+          role: "participant",
+          displayName: "Alex",
+          hostLabel: "devbox",
+        },
+        projects: [
+          {
+            project: { path: "", name: "repo" } as never,
+            sessions: [
+              {
+                tabId: "tab-shared",
+                mode: "rpc-ui",
+                live: "live",
+                thinkingLevel: "medium",
+                modelHold: { provider: "anthropic", modelId: "claude-sonnet", reason: "limit" },
+                private: false,
+                chat: false,
+                pendingDialogs: [],
+              } as never,
+            ],
+          },
+        ],
+      }),
+    });
+    act(() => {
+      root!.render(<Composer tabId="tab-shared" active />);
+    });
+    const textarea = container!.querySelector("textarea")!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(textarea, "hello");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const sendBtn = [...container!.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim().toLowerCase() === "send",
+    );
+    expect(sendBtn).toBeDefined();
+    expect(sendBtn!.disabled).toBe(true);
+    await act(async () => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(sendPromptMock).not.toHaveBeenCalled();
+    expect(container!.textContent).toContain("This session is currently held by the host.");
+    expect(textarea.value).toBe("hello");
   });
 });

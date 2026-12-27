@@ -1020,6 +1020,11 @@ export const Composer = memo(function Composer({
           editor.current?.focus({ preventScroll: true });
           return;
         }
+        if (modelHold !== null) {
+          setPasteError("This session is currently held by the host.");
+          editor.current?.focus({ preventScroll: true });
+          return;
+        }
         if (message === "") return;
         if (history.current[history.current.length - 1] !== message) {
           history.current.push(message);

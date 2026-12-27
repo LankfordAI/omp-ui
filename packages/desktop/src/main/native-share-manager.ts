@@ -131,6 +131,8 @@ export class NativeShareManager {
   /** Tracks tabs whose presence was last published as non-empty so stop/expiry clears them. */
   readonly #publishedPresenceTabs = new Set<string>();
   #expiryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True when initial load hit a non-ENOENT read/parse failure; prevents empty clobbering. */
+  #loadFailed = false;
 
   constructor(private readonly deps: NativeShareManagerDeps) {
     if (deps.storeFile) {
@@ -139,7 +141,12 @@ export class NativeShareManager {
   }
 
   #loadFromDisk(file: string): void {
-    const loaded = loadNativeShares(file, this.now());
+    const { data: loaded, error } = loadNativeShares(file, this.now());
+    if (error !== null) {
+      this.#loadFailed = true;
+      console.error(`[native-share] failed to load ${file}: ${error}`);
+      return;
+    }
     for (const l of loaded.links) {
       this.#links.set(l.shareId, {
         shareId: l.shareId,
@@ -172,9 +179,12 @@ export class NativeShareManager {
     this.#scheduleExpiryTimer();
   }
 
-  #persist(): void {
+  #persist(force = false): void {
     const file = this.deps.storeFile;
     if (!file) return;
+    if (this.#loadFailed && !force && this.#links.size === 0 && this.#guests.size === 0) {
+      return;
+    }
     const links: PersistedNativeShareLink[] = [];
     for (const l of this.#links.values()) {
       links.push({
@@ -206,8 +216,11 @@ export class NativeShareManager {
     const data: NativeSharesFile = { schemaVersion: 1, links, guests };
     try {
       saveNativeShares(file, data);
-    } catch {
-      // Never crash the main process if the disk is momentarily unwritable.
+      this.#loadFailed = false;
+    } catch (err) {
+      console.error(
+        `[native-share] failed to persist ${file}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   }
 
@@ -666,7 +679,7 @@ export class NativeShareManager {
     this.#liveUrls.clear();
     this.#guests.clear();
     this.#tokens.clear();
-    this.#persist();
+    this.#persist(true);
     this.deps.disconnectAllGuests("sharing-disabled");
     if (hadAny) this.publishAll();
   }
