@@ -561,8 +561,16 @@ export class RemoteInstanceManager {
 
   /** Agent operations require request authentication; never relay them as notifications. */
   notify(id: string, channel: string, args: unknown[]): void {
-    if (channel === CH.getAgents || channel === CH.commandAgent || !REMOTE_PROXY_CHANNELS.has(channel)) return;
-    this.#joined(id)?.notify(channel, args);
+    this.tryNotify(id, channel, args);
+  }
+
+  /** Like `notify`, returning true only when forwarded to an open joined instance socket. */
+  tryNotify(id: string, channel: string, args: unknown[]): boolean {
+    if (channel === CH.getAgents || channel === CH.commandAgent || !REMOTE_PROXY_CHANNELS.has(channel)) return false;
+    const client = this.#joined(id);
+    if (client === null) return false;
+    client.notify(channel, args);
+    return true;
   }
 
   /** The open socket of a joined instance, or null. */

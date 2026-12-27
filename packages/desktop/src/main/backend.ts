@@ -6505,12 +6505,22 @@ export class MainBackend {
     }
 
     const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
+    const remoteSession = ownerInstanceId !== null ? this.resolveShareSession(tabId) : null;
     const turnBusy =
       ownerInstanceId !== null
-        ? (this.resolveShareSession(tabId)?.turnRunning ?? false)
+        ? (remoteSession?.turnRunning ?? false)
         : this.sessions.isTurnRunning(tabId);
     if (ownerInstanceId !== null) {
-      this.remoteInstances.notify(ownerInstanceId, CH.rpcSend, [tabId, finalCmd as RpcFrame]);
+      if (remoteSession === null || remoteSession.status !== "live-eligible") {
+        throw new Error("Remote session is not live or its host is unreachable.");
+      }
+      const dispatched = this.remoteInstances.tryNotify(ownerInstanceId, CH.rpcSend, [
+        tabId,
+        finalCmd as RpcFrame,
+      ]);
+      if (!dispatched) {
+        throw new Error("Remote host connection dropped before sending the command.");
+      }
     } else {
       const dispatched = this.sessions.clientRpcSend(tabId, finalCmd as RpcFrame);
       if (!dispatched) return;
