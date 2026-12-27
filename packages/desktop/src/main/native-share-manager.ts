@@ -182,7 +182,7 @@ export class NativeShareManager {
   #persist(force = false): void {
     const file = this.deps.storeFile;
     if (!file) return;
-    if (this.#loadFailed && !force && this.#links.size === 0 && this.#guests.size === 0) {
+    if (this.#loadFailed && !force) {
       return;
     }
     const links: PersistedNativeShareLink[] = [];
@@ -279,10 +279,12 @@ export class NativeShareManager {
     return out;
   }
 
-  #linksForTab(tabId: string): LinkRecord[] {
+  #usableLinksForTab(tabId: string): LinkRecord[] {
     const out: LinkRecord[] = [];
     for (const l of this.#links.values()) {
-      if (l.tabId === tabId) out.push(l);
+      if (l.tabId === tabId && (l.maxUses === null || l.usesCount < l.maxUses)) {
+        out.push(l);
+      }
     }
     return out;
   }
@@ -478,7 +480,7 @@ export class NativeShareManager {
       throw new Error("Expiry must be between 1 minute and 30 days.");
     }
     this.#pruneExpired();
-    if (this.#linksForTab(tabId).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
+    if (this.#usableLinksForTab(tabId).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
       throw new Error(`A session can have at most ${NATIVE_SHARE_MAX_LINKS_PER_TAB} active share links.`);
     }
     if (this.deps.resolveShareOrigin(this.deps.remoteState()) === null) {
@@ -500,7 +502,7 @@ export class NativeShareManager {
     }
     const origin = this.deps.resolveShareOrigin(this.deps.remoteState());
     if (origin === null) throw new Error("No shareable Remote access URL is available.");
-    if (this.#linksForTab(tabId).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
+    if (this.#usableLinksForTab(tabId).length >= NATIVE_SHARE_MAX_LINKS_PER_TAB) {
       throw new Error(`A session can have at most ${NATIVE_SHARE_MAX_LINKS_PER_TAB} active share links.`);
     }
 

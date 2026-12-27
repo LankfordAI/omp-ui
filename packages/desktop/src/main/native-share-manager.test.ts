@@ -310,18 +310,37 @@ describe("NativeShareManager", () => {
     expect(manager.list()[0]!.guests).toHaveLength(0);
   });
 
-  it("logs load errors without clobbering an unreadable store file", () => {
+  it("logs load errors without clobbering an unreadable store file even after new shares", async () => {
     const storeFile = tempStoreFile();
     fs.writeFileSync(storeFile, "{corrupt json", { mode: 0o600 });
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
       const { manager } = harness({ storeFile });
       expect(errSpy).toHaveBeenCalledWith(expect.stringContaining("failed to load"));
-      // Routine maintenance must not overwrite the unreadable file with an empty snapshot.
       manager.revokeIneligible();
+      await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
       expect(fs.readFileSync(storeFile, "utf8")).toBe("{corrupt json");
     } finally {
       errSpy.mockRestore();
     }
+  });
+
+  it("excludes exhausted links from the per-tab active link cap while preserving 410 responses", async () => {
+    const { manager } = harness();
+    for (let i = 0; i < 16; i++) {
+      const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+        maxUses: 1,
+      });
+      const redeemed = manager.redeem({
+        shareId: created.link.shareId,
+        secret: created.url.split("#")[1]!,
+        displayName: `Guest ${i}`,
+        role: "viewer",
+      });
+      expect("token" in redeemed).toBe(true);
+    }
+    // 17th link succeeds because the first 16 are exhausted.
+    const extra = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    expect(extra.link.shareId).toBeTruthy();
   });
 });

@@ -1024,6 +1024,7 @@ export const Composer = memo(function Composer({
           history.current.push(message);
         }
         recall.current = null;
+        setLeadingBangPasted(false);
         setText("");
         editor.current?.focus({ preventScroll: true });
         try {
