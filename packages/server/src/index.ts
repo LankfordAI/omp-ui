@@ -689,6 +689,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   // documented v1 behavior.
   const loginThrottle = new LoginThrottle();
   const shareRedeemThrottle = new LoginThrottle();
+  const shareStatusRateByIp = new Map<string, { count: number; resetAt: number }>();
+  const SHARE_STATUS_WINDOW_MS = 60_000;
+  const SHARE_STATUS_MAX_PER_WINDOW = 60;
   /** Per-IP burst limiter for successful share redemptions (max 30 / 60s) to prevent guest-table churn. */
   const shareRedeemBurst = new Map<string, number[]>();
   const SHARE_REDEEM_BURST_MAX = 30;
@@ -1239,6 +1242,31 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       if (req.method === "GET") {
         const rest = url.pathname.slice(NATIVE_SHARE_PATH_PREFIX.length);
         if (rest.endsWith("/status")) {
+          const ip = req.socket.remoteAddress ?? "?";
+          const now = Date.now();
+          let bucket = shareStatusRateByIp.get(ip);
+          if (bucket === undefined || bucket.resetAt <= now) {
+            if (shareStatusRateByIp.size > 1024) {
+              for (const [k, v] of shareStatusRateByIp) {
+                if (v.resetAt <= now) shareStatusRateByIp.delete(k);
+              }
+            }
+            bucket = { count: 0, resetAt: now + SHARE_STATUS_WINDOW_MS };
+            shareStatusRateByIp.set(ip, bucket);
+          }
+          bucket.count += 1;
+          if (bucket.count > SHARE_STATUS_MAX_PER_WINDOW) {
+            const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+            const errBody = JSON.stringify({ error: "Too many requests" });
+            res.writeHead(429, {
+              "Content-Type": "application/json; charset=utf-8",
+              "Content-Length": Buffer.byteLength(errBody),
+              "Cache-Control": "no-store",
+              "Retry-After": String(retryAfter),
+            });
+            res.end(errBody);
+            return;
+          }
           const shareId = rest.slice(0, -"/status".length);
           const info =
             nativeShare.enabled() && shareId.length > 0 && !shareId.includes("/")

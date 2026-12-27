@@ -3711,6 +3711,11 @@ export class MainBackend {
               return reqPromise.then((reply) => ({ item, reply }));
             }),
           );
+          if (ownerInstanceId !== null && replies.some(({ reply }) => reply === null)) {
+            throw new Error(
+              "Timed out withdrawing queued messages from the remote host before aborting.",
+            );
+          }
           for (const { item, reply } of replies) {
             const data =
               reply && typeof reply.data === "object" && reply.data !== null
@@ -3729,7 +3734,9 @@ export class MainBackend {
             }
           }
           if (ownerInstanceId !== null) {
-            this.remoteInstances.notify(ownerInstanceId, CH.rpcSend, [tabId, { type: "abort" }]);
+            if (!this.remoteInstances.tryNotify(ownerInstanceId, CH.rpcSend, [tabId, { type: "abort" }])) {
+              throw new Error("Remote host connection dropped before sending abort.");
+            }
           } else {
             this.sessions.clientRpcSend(tabId, { type: "abort" });
           }
@@ -6085,18 +6092,22 @@ export class MainBackend {
     timeoutMs = 5_000,
   ): Promise<RpcFrame | null> {
     const id = `ns_rm_${randomUUID()}`;
-    return new Promise<RpcFrame | null>((resolve) => {
-      const timer = setTimeout(() => {
-        this.#remoteRpcWaiters.delete(id);
-        resolve(null);
-      }, timeoutMs);
-      timer.unref?.();
-      this.#remoteRpcWaiters.set(id, (frame) => {
-        clearTimeout(timer);
-        resolve(frame);
-      });
-      this.remoteInstances.notify(instanceId, CH.rpcSend, [tabId, { ...cmd, id }]);
+    const { promise, resolve } = Promise.withResolvers<RpcFrame | null>();
+    const timer = setTimeout(() => {
+      this.#remoteRpcWaiters.delete(id);
+      resolve(null);
+    }, timeoutMs);
+    timer.unref?.();
+    this.#remoteRpcWaiters.set(id, (frame) => {
+      clearTimeout(timer);
+      resolve(frame);
     });
+    if (!this.remoteInstances.tryNotify(instanceId, CH.rpcSend, [tabId, { ...cmd, id }])) {
+      clearTimeout(timer);
+      this.#remoteRpcWaiters.delete(id);
+      resolve(null);
+    }
+    return promise;
   }
 
   private resolveShareSession(tabId: string): {
