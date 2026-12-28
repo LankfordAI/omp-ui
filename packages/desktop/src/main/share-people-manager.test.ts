@@ -271,6 +271,10 @@ describe("NativeShareManager: Named Membership, Groups, Persistence & Lifecycle"
         sessionRestrictions: [],
       }),
     ).rejects.toThrow("pin failed");
+    // In-memory state must remain untouched when pinning fails
+    expect(
+      mgr.getPeopleState().people.find((x) => x.personId === p.personId)!.projectGrants,
+    ).toEqual([]);
 
     // Enroll and verify resolveMemberToken reuses the cached snapshot instead of scanning the catalog every time
     deps.needsWriteApprovalPin = () => false;

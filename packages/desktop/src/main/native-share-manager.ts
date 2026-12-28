@@ -2090,6 +2090,22 @@ export class NativeShareManager {
       restriction: normalizeShareSessionRestriction(r.restriction),
     }));
 
+    const pinProjectGrants = [...projectGrants];
+    const pinSessionGrants = [...sessionGrants];
+    for (const groupId of input.groupIds ?? []) {
+      const group = this.#groups.get(groupId);
+      if (group) {
+        pinProjectGrants.push(...group.projectGrants);
+        pinSessionGrants.push(...group.sessionGrants);
+      }
+    }
+    await this.#pinWriteApprovalForGrants({
+      projectGrants: pinProjectGrants,
+      sessionGrants: pinSessionGrants,
+      sessionRestrictions,
+    });
+
+    const commitNow = this.now();
     const person: PersistedSharePerson = {
       personId,
       displayName,
@@ -2103,8 +2119,8 @@ export class NativeShareManager {
       sessionRestrictions,
       activeInvite: null,
       devices: [],
-      createdAtMs: now,
-      updatedAtMs: now,
+      createdAtMs: commitNow,
+      updatedAtMs: commitNow,
     };
     this.#people.set(personId, person);
 
@@ -2112,11 +2128,10 @@ export class NativeShareManager {
       const group = this.#groups.get(groupId);
       if (group && !group.memberPersonIds.includes(personId)) {
         group.memberPersonIds.push(personId);
-        group.updatedAtMs = now;
+        group.updatedAtMs = commitNow;
       }
     }
 
-    await this.#pinWriteApprovalForGrants({ projectGrants, sessionGrants, sessionRestrictions });
     this.#persist();
     this.publishPeopleState();
     return this.#buildPersonSummary(person);
@@ -2379,33 +2394,37 @@ export class NativeShareManager {
   }
 
   async setPersonGrants(personId: string, grants: ShareGrantsPatch): Promise<SharePersonSummary> {
-    const person = this.#people.get(personId);
-    if (!person) throw new Error("Person not found");
-    person.projectGrants = grants.projectGrants
+    if (!this.#people.has(personId)) throw new Error("Person not found");
+    const nextProjectGrants = grants.projectGrants
       .map((g) => ({
         ...g,
         grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
         capabilities: normalizeShareCapabilities(g.capabilities),
       }))
       .filter((g) => g.capabilities.length > 0);
-    person.sessionGrants = grants.sessionGrants
+    const nextSessionGrants = grants.sessionGrants
       .map((g) => ({
         ...g,
         grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
         capabilities: normalizeShareCapabilities(g.capabilities),
       }))
       .filter((g) => g.capabilities.length > 0);
-    person.sessionRestrictions = grants.sessionRestrictions.map((r) => ({
+    const nextSessionRestrictions = grants.sessionRestrictions.map((r) => ({
       ...r,
       restrictionId: r.restrictionId || `rs_${randomUUID().slice(0, 8)}`,
       restriction: normalizeShareSessionRestriction(r.restriction),
     }));
-    person.updatedAtMs = this.now();
     await this.#pinWriteApprovalForGrants({
-      projectGrants: person.projectGrants,
-      sessionGrants: person.sessionGrants,
-      sessionRestrictions: person.sessionRestrictions,
+      projectGrants: nextProjectGrants,
+      sessionGrants: nextSessionGrants,
+      sessionRestrictions: nextSessionRestrictions,
     });
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    person.projectGrants = nextProjectGrants;
+    person.sessionGrants = nextSessionGrants;
+    person.sessionRestrictions = nextSessionRestrictions;
+    person.updatedAtMs = this.now();
     this.#persist();
     this.#syncMemberSockets([personId]);
     this.publishPeopleState();
@@ -2415,7 +2434,6 @@ export class NativeShareManager {
   async createGroup(input: ShareGroupCreateInput): Promise<ShareGroupSummary> {
     const name = input.name.trim().slice(0, 64);
     if (!name) throw new Error("Group name required");
-    const now = this.now();
     const groupId = `grp_${randomBytes(12).toString("hex")}`;
     const projectGrants = (input.projectGrants ?? [])
       .map((g) => ({
@@ -2436,6 +2454,8 @@ export class NativeShareManager {
       restrictionId: r.restrictionId || `rs_${randomUUID().slice(0, 8)}`,
       restriction: normalizeShareSessionRestriction(r.restriction),
     }));
+    await this.#pinWriteApprovalForGrants({ projectGrants, sessionGrants, sessionRestrictions });
+    const now = this.now();
     const memberPersonIds = Array.from(
       new Set((input.memberPersonIds ?? []).filter((id) => this.#people.has(id))),
     );
@@ -2451,7 +2471,6 @@ export class NativeShareManager {
       updatedAtMs: now,
     };
     this.#groups.set(groupId, group);
-    await this.#pinWriteApprovalForGrants({ projectGrants, sessionGrants, sessionRestrictions });
     this.#persist();
     this.#syncMemberSockets(memberPersonIds);
     this.publishPeopleState();
@@ -2484,17 +2503,19 @@ export class NativeShareManager {
   }
 
   async setGroupMembers(groupId: string, memberPersonIds: string[]): Promise<ShareGroupSummary> {
+    const initial = this.#groups.get(groupId);
+    if (!initial) throw new Error("Group not found");
+    await this.#pinWriteApprovalForGrants({
+      projectGrants: initial.projectGrants,
+      sessionGrants: initial.sessionGrants,
+      sessionRestrictions: initial.sessionRestrictions,
+    });
     const group = this.#groups.get(groupId);
     if (!group) throw new Error("Group not found");
     const next = Array.from(new Set(memberPersonIds.filter((id) => this.#people.has(id))));
     const affected = new Set([...group.memberPersonIds, ...next]);
     group.memberPersonIds = next;
     group.updatedAtMs = this.now();
-    await this.#pinWriteApprovalForGrants({
-      projectGrants: group.projectGrants,
-      sessionGrants: group.sessionGrants,
-      sessionRestrictions: group.sessionRestrictions,
-    });
     this.#persist();
     this.#syncMemberSockets(affected);
     this.publishPeopleState();
@@ -2502,33 +2523,37 @@ export class NativeShareManager {
   }
 
   async setGroupGrants(groupId: string, grants: ShareGrantsPatch): Promise<ShareGroupSummary> {
-    const group = this.#groups.get(groupId);
-    if (!group) throw new Error("Group not found");
-    group.projectGrants = grants.projectGrants
+    if (!this.#groups.has(groupId)) throw new Error("Group not found");
+    const nextProjectGrants = grants.projectGrants
       .map((g) => ({
         ...g,
         grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
         capabilities: normalizeShareCapabilities(g.capabilities),
       }))
       .filter((g) => g.capabilities.length > 0);
-    group.sessionGrants = grants.sessionGrants
+    const nextSessionGrants = grants.sessionGrants
       .map((g) => ({
         ...g,
         grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
         capabilities: normalizeShareCapabilities(g.capabilities),
       }))
       .filter((g) => g.capabilities.length > 0);
-    group.sessionRestrictions = grants.sessionRestrictions.map((r) => ({
+    const nextSessionRestrictions = grants.sessionRestrictions.map((r) => ({
       ...r,
       restrictionId: r.restrictionId || `rs_${randomUUID().slice(0, 8)}`,
       restriction: normalizeShareSessionRestriction(r.restriction),
     }));
-    group.updatedAtMs = this.now();
     await this.#pinWriteApprovalForGrants({
-      projectGrants: group.projectGrants,
-      sessionGrants: group.sessionGrants,
-      sessionRestrictions: group.sessionRestrictions,
+      projectGrants: nextProjectGrants,
+      sessionGrants: nextSessionGrants,
+      sessionRestrictions: nextSessionRestrictions,
     });
+    const group = this.#groups.get(groupId);
+    if (!group) throw new Error("Group not found");
+    group.projectGrants = nextProjectGrants;
+    group.sessionGrants = nextSessionGrants;
+    group.sessionRestrictions = nextSessionRestrictions;
+    group.updatedAtMs = this.now();
     this.#persist();
     this.#syncMemberSockets(group.memberPersonIds);
     this.publishPeopleState();
