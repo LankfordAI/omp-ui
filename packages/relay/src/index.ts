@@ -494,6 +494,17 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
         return;
       }
       if (entry.ws.readyState === WebSocket.OPEN) {
+        if (entry.ws.bufferedAmount + chunk.length > RELAY_MAX_WS_BUFFER_BYTES) {
+          aborted = true;
+          const pending = entry.httpStreams.get(streamId);
+          if (pending) {
+            clearTimeout(pending.timer);
+            entry.httpStreams.delete(streamId);
+          }
+          rejectHttp(res, 503, "relay busy");
+          req.destroy();
+          return;
+        }
         entry.ws.send(encodeFrame(FrameType.HTTP_REQ_BODY, streamId, chunk));
       }
     });

@@ -37,6 +37,7 @@ export interface ShareRelayClientOptions {
 }
 
 const RELAY_CLIENT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const RELAY_CLIENT_MAX_HTTP_REQ_BUFFER_BYTES = 8 * 1024 * 1024;
 
 function rawDataToBuffer(data: RawData): Buffer {
   if (Buffer.isBuffer(data)) return data;
@@ -303,7 +304,16 @@ export class ShareRelayClient {
       }
       case FrameType.HTTP_REQ_BODY: {
         const req = this.httpReqs.get(streamId);
-        if (req) req.write(payload);
+        if (!req) return;
+        if (req.destroyed || req.writableLength + payload.length > RELAY_CLIENT_MAX_HTTP_REQ_BUFFER_BYTES) {
+          this.httpReqs.delete(streamId);
+          req.destroy();
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(encodeFrame(FrameType.HTTP_RES_ABORT, streamId));
+          }
+          return;
+        }
+        req.write(payload);
         return;
       }
       case FrameType.HTTP_REQ_END: {
