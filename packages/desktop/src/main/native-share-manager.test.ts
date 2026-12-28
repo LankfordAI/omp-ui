@@ -747,6 +747,7 @@ describe("shared documents host authority", () => {
       anchor: 3, head: 6, hidePresence: false,
     });
     expect(manager.sharedDocSync(auth, "tab-1", grant.docId, { sinceRevision: 1 }).cursors).toHaveLength(1);
+    manager.suspendAll();
 
     const restarted = new NativeShareManager(deps);
     expect(() => restarted.sharedDocApply(auth, "tab-1", grant.docId,

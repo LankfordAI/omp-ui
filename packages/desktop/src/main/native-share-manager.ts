@@ -399,6 +399,8 @@ export class NativeShareManager {
   readonly #sharedDocUndo = new Map<string, { undo: UndoEntry[]; redo: UndoEntry[] }>();
   #sharedDocGrantsGeneration = 1;
   #sharedDocStore: SharedDocumentStore | null = null;
+  readonly #sharedDocDirty = new Set<string>();
+  #sharedDocSaveTimer: ReturnType<typeof setTimeout> | undefined;
   #expiryTimer: ReturnType<typeof setTimeout> | null = null;
   /** True when initial load hit a non-ENOENT I/O read error; prevents clobbering an unreadable file. */
   #loadUnreadable = false;
@@ -1752,6 +1754,7 @@ export class NativeShareManager {
    * preserves persisted links/guests on disk.
    */
   suspendAll(): void {
+    this.#flushSharedDocSaves();
     this.#clearExpiryTimer();
     let hadConnected = false;
     for (const guest of this.#guests.values()) {
@@ -1768,6 +1771,7 @@ export class NativeShareManager {
 
   /** Called when Remote access transitions back to listening. */
   resumeAll(): void {
+    this.#flushSharedDocSaves();
     this.#pruneExpired();
     this.revokeIneligible();
     this.#scheduleExpiryTimer();
@@ -1776,6 +1780,9 @@ export class NativeShareManager {
 
   /** Called only when the user disables Native session sharing in Settings → Experimental. */
   clearAll(): void {
+    clearTimeout(this.#sharedDocSaveTimer);
+    this.#sharedDocSaveTimer = undefined;
+    this.#sharedDocDirty.clear();
     this.#sharedDocs.clear();
     this.#sharedDocPresence.clear();
     this.#sharedDocReceipts.clear();
@@ -3557,24 +3564,6 @@ export class NativeShareManager {
       this.#sharedDocs.set(doc.docId, doc);
     }
     store.pruneInvalid(eligible);
-    // After sessions finish registering, prune saved docs whose tabs never
-    // became resolvable, and drop them from memory as well.
-    setTimeout(() => {
-      if (!this.enabled() || this.#sharedDocStore !== store) return;
-      const liveTabs = new Set<string>();
-      for (const tabId of this.#tabGeneration.keys()) liveTabs.add(tabId);
-      for (const doc of this.#sharedDocs.values()) {
-        const status = this.deps.sessionStatus(doc.tabId);
-        if (status === "ineligible" && !liveTabs.has(doc.tabId)) {
-          this.#sharedDocs.delete(doc.docId);
-          this.#sharedDocPresence.delete(doc.docId);
-        } else {
-          liveTabs.add(doc.tabId);
-        }
-      }
-      const removed = store.pruneInvalid(liveTabs);
-      for (const docId of removed) this.#sharedDocs.delete(docId);
-    }, 10_000).unref();
     this.#sharedDocPresence.clear();
     this.#sharedDocReceipts.clear();
     this.#sharedDocUndo.clear();
@@ -3870,6 +3859,7 @@ export class NativeShareManager {
       const stack = this.#sharedDocUndo.get(undoKey) ?? { undo: [], redo: [] };
       if (!stack.undo.some((e) => e.groupId === entry.groupId)) {
         stack.undo.push(entry);
+        if (stack.undo.length > 100) stack.undo.splice(0, stack.undo.length - 100);
         stack.redo = [];
       }
       this.#sharedDocUndo.set(undoKey, stack);
@@ -3880,7 +3870,7 @@ export class NativeShareManager {
     doc.hash = sharedDocHash(doc.epoch, doc.revision, doc.text);
     doc.updatedBy = author;
     doc.updatedAtMs = this.now();
-    this.#sharedDocStore?.save(doc);
+    this.#queueSharedDocSave(doc);
     const ack: SharedDocAck = {
       docId,
       epoch: doc.epoch,
@@ -3933,9 +3923,31 @@ export class NativeShareManager {
     doc.hash = sharedDocHash(doc.epoch, doc.revision, doc.text);
     doc.updatedBy = author;
     doc.updatedAtMs = this.now();
-    this.#sharedDocStore?.save(doc);
+    this.#queueSharedDocSave(doc);
     this.deps.onSharedDocChanged?.(tabId, docId, doc.epoch, doc.revision);
     return { docId, epoch: doc.epoch, revision: doc.revision, appliedOpIds: [], text: doc.text, hash: doc.hash };
+  }
+
+  #queueSharedDocSave(doc: StoredSharedDoc): void {
+    if (this.#sharedDocStore === null) return;
+    this.#sharedDocDirty.add(doc.docId);
+    if (this.#sharedDocSaveTimer !== undefined) return;
+    this.#sharedDocSaveTimer = setTimeout(() => {
+      this.#sharedDocSaveTimer = undefined;
+      this.#flushSharedDocSaves();
+    }, 250);
+  }
+
+  #flushSharedDocSaves(): void {
+    clearTimeout(this.#sharedDocSaveTimer);
+    this.#sharedDocSaveTimer = undefined;
+    const store = this.#sharedDocStore;
+    if (store === null) return;
+    for (const docId of this.#sharedDocDirty) {
+      const doc = this.#sharedDocs.get(docId);
+      if (doc) store.save(doc);
+    }
+    this.#sharedDocDirty.clear();
   }
 
   setSharedDocPresence(
