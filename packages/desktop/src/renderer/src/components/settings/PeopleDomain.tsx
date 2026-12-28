@@ -71,6 +71,10 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupDesc, setNewGroupDesc] = useState("");
+  const [confirmAction, setConfirmAction] = useState<{
+    kind: "revoke-person" | "delete-person" | "delete-group";
+    id: string;
+  } | null>(null);
 
   const allProjects = useMemo(() => {
     const out: Array<{ projectCwd: string; instanceId: string | null; projectName: string }> = [];
@@ -269,13 +273,35 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                       <div className="text-[11px] text-[var(--color-ink-muted)]">{group.description}</div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void deleteGroup(group.groupId)}
-                    className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
-                  >
-                    Delete
-                  </button>
+                  {confirmAction?.kind === "delete-group" && confirmAction.id === group.groupId ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmAction(null);
+                          void deleteGroup(group.groupId);
+                        }}
+                        className="rounded bg-rose-600 px-2 py-1 text-[11px] font-medium text-white"
+                      >
+                        Confirm delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAction(null)}
+                        className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-ink-muted)]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction({ kind: "delete-group", id: group.groupId })}
+                      className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
 
                 <div>
@@ -536,20 +562,64 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                 >
                   Rotate credentials
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void revokePersonAccess(selectedPerson.personId)}
-                  className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
-                >
-                  Revoke access
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void deletePerson(selectedPerson.personId)}
-                  className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
-                >
-                  Delete
-                </button>
+                {confirmAction?.kind === "revoke-person" && confirmAction.id === selectedPerson.personId ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmAction(null);
+                        void revokePersonAccess(selectedPerson.personId);
+                      }}
+                      className="rounded bg-rose-600 px-2 py-1 text-[11px] font-medium text-white"
+                    >
+                      Confirm revoke
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction(null)}
+                      className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-ink-muted)]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction({ kind: "revoke-person", id: selectedPerson.personId })}
+                    className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
+                  >
+                    Revoke access
+                  </button>
+                )}
+                {confirmAction?.kind === "delete-person" && confirmAction.id === selectedPerson.personId ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmAction(null);
+                        void deletePerson(selectedPerson.personId);
+                      }}
+                      className="rounded bg-rose-600 px-2 py-1 text-[11px] font-medium text-white"
+                    >
+                      Confirm delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction(null)}
+                      className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-[var(--color-ink-muted)]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction({ kind: "delete-person", id: selectedPerson.personId })}
+                    className="rounded border border-[var(--color-border)] px-2 py-1 text-[11px] text-rose-400 hover:bg-rose-500/10"
+                  >
+                    Delete
+                  </button>
+                )}
               </div>
             </div>
 

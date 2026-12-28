@@ -2459,8 +2459,11 @@ export const sharePersonCreateInputCodec: ArgCodec<SharePersonCreateInput> = {
       out.defaultPreset = decodeRolePreset(value.defaultPreset, `${path}.defaultPreset`);
     }
     if (value.expiresAtMs !== undefined) {
-      if (value.expiresAtMs !== null && (typeof value.expiresAtMs !== "number" || !Number.isFinite(value.expiresAtMs))) {
-        return fail(`${path}.expiresAtMs`, "number or null");
+      if (
+        value.expiresAtMs !== null &&
+        (typeof value.expiresAtMs !== "number" || !Number.isFinite(value.expiresAtMs) || value.expiresAtMs <= 0)
+      ) {
+        return fail(`${path}.expiresAtMs`, "positive number or null");
       }
       out.expiresAtMs = value.expiresAtMs;
     }
@@ -2506,8 +2509,11 @@ export const sharePersonUpdateInputCodec: ArgCodec<SharePersonUpdateInput> = {
       out.defaultPreset = decodeRolePreset(value.defaultPreset, `${path}.defaultPreset`);
     }
     if (value.expiresAtMs !== undefined) {
-      if (value.expiresAtMs !== null && (typeof value.expiresAtMs !== "number" || !Number.isFinite(value.expiresAtMs))) {
-        return fail(`${path}.expiresAtMs`, "number or null");
+      if (
+        value.expiresAtMs !== null &&
+        (typeof value.expiresAtMs !== "number" || !Number.isFinite(value.expiresAtMs) || value.expiresAtMs <= 0)
+      ) {
+        return fail(`${path}.expiresAtMs`, "positive number or null");
       }
       out.expiresAtMs = value.expiresAtMs;
     }

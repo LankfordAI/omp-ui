@@ -51,6 +51,19 @@ function makeDeps(storeFile: string, catalog: ShareAccessCatalog) {
       refreshedMembers.push({ personId, auth: resolveForDevice("probe") });
     },
     refreshGuestRole: vi.fn(),
+    resolveProject: (projectCwd, instanceId) => {
+      const proj = catalog.projects.find((p) => p.projectCwd === projectCwd && p.instanceId === instanceId);
+      if (!proj) return null;
+      return {
+        projectCwd: proj.projectCwd,
+        instanceId: proj.instanceId,
+        projectName: proj.projectName,
+        projectKey: makeShareProjectKey(proj.projectCwd, proj.instanceId),
+        liveEligibleTabIds: catalog.sessions
+          .filter((s) => s.projectCwd === projectCwd && s.instanceId === instanceId && s.eligible)
+          .map((s) => s.tabId),
+      };
+    },
     listAllEligibleCatalog: () => catalog,
     publishState: vi.fn(),
     publishPresence: vi.fn(),
@@ -221,5 +234,64 @@ describe("NativeShareManager: Named Membership, Groups, Persistence & Lifecycle"
     expect(
       mgr2.claimApprovedMemberDevice({ requestId: r3.requestId, pollSecret: r3.pollSecret }).status,
     ).toBe("expired");
+  });
+
+  it("rejects past expiresAtMs, propagates pinWriteApproval failures, and caches member snapshots across repeated token lookups", async () => {
+    const dir = makeTempDir();
+    tempDirs.push(dir);
+    const storeFile = path.join(dir, "native-shares.json");
+    const catalog: ShareAccessCatalog = {
+      projects: [{ projectCwd: "/proj/alpha", instanceId: null, projectName: "Alpha" }],
+      sessions: [
+        { tabId: "t1", projectCwd: "/proj/alpha", instanceId: null, projectName: "Alpha", title: "Alpha 1", eligible: true },
+      ],
+    };
+    const { deps } = makeDeps(storeFile, catalog);
+    const listSpy = vi.fn(() => catalog);
+    deps.listAllEligibleCatalog = listSpy;
+    deps.needsWriteApprovalPin = () => true;
+    deps.pinWriteApproval = vi.fn(async () => {
+      throw new Error("pin failed");
+    });
+
+    const mgr = new NativeShareManager(deps);
+    await expect(
+      mgr.createPerson({ displayName: "Past User", expiresAtMs: Date.now() - 1000 }),
+    ).rejects.toThrow("Expiration time must be in the future");
+
+    const p = await mgr.createPerson({ displayName: "Pin Test" });
+    expect(() => mgr.updatePerson(p.personId, { expiresAtMs: Date.now() - 500 })).toThrow(
+      "Expiration time must be in the future",
+    );
+
+    await expect(
+      mgr.setPersonGrants(p.personId, {
+        projectGrants: [{ grantId: "g1", projectCwd: "/proj/alpha", instanceId: null, capabilities: ["view", "participate"] }],
+        sessionGrants: [],
+        sessionRestrictions: [],
+      }),
+    ).rejects.toThrow("pin failed");
+
+    // Enroll and verify resolveMemberToken reuses the cached snapshot instead of scanning the catalog every time
+    deps.needsWriteApprovalPin = () => false;
+    const inv = mgr.issuePersonInvite(p.personId, { requireApproval: false });
+    const secret = inv.url!.split("#")[1]!;
+    const redeemed = mgr.redeemMemberInvite({
+      inviteId: inv.inviteId,
+      secret,
+      deviceLabel: "Laptop",
+      origin: "https://share.example.com",
+      userAgent: "Chrome",
+      remoteAddress: "127.0.0.1",
+    });
+    expect(redeemed.status).toBe("active");
+    if (redeemed.status !== "active") throw new Error("expected active");
+
+    listSpy.mockClear();
+    expect(mgr.resolveMemberToken(redeemed.token)).not.toBeNull();
+    expect(mgr.resolveMemberToken(redeemed.token)).not.toBeNull();
+    expect(mgr.resolveMemberToken(redeemed.token)).not.toBeNull();
+    // Already warmed during redeem -> 0 extra catalog scans on repeated lookups within cache window
+    expect(listSpy.mock.calls.length).toBeLessThanOrEqual(1);
   });
 });

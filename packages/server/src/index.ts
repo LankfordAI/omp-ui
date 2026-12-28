@@ -2558,19 +2558,21 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             }
             wsAuthContext.set(ws, next);
             updated.push({ ws, auth: next });
-            // Tear down any pane subscriptions for tabs this member can no longer access.
+            // Tear down any pane subscriptions owned by this socket for tabs this member can no longer access.
             if (nativeShare?.isEligibleSession) {
               for (const pair of pairs.values()) {
                 if (pair.reliable !== ws) continue;
-                for (const [subKey, viewers] of pair.subscriptions) {
-                  const tabId = subKey.includes("\u0000") ? subKey.slice(subKey.indexOf("\u0000") + 1) : subKey;
+                for (const [subKey, viewers] of [...pair.subscriptions.entries()]) {
+                  const pane = PANE_FRAME_CHANNELS.find((row) => subKey.startsWith(`${row.frame}\u0000`));
+                  if (!pane) continue;
+                  const tabId = subKey.slice(pane.frame.length + 1);
                   if (!guestCanAccessTab(next, tabId, nativeShare.isEligibleSession)) {
                     for (const clientId of viewers) {
-                      for (const pane of PANE_FRAME_CHANNELS) {
-                        releaseUpstream(pane.subscribe, tabId, clientId);
-                      }
+                      releaseUpstream(pane.subscribe, tabId, clientId);
                     }
                     pair.subscriptions.delete(subKey);
+                    pair.pending.delete(subKey);
+                    if (pair.inFlight?.key === subKey) pair.replayInFlight = false;
                   }
                 }
               }

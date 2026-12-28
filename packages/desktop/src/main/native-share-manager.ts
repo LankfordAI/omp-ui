@@ -51,6 +51,7 @@ import {
   normalizeShareSessionRestriction,
   resolvePersonEffectiveAccess,
   type MemberCredentialType,
+  type MemberServerGrantSnapshot,
   type ShareAccessCatalog,
   type ShareGrantsPatch,
   type ShareGroupCreateInput,
@@ -327,6 +328,10 @@ export class NativeShareManager {
   });
   #requireApprovalByDefault = false;
   #memberAuthVersion = 1;
+  readonly #memberSnapshotCache = new Map<
+    string,
+    { authVersion: number; cachedAtMs: number; snapshot: MemberServerGrantSnapshot }
+  >();
 
   constructor(private readonly deps: NativeShareManagerDeps) {
     if (deps.storeFile) {
@@ -1794,14 +1799,12 @@ export class NativeShareManager {
     }
     // Deduplicate connected member devices by personId
     const seenPersons = new Set<string>();
-    const catalog = this.#catalog();
-    const allGroups = Array.from(this.#groups.values());
     for (const [gId, conn] of this.#connectedMemberDevices) {
       if (conn.viewedTabId !== tabId || seenPersons.has(conn.personId)) continue;
       const person = this.#people.get(conn.personId);
       if (!person || person.status !== "active") continue;
       if (person.expiresAtMs !== null && person.expiresAtMs <= now) continue;
-      const { snapshot } = resolvePersonEffectiveAccess(person, allGroups, catalog, now);
+      const snapshot = this.#getMemberSnapshot(person, now);
       const sessionInfo = this.deps.sessionEligibility(tabId);
       const override = Object.prototype.hasOwnProperty.call(snapshot.sessionOverrides, tabId)
         ? snapshot.sessionOverrides[tabId]!.capabilities
@@ -1833,6 +1836,29 @@ export class NativeShareManager {
     return this.deps.listAllEligibleCatalog?.() ?? { projects: [], sessions: [] };
   }
 
+  #getMemberSnapshot(person: PersistedSharePerson, now: number): MemberServerGrantSnapshot {
+    const cached = this.#memberSnapshotCache.get(person.personId);
+    if (
+      cached !== undefined &&
+      cached.authVersion === this.#memberAuthVersion &&
+      now - cached.cachedAtMs < 2000
+    ) {
+      return cached.snapshot;
+    }
+    const { snapshot } = resolvePersonEffectiveAccess(
+      person,
+      Array.from(this.#groups.values()),
+      this.#catalog(),
+      now,
+    );
+    this.#memberSnapshotCache.set(person.personId, {
+      authVersion: this.#memberAuthVersion,
+      cachedAtMs: now,
+      snapshot,
+    });
+    return snapshot;
+  }
+
   #buildMemberAuth(person: PersistedSharePerson, device: PersistedMemberDevice, tokenHashHex: string): NativeShareGuestAuth | null {
     const now = this.now();
     if (!this.deps.enabled()) return null;
@@ -1840,12 +1866,7 @@ export class NativeShareManager {
     if (person.expiresAtMs !== null && person.expiresAtMs <= now) return null;
     if (device.status !== "active" || device.credentialEpoch !== person.credentialEpoch) return null;
 
-    const { snapshot } = resolvePersonEffectiveAccess(
-      person,
-      Array.from(this.#groups.values()),
-      this.#catalog(),
-      now,
-    );
+    const snapshot = this.#getMemberSnapshot(person, now);
     const hasAnyParticipate =
       Object.values(snapshot.projects).some((p) => p.capabilities.includes("participate")) ||
       Object.values(snapshot.sessionOverrides).some((s) => s.capabilities.includes("participate"));
@@ -1998,6 +2019,7 @@ export class NativeShareManager {
 
   #syncMemberSockets(personIds: Iterable<string>): void {
     this.#memberAuthVersion += 1;
+    this.#memberSnapshotCache.clear();
     for (const personId of personIds) {
       const person = this.#people.get(personId);
       if (!person || person.status !== "active" || (person.expiresAtMs !== null && person.expiresAtMs <= this.now())) {
@@ -2031,7 +2053,7 @@ export class NativeShareManager {
     }
     for (const tabId of tabIds) {
       if (this.deps.needsWriteApprovalPin(tabId)) {
-        await this.deps.pinWriteApproval(tabId).catch(() => {});
+        await this.deps.pinWriteApproval(tabId);
       }
     }
   }
@@ -2048,6 +2070,9 @@ export class NativeShareManager {
     const displayName = parseGuestDisplayName(input.displayName);
     if (!displayName) throw new Error("Invalid display name");
     const now = this.now();
+    if (input.expiresAtMs !== undefined && input.expiresAtMs !== null && input.expiresAtMs <= now) {
+      throw new Error("Expiration time must be in the future");
+    }
     const personId = `per_${randomBytes(16).toString("hex")}`;
     const projectGrants = (input.projectGrants ?? []).map((g) => ({
       ...g,
@@ -2107,7 +2132,12 @@ export class NativeShareManager {
     }
     if (patch.note !== undefined) person.note = patch.note.slice(0, 256);
     if (patch.defaultPreset !== undefined) person.defaultPreset = patch.defaultPreset;
-    if (patch.expiresAtMs !== undefined) person.expiresAtMs = patch.expiresAtMs;
+    if (patch.expiresAtMs !== undefined) {
+      if (patch.expiresAtMs !== null && patch.expiresAtMs <= this.now()) {
+        throw new Error("Expiration time must be in the future");
+      }
+      person.expiresAtMs = patch.expiresAtMs;
+    }
     person.updatedAtMs = this.now();
     this.#persist();
     this.#syncMemberSockets([personId]);

@@ -1,6 +1,7 @@
 import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
 import { effectiveGuestViewRole, type NativeSharePresenceEntry } from "@omp-ui/core/native-share";
+import type { ProjectGroup } from "@omp-ui/core/types";
 import { backend } from "./backend";
 import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
@@ -46,6 +47,7 @@ const HINTS: [action: KeybindingActionId, what: string][] = [
 /** Stable fallback so the selector never hands App a fresh array before state lands. */
 const EMPTY_FLEET_TERMINALS: FleetTerminalRecord[] = [];
 const EMPTY_PRESENCE: NativeSharePresenceEntry[] = [];
+const EMPTY_PROJECTS: ProjectGroup[] = [];
 
 /**
  * React.lazy that stops suspending once its chunk has loaded. A plain lazy
@@ -359,7 +361,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const guestSession = guest!;
   const isMemberScope = guestSession.scopeKind === "member";
   const isProjectScope = guestSession.scopeKind === "project" || isMemberScope;
-  const allProjects = useStore((s) => s.state?.projects ?? []);
+  const allProjects = useStore((s) => s.state?.projects ?? EMPTY_PROJECTS);
   const projectSessions = useMemo(
     () => allProjects.flatMap((g) => g.sessions),
     [allProjects],
