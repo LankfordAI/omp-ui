@@ -163,6 +163,7 @@ export interface CleanSurfaceReply {
 export type CleanExchangeBlock =
   | { kind: "work"; key: string; work: CleanExchangeWork; isWorking: boolean }
   | { kind: "pinned"; key: string; row: TranscriptRowEntry }
+  | { kind: "irc"; key: string; rows: readonly TranscriptRowEntry[] }
   | { kind: "surfaceReplies"; key: string; entry: CleanToolRepliesEntry }
   | { kind: "reply"; key: string; reply: CleanSurfaceReply };
 
@@ -250,6 +251,9 @@ function isPinnedItem(
         item.costCap === true ||
         item.path !== undefined
       );
+    case "irc":
+      // Agent-to-agent IRC messages collapse into one disclosure per run.
+      return false;
     case "plan":
     case "command":
     case "shell":
@@ -258,7 +262,6 @@ function isPinnedItem(
     case "planReviewWake":
     case "agentAdvice":
     case "asyncNotify":
-    case "irc":
     case "btwInject":
     case "advisory":
       return true;
@@ -972,6 +975,8 @@ export function buildCleanExchanges({
     let pendingEntries: CleanWorkEntry[] = [];
     let pendingContainedIds = new Set<string>();
     let pendingSurfaceReplies: CleanToolRepliesEntry[] = [];
+    let pendingIrcRows: TranscriptRowEntry[] = [];
+    let pendingIrcKey: string | null = null;
     let hasSubstantiveWorkRow = false;
     let phaseLastAssistantInterrupted = false;
     let phaseAnchorKey = exchangeKey;
@@ -998,7 +1003,18 @@ export function buildCleanExchanges({
       currentTurn = null;
     };
 
-    const flushPhase = (phaseIsWorking: boolean, closedByReply: boolean) => {
+    const flushIrc = () => {
+      if (pendingIrcRows.length === 0) return;
+      blocks.push({
+        kind: "irc",
+        key: `irc:${pendingIrcKey ?? exchangeKey}`,
+        rows: pendingIrcRows,
+      });
+      pendingIrcRows = [];
+      pendingIrcKey = null;
+    };
+
+    const flushWork = (phaseIsWorking: boolean, closedByReply: boolean) => {
       flushCurrentTurn();
       let phaseBucket: FullPhaseBucket | undefined;
       for (const id of pendingContainedIds) {
@@ -1046,6 +1062,7 @@ export function buildCleanExchanges({
           isWorking: phaseIsWorking,
         });
       }
+      flushIrc();
       for (const entry of pendingSurfaceReplies) {
         blocks.push({ kind: "surfaceReplies", key: `${entry.itemId}:replies`, entry });
       }
@@ -1056,11 +1073,20 @@ export function buildCleanExchanges({
       phaseLastAssistantInterrupted = false;
     };
 
+    const flushPhase = (phaseIsWorking: boolean, closedByReply: boolean) => {
+      flushIrc();
+      flushWork(phaseIsWorking, closedByReply);
+    };
+
     // 2. Classify every non-user row in original transcript order and emit
     //    chronological blocks, flushing work phases at every surface reply or
     //    pinned signal.
     for (let i = 0; i < nonUserRows.length; i += 1) {
       const row = nonUserRows[i]!;
+      // A buffered IRC run ends where work resumes: emit it before the work.
+      if (pendingIrcRows.length > 0 && row.item.kind !== "irc" && !isPinnedRow(row, replyWrites, councilWaves, pinnedToolItemId)) {
+        flushIrc();
+      }
       if (surfaceReplyIndices.has(i)) {
         flushCurrentTurn();
         const replyItem = row.item as AssistantItem;
@@ -1078,6 +1104,7 @@ export function buildCleanExchanges({
           hasSubstantiveWorkRow = true;
         }
         flushPhase(false, true);
+        flushIrc();
         blocks.push({
           kind: "reply",
           key: replyItem.id,
@@ -1105,6 +1132,16 @@ export function buildCleanExchanges({
         blocks.push({ kind: "pinned", key: row.item.id, row });
         phaseAnchorKey = `${row.item.id}:work`;
         phaseStartedAtFallbackMs = itemTimestamp(row.item);
+        continue;
+      }
+
+      if (row.group === undefined && row.item.kind === "irc") {
+        if (pendingIrcRows.length === 0 && hasSubstantiveWorkRow) {
+          flushWork(false, false);
+        }
+        flushCurrentTurn();
+        if (pendingIrcRows.length === 0) pendingIrcKey = row.item.id;
+        pendingIrcRows.push(row);
         continue;
       }
 
@@ -1163,7 +1200,8 @@ export function buildCleanExchanges({
       lastBlock?.kind === "reply" && lastBlock.reply.item.streaming === true;
     const trailingPhaseWorking =
       isWorking && !endsOnRunningPinnedTool && !endsOnStreamingReply;
-    flushPhase(trailingPhaseWorking, false);
+    flushWork(trailingPhaseWorking, false);
+    flushIrc();
 
     // 3. Attach the matching ExchangeChanges rollup.
     let changes: ExchangeChanges | undefined;
@@ -1347,6 +1385,12 @@ function sameBlock(a: CleanExchangeBlock, b: CleanExchangeBlock): boolean {
       return b.kind === "work" && a.isWorking === b.isWorking && sameWork(a.work, b.work);
     case "pinned":
       return b.kind === "pinned" && sameTranscriptRowEntry(a.row, b.row);
+    case "irc":
+      if (b.kind !== "irc" || a.rows.length !== b.rows.length) return false;
+      for (let i = 0; i < a.rows.length; i += 1) {
+        if (!sameTranscriptRowEntry(a.rows[i]!, b.rows[i]!)) return false;
+      }
+      return true;
     case "surfaceReplies":
       return b.kind === "surfaceReplies" && sameSurfaceRepliesEntry(a.entry, b.entry);
     case "reply":

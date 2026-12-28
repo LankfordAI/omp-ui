@@ -38,9 +38,10 @@ function surfaceReplies(ex: CleanExchange): CleanToolRepliesEntry[] {
     .filter((b): b is Extract<(typeof ex.blocks)[number], { kind: "surfaceReplies" }> => b.kind === "surfaceReplies")
     .map((b) => b.entry);
 }
+
 import { buildCouncilWaves } from "./council-waves";
 import { summarizeExchanges } from "./exchange-changes";
-import type { AssistantItem, RenderItem, ToolItem, UserItem } from "./transcript";
+import type { AssistantItem, IrcItem, RenderItem, ToolItem, UserItem } from "./transcript";
 
 function user(id: string, text: string, timestamp?: number): UserItem {
   return { kind: "user", id, text, ...(timestamp !== undefined ? { timestamp } : {}) };
@@ -77,6 +78,16 @@ function tool(
     status: "done",
     ...extra,
   };
+}
+
+function irc(id: string, from: string, text: string): IrcItem {
+  return { kind: "irc", id, from, text };
+}
+
+function ircBlocks(ex: CleanExchange): Array<Extract<CleanExchange["blocks"][number], { kind: "irc" }>> {
+  return ex.blocks.filter(
+    (b): b is Extract<CleanExchange["blocks"][number], { kind: "irc" }> => b.kind === "irc",
+  );
 }
 
 function simpleRuns(items: RenderItem[]): TranscriptRun[] {
@@ -1519,5 +1530,122 @@ describe("completed assistant replies preserved across continuations (issue #187
     expect(nextUi).toBe(prevUi);
     expect(prevReply).toBeDefined();
     expect(nextReply).toBe(prevReply);
+  });
+
+  describe("agent-to-agent IRC rows", () => {
+    function build(items: RenderItem[], turnActive = false): CleanExchange[] {
+      return buildCleanExchanges({
+        items,
+        runs: simpleRuns(items),
+        nestedItems: new Map(),
+        exchangeChanges: new Map(),
+        exchangeAnchors: anchorsFor(items),
+        turnActive,
+        replyWrites: true,
+        narrationEnabled: false,
+        toolCardFollows: new Set(),
+      });
+    }
+
+    it("groups a run of IRC rows into one irc block, never pinned or work", () => {
+      const items: RenderItem[] = [
+        user("u1", "Coordinate", 1_000),
+        tool("t1", "read", { path: "a.ts" }, { timestamp: 2_000 }),
+        irc("i1", "Channels", "channels done"),
+        irc("i2", "Composer", "composer done"),
+        irc("i3", "Pane", "pane done"),
+        tool("t2", "read", { path: "b.ts" }, { timestamp: 3_000 }),
+        assistant("a1", "All done.", { timestamp: 4_000 }),
+      ];
+
+      const ex = build(items)[0]!;
+      const blocks = ircBlocks(ex);
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]!.key).toBe("irc:i1");
+      expect(blocks[0]!.rows.map((r) => r.item.id)).toEqual(["i1", "i2", "i3"]);
+      expect(pinnedRows(ex).map((r) => r.item.id)).not.toContain("i1");
+      expect(ex.blocks.findIndex((b) => b.kind === "irc")).toBeGreaterThan(
+        ex.blocks.findIndex((b) => b.kind === "work" && b.work.containedIds.has("t1")),
+      );
+      expect(ex.blocks.findIndex((b) => b.kind === "irc")).toBeLessThan(
+        ex.blocks.findIndex((b) => b.kind === "work" && b.work.containedIds.has("t2")),
+      );
+      for (const work of workBlocks(ex)) {
+        for (const id of ["i1", "i2", "i3"]) {
+          expect(work.work.containedIds.has(id)).toBe(false);
+        }
+      }
+    });
+
+    it("splits IRC runs around a pinned card and a surface reply in chronological order", () => {
+      const ui = tool("ui1", HTML_ARTIFACT_TOOL_NAME, { title: "Chart", html: "<div>hi</div>" });
+      const items: RenderItem[] = [
+        user("u1", "Coordinate", 1_000),
+        irc("i1", "Channels", "one"),
+        irc("i2", "Composer", "two"),
+        ui,
+        irc("i3", "Pane", "three"),
+        assistant("a1", "Interim.", { stopReason: "stop", timestamp: 2_000 }),
+        irc("i4", "Core", "four"),
+        assistant("a2", "Final.", { stopReason: "stop", timestamp: 3_000 }),
+      ];
+
+      const ex = build(items)[0]!;
+      const kinds = ex.blocks.map((b) => b.kind);
+      expect(ircBlocks(ex).map((b) => b.rows.map((r) => r.item.id))).toEqual([
+        ["i1", "i2"],
+        ["i3"],
+        ["i4"],
+      ]);
+      expect(kinds.indexOf("irc")).toBeLessThan(kinds.indexOf("pinned"));
+      expect(kinds.lastIndexOf("irc")).toBeGreaterThan(kinds.indexOf("pinned"));
+      expect(kinds.indexOf("reply")).toBeGreaterThan(kinds.indexOf("pinned"));
+      expect(ircBlocks(ex)[1]!.rows[0]!.item.id).toBe("i3");
+      expect(pinnedRows(ex).map((r) => r.item.id)).toEqual(["ui1"]);
+    });
+
+    it("emits a trailing IRC run with no following reply", () => {
+      const items: RenderItem[] = [
+        user("u1", "Coordinate", 1_000),
+        assistant("a1", "Starting.", { timestamp: 2_000 }),
+        tool("t1", "read", { path: "a.ts" }, { timestamp: 3_000 }),
+        irc("i1", "Channels", "one"),
+        irc("i2", "Pane", "two"),
+      ];
+      const ex = build(items, true)[0]!;
+      expect(ex.blocks.at(-1)?.kind).toBe("irc");
+      expect(ircBlocks(ex)[0]!.rows.map((r) => r.item.id)).toEqual(["i1", "i2"]);
+    });
+
+    it("preserves irc block identity on unrelated item changes and replaces it when a row is appended", () => {
+      const base: RenderItem[] = [
+        user("u1", "Coordinate", 1_000),
+        irc("i1", "Channels", "one"),
+        irc("i2", "Composer", "two"),
+        assistant("a1", "Older.", { stopReason: "stop", timestamp: 2_000 }),
+        user("u2", "Follow up", 3_000),
+        assistant("a2", "Working...", { streaming: true, timestamp: 4_000 }),
+      ];
+      const prev = build(base, true);
+      const churned: RenderItem[] = [
+        ...base.slice(0, 5),
+        assistant("a2", "Working... more", { streaming: true, timestamp: 4_500 }),
+      ];
+      const same = reconcileCleanExchanges(prev, build(churned, true));
+      const prevIrc = ircBlocks(prev[0]!)[0]!;
+      const sameIrc = ircBlocks(same[0]!)[0]!;
+      expect(sameIrc).toBe(prevIrc);
+
+      const appended: RenderItem[] = [
+        ...churned.slice(0, 3),
+        irc("i3", "Pane", "three"),
+        ...churned.slice(3),
+      ];
+      const next = reconcileCleanExchanges(prev, build(appended, true));
+      const nextIrc = ircBlocks(next[0]!)[0]!;
+      expect(nextIrc).not.toBe(prevIrc);
+      expect(nextIrc.rows.map((r) => r.item.id)).toEqual(["i1", "i2", "i3"]);
+      expect(nextIrc.key).toBe("irc:i1");
+    });
   });
 });

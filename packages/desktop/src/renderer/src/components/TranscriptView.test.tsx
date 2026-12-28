@@ -3637,6 +3637,139 @@ describe("Clean native transcript style (issue #1487)", () => {
     act(() => root.unmount());
   });
 
+  it("collapses agent-to-agent IRC messages into one closed disclosure in Clean mode", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Coordinate the agents", timestamp: 1_000 },
+      { kind: "irc", id: "i1", from: "Channels", text: "channel work finished" },
+      { kind: "irc", id: "i2", from: "Composer", text: "composer work finished" },
+      { kind: "irc", id: "i3", from: "Pane", text: "pane work finished" },
+      assistant("a1", "Everything is done."),
+    ];
+    const { el, root } = render(items);
+
+    const trigger = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("3 agent messages"),
+    );
+    expect(trigger).toBeDefined();
+    expect(trigger!.getAttribute("aria-expanded")).toBe("false");
+    expect(el.textContent).not.toContain("Channels");
+    expect(el.textContent).not.toContain("Composer");
+    expect(el.textContent).not.toContain("Pane");
+    expect(el.querySelector('[data-item-id="i1"]')).toBeNull();
+
+    click(trigger!);
+    expect(trigger!.getAttribute("aria-expanded")).toBe("true");
+    for (const [id, from, text] of [
+      ["i1", "Channels", "channel work finished"],
+      ["i2", "Composer", "composer work finished"],
+      ["i3", "Pane", "pane work finished"],
+    ]) {
+      const row = el.querySelector<HTMLElement>(`[data-item-id="${id}"]`);
+      expect(row).not.toBeNull();
+      expect(row!.textContent).toContain(from);
+      expect(row!.textContent).toContain(text);
+    }
+    act(() => root.unmount());
+  });
+
+  it("uses the singular label for one IRC message", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Check", timestamp: 1_000 },
+      { kind: "irc", id: "i1", from: "Core", text: "checking" },
+      assistant("a1", "Done."),
+    ];
+    const { el, root } = render(items);
+    const trigger = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("1 agent message"),
+    );
+    expect(trigger).toBeDefined();
+    expect(trigger!.textContent).not.toContain("1 agent messages");
+    expect(trigger!.getAttribute("aria-expanded")).toBe("false");
+    act(() => root.unmount());
+  });
+
+  it("auto-opens the IRC disclosure synchronously on reveal and find", async () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Coordinate", timestamp: 1_000 },
+      { kind: "irc", id: "i1", from: "Channels", text: "channel work finished" },
+      { kind: "irc", id: "i2", from: "Composer", text: "composer work finished" },
+      assistant("a1", "Done."),
+    ];
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    try {
+      const revealEl = document.createElement("div");
+      document.body.appendChild(revealEl);
+      const revealRoot = createRoot(revealEl);
+      act(() => {
+        revealRoot.render(<TranscriptView items={items} tabId="tab-irc-reveal" />);
+      });
+      await act(async () => {
+        requestTranscriptReveal("tab-irc-reveal", "i2");
+      });
+      const revealTrigger = [...revealEl.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("2 agent messages"),
+      );
+      expect(revealTrigger?.getAttribute("aria-expanded")).toBe("true");
+      expect(revealEl.querySelector('[data-item-id="i2"]')?.textContent).toContain("composer work finished");
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+      act(() => revealRoot.unmount());
+      revealEl.remove();
+
+      const findEl = document.createElement("div");
+      document.body.appendChild(findEl);
+      const findRoot = createRoot(findEl);
+      act(() => {
+        findRoot.render(
+          <TranscriptView items={items} find={{ ids: ["i1"], activeId: "i1", nonce: 1 }} />,
+        );
+      });
+      const findTrigger = [...findEl.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("2 agent messages"),
+      );
+      expect(findTrigger?.getAttribute("aria-expanded")).toBe("true");
+      expect(findEl.querySelector('[data-item-id="i1"]')?.textContent).toContain("channel work finished");
+      act(() => findRoot.unmount());
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
+  it("marks a collapsed IRC disclosure when a hidden row has a find hit", () => {
+    applyTranscriptStyle("clean");
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "Coordinate", timestamp: 1_000 },
+      { kind: "irc", id: "i1", from: "Channels", text: "channel work finished" },
+      { kind: "irc", id: "i2", from: "Composer", text: "composer work finished" },
+      assistant("a1", "Done."),
+    ];
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      const el = document.createElement("div");
+      document.body.appendChild(el);
+      const root = createRoot(el);
+      act(() => {
+        root.render(
+          <TranscriptView items={items} find={{ ids: ["i1"], activeId: "a1", nonce: 1 }} />,
+        );
+      });
+      const trigger = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+        b.textContent?.includes("2 agent messages"),
+      );
+      expect(trigger?.getAttribute("aria-expanded")).toBe("false");
+      expect(trigger?.className).toContain("find-hit");
+      expect(trigger?.className).not.toContain("find-hit-active");
+      act(() => root.unmount());
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
+  });
+
   it("leaves Detailed mode completely unchanged with speaker labels and expanded cards", () => {
     applyTranscriptStyle("detailed");
     const { el, root } = render(multiStepItems());

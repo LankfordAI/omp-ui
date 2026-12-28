@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { extractPersonMentions } from "@omp-ui/core/native-share";
 import { lookupStepSummary } from "@omp-ui/core/step-summaries";
@@ -134,6 +135,7 @@ import { ScheduledPromptCard } from "./ScheduledPromptCard";
 import {
   canAnimateTransitions,
   Chip,
+  Collapsible,
   CopyButton,
   Disclosure,
   IconPencil,
@@ -1434,6 +1436,78 @@ function IrcLine({ item }: { item: IrcItem }) {
     </div>
   );
 }
+
+/** One closed-by-default disclosure for a run of agent-to-agent IRC messages. */
+const IrcMessagesDisclosure = memo(function IrcMessagesDisclosure({
+  rows,
+  renderRow,
+  findActiveId,
+  findNonce,
+  revealId,
+  revealSeq,
+  findClassById,
+}: {
+  rows: readonly TranscriptRowEntry[];
+  renderRow: (row: TranscriptRowEntry, index: number) => ReactNode;
+  findActiveId?: string;
+  findNonce?: number;
+  revealId?: string;
+  revealSeq?: number;
+  findClassById: ReadonlyMap<string, string> | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const ids = new Set(rows.map((r) => r.item.id));
+  const jumpKey =
+    (findActiveId !== undefined && ids.has(findActiveId)
+      ? `f:${findActiveId}#${findNonce ?? 0}`
+      : undefined) ??
+    (revealId !== undefined && ids.has(revealId)
+      ? `r:${revealId}#${revealSeq ?? 0}`
+      : undefined);
+
+  // Synchronous auto-open during render so Collapsible mounts the target row
+  // before TranscriptView's reveal effect queries `[data-item-id]`.
+  const [forcedKey, setForcedKey] = useState<string | undefined>(undefined);
+  if (jumpKey !== forcedKey) {
+    setForcedKey(jumpKey);
+    if (jumpKey !== undefined) setOpen(true);
+  }
+
+  let collapsedFindClass: string | undefined;
+  if (!open && findClassById !== null && findClassById.size > 0) {
+    for (const id of ids) {
+      const cls = findClassById.get(id);
+      if (cls === undefined) continue;
+      if (cls.includes("find-hit-active")) {
+        collapsedFindClass = "find-hit find-hit-active";
+        break;
+      }
+      collapsedFindClass = "find-hit";
+    }
+  }
+
+  return (
+    <div className="animate-rise flex flex-col gap-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          "inline-flex max-w-full items-center gap-1.5 self-start rounded px-0.5 py-0.5 text-left text-xs text-ink-faint hover:text-ink-mid",
+          !open && collapsedFindClass,
+        )}
+      >
+        <Chevron open={open} className="text-ink-faint" />
+        <span>{rows.length} agent message{rows.length === 1 ? "" : "s"}</span>
+      </button>
+      <Collapsible open={open}>
+        <div className="flex flex-col gap-1 border-l border-line pl-3">
+          {rows.map((row, i) => renderRow(row, i))}
+        </div>
+      </Collapsible>
+    </div>
+  );
+});
 
 /** `btw → main` steering prompt row (`customType: "btw-inject"`, #1828). */
 function BtwInjectRow({ item }: { item: BtwInjectItem }) {
@@ -4048,6 +4122,19 @@ export function TranscriptView({
                           {renderCleanRow(block.row, 0)}
                           {renderParkedAfter(block.row.item.id)}
                         </Fragment>
+                      );
+                    case "irc":
+                      return (
+                        <IrcMessagesDisclosure
+                          key={block.key}
+                          rows={block.rows}
+                          renderRow={renderCleanRow}
+                          findActiveId={find?.activeId}
+                          findNonce={find?.nonce}
+                          revealId={reveal?.id}
+                          revealSeq={reveal?.seq}
+                          findClassById={findClassById}
+                        />
                       );
                     case "surfaceReplies":
                       return (
