@@ -4910,11 +4910,13 @@ export class NativeShareManager {
       throw new Error("Shared artifact was deleted");
     }
     const { record, code: currentCode, snapshot } = live.current;
-    // Serve the published revision's code if still present (so paused incompatible views show the published version safely).
+    // Serve ONLY the published revision's code. If the published revision was pruned or is
+    // unreadable during an incompatible-revision pause, fail closed (empty code) rather than
+    // falling back to the newer unreviewed library revision.
     const publishedCode =
       live.revisionStatus === "current"
         ? currentCode
-        : (artifacts.readCode(binding.artifactId, binding.publishedCodeRevisionId) ?? currentCode);
+        : artifacts.readCode(binding.artifactId, binding.publishedCodeRevisionId);
     const approved = artifacts.readApprovedDatasets(
       binding.artifactId,
       record.currentDataSnapshotId,
@@ -4922,6 +4924,16 @@ export class NativeShareManager {
       binding.approvedDatasetIds,
       binding.approvedDatasetHeads,
     );
+    const approvedIdSet = new Set(Object.keys(approved.datasets));
+    const filteredDefinition = binding.publishedDefinition
+      ? {
+          protocolVersion: binding.publishedDefinition.protocolVersion,
+          stateSchema: binding.publishedDefinition.stateSchema,
+          datasets: binding.publishedDefinition.datasets
+            .filter((d) => approvedIdSet.has(d.id))
+            .map((d) => ({ ...d })),
+        }
+      : null;
     const totalDeclaredDatasets = binding.publishedDefinition?.datasets.length ?? snapshot.datasets.length;
     const withheldDatasetCount = Math.max(
       0,
@@ -4944,7 +4956,7 @@ export class NativeShareManager {
         binding.publishedManaged,
       ),
       access: interactiveSupported ? effectiveAccess : "view",
-      code: publishedCode.html,
+      code: publishedCode?.html ?? "",
       codeRevisionId: binding.publishedCodeRevisionId,
       revisionNumber: binding.publishedRevisionNumber,
       dataSnapshotId: record.currentDataSnapshotId,
@@ -4953,7 +4965,7 @@ export class NativeShareManager {
       ...(live.latestRevisionNumber !== undefined
         ? { latestRevisionNumber: live.latestRevisionNumber }
         : {}),
-      definition: binding.publishedDefinition,
+      definition: filteredDefinition,
       state: { ...snapshot.userState },
       datasets: approved.datasets,
       withheldDatasetCount,

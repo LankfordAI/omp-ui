@@ -377,7 +377,11 @@ export function SharedArtifactPane({ tabId, onClose, className }: SharedArtifact
 
           {/* Main surface (personal scroll position stays strictly local) */}
           <div className="min-h-0 flex-1 overflow-auto p-3" data-shared-artifact-scroll>
-            {snapshot.format === "openui" ? (
+            {snapshot.revisionStatus === "incompatible" && snapshot.code.length === 0 ? (
+              <div className="grid h-32 place-items-center text-center text-xs text-ink-faint">
+                Published revision v{snapshot.revisionNumber} is no longer available. Waiting for owner to review and update the shared publication.
+              </div>
+            ) : snapshot.format === "openui" ? (
               <Suspense
                 fallback={
                   <div className="grid h-32 place-items-center text-xs text-ink-faint">

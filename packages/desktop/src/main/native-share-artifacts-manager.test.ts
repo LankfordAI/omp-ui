@@ -275,6 +275,7 @@ describe("NativeShareManager shared artifacts integration (real ArtifactService 
     const snap = f.manager.sharedArtifactOpen(alice.auth, TAB_ID, published.shareArtifactId)!;
     expect(Object.keys(snap.datasets)).toEqual(["public_tasks"]);
     expect(snap.datasets.private_notes).toBeUndefined();
+    expect(snap.definition?.datasets.map((d) => d.id)).toEqual(["public_tasks"]);
     expect(snap.withheldDatasetCount).toBe(1);
     expect(f.manager.sharedArtifactList(alice.auth, TAB_ID).map((g) => g.shareArtifactId)).toEqual([
       published.shareArtifactId,
@@ -282,6 +283,8 @@ describe("NativeShareManager shared artifacts integration (real ArtifactService 
     expect(JSON.stringify(snap)).not.toContain(kept.artifactId);
     expect(JSON.stringify(snap)).not.toContain(unshared.artifactId);
     expect(JSON.stringify(snap)).not.toContain("owner-only");
+    expect(JSON.stringify(snap)).not.toContain("private_notes");
+    expect(JSON.stringify(snap)).not.toContain("Private Notes");
 
     // Owner refreshes public_tasks in the library -> share stays pinned to previously approved bytes
     // and flags datasetsUpdateAvailable for the owner without silently streaming new bytes to Alice!
@@ -531,6 +534,19 @@ describe("NativeShareManager shared artifacts integration (real ArtifactService 
         (e) => e.shareArtifactId === published.shareArtifactId && e.revisionStatus === "incompatible",
       ),
     ).toBe(true);
+
+    // If the published v1 code revision is unavailable/pruned during an incompatible pause,
+    // fail closed (empty code) and never fall back to serving unreviewed v2 code!
+    const origReadCode = f.artifactService.readSharedCodeRevision.bind(f.artifactService);
+    f.artifactService.readSharedCodeRevision = () => null;
+    try {
+      const pausedSnap = f.manager.sharedArtifactOpen(alice.auth, TAB_ID, published.shareArtifactId)!;
+      expect(pausedSnap.revisionStatus).toBe("incompatible");
+      expect(pausedSnap.code).toBe("");
+      expect(pausedSnap.code).not.toContain("Board v2");
+    } finally {
+      f.artifactService.readSharedCodeRevision = origReadCode;
+    }
 
     // Guest write returns incompatible_revision
     const opStale = buildSharedArtifactPatchOp({
