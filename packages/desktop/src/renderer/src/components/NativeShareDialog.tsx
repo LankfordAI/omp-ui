@@ -343,7 +343,7 @@ export function NativeShareDialog(
               {gateKind === "flag-off"
                 ? "Native session sharing is off. Turn it on in Settings → Experimental."
                 : gateKind === "remote-off"
-                  ? "Enable Managed public HTTPS below or turn on Remote access in Settings so coworkers can reach this host."
+                  ? "Remote access is off. Enable Managed public HTTPS below or turn on Remote access in Settings so coworkers can reach this host."
                   : nativeShareUnavailableReason({ kind: gateKind })}
             </p>
             {gateKind === "remote-off" && <ManagedSharePanel compact />}
