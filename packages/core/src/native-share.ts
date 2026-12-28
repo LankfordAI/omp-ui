@@ -1493,7 +1493,7 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
           auth === null ||
           typeof tabId !== "string" ||
           !guestCanAccessTab(auth, tabId, resolveSession) ||
-          (isSharedDocChannel(channel) &&
+          (isSharedDocChannel(channel) && channel !== "shared-doc:list" &&
             !guestHasSharedDocGrant(auth, tabId, args[1], "read", resolveSharedDocGrants))
         ) {
           throw new Error("Forbidden");

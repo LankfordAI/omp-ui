@@ -870,7 +870,18 @@ export const useStore = create<UiStore>()((set, get, api) => {
         delete docsByDoc[docId];
         delete docsLocalByDoc[docId];
         delete docsPresenceByDoc[docId];
-        set({ docsByDoc, docsLocalByDoc, docsPresenceByDoc, guestRevokedReason: reason });
+        const grants = { ...current.docsGrantsByTab };
+        const activeTab = current.state?.guestSession?.tabId;
+        if (activeTab) {
+          grants[activeTab] = (grants[activeTab] ?? []).filter((g) => g.docId !== docId);
+        }
+        set({
+          docsByDoc,
+          docsLocalByDoc,
+          docsPresenceByDoc,
+          docsGrantsByTab: grants,
+          ...(reason !== "grant-revoked" ? { guestRevokedReason: reason } : {}),
+        });
       });
       if (IS_ELECTRON) {
         void backend.nativeShareList?.()

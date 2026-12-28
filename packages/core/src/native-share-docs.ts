@@ -215,13 +215,13 @@ export function atomsToText(state: SharedDocAtoms): string {
   return text;
 }
 
-/** Visible offset → atom index. Returns state.atoms.length for offset === text.length. */
+/** UTF-16 visible offset → atom index. Returns atoms.length for offset === text.length. */
 function visibleIndexToAtomIndex(atoms: readonly DocAtom[], offset: number): number {
   let seen = 0;
   for (let i = 0; i < atoms.length; i += 1) {
     if (atoms[i]!.deleted) continue;
     if (seen === offset) return i;
-    seen += 1;
+    seen += atoms[i]!.ch.length;
   }
   if (seen === offset) return atoms.length;
   return -1;
@@ -455,7 +455,7 @@ export function applyReplacement(
   const insertedIds: AtomId[] = [];
   const inserted: DocAtom[] = [];
   for (let i = 0; i < insert.length; i += 1) {
-    const id: AtomId = [lamport, site.siteId, maxSeq + 1 + i];
+    const id: AtomId = [lamport, site.siteId, maxSeq + 1 + inserted.length];
     inserted.push({ id, ch: insert[i]!, deleted: false, author: site.author.key, groupId });
     insertedIds.push(id);
   }

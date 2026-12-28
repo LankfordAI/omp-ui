@@ -2381,9 +2381,9 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         // Guest request dispatch fails closed to the single bound tab and its role.
         const guestReviewRead = authContext?.kind === "guest" && frame.ch === CH.nativeShareGetReview;
         const guestSharedDocRead = authContext?.kind === "guest" && (
-          frame.ch === CH.sharedDocList || frame.ch === CH.sharedDocOpen ||
-          frame.ch === CH.sharedDocSync || frame.ch === CH.sharedDocApply ||
-          frame.ch === CH.sharedDocUndo || frame.ch === CH.sharedDocSendToAgent
+          frame.ch === CH.sharedDocOpen || frame.ch === CH.sharedDocSync ||
+          frame.ch === CH.sharedDocApply || frame.ch === CH.sharedDocUndo ||
+          frame.ch === CH.sharedDocSendToAgent
         );
         void dispatchRequest(activeTable, frame.ch, frame.args)
           .then((value) => {
