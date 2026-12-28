@@ -26,6 +26,7 @@ import {
   checkManagedShareLiveness,
   mintGuestShareProbeChallenge,
   verifyManagedSharePublicOrigin,
+  waitForTryCloudflareDns,
   type ProbeVerifyResult,
 } from "./verifier";
 
@@ -51,6 +52,10 @@ export interface ManagedShareControllerDeps {
   ) => Promise<ProbeVerifyResult>;
   /** Optional liveness check interval in ms (default 30s; 0 disables in tests). */
   livenessIntervalMs?: number;
+  /** Optional DNS publication wait budget for cloudflared in ms (default 180_000). */
+  cloudflaredDnsWaitBudgetMs?: number;
+  /** Optional authoritative DNS pre-flight override (tests only). */
+  waitForCloudflaredDns?: typeof waitForTryCloudflareDns;
 }
 
 /**
@@ -172,6 +177,9 @@ export class ManagedShareController {
       this.emit();
 
       const gen = this.runGeneration;
+      const startupInterruption: { value: { reason: string; recoveryHint: string } | null } = {
+        value: null,
+      };
       try {
         // 1. Start isolated loopback-only guest ingress
         const guestServer = await startGuestShareServer({
@@ -222,6 +230,12 @@ export class ManagedShareController {
             if (gen !== this.runGeneration) return;
             this.stopLivenessMonitor();
             if (this.state.status === "stopped") return;
+            if (this.state.status === "connecting" && this.state.lastVerifiedAtMs === null) {
+              startupInterruption.value = { reason, recoveryHint };
+              this.verifyAbort?.abort();
+              return;
+            }
+            this.verifyAbort?.abort();
             this.state.status = "interrupted";
             this.state.error = reason;
             this.state.recoveryHint = recoveryHint;
@@ -242,9 +256,25 @@ export class ManagedShareController {
         this.emit();
 
         // 4. Run 3-step public HTTPS/WSS readiness probe
-        const probeResult = await this.runPublicVerification(publicOrigin, gen);
+        const probeResult = await this.runPublicVerification(publicOrigin, gen, input.provider);
         if (gen !== this.runGeneration) {
           await this.stopInternal();
+          return this.getState();
+        }
+        if (startupInterruption.value !== null) {
+          await this.stopInternal();
+          this.state = {
+            ...this.state,
+            status: "stopped",
+            activeProvider: null,
+            publicOrigin: null,
+            connectedGuests: 0,
+            verification: probeResult.verification,
+            phaseDetail: null,
+            error: startupInterruption.value.reason,
+            recoveryHint: startupInterruption.value.recoveryHint,
+          };
+          this.emit();
           return this.getState();
         }
         if (!probeResult.ok) {
@@ -291,7 +321,9 @@ export class ManagedShareController {
           recoveryHint:
             input.provider === "relay"
               ? "Verify your relay URL, host token, and that the relay server is running."
-              : "Check your internet connection or try installing cloudflared manually.",
+              : /\b429\b|rate[- ]?limit/i.test(msg)
+                ? "Cloudflare Quick Tunnel provisioning is temporarily rate-limited. Wait a few minutes before retrying, or switch to Self-hosted relay."
+                : "Check your internet connection or try installing cloudflared manually.",
         };
         this.emit();
         return this.getState();
@@ -389,6 +421,7 @@ export class ManagedShareController {
   private async runPublicVerification(
     publicOrigin: string,
     gen: number,
+    provider: ManagedShareProviderKind,
   ): Promise<ProbeVerifyResult> {
     if (gen !== this.runGeneration) {
       return {
@@ -398,19 +431,73 @@ export class ManagedShareController {
         recoveryHint: "Try enabling public HTTPS again when ready.",
       };
     }
-    const challenge = mintGuestShareProbeChallenge(60_000);
-    this.activeProbe = challenge;
-    this.consumedProbeTokens.clear();
     const abort = new AbortController();
     this.verifyAbort = abort;
     try {
       if (this.deps.verifyOrigin) {
+        const challenge = mintGuestShareProbeChallenge(60_000);
+        this.activeProbe = challenge;
+        this.consumedProbeTokens.clear();
         return await this.deps.verifyOrigin(publicOrigin, challenge);
       }
+
+      let dnsBudgetMs = 30_000;
+      let retryIntervalMs = 1_000;
+      let initialDelayMs = 0;
+      let challengeTtlMs = 60_000;
+
+      if (provider === "cloudflared") {
+        const waitFn = this.deps.waitForCloudflaredDns ?? waitForTryCloudflareDns;
+        const dnsWait = await waitFn(publicOrigin, {
+          budgetMs: this.deps.cloudflaredDnsWaitBudgetMs ?? 180_000,
+          signal: abort.signal,
+          onPhase: (detail) => {
+            if (gen !== this.runGeneration) return;
+            this.state.phaseDetail = detail;
+            this.emit();
+          },
+        });
+        if (dnsWait.status === "aborted" || gen !== this.runGeneration) {
+          return {
+            ok: false,
+            verification: { guestPage: "pending", redeemPath: "pending", liveSocket: "pending" },
+            error: "Verification cancelled",
+            recoveryHint: "Try enabling public HTTPS again when ready.",
+          };
+        }
+        if (dnsWait.status === "timeout") {
+          return {
+            ok: false,
+            verification: { guestPage: "failed", redeemPath: "pending", liveSocket: "pending" },
+            error: "Cloudflare Quick Tunnel DNS did not publish in time",
+            recoveryHint:
+              "trycloudflare.com DNS propagation is delayed upstream. Try again later, or switch to Self-hosted relay or a stable Public share URL.",
+          };
+        }
+        if (dnsWait.status === "ready") {
+          dnsBudgetMs = 30_000;
+          retryIntervalMs = 1_500;
+          challengeTtlMs = 60_000;
+        } else {
+          initialDelayMs = 5_000;
+          dnsBudgetMs = 90_000;
+          retryIntervalMs = 5_000;
+          challengeTtlMs = 120_000;
+        }
+      }
+
+      const challenge = mintGuestShareProbeChallenge(challengeTtlMs);
+      this.activeProbe = challenge;
+      this.consumedProbeTokens.clear();
+
       return await verifyManagedSharePublicOrigin({
         publicOrigin,
         challenge,
+        provider,
         ca: this.deps.ca,
+        initialDelayMs,
+        dnsBudgetMs,
+        retryIntervalMs,
         signal: abort.signal,
         onUpdate: (verification, phaseDetail) => {
           this.state.verification = verification;
@@ -430,7 +517,11 @@ export class ManagedShareController {
     this.state.publicOrigin = origin;
     this.state.phaseDetail = "Re-verifying public HTTPS link…";
     this.emit();
-    const result = await this.runPublicVerification(origin, gen);
+    const result = await this.runPublicVerification(
+      origin,
+      gen,
+      this.state.activeProvider ?? "relay",
+    );
     if (gen !== this.runGeneration || (this.state.status as string) === "stopped") return;
     if (result.ok) {
       this.state.status = "reachable";

@@ -284,4 +284,155 @@ describe("ManagedShareController", () => {
     expect(stopped.status).toBe("stopped");
     expect(controller.getState().status).toBe("stopped");
   });
+
+  it("aborts cloudflared DNS wait immediately and transitions to stopped when provider exits mid-startup", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-exit-"));
+    let savedCallbacks: ManagedShareProviderCallbacks | null = null;
+    let dnsWaitAborted = false;
+    const enteredDnsWait = Promise.withResolvers<void>();
+
+    const fakeProvider: ManagedShareProvider = {
+      kind: "cloudflared",
+      async start(_guestPort, callbacks) {
+        savedCallbacks = callbacks;
+        callbacks.onReady("https://crash-mid-dns.trycloudflare.com");
+        return { publicOrigin: "https://crash-mid-dns.trycloudflare.com" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => fakeProvider,
+      waitForCloudflaredDns: async (_origin, opts) => {
+        enteredDnsWait.resolve();
+        const done = Promise.withResolvers<void>();
+        opts?.signal?.addEventListener(
+          "abort",
+          () => {
+            dnsWaitAborted = true;
+            done.resolve();
+          },
+          { once: true },
+        );
+        await done.promise;
+        return { status: "aborted", elapsedMs: 10 };
+      },
+      livenessIntervalMs: 0,
+    });
+
+    const startPromise = controller.start({ provider: "cloudflared", disclosureAccepted: true });
+    await enteredDnsWait.promise;
+
+    savedCallbacks!.onInterrupted(
+      "Cloudflare Quick Tunnel exited unexpectedly (code=1)",
+      "Click Start new tunnel to generate a new link.",
+    );
+
+    const finalState = await startPromise;
+    expect(dnsWaitAborted).toBe(true);
+    expect(finalState.status).toBe("stopped");
+    expect(finalState.error).toBe("Cloudflare Quick Tunnel exited unexpectedly (code=1)");
+    expect(finalState.recoveryHint).toBe("Click Start new tunnel to generate a new link.");
+  });
+
+  it("surfaces Cloudflare DNS timeout error cleanly when waitForCloudflaredDns times out", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-timeout-"));
+    const phases: Array<string | null> = [];
+
+    const fakeProvider: ManagedShareProvider = {
+      kind: "cloudflared",
+      async start(_guestPort, callbacks) {
+        callbacks.onReady("https://slow-dns.trycloudflare.com");
+        return { publicOrigin: "https://slow-dns.trycloudflare.com" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: (s) => phases.push(s.phaseDetail),
+      createProvider: () => fakeProvider,
+      waitForCloudflaredDns: async (_origin, opts) => {
+        opts?.onPhase?.("Waiting for Cloudflare DNS to publish hostname…");
+        return { status: "timeout", elapsedMs: 180_000 };
+      },
+      livenessIntervalMs: 0,
+    });
+
+    const finalState = await controller.start({
+      provider: "cloudflared",
+      disclosureAccepted: true,
+    });
+    expect(phases).toContain("Waiting for Cloudflare DNS to publish hostname…");
+    expect(finalState.status).toBe("stopped");
+    expect(finalState.error).toBe("Cloudflare Quick Tunnel DNS did not publish in time");
+    expect(finalState.recoveryHint).toContain("trycloudflare.com DNS propagation is delayed");
+  });
+
+  it("mints probe challenge only after cloudflared DNS wait completes", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-challenge-"));
+    let activeProbeDuringDnsWait = false;
+
+    const fakeProvider: ManagedShareProvider = {
+      kind: "cloudflared",
+      async start(_guestPort, callbacks) {
+        callbacks.onReady("https://nonexistent.invalid");
+        return { publicOrigin: "https://nonexistent.invalid" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => fakeProvider,
+      waitForCloudflaredDns: async () => {
+        activeProbeDuringDnsWait =
+          (controller as unknown as { activeProbe: unknown }).activeProbe !== null;
+        return { status: "timeout", elapsedMs: 5 };
+      },
+      livenessIntervalMs: 0,
+    });
+
+    await controller.start({ provider: "cloudflared", disclosureAccepted: true });
+    expect(activeProbeDuringDnsWait).toBe(false);
+  });
 });
