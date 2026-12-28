@@ -6,8 +6,8 @@ import {
   isAllowedGuestHttpRequest,
   isAllowedGuestWsUpgrade,
   sanitizeGuestRequestHeaders,
-} from "./allowlist";
-import { defaultRelayLogSink, emitRelayLog, type RelayLogSink } from "./logger";
+} from "./allowlist.ts";
+import { defaultRelayLogSink, emitRelayLog, type RelayLogSink } from "./logger.ts";
 import {
   decodeFrame,
   decodeJsonPayload,
@@ -28,7 +28,7 @@ import {
   type HttpResStartPayload,
   type WsClosePayload,
   type WsRejectPayload,
-} from "./protocol";
+} from "./protocol.ts";
 
 export interface RelaySubdomainHostEntry {
   slug: string;

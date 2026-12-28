@@ -1,4 +1,4 @@
-import { redactPathForLog } from "./allowlist";
+import { redactPathForLog } from "./allowlist.ts";
 
 export interface RelayLogEntry {
   ts: string;

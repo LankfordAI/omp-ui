@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import * as fs from "node:fs";
-import { startShareRelayServer, type RelaySubdomainHostEntry } from "./index";
-import { mintRelayToken } from "./protocol";
+import { startShareRelayServer, type RelaySubdomainHostEntry } from "./index.ts";
+import { mintRelayToken } from "./protocol.ts";
 
 function readFlag(args: string[], name: string): string | undefined {
   const idx = args.indexOf(name);

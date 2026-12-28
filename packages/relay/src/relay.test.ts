@@ -1,10 +1,10 @@
 import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
-import { isAllowedGuestHttpRequest, isAllowedGuestWsUpgrade, redactPathForLog } from "./allowlist";
-import { ShareRelayClient } from "./client";
-import { startShareRelayServer, type ShareRelayServerHandle } from "./index";
-import { mintRelayToken } from "./protocol";
+import { isAllowedGuestHttpRequest, isAllowedGuestWsUpgrade, redactPathForLog } from "./allowlist.ts";
+import { ShareRelayClient } from "./client.ts";
+import { startShareRelayServer, type ShareRelayServerHandle } from "./index.ts";
+import { mintRelayToken } from "./protocol.ts";
 
 describe("packages/relay allowlist and protocol", () => {
   it("allows only guest HTTP and WS routes and redacts share IDs in logs", () => {

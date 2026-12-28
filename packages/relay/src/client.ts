@@ -16,7 +16,7 @@ import {
   type WsClosePayload,
   type WsOpenPayload,
   type WsRejectPayload,
-} from "./protocol";
+} from "./protocol.ts";
 
 export interface ShareRelayClientOptions {
   /** Bare https:// origin of the relay server (e.g. https://share.example.com). */
