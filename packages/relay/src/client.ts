@@ -36,6 +36,8 @@ export interface ShareRelayClientOptions {
   onReconnected?: (publicOrigin: string) => void;
 }
 
+const RELAY_CLIENT_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+
 function rawDataToBuffer(data: RawData): Buffer {
   if (Buffer.isBuffer(data)) return data;
   if (Array.isArray(data)) return Buffer.concat(data);
@@ -266,9 +268,15 @@ export class ShareRelayClient {
               );
             }
             res.on("data", (chunk: Buffer) => {
-              if (ws.readyState === WebSocket.OPEN) {
-                ws.send(encodeFrame(FrameType.HTTP_RES_BODY, streamId, chunk));
+              if (ws.readyState !== WebSocket.OPEN) return;
+              if (ws.bufferedAmount + chunk.length > RELAY_CLIENT_MAX_BUFFER_BYTES) {
+                this.httpReqs.delete(streamId);
+                req.destroy();
+                res.destroy();
+                ws.send(encodeFrame(FrameType.HTTP_RES_ABORT, streamId));
+                return;
               }
+              ws.send(encodeFrame(FrameType.HTTP_RES_BODY, streamId, chunk));
             });
             res.on("end", () => {
               this.httpReqs.delete(streamId);
@@ -337,6 +345,10 @@ export class ShareRelayClient {
         gws.on("message", (msg, isBinary) => {
           if (ws.readyState !== WebSocket.OPEN) return;
           const buf = rawDataToBuffer(msg);
+          if (ws.bufferedAmount + buf.length > RELAY_CLIENT_MAX_BUFFER_BYTES) {
+            gws.close(1008, "backpressure_limit");
+            return;
+          }
           ws.send(encodeFrame(isBinary ? FrameType.WS_DATA_BIN : FrameType.WS_DATA_TEXT, streamId, buf));
         });
         gws.on("close", (code, reasonBuf) => {
@@ -367,6 +379,19 @@ export class ShareRelayClient {
       case FrameType.WS_DATA_BIN: {
         const gws = this.guestSockets.get(streamId);
         if (!gws || gws.readyState !== WebSocket.OPEN) return;
+        if (gws.bufferedAmount + payload.length > RELAY_CLIENT_MAX_BUFFER_BYTES) {
+          this.guestSockets.delete(streamId);
+          gws.close(1008, "slow_consumer");
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              encodeJsonFrame(FrameType.WS_CLOSE, streamId, {
+                code: 1008,
+                reason: "slow_consumer",
+              } satisfies WsClosePayload),
+            );
+          }
+          return;
+        }
         if (type === FrameType.WS_DATA_TEXT) {
           gws.send(payload.toString("utf8"));
         } else {

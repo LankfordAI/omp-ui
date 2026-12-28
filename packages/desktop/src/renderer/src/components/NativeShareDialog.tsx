@@ -53,6 +53,11 @@ export function NativeShareDialog(
   };
 
   const remote = useStore((s) => s.remote);
+  const managedShare = useStore((s) => s.managedShare);
+  const alternateRemoteOrigin =
+    managedShare.status === "reachable" && remote.status === "listening"
+      ? (remote.publicOrigin?.trim() || remote.urls[0]?.replace(/\/+$/, "") || null)
+      : null;
   const shareOrigin = resolveShareOriginFromState(remote);
   const reachability = shareOrigin ? classifyShareOriginReachability(shareOrigin) : null;
 
@@ -415,6 +420,21 @@ export function NativeShareDialog(
                               onFocus={(e) => e.currentTarget.select()}
                             />
                             <CopyButton text={link.url} label="Copy link" />
+                            {alternateRemoteOrigin && (() => {
+                              try {
+                                const parsed = new URL(link.url);
+                                if (parsed.origin === alternateRemoteOrigin) return null;
+                                const altUrl = `${alternateRemoteOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+                                return (
+                                  <CopyButton
+                                    text={altUrl}
+                                    label={remote.publicOrigin ? "Copy configured URL" : "Copy local link"}
+                                  />
+                                );
+                              } catch {
+                                return null;
+                              }
+                            })()}
                             <Button
                               size="xs"
                               variant="ghost"
