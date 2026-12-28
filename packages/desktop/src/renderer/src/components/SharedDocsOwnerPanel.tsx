@@ -5,6 +5,7 @@ import type { NativeShareGuestSummary } from "@omp-ui/core/native-share";
 import type { SharedDocAccess, SharedDocEdit } from "@omp-ui/core/native-share-docs";
 import { randomUuid } from "../lib/random-id";
 import { useStore } from "../store";
+import { SharedDocPane } from "./SharedDocPane";
 import { Button, Label } from "./ui";
 
 const EMPTY_GRANTS: never[] = [];
@@ -22,6 +23,7 @@ export function SharedDocsOwnerPanel({ tabId, guests }: {
   const [title, setTitle] = useState("");
   const [draftTitles, setDraftTitles] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [showEditor, setShowEditor] = useState(false);
 
   useEffect(() => {
     void refreshSharedDoc(tabId, "");
@@ -81,6 +83,9 @@ export function SharedDocsOwnerPanel({ tabId, guests }: {
                 }}
                 aria-label={`Title for ${doc.title}`}
               />
+              <Button size="xs" variant="ghost" disabled={busy} onClick={() => setShowEditor((open) => !open)}>
+                {showEditor ? "Hide editor" : "Edit"}
+              </Button>
               <Button size="xs" variant="ghost" tone="rose" disabled={busy} onClick={() => void run({ kind: "delete", docId: doc.docId })}>
                 Delete
               </Button>
@@ -126,6 +131,11 @@ export function SharedDocsOwnerPanel({ tabId, guests }: {
           </li>
         ))}
       </ul>
+      {showEditor && grants.length > 0 && (
+        <div className="h-72 overflow-hidden rounded border border-line bg-surface">
+          <SharedDocPane tabId={tabId} authorKey="host" displayName="Host" onClose={() => setShowEditor(false)} />
+        </div>
+      )}
     </div>
   );
 }
