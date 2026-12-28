@@ -874,6 +874,45 @@ const VALID_ARGS = {
   }],
   sharedDocOwnerEdit: [{ kind: "create", epoch: "01234567-89ab-4cde-8123-456789abcdef", title: "Notes", text: "" }],
   sharedDocOwnerGrants: ["tab-1"],
+  sharedArtifactList: ["tab-1"],
+  sharedArtifactOpen: ["tab-1", "art_" + "a".repeat(32)],
+  sharedArtifactSync: [
+    "tab-1",
+    "art_" + "a".repeat(32),
+    {
+      epoch: "01234567-89ab-4cde-8123-456789abcdef",
+      stateRevision: 0,
+      dataSnapshotId: "01234567-89ab-4cde-8123-456789abcdef",
+    },
+  ],
+  sharedArtifactSubscribe: ["tab-1", "art_" + "a".repeat(32), true],
+  sharedArtifactPatchState: [
+    "tab-1",
+    "art_" + "a".repeat(32),
+    {
+      opId: "01234567-89ab-4cde-8123-456789abcdef",
+      epoch: "01234567-89ab-4cde-8123-456789abcdef",
+      baseCodeRevisionId: "01234567-89ab-4cde-8123-456789abcdef",
+      baseDataSnapshotId: "01234567-89ab-4cde-8123-456789abcdef",
+      baseStateRevision: 0,
+      set: { status: "ok" },
+      remove: [],
+      base: { status: { present: false } },
+    },
+  ],
+  sharedArtifactPreviewPublish: ["tab-1", "01234567-89ab-4cde-8123-456789abcdef"],
+  sharedArtifactOwnerEdit: [
+    {
+      kind: "publish",
+      tabId: "tab-1",
+      artifactId: "01234567-89ab-4cde-8123-456789abcdef",
+      expectedCodeRevisionId: "01234567-89ab-4cde-8123-456789abcdef",
+      expectedDataSnapshotId: "01234567-89ab-4cde-8123-456789abcdef",
+      approvedDatasetIds: [],
+      initialGrants: [],
+    },
+  ],
+  sharedArtifactOwnerGrants: ["tab-1"],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {

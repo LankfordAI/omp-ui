@@ -21,6 +21,12 @@ import { artifactSourceHash, readHistoricalArtifactSource } from "./artifact-sou
 import { resolveArtifactLocalRoot } from "./artifact-dataset-file";
 
 import type { ArtifactCaptureOutcome } from "@omp-ui/core/artifacts";
+import type {
+  ArtifactCodeRevision,
+  ArtifactDataSnapshot,
+  ArtifactRecord,
+} from "@omp-ui/core/artifacts";
+import type { SharedArtifactDatasetView } from "@omp-ui/core/native-share-artifacts";
 export interface ArtifactTarget {
   ownerInstanceId: string; lineageDir: string; sessionId: string | null; runtimeKey: string | null; originContext?: ArtifactOriginContext;
   machine?: string; native?: boolean; artifactsAvailable?: boolean; artifactError?: string | null; archiveLineageDir?: string;
@@ -496,6 +502,118 @@ export class ArtifactService {
   }
   patchUserState(request: ArtifactPatchUserStateRequest) {
     const value = this.humanMutation(store => store.patchUserState(request));
+    this.options.onChanged?.({ epoch: this.revision, artifactIds: [value.artifactId], kind: "changed" });
+    return value;
+  }
+  /** Host-internal hook for NativeShareManager: read current artifact record, code revision, and snapshot. */
+  readSharedPublicationSource(artifactId: string): {
+    record: ArtifactRecord;
+    code: ArtifactCodeRevision;
+    snapshot: ArtifactDataSnapshot;
+  } {
+    this.assertEnabled();
+    const store = this.storage();
+    const record = store.describe({ artifactId }).artifact;
+    const code = store.readCode({ artifactId, codeRevisionId: record.currentCodeRevisionId });
+    const snapshot = store.readSnapshot({ artifactId, dataSnapshotId: record.currentDataSnapshotId });
+    return { record, code, snapshot };
+  }
+  /** Host-internal hook for NativeShareManager: read a specific code revision (returns null if pruned). */
+  readSharedCodeRevision(artifactId: string, codeRevisionId: string): ArtifactCodeRevision | null {
+    this.assertEnabled();
+    try {
+      return this.storage().readCode({ artifactId, codeRevisionId });
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * Host-internal hook for NativeShareManager: serve ONLY owner-approved datasets pinned to
+   * their approved heads. Refreshed dataset heads never leak silently; if the pinned snapshot
+   * was pruned, the dataset is omitted fail-closed until the owner updates the publication.
+   */
+  readSharedApprovedDatasets(
+    artifactId: string,
+    currentSnapshotId: string,
+    pinnedSnapshotId: string,
+    approvedDatasetIds: readonly string[],
+    approvedDatasetHeads: Readonly<Record<string, string>>,
+  ): {
+    datasets: Record<string, SharedArtifactDatasetView>;
+    datasetsUpdateAvailable: boolean;
+  } {
+    this.assertEnabled();
+    const datasets: Record<string, SharedArtifactDatasetView> = {};
+    let datasetsUpdateAvailable = false;
+    if (approvedDatasetIds.length === 0) {
+      return { datasets, datasetsUpdateAvailable };
+    }
+    const store = this.storage();
+    const currentSnapshot = store.readSnapshot({ artifactId, dataSnapshotId: currentSnapshotId });
+    const currentById = new Map(currentSnapshot.datasets.map((d) => [d.id, d]));
+    let pinnedById: Map<string, ArtifactDataSnapshot["datasets"][number]> | null | undefined;
+    const loadPinned = () => {
+      if (pinnedById !== undefined) return pinnedById;
+      if (pinnedSnapshotId === currentSnapshotId) {
+        pinnedById = currentById;
+        return pinnedById;
+      }
+      try {
+        const pinned = store.readSnapshot({ artifactId, dataSnapshotId: pinnedSnapshotId });
+        pinnedById = new Map(pinned.datasets.map((d) => [d.id, d]));
+      } catch {
+        pinnedById = null;
+      }
+      return pinnedById;
+    };
+    const toView = (ds: ArtifactDataSnapshot["datasets"][number]): SharedArtifactDatasetView => ({
+      id: ds.id,
+      title: ds.title,
+      schema: ds.schema,
+      value: ds.value,
+      provenance: {
+        source: ds.provenance.source,
+        method: ds.provenance.method,
+        capturedAt: ds.provenance.capturedAt,
+        recordedAt: ds.provenance.recordedAt,
+        trust: ds.provenance.trust,
+      },
+    });
+    for (const id of approvedDatasetIds) {
+      const expectedHead = approvedDatasetHeads[id];
+      if (!expectedHead) continue;
+      const cur = currentById.get(id);
+      if (cur && cur.head === expectedHead) {
+        datasets[id] = toView(cur);
+        continue;
+      }
+      if (cur && cur.head !== expectedHead) {
+        datasetsUpdateAvailable = true;
+      }
+      const pinned = loadPinned()?.get(id);
+      if (pinned && pinned.head === expectedHead) {
+        datasets[id] = toView(pinned);
+      }
+    }
+    return { datasets, datasetsUpdateAvailable };
+  }
+  /**
+   * Host-internal hook for NativeShareManager: commits a shared state patch inside
+   * ArtifactStore.patchUserState's synchronous BEGIN IMMEDIATE transaction with a live
+   * commit-time authorization fence immediately before COMMIT.
+   */
+  patchSharedUserState(
+    request: ArtifactPatchUserStateRequest,
+    authorizeCommit: () => void,
+  ): ArtifactRecord {
+    const store = this.storage();
+    const value = this.run(
+      () => {
+        this.assertEnabled();
+        authorizeCommit();
+      },
+      () => store.patchUserState({ ...request, authorize: authorizeCommit }),
+    );
     this.options.onChanged?.({ epoch: this.revision, artifactIds: [value.artifactId], kind: "changed" });
     return value;
   }

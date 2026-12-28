@@ -2289,6 +2289,32 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     agentHostId && sessionIdForAgents ? (
       <AgentParticipation tabId={tabId} sessionId={sessionIdForAgents} hostId={agentHostId} compact={compact} />
     ) : null;
+  const isGuestSession = useStore((s) => s.state?.guestSession != null);
+  const sharedArtifactCount = useStore((s) => s.sharedArtifactGrantsByTab[tabId]?.length ?? 0);
+  const sharedArtifactPaneOpen = useStore((s) => Boolean(s.sharedArtifactPaneOpenByTab[tabId]));
+  const setSharedArtifactPaneOpen = useStore((s) => s.setSharedArtifactPaneOpen);
+  const refreshSharedArtifactList = useStore((s) => s.refreshSharedArtifactList);
+  const hasNativeShare = useStore((s) => s.nativeShares.some((row) => row.tabId === tabId));
+  useEffect(() => {
+    if (isGuestSession || !hasNativeShare) return;
+    void refreshSharedArtifactList(tabId);
+  }, [isGuestSession, hasNativeShare, tabId, refreshSharedArtifactList]);
+  const sharedArtifactsToggleChip =
+    !isGuestSession && sharedArtifactCount > 0 ? (
+      <Button
+        size="xs"
+        variant="ghost"
+        selected={sharedArtifactPaneOpen}
+        onClick={() => setSharedArtifactPaneOpen(tabId, !sharedArtifactPaneOpen)}
+        className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
+        title="Toggle shared artifacts board"
+      >
+        <span>Artifacts</span>
+        <span className="ml-1 rounded-full bg-signal/15 px-1.5 font-mono text-[10px] leading-4 text-signal">
+          {sharedArtifactCount}
+        </span>
+      </Button>
+    ) : null;
 
   const refresh = () => {
     void refreshState(tabId);
@@ -2314,6 +2340,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {pullRequestChip}
           {secretsChip}
           {agentParticipationChip}
+          {sharedArtifactsToggleChip}
           {goalChip}
           {loopChip}
           {vibeChip}
@@ -2492,6 +2519,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {pullRequestChip}
         {secretsChip}
         {agentParticipationChip}
+        {sharedArtifactsToggleChip}
         {!goalSteady && goalChip}
         {loopChip}
         {/* Remote sessions retain the informational and finish-capable

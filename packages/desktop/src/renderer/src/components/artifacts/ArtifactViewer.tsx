@@ -86,6 +86,11 @@ export function ArtifactViewer({
   const theme = useTheme();
   const appState = useStore((s) => s.state);
   const revision = useStore((s) => s.artifactLibraryRevision);
+  const isPublishedInSession = useStore((s) =>
+    Object.values(s.sharedArtifactGrantsByTab).some((grants) =>
+      grants.some((g) => g.artifactId === description.artifact.artifactId),
+    ),
+  );
   const [expanded, setExpanded] = useState(false);
   const [surfaceStatus, setSurfaceStatus] = useState<ArtifactSurfaceStatus>("loading");
   const [surfaceHandle, setSurfaceHandle] = useState<ArtifactSurfaceReadyHandle | null>(null);
@@ -274,6 +279,11 @@ export function ArtifactViewer({
           {originLabel}
         </Chip>
         <Chip tone="neutral">{`v${code.revisionNumber}`}</Chip>
+        {isPublishedInSession && (
+          <Chip tone="signal" title="Currently published in a live shared session">
+            Shared
+          </Chip>
+        )}
         {artifact.managed && (
           <Chip tone={surfaceStatus === "not-saved" ? "rose" : surfaceStatus === "saved" ? "signal" : "neutral"}>
             {statusChipLabel}

@@ -64,6 +64,7 @@ import {
   type ShareProjectLaunchPolicy,
   type MemberServerGrantSnapshot,
   type ShareAccessCatalog,
+  type ShareCapability,
   type ShareGrantsPatch,
   type ShareGroupCreateInput,
   type ShareGroupSummary,
@@ -113,6 +114,49 @@ import {
   toSharedDocRevision,
   type StoredSharedDoc,
 } from "./shared-document-store";
+import {
+  artifactUtf8Bytes,
+  type ArtifactCodeRevision,
+  type ArtifactDataSnapshot,
+  type ArtifactJsonObject,
+  type ArtifactLibraryChanged,
+  type ArtifactPatchUserStateRequest,
+  type ArtifactRecord,
+} from "@omp-ui/core/artifacts";
+import {
+  SHARED_ARTIFACT_HOST_AUTHOR,
+  SHARED_ARTIFACT_MAX_HISTORY,
+  SHARED_ARTIFACT_MAX_PER_TAB,
+  computeSharedArtifactDefinitionHash,
+  diffSharedArtifactStates,
+  evaluateSharedArtifactPatch,
+  isSharedArtifactInteractive,
+  sharedArtifactUnsupportedReason,
+  validateSharedArtifactPatchOp,
+  type SharedArtifactAccess,
+  type SharedArtifactAuthor,
+  type SharedArtifactDatasetView,
+  type SharedArtifactEditEntry,
+  type SharedArtifactEpoch,
+  type SharedArtifactGrant,
+  type SharedArtifactId,
+  type SharedArtifactOwnerEdit,
+  type SharedArtifactOwnerGrantEntry,
+  type SharedArtifactPatchAck,
+  type SharedArtifactPatchOp,
+  type SharedArtifactPublishPreview,
+  type SharedArtifactRevisionStatus,
+  type SharedArtifactSnapshot,
+  type SharedArtifactSyncCursor,
+  type SharedArtifactSyncResult,
+} from "@omp-ui/core/native-share-artifacts";
+import {
+  SharedArtifactStore,
+  mintSharedArtifactEpoch,
+  mintSharedArtifactId,
+  trimOpReceipts,
+  type StoredSharedArtifact,
+} from "./shared-artifact-store";
 import {
   clearAllGuestUploads,
   clearTabGuestUploads,
@@ -318,6 +362,45 @@ export interface NativeShareManagerDeps {
   onSharedDocChanged?: (tabId: string, docId: SharedDocId, epoch: string, revision: number) => void;
   onSharedDocPresence?: (tabId: string, docId: SharedDocId, cursors: SharedDocCursor[]) => void;
   onSharedDocGrants?: (tabId: string, generation: number) => void;
+  /** Host-internal ArtifactService adapter for explicitly shared Kept artifacts (#1936). */
+  artifacts?: SharedArtifactHostAdapter;
+  /** Publishes shared-artifact state/revision changes to host and subscribed authorized guests. */
+  onSharedArtifactChanged?: (
+    tabId: string,
+    shareArtifactId: SharedArtifactId,
+    epoch: SharedArtifactEpoch,
+    stateRevision: number,
+    dataSnapshotId: string,
+    revisionStatus: SharedArtifactRevisionStatus,
+  ) => void;
+  /** Publishes shared-artifact grant list changes (zero artifact metadata). */
+  onSharedArtifactGrants?: (tabId: string, generation: number) => void;
+}
+
+export interface SharedArtifactCurrentSource {
+  record: ArtifactRecord;
+  code: ArtifactCodeRevision;
+  snapshot: ArtifactDataSnapshot;
+}
+
+export interface SharedArtifactHostAdapter {
+  enabled(): boolean;
+  readCurrent(artifactId: string): SharedArtifactCurrentSource;
+  readCode(artifactId: string, codeRevisionId: string): ArtifactCodeRevision | null;
+  readApprovedDatasets(
+    artifactId: string,
+    currentSnapshotId: string,
+    pinnedSnapshotId: string,
+    approvedDatasetIds: readonly string[],
+    approvedDatasetHeads: Readonly<Record<string, string>>,
+  ): {
+    datasets: Record<string, SharedArtifactDatasetView>;
+    datasetsUpdateAvailable: boolean;
+  };
+  patchUserState(
+    request: ArtifactPatchUserStateRequest,
+    authorizeCommit: () => void,
+  ): ArtifactRecord;
 }
 
 interface PendingApprovalRecord {
@@ -402,6 +485,13 @@ export class NativeShareManager {
   #sharedDocStore: SharedDocumentStore | null = null;
   readonly #sharedDocDirty = new Set<string>();
   #sharedDocSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Host-authoritative shared Kept artifact publication bindings (#1936). */
+  readonly #sharedArtifacts = new Map<SharedArtifactId, StoredSharedArtifact>();
+  #sharedArtifactGrantsGeneration = 1;
+  #sharedArtifactStore: SharedArtifactStore | null = null;
+  readonly #sharedArtifactDirty = new Set<string>();
+  #sharedArtifactSaveTimer: ReturnType<typeof setTimeout> | undefined;
+  #inFlightPatchShareArtifactId: SharedArtifactId | null = null;
   #expiryTimer: ReturnType<typeof setTimeout> | null = null;
   /** True when initial load hit a non-ENOENT I/O read error; prevents clobbering an unreadable file. */
   #loadUnreadable = false;
@@ -432,6 +522,10 @@ export class NativeShareManager {
         path.join(path.dirname(deps.storeFile), "native-shared-docs"),
       );
       this.#rehydrateSharedDocs();
+      this.#sharedArtifactStore = new SharedArtifactStore(
+        path.join(path.dirname(deps.storeFile), "native-shared-artifacts"),
+      );
+      this.#rehydrateSharedArtifacts();
     }
   }
 
@@ -1210,6 +1304,7 @@ export class NativeShareManager {
     this.#scheduleExpiryTimer();
     for (const guestId of kicked) {
       this.revokeSharedDocAccess(guestId, link.scopeKind === "tab" ? link.tabId : null, "link-revoked");
+      this.revokeSharedArtifactAccess(guestId, link.scopeKind === "tab" ? link.tabId : null, "link-revoked");
       this.#clearSharedDocPresenceForGuest(guestId);
       this.deps.disconnectGuest(guestId, "share-stopped");
     }
@@ -1244,6 +1339,9 @@ export class NativeShareManager {
         throw new Error("Guest session not found or expired.");
       }
       current.role = nextRole;
+      if (nextRole === "viewer") {
+        this.#downgradeSharedArtifactInteract(guestId, null, "guest");
+      }
       this.#persist();
       this.deps.refreshGuestRole(guestId, nextRole);
       this.publishAll();
@@ -1283,6 +1381,9 @@ export class NativeShareManager {
     }
 
     initial.role = nextRole;
+    if (nextRole === "viewer") {
+      this.#downgradeSharedArtifactInteract(guestId, tabId, "guest");
+    }
     this.#persist();
     this.deps.refreshGuestRole(guestId, nextRole);
     this.publishAll();
@@ -1723,6 +1824,7 @@ export class NativeShareManager {
     }
     this.#clearTabEphemeral(tabId);
     this.revokeSharedDocAccess(null, tabId, "share-stopped");
+    this.revokeSharedArtifactAccess(null, tabId, "share-stopped");
     if (!changed) return;
     this.#persist();
     this.#scheduleExpiryTimer();
@@ -1737,6 +1839,7 @@ export class NativeShareManager {
     if (!this.#guests.has(guestId)) return;
     const guest = this.#guests.get(guestId)!;
     this.revokeSharedDocAccess(guestId, guest.scopeKind === "tab" ? guest.tabId : null, "guest-kicked");
+    this.revokeSharedArtifactAccess(guestId, guest.scopeKind === "tab" ? guest.tabId : null, "guest-kicked");
     this.#deleteGuest(guestId);
     this.#clearSharedDocPresenceForGuest(guestId);
     this.#persist();
@@ -1758,6 +1861,7 @@ export class NativeShareManager {
    */
   suspendAll(): void {
     this.#flushSharedDocSaves();
+    this.#flushSharedArtifactSaves();
     this.#clearExpiryTimer();
     let hadConnected = false;
     for (const guest of this.#guests.values()) {
@@ -1775,6 +1879,7 @@ export class NativeShareManager {
   /** Called when Remote access transitions back to listening. */
   resumeAll(): void {
     this.#flushSharedDocSaves();
+    this.#flushSharedArtifactSaves();
     this.#pruneExpired();
     this.revokeIneligible();
     this.#scheduleExpiryTimer();
@@ -1791,6 +1896,14 @@ export class NativeShareManager {
     this.#sharedDocReceipts.clear();
     this.#sharedDocUndo.clear();
     this.#sharedDocStore?.deleteAll();
+    clearTimeout(this.#sharedArtifactSaveTimer);
+    this.#sharedArtifactSaveTimer = undefined;
+    this.#sharedArtifactDirty.clear();
+    for (const binding of this.#sharedArtifacts.values()) {
+      this.#notifyAllGrantedArtifactGuestsRevoked(binding, "sharing-disabled");
+    }
+    this.#sharedArtifacts.clear();
+    this.#sharedArtifactStore?.deleteAll();
     this.#reviewReads.clear();
     for (const tabId of this.#reviews.keys()) this.#dropReview(tabId);
     this.#globalGeneration += 1;
@@ -1881,6 +1994,7 @@ export class NativeShareManager {
           }
         }
         this.#clearTabEphemeral(tabId);
+        this.revokeSharedArtifactAccess(null, tabId, "session-unavailable");
         continue;
       }
       if (status === "dormant-eligible") {
@@ -1900,6 +2014,7 @@ export class NativeShareManager {
         }
         for (const g of [...this.#guests.values()]) {
           if (g.scopeKind === "tab" && g.tabId === tabId && g.role === "participant") {
+            this.revokeSharedArtifactAccess(g.guestId, tabId, "approval-unpinned");
             this.#deleteGuest(g.guestId);
             disconnects.push({ guestId: g.guestId, reason: "approval-unpinned" });
             persistedChanged = true;
@@ -2641,6 +2756,7 @@ export class NativeShareManager {
         if (!device) return null;
         return this.#buildMemberAuth(person, device, device.sessionTokenHashHex);
       });
+      this.#reconcileMemberSharedArtifactAccess(personId);
     }
   }
 
@@ -2792,6 +2908,7 @@ export class NativeShareManager {
         group.updatedAtMs = this.now();
       }
     }
+    this.revokeSharedArtifactAccess(personId, null, "member-revoked", "person");
     this.#people.delete(personId);
     this.#persist();
     this.deps.disconnectMember?.(personId, "member-revoked");
@@ -2804,6 +2921,7 @@ export class NativeShareManager {
     person.status = "suspended";
     person.updatedAtMs = this.now();
     this.#persist();
+    this.revokeSharedArtifactAccess(personId, null, "member-suspended", "person");
     this.deps.disconnectMember?.(personId, "member-suspended");
     this.publishPeopleState();
     return this.#buildPersonSummary(person);
@@ -2836,6 +2954,7 @@ export class NativeShareManager {
     person.updatedAtMs = this.now();
     this.#persist();
     this.revokeSharedDocAccess(personId, null, "member-revoked", "person");
+    this.revokeSharedArtifactAccess(personId, null, "member-revoked", "person");
     this.deps.disconnectMember?.(personId, "member-revoked");
     this.publishPeopleState();
     return this.#buildPersonSummary(person);
@@ -2996,6 +3115,15 @@ export class NativeShareManager {
       }
       const gId = memberGuestId(personId, deviceId);
       this.#connectedMemberDevices.delete(gId);
+      for (const binding of this.#sharedArtifacts.values()) {
+        if (binding.grants[`person:${personId}`]) {
+          this.deps.sendToGuest?.(gId, "shared-artifact:revoked", [
+            binding.tabId,
+            binding.shareArtifactId,
+            "device-revoked",
+          ]);
+        }
+      }
       person.updatedAtMs = this.now();
       this.#persist();
       this.deps.disconnectGuest(gId, "device-revoked");
@@ -4149,6 +4277,1182 @@ export class NativeShareManager {
     return auth.principalKind === "member" && auth.personId
       ? `person:${auth.personId}`
       : `guest:${auth.guestId}`;
+  }
+
+  // ── Explicitly shared, session-scoped Kept artifacts (#1936) ────────────
+
+  #rehydrateSharedArtifacts(): void {
+    const store = this.#sharedArtifactStore;
+    if (store === null) return;
+    const eligible = new Set<string>();
+    for (const [tabId] of this.#tabGeneration) eligible.add(tabId);
+    const restored = store.loadAll();
+    for (const binding of restored) {
+      const status = this.deps.sessionStatus(binding.tabId);
+      const unresolved = status === "ineligible" && !this.#tabGeneration.has(binding.tabId);
+      eligible.add(binding.tabId);
+      if (unresolved) {
+        this.#sharedArtifacts.set(binding.shareArtifactId, binding);
+        continue;
+      }
+      if (status === "ineligible") continue;
+      this.#sharedArtifacts.set(binding.shareArtifactId, binding);
+    }
+    store.pruneInvalid(eligible);
+  }
+
+  #verifySharedArtifactGuestAuth(
+    auth: NativeShareGuestAuth,
+    tabId: string,
+  ): { current: NativeShareGuestAuth; principalKey: string; caps: readonly ShareCapability[] } {
+    let current: NativeShareGuestAuth;
+    let principalKey: string;
+    if (auth.scopeKind === "member") {
+      const now = this.now();
+      const person = auth.personId ? this.#people.get(auth.personId) : undefined;
+      const device = person?.devices.find((d) => d.deviceId === auth.deviceId);
+      if (
+        !person ||
+        !device ||
+        person.status !== "active" ||
+        (person.expiresAtMs !== null && person.expiresAtMs <= now) ||
+        device.status !== "active" ||
+        device.credentialEpoch !== person.credentialEpoch ||
+        auth.guestId !== memberGuestId(person.personId, device.deviceId) ||
+        !safeEqualHex(auth.credentialDigest, device.sessionTokenHashHex)
+      ) {
+        throw new Error("Forbidden");
+      }
+      current = {
+        ...auth,
+        displayName: person.displayName,
+        principalKind: "member",
+        memberScope: this.#freshMemberScope(person, now),
+      };
+      principalKey = `person:${person.personId}`;
+    } else {
+      const guest = this.#guests.get(auth.guestId);
+      if (
+        !guest ||
+        guest.expiresAtMs <= this.now() ||
+        !safeEqualHex(auth.credentialDigest, guest.tokenHash.toString("hex")) ||
+        (guest.scopeKind === "project" && !this.#isProjectEligible(guest.projectCwd, guest.instanceId))
+      ) {
+        throw new Error("Forbidden");
+      }
+      current = this.#guestAuth(guest);
+      principalKey = `guest:${guest.guestId}`;
+    }
+    const caps = effectiveTabCapabilities(current, tabId, this.isEligibleSession);
+    if (!caps.includes("view")) throw new Error("Forbidden");
+    return { current, principalKey, caps };
+  }
+
+  authorizeSharedArtifact(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    shareArtifactId: SharedArtifactId,
+    required: "view" | "interact",
+  ): {
+    auth: NativeShareGuestAuth | null;
+    binding: StoredSharedArtifact;
+    author: SharedArtifactAuthor;
+    principalKey: string;
+    effectiveAccess: SharedArtifactAccess;
+  } {
+    if (!this.enabled() || this.deps.sessionStatus(tabId) !== "live-eligible") {
+      throw new Error("Forbidden");
+    }
+    if (!this.deps.artifacts?.enabled()) {
+      throw new Error("Forbidden");
+    }
+    const binding = this.#sharedArtifacts.get(shareArtifactId);
+    if (!binding || binding.tabId !== tabId) throw new Error("Forbidden");
+    const interactiveSupported = isSharedArtifactInteractive(
+      binding.publishedFormat,
+      binding.publishedManaged,
+    );
+    if (auth?.kind !== "guest") {
+      if (required === "interact" && !interactiveSupported) {
+        throw new Error("Interactive editing is not supported for this artifact in shared sessions");
+      }
+      return {
+        auth: null,
+        binding,
+        author: SHARED_ARTIFACT_HOST_AUTHOR,
+        principalKey: "host",
+        effectiveAccess: interactiveSupported ? "interact" : "view",
+      };
+    }
+    const { current, principalKey, caps } = this.#verifySharedArtifactGuestAuth(auth, tabId);
+    const rawGrant = binding.grants[principalKey];
+    if (rawGrant !== "view" && rawGrant !== "interact") throw new Error("Forbidden");
+    const canInteract = rawGrant === "interact" && interactiveSupported && caps.includes("edit_shared_content");
+    if (required === "interact") {
+      if (rawGrant !== "interact" || !caps.includes("edit_shared_content")) {
+        throw new Error("Forbidden");
+      }
+      if (!interactiveSupported) {
+        throw new Error("Interactive editing is not supported for this artifact in shared sessions");
+      }
+    }
+    return {
+      auth: current,
+      binding,
+      author: {
+        key: principalKey,
+        name: current.displayName || "Collaborator",
+        kind: current.principalKind === "member" ? "member" : "guest",
+      },
+      principalKey,
+      effectiveAccess: canInteract ? "interact" : "view",
+    };
+  }
+
+  #inspectBindingLiveStatus(binding: StoredSharedArtifact): {
+    revisionStatus: SharedArtifactRevisionStatus;
+    stateRevision: number;
+    dataSnapshotId: string;
+    latestRevisionNumber?: number;
+    datasetsUpdateAvailable: boolean;
+    revisionUpdateAvailable: boolean;
+    current: SharedArtifactCurrentSource | null;
+  } {
+    const artifacts = this.deps.artifacts;
+    if (!artifacts || !artifacts.enabled()) {
+      return {
+        revisionStatus: "disabled",
+        stateRevision: binding.lastKnownStateRevision,
+        dataSnapshotId: binding.lastKnownDataSnapshotId,
+        datasetsUpdateAvailable: false,
+        revisionUpdateAvailable: false,
+        current: null,
+      };
+    }
+    let current: SharedArtifactCurrentSource;
+    try {
+      current = artifacts.readCurrent(binding.artifactId);
+    } catch {
+      return {
+        revisionStatus: "deleted",
+        stateRevision: binding.lastKnownStateRevision,
+        dataSnapshotId: binding.lastKnownDataSnapshotId,
+        datasetsUpdateAvailable: false,
+        revisionUpdateAvailable: false,
+        current: null,
+      };
+    }
+    const liveFormat = current.code.format ?? current.record.format ?? "html";
+    const liveDefHash = computeSharedArtifactDefinitionHash(liveFormat, current.code.definition);
+    const incompatible =
+      current.record.currentCodeRevisionId !== binding.publishedCodeRevisionId ||
+      liveDefHash !== binding.publishedDefinitionHash;
+    const currentHeadById = new Map(current.snapshot.datasets.map((d) => [d.id, d.head]));
+    let datasetsUpdateAvailable = false;
+    for (const dsId of binding.approvedDatasetIds) {
+      const curHead = currentHeadById.get(dsId);
+      if (curHead !== undefined && curHead !== binding.approvedDatasetHeads[dsId]) {
+        datasetsUpdateAvailable = true;
+        break;
+      }
+    }
+    return {
+      revisionStatus: incompatible ? "incompatible" : "current",
+      stateRevision: current.snapshot.stateRevision,
+      dataSnapshotId: current.record.currentDataSnapshotId,
+      ...(incompatible ? { latestRevisionNumber: current.code.revisionNumber } : {}),
+      datasetsUpdateAvailable,
+      revisionUpdateAvailable: incompatible,
+      current,
+    };
+  }
+
+  #toGrantSummary(
+    binding: StoredSharedArtifact,
+    access: SharedArtifactAccess,
+    includeOwnerHints: boolean,
+  ): SharedArtifactGrant {
+    const live = this.#inspectBindingLiveStatus(binding);
+    const interactiveSupported = isSharedArtifactInteractive(
+      binding.publishedFormat,
+      binding.publishedManaged,
+    );
+    return {
+      shareArtifactId: binding.shareArtifactId,
+      tabId: binding.tabId,
+      title: live.current?.record.title ?? binding.title,
+      format: binding.publishedFormat,
+      managed: binding.publishedManaged,
+      interactiveSupported,
+      access: interactiveSupported ? access : "view",
+      revisionNumber: binding.publishedRevisionNumber,
+      stateRevision: live.stateRevision,
+      revisionStatus: live.revisionStatus,
+      ...(includeOwnerHints
+        ? {
+            datasetsUpdateAvailable: live.datasetsUpdateAvailable,
+            revisionUpdateAvailable: live.revisionUpdateAvailable,
+            artifactId: binding.artifactId,
+          }
+        : {}),
+    };
+  }
+
+  sharedArtifactGrantsForAuth(auth: NativeShareGuestAuth, tabId: string): SharedArtifactGrant[] {
+    if (!this.enabled() || !this.deps.artifacts?.enabled()) return [];
+    const caps = effectiveTabCapabilities(auth, tabId, this.isEligibleSession);
+    if (!caps.includes("view")) return [];
+    const principalKey = this.#principalKeyOf(auth);
+    const canEditShared = caps.includes("edit_shared_content");
+    const out: SharedArtifactGrant[] = [];
+    for (const binding of this.#sharedArtifacts.values()) {
+      if (binding.tabId !== tabId) continue;
+      const raw = binding.grants[principalKey];
+      if (raw !== "view" && raw !== "interact") continue;
+      const effective: SharedArtifactAccess =
+        raw === "interact" && canEditShared ? "interact" : "view";
+      out.push(this.#toGrantSummary(binding, effective, false));
+    }
+    return out;
+  }
+
+  /** Channel wrapper hook: live per-artifact grants re-read on every request/event. */
+  resolveSharedArtifactGrants = (
+    auth: NativeShareGuestAuth,
+    tabId: string,
+  ): SharedArtifactGrant[] => this.sharedArtifactGrantsForAuth(auth, tabId);
+
+  /** Server response recheck hook: returns false if grant, library, or epoch changed before reply. */
+  checkSharedArtifactResponse(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    shareArtifactId: SharedArtifactId,
+    expectedEpoch: string,
+  ): boolean {
+    try {
+      const authorized = this.authorizeSharedArtifact(auth, tabId, shareArtifactId, "view");
+      return authorized.binding.epoch === expectedEpoch;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Owner-only pre-publication disclosure preview. */
+  previewSharedArtifactPublish(tabId: string, artifactId: string): SharedArtifactPublishPreview {
+    if (!this.enabled()) throw new Error("Enable native sharing and Remote access first.");
+    if (this.deps.sessionStatus(tabId) !== "live-eligible") {
+      throw new Error("Sharing an artifact requires a live eligible native session.");
+    }
+    const artifacts = this.deps.artifacts;
+    if (!artifacts || !artifacts.enabled()) {
+      throw new Error("Artifact library is disabled.");
+    }
+    const { record, code, snapshot } = artifacts.readCurrent(artifactId);
+    const format = code.format ?? record.format ?? "html";
+    const managed = record.managed;
+    const interactiveSupported = isSharedArtifactInteractive(format, managed);
+    const unsupportedReason = sharedArtifactUnsupportedReason(format, managed);
+    const stateKeys = Object.keys(snapshot.userState).sort();
+    const preview: ArtifactJsonObject = {};
+    for (const key of stateKeys.slice(0, 24)) {
+      preview[key] = snapshot.userState[key]!;
+    }
+    const stateBytes = artifactUtf8Bytes(JSON.stringify(snapshot.userState));
+    const datasets = snapshot.datasets.map((ds) => ({
+      id: ds.id,
+      title: ds.title,
+      schema: ds.schema,
+      head: ds.head,
+      valueBytes: artifactUtf8Bytes(JSON.stringify(ds.value)),
+      provenanceSourceLabel: ds.provenance.source.label,
+      provenanceCapturedAt: ds.provenance.capturedAt ?? null,
+    }));
+
+    let existingShare: SharedArtifactPublishPreview["existingShare"] = null;
+    for (const binding of this.#sharedArtifacts.values()) {
+      if (binding.tabId === tabId && binding.artifactId === artifactId) {
+        const live = this.#inspectBindingLiveStatus(binding);
+        existingShare = {
+          shareArtifactId: binding.shareArtifactId,
+          publishedRevisionNumber: binding.publishedRevisionNumber,
+          approvedDatasetIds: [...binding.approvedDatasetIds],
+          revisionMismatch: live.revisionUpdateAvailable,
+          datasetsUpdateAvailable: live.datasetsUpdateAvailable,
+        };
+        break;
+      }
+    }
+
+    return {
+      artifactId: record.artifactId,
+      title: record.title,
+      format,
+      managed,
+      interactiveSupported,
+      unsupportedReason,
+      codeRevisionId: record.currentCodeRevisionId,
+      revisionNumber: code.revisionNumber,
+      dataSnapshotId: record.currentDataSnapshotId,
+      stateRevision: snapshot.stateRevision,
+      definition: code.definition,
+      stateSummary: {
+        keyCount: stateKeys.length,
+        keys: stateKeys,
+        bytes: stateBytes,
+        preview,
+      },
+      datasets,
+      existingShare,
+    };
+  }
+
+  /** Owner-only publish / updatePublication / grant / revoke / unpublish. */
+  ownerEditSharedArtifact(edit: SharedArtifactOwnerEdit): SharedArtifactGrant | null {
+    if (!this.enabled()) throw new Error("Enable native sharing and Remote access first.");
+    const artifacts = this.deps.artifacts;
+    if (edit.kind === "publish") {
+      if (this.deps.sessionStatus(edit.tabId) !== "live-eligible") {
+        throw new Error("Sharing an artifact requires a live eligible native session.");
+      }
+      if (!artifacts || !artifacts.enabled()) {
+        throw new Error("Artifact library is disabled.");
+      }
+      let countForTab = 0;
+      for (const existing of this.#sharedArtifacts.values()) {
+        if (existing.tabId === edit.tabId) {
+          if (existing.artifactId === edit.artifactId) {
+            throw new Error("This artifact is already shared in this session. Use Update publication instead.");
+          }
+          countForTab += 1;
+        }
+      }
+      if (countForTab >= SHARED_ARTIFACT_MAX_PER_TAB) {
+        throw new Error(`At most ${SHARED_ARTIFACT_MAX_PER_TAB} shared artifacts are allowed per session.`);
+      }
+      const { record, code, snapshot } = artifacts.readCurrent(edit.artifactId);
+      if (
+        record.currentCodeRevisionId !== edit.expectedCodeRevisionId ||
+        record.currentDataSnapshotId !== edit.expectedDataSnapshotId
+      ) {
+        throw new Error("Artifact changed since disclosure preview. Review the updated preview and try again.");
+      }
+      const format = code.format ?? record.format ?? "html";
+      const interactiveSupported = isSharedArtifactInteractive(format, record.managed);
+      const datasetById = new Map(snapshot.datasets.map((d) => [d.id, d]));
+      const approvedDatasetIds: string[] = [];
+      const approvedDatasetHeads: Record<string, string> = {};
+      const seenDatasets = new Set<string>();
+      for (const dsId of edit.approvedDatasetIds) {
+        if (seenDatasets.has(dsId)) continue;
+        const ds = datasetById.get(dsId);
+        if (!ds) throw new Error(`Unknown dataset in disclosure approval: ${dsId}`);
+        seenDatasets.add(dsId);
+        approvedDatasetIds.push(dsId);
+        approvedDatasetHeads[dsId] = ds.head;
+      }
+      const grants: Record<string, SharedArtifactAccess> = {};
+      for (const g of edit.initialGrants) {
+        if (g.access === "interact" && !interactiveSupported) {
+          throw new Error("Interactive grants are only supported for Managed OpenUI artifacts (ADR-0082).");
+        }
+        grants[`${g.principal}:${g.principalId}`] = g.access;
+      }
+      const now = this.now();
+      const binding: StoredSharedArtifact = {
+        shareArtifactId: mintSharedArtifactId(),
+        tabId: edit.tabId,
+        artifactId: record.artifactId,
+        title: record.title,
+        epoch: mintSharedArtifactEpoch(),
+        publishedCodeRevisionId: record.currentCodeRevisionId,
+        publishedDataSnapshotId: record.currentDataSnapshotId,
+        publishedRevisionNumber: code.revisionNumber,
+        publishedFormat: format,
+        publishedManaged: record.managed,
+        publishedDefinitionHash: computeSharedArtifactDefinitionHash(format, code.definition),
+        publishedDefinition: code.definition,
+        approvedDatasetIds,
+        approvedDatasetHeads,
+        grants,
+        lastKnownDataSnapshotId: record.currentDataSnapshotId,
+        lastKnownStateRevision: snapshot.stateRevision,
+        lastKnownState: { ...snapshot.userState },
+        keyAttribution: {},
+        history: [],
+        recentOpReceipts: {},
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      this.#sharedArtifacts.set(binding.shareArtifactId, binding);
+      this.#sharedArtifactStore?.save(binding);
+      this.#bumpSharedArtifactGrants(edit.tabId);
+      return this.#toGrantSummary(binding, interactiveSupported ? "interact" : "view", true);
+    }
+
+    const binding = this.#sharedArtifacts.get(edit.shareArtifactId);
+    if (!binding) return null;
+
+    switch (edit.kind) {
+      case "updatePublication": {
+        if (!artifacts || !artifacts.enabled()) {
+          throw new Error("Artifact library is disabled.");
+        }
+        const { record, code, snapshot } = artifacts.readCurrent(binding.artifactId);
+        if (
+          record.currentCodeRevisionId !== edit.expectedCodeRevisionId ||
+          record.currentDataSnapshotId !== edit.expectedDataSnapshotId
+        ) {
+          throw new Error("Artifact changed since disclosure preview. Review the updated preview and try again.");
+        }
+        const format = code.format ?? record.format ?? "html";
+        const interactiveSupported = isSharedArtifactInteractive(format, record.managed);
+        const datasetById = new Map(snapshot.datasets.map((d) => [d.id, d]));
+        const approvedDatasetIds: string[] = [];
+        const approvedDatasetHeads: Record<string, string> = {};
+        const seenDatasets = new Set<string>();
+        for (const dsId of edit.approvedDatasetIds) {
+          if (seenDatasets.has(dsId)) continue;
+          const ds = datasetById.get(dsId);
+          if (!ds) throw new Error(`Unknown dataset in disclosure approval: ${dsId}`);
+          seenDatasets.add(dsId);
+          approvedDatasetIds.push(dsId);
+          approvedDatasetHeads[dsId] = ds.head;
+        }
+        binding.epoch = mintSharedArtifactEpoch();
+        binding.title = record.title;
+        binding.publishedCodeRevisionId = record.currentCodeRevisionId;
+        binding.publishedDataSnapshotId = record.currentDataSnapshotId;
+        binding.publishedRevisionNumber = code.revisionNumber;
+        binding.publishedFormat = format;
+        binding.publishedManaged = record.managed;
+        binding.publishedDefinitionHash = computeSharedArtifactDefinitionHash(format, code.definition);
+        binding.publishedDefinition = code.definition;
+        binding.approvedDatasetIds = approvedDatasetIds;
+        binding.approvedDatasetHeads = approvedDatasetHeads;
+        binding.lastKnownDataSnapshotId = record.currentDataSnapshotId;
+        binding.lastKnownStateRevision = snapshot.stateRevision;
+        binding.lastKnownState = { ...snapshot.userState };
+        binding.recentOpReceipts = {};
+        binding.updatedAtMs = this.now();
+        if (!interactiveSupported) {
+          for (const key of Object.keys(binding.grants)) {
+            if (binding.grants[key] === "interact") {
+              binding.grants[key] = "view";
+            }
+          }
+        }
+        this.#sharedArtifactStore?.save(binding);
+        this.deps.onSharedArtifactChanged?.(
+          binding.tabId,
+          binding.shareArtifactId,
+          binding.epoch,
+          binding.lastKnownStateRevision,
+          binding.lastKnownDataSnapshotId,
+          "current",
+        );
+        this.#bumpSharedArtifactGrants(binding.tabId);
+        return this.#toGrantSummary(binding, interactiveSupported ? "interact" : "view", true);
+      }
+      case "grant": {
+        const interactiveSupported = isSharedArtifactInteractive(
+          binding.publishedFormat,
+          binding.publishedManaged,
+        );
+        if (edit.access === "interact" && !interactiveSupported) {
+          throw new Error("Interactive grants are only supported for Managed OpenUI artifacts (ADR-0082).");
+        }
+        const key = `${edit.principal}:${edit.principalId}`;
+        const prev = binding.grants[key];
+        binding.grants[key] = edit.access;
+        binding.updatedAtMs = this.now();
+        this.#sharedArtifactStore?.save(binding);
+        this.#bumpSharedArtifactGrants(binding.tabId);
+        if (prev === "interact" && edit.access === "view") {
+          const live = this.#inspectBindingLiveStatus(binding);
+          this.deps.onSharedArtifactChanged?.(
+            binding.tabId,
+            binding.shareArtifactId,
+            binding.epoch,
+            live.stateRevision,
+            live.dataSnapshotId,
+            live.revisionStatus,
+          );
+        }
+        return this.#toGrantSummary(binding, edit.access, true);
+      }
+      case "revoke": {
+        const key = `${edit.principal}:${edit.principalId}`;
+        delete binding.grants[key];
+        binding.updatedAtMs = this.now();
+        for (const guestId of this.#artifactGuestIdsForPrincipal(edit.principal, edit.principalId)) {
+          this.deps.sendToGuest?.(guestId, "shared-artifact:revoked", [
+            binding.tabId,
+            binding.shareArtifactId,
+            "artifact-access-revoked",
+          ]);
+        }
+        this.#sharedArtifactStore?.save(binding);
+        this.#bumpSharedArtifactGrants(binding.tabId);
+        return null;
+      }
+      case "unpublish": {
+        this.#notifyAllGrantedArtifactGuestsRevoked(binding, "artifact-unpublished");
+        this.#sharedArtifacts.delete(binding.shareArtifactId);
+        this.#sharedArtifactDirty.delete(binding.shareArtifactId);
+        this.#sharedArtifactStore?.delete(binding.shareArtifactId);
+        this.#bumpSharedArtifactGrants(binding.tabId);
+        return null;
+      }
+    }
+  }
+
+  sharedArtifactList(auth: RemoteAuthContext | null, tabId: string): SharedArtifactGrant[] {
+    if (auth?.kind === "guest") {
+      const verified = this.#verifySharedArtifactGuestAuth(auth, tabId);
+      return this.sharedArtifactGrantsForAuth(verified.current, tabId);
+    }
+    if (!this.deps.artifacts?.enabled()) return [];
+    const out: SharedArtifactGrant[] = [];
+    for (const binding of this.#sharedArtifacts.values()) {
+      if (binding.tabId !== tabId) continue;
+      const interactiveSupported = isSharedArtifactInteractive(
+        binding.publishedFormat,
+        binding.publishedManaged,
+      );
+      out.push(this.#toGrantSummary(binding, interactiveSupported ? "interact" : "view", true));
+    }
+    return out;
+  }
+
+  sharedArtifactOwnerGrants(tabId: string): SharedArtifactOwnerGrantEntry[] {
+    const out: SharedArtifactOwnerGrantEntry[] = [];
+    for (const binding of this.#sharedArtifacts.values()) {
+      if (binding.tabId !== tabId) continue;
+      for (const [key, access] of Object.entries(binding.grants)) {
+        if (access !== "view" && access !== "interact") continue;
+        const sep = key.indexOf(":");
+        const principal = key.slice(0, sep) === "person" ? "person" : "guest";
+        const principalId = key.slice(sep + 1);
+        out.push({
+          ...this.#toGrantSummary(binding, access, true),
+          principal,
+          principalId,
+        });
+      }
+    }
+    return out;
+  }
+
+  #buildSharedArtifactSnapshot(
+    binding: StoredSharedArtifact,
+    effectiveAccess: SharedArtifactAccess,
+  ): SharedArtifactSnapshot {
+    const artifacts = this.deps.artifacts!;
+    const live = this.#inspectBindingLiveStatus(binding);
+    if (live.revisionStatus === "deleted" || live.current === null) {
+      throw new Error("Shared artifact was deleted");
+    }
+    const { record, code: currentCode, snapshot } = live.current;
+    // Serve the published revision's code if still present (so paused incompatible views show the published version safely).
+    const publishedCode =
+      live.revisionStatus === "current"
+        ? currentCode
+        : (artifacts.readCode(binding.artifactId, binding.publishedCodeRevisionId) ?? currentCode);
+    const approved = artifacts.readApprovedDatasets(
+      binding.artifactId,
+      record.currentDataSnapshotId,
+      binding.publishedDataSnapshotId,
+      binding.approvedDatasetIds,
+      binding.approvedDatasetHeads,
+    );
+    const totalDeclaredDatasets = binding.publishedDefinition?.datasets.length ?? snapshot.datasets.length;
+    const withheldDatasetCount = Math.max(
+      0,
+      totalDeclaredDatasets - Object.keys(approved.datasets).length,
+    );
+    const interactiveSupported = isSharedArtifactInteractive(
+      binding.publishedFormat,
+      binding.publishedManaged,
+    );
+    return {
+      shareArtifactId: binding.shareArtifactId,
+      tabId: binding.tabId,
+      title: record.title,
+      epoch: binding.epoch,
+      format: binding.publishedFormat,
+      managed: binding.publishedManaged,
+      interactiveSupported,
+      unsupportedReason: sharedArtifactUnsupportedReason(
+        binding.publishedFormat,
+        binding.publishedManaged,
+      ),
+      access: interactiveSupported ? effectiveAccess : "view",
+      code: publishedCode.html,
+      codeRevisionId: binding.publishedCodeRevisionId,
+      revisionNumber: binding.publishedRevisionNumber,
+      dataSnapshotId: record.currentDataSnapshotId,
+      stateRevision: snapshot.stateRevision,
+      revisionStatus: live.revisionStatus,
+      ...(live.latestRevisionNumber !== undefined
+        ? { latestRevisionNumber: live.latestRevisionNumber }
+        : {}),
+      definition: binding.publishedDefinition,
+      state: { ...snapshot.userState },
+      datasets: approved.datasets,
+      withheldDatasetCount,
+      keyAttribution: { ...binding.keyAttribution },
+      recentEdits: binding.history.slice(-SHARED_ARTIFACT_MAX_HISTORY),
+      updatedAtMs: binding.updatedAtMs,
+    };
+  }
+
+  sharedArtifactOpen(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    shareArtifactId: SharedArtifactId,
+  ): SharedArtifactSnapshot | null {
+    const authorized = this.authorizeSharedArtifact(auth, tabId, shareArtifactId, "view");
+    return this.#buildSharedArtifactSnapshot(authorized.binding, authorized.effectiveAccess);
+  }
+
+  sharedArtifactSync(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    shareArtifactId: SharedArtifactId,
+    cursor: SharedArtifactSyncCursor,
+  ): SharedArtifactSyncResult {
+    const authorized = this.authorizeSharedArtifact(auth, tabId, shareArtifactId, "view");
+    const live = this.#inspectBindingLiveStatus(authorized.binding);
+    if (
+      live.revisionStatus === "current" &&
+      cursor.epoch === authorized.binding.epoch &&
+      cursor.stateRevision === live.stateRevision &&
+      cursor.dataSnapshotId === live.dataSnapshotId
+    ) {
+      return { upToDate: true, snapshot: null };
+    }
+    return {
+      upToDate: false,
+      snapshot: this.#buildSharedArtifactSnapshot(authorized.binding, authorized.effectiveAccess),
+    };
+  }
+
+  sharedArtifactSubscribe(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    shareArtifactId: SharedArtifactId,
+    subscribed: boolean,
+  ): { ok: true } {
+    if (subscribed) {
+      this.authorizeSharedArtifact(auth, tabId, shareArtifactId, "view");
+      return { ok: true };
+    }
+    // Unsubscribe cleanup is allowed on tab even if the grant was already removed.
+    if (auth?.kind === "guest") {
+      this.#verifySharedArtifactGuestAuth(auth, tabId);
+    }
+    return { ok: true };
+  }
+
+  sharedArtifactPatchState(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    shareArtifactId: SharedArtifactId,
+    op: SharedArtifactPatchOp,
+  ): SharedArtifactPatchAck {
+    const authorized = this.authorizeSharedArtifact(auth, tabId, shareArtifactId, "interact");
+    const { binding, author, effectiveAccess } = authorized;
+    const validationErr = validateSharedArtifactPatchOp(op);
+    if (validationErr !== null) throw new Error(validationErr);
+
+    const artifacts = this.deps.artifacts!;
+    let current: SharedArtifactCurrentSource;
+    try {
+      current = artifacts.readCurrent(binding.artifactId);
+    } catch {
+      this.#handleDeletedLibraryArtifact(binding.artifactId);
+      throw new Error("Shared artifact was deleted");
+    }
+
+    const receipt = binding.recentOpReceipts[op.opId];
+    if (receipt && receipt.authorKey === author.key) {
+      return {
+        status: "accepted",
+        opId: op.opId,
+        idempotent: true,
+        epoch: binding.epoch,
+        codeRevisionId: binding.publishedCodeRevisionId,
+        dataSnapshotId: current.record.currentDataSnapshotId,
+        stateRevision: current.snapshot.stateRevision,
+        state: { ...current.snapshot.userState },
+        keyAttribution: { ...binding.keyAttribution },
+        edit: receipt.edit,
+      };
+    }
+
+    const liveFormat = current.code.format ?? current.record.format ?? "html";
+    const liveDefHash = computeSharedArtifactDefinitionHash(liveFormat, current.code.definition);
+    const libraryChanged =
+      current.record.currentCodeRevisionId !== binding.publishedCodeRevisionId ||
+      liveDefHash !== binding.publishedDefinitionHash;
+    if (
+      libraryChanged ||
+      op.epoch !== binding.epoch ||
+      op.baseCodeRevisionId !== binding.publishedCodeRevisionId
+    ) {
+      return {
+        status: "incompatible_revision",
+        opId: op.opId,
+        message: libraryChanged
+          ? `Shared artifact paused: the host accepted revision v${current.code.revisionNumber}. Owner must review and update the publication before interactive edits resume.`
+          : "Shared artifact publication epoch changed. Syncing latest revision.",
+        currentEpoch: binding.epoch,
+        currentCodeRevisionId: current.record.currentCodeRevisionId,
+        currentRevisionNumber: current.code.revisionNumber,
+        revisionStatus: libraryChanged ? "incompatible" : "current",
+      };
+    }
+
+    if (!isSharedArtifactInteractive(binding.publishedFormat, binding.publishedManaged)) {
+      throw new Error("Interactive editing is not supported for this artifact in shared sessions");
+    }
+
+    const evaluation = evaluateSharedArtifactPatch(
+      current.snapshot.userState,
+      op,
+      binding.keyAttribution,
+      binding.updatedAtMs,
+    );
+    if (evaluation.kind === "conflict") {
+      return {
+        status: "conflict",
+        opId: op.opId,
+        conflicts: evaluation.conflicts,
+        snapshot: this.#buildSharedArtifactSnapshot(binding, effectiveAccess),
+      };
+    }
+
+    const now = this.now();
+    if (evaluation.kind === "noop") {
+      binding.recentOpReceipts[op.opId] = {
+        authorKey: author.key,
+        dataSnapshotId: current.record.currentDataSnapshotId,
+        stateRevision: current.snapshot.stateRevision,
+        epoch: binding.epoch,
+        edit: null,
+        recordedAtMs: now,
+      };
+      binding.recentOpReceipts = trimOpReceipts(binding.recentOpReceipts);
+      this.#queueSharedArtifactSave(binding);
+      return {
+        status: "accepted",
+        opId: op.opId,
+        idempotent: false,
+        epoch: binding.epoch,
+        codeRevisionId: binding.publishedCodeRevisionId,
+        dataSnapshotId: current.record.currentDataSnapshotId,
+        stateRevision: current.snapshot.stateRevision,
+        state: { ...current.snapshot.userState },
+        keyAttribution: { ...binding.keyAttribution },
+        edit: null,
+      };
+    }
+
+    const expectedEpoch = binding.epoch;
+    this.#inFlightPatchShareArtifactId = binding.shareArtifactId;
+    let updatedRecord: ArtifactRecord;
+    try {
+      updatedRecord = artifacts.patchUserState(
+        {
+          artifactId: binding.artifactId,
+          expectedCodeRevisionId: binding.publishedCodeRevisionId,
+          expectedDataSnapshotId: current.record.currentDataSnapshotId,
+          expectedStateRevision: current.snapshot.stateRevision,
+          set: evaluation.set,
+          remove: evaluation.remove,
+        },
+        () => {
+          this.authorizeSharedArtifact(auth, tabId, shareArtifactId, "interact");
+          const liveBinding = this.#sharedArtifacts.get(shareArtifactId);
+          if (!liveBinding || liveBinding.epoch !== expectedEpoch) {
+            throw new Error("Forbidden");
+          }
+        },
+      );
+    } finally {
+      this.#inFlightPatchShareArtifactId = null;
+    }
+
+    const nextState: ArtifactJsonObject = { ...current.snapshot.userState };
+    for (const key of evaluation.remove) delete nextState[key];
+    for (const [key, value] of Object.entries(evaluation.set)) nextState[key] = value;
+    const nextStateRevision = current.snapshot.stateRevision + 1;
+    const nextSnapshotId = updatedRecord.currentDataSnapshotId;
+    const changedKeys = Object.keys(evaluation.set).sort();
+    const removedKeys = [...evaluation.remove].sort();
+
+    for (const key of removedKeys) delete binding.keyAttribution[key];
+    for (const key of changedKeys) {
+      binding.keyAttribution[key] = {
+        author,
+        stateRevision: nextStateRevision,
+        updatedAtMs: now,
+      };
+    }
+
+    const editEntry: SharedArtifactEditEntry = {
+      stateRevision: nextStateRevision,
+      dataSnapshotId: nextSnapshotId,
+      opId: op.opId,
+      author,
+      changedKeys,
+      removedKeys,
+      updatedAtMs: now,
+    };
+    binding.history.push(editEntry);
+    if (binding.history.length > SHARED_ARTIFACT_MAX_HISTORY) {
+      binding.history.splice(0, binding.history.length - SHARED_ARTIFACT_MAX_HISTORY);
+    }
+    binding.lastKnownDataSnapshotId = nextSnapshotId;
+    binding.lastKnownStateRevision = nextStateRevision;
+    binding.lastKnownState = nextState;
+    binding.updatedAtMs = now;
+    binding.recentOpReceipts[op.opId] = {
+      authorKey: author.key,
+      dataSnapshotId: nextSnapshotId,
+      stateRevision: nextStateRevision,
+      epoch: binding.epoch,
+      edit: editEntry,
+      recordedAtMs: now,
+    };
+    binding.recentOpReceipts = trimOpReceipts(binding.recentOpReceipts);
+    this.#queueSharedArtifactSave(binding);
+    this.deps.onSharedArtifactChanged?.(
+      tabId,
+      shareArtifactId,
+      binding.epoch,
+      nextStateRevision,
+      nextSnapshotId,
+      "current",
+    );
+
+    return {
+      status: "accepted",
+      opId: op.opId,
+      idempotent: false,
+      epoch: binding.epoch,
+      codeRevisionId: binding.publishedCodeRevisionId,
+      dataSnapshotId: nextSnapshotId,
+      stateRevision: nextStateRevision,
+      state: nextState,
+      keyAttribution: { ...binding.keyAttribution },
+      edit: editEntry,
+    };
+  }
+
+  /** Observes ArtifactService library mutations so host library edits, revisions, deletes, and disables propagate live. */
+  onArtifactLibraryChanged(event: ArtifactLibraryChanged): void {
+    if (this.#sharedArtifacts.size === 0) return;
+    if (event.kind === "thumbnail") return;
+    if (event.kind === "disabled") {
+      const affectedTabs = new Set<string>();
+      for (const binding of this.#sharedArtifacts.values()) {
+        this.#notifyAllGrantedArtifactGuestsRevoked(binding, "library-disabled");
+        this.deps.onSharedArtifactChanged?.(
+          binding.tabId,
+          binding.shareArtifactId,
+          binding.epoch,
+          binding.lastKnownStateRevision,
+          binding.lastKnownDataSnapshotId,
+          "disabled",
+        );
+        affectedTabs.add(binding.tabId);
+      }
+      for (const tabId of affectedTabs) this.#bumpSharedArtifactGrants(tabId);
+      return;
+    }
+    if (event.kind === "deleted") {
+      for (const artifactId of event.artifactIds) {
+        this.#handleDeletedLibraryArtifact(artifactId);
+      }
+      return;
+    }
+    const targetIds = event.artifactIds.length > 0 ? new Set(event.artifactIds) : null;
+    for (const binding of [...this.#sharedArtifacts.values()]) {
+      if (binding.shareArtifactId === this.#inFlightPatchShareArtifactId) continue;
+      if (targetIds !== null && !targetIds.has(binding.artifactId)) continue;
+      const live = this.#inspectBindingLiveStatus(binding);
+      if (live.revisionStatus === "deleted" || live.current === null) {
+        this.#handleDeletedLibraryArtifact(binding.artifactId);
+        continue;
+      }
+      const { record, snapshot } = live.current;
+      let dirty = false;
+      if (record.title !== binding.title) {
+        binding.title = record.title;
+        dirty = true;
+      }
+      if (live.revisionStatus === "incompatible") {
+        if (dirty) this.#queueSharedArtifactSave(binding);
+        this.deps.onSharedArtifactChanged?.(
+          binding.tabId,
+          binding.shareArtifactId,
+          binding.epoch,
+          snapshot.stateRevision,
+          record.currentDataSnapshotId,
+          "incompatible",
+        );
+        this.#bumpSharedArtifactGrants(binding.tabId);
+        continue;
+      }
+      if (record.currentDataSnapshotId !== binding.lastKnownDataSnapshotId) {
+        const now = this.now();
+        const { changedKeys, removedKeys } = diffSharedArtifactStates(
+          binding.lastKnownState,
+          snapshot.userState,
+        );
+        if (changedKeys.length > 0 || removedKeys.length > 0) {
+          for (const key of removedKeys) delete binding.keyAttribution[key];
+          for (const key of changedKeys) {
+            binding.keyAttribution[key] = {
+              author: SHARED_ARTIFACT_HOST_AUTHOR,
+              stateRevision: snapshot.stateRevision,
+              updatedAtMs: now,
+            };
+          }
+          binding.history.push({
+            stateRevision: snapshot.stateRevision,
+            dataSnapshotId: record.currentDataSnapshotId,
+            opId: null,
+            author: SHARED_ARTIFACT_HOST_AUTHOR,
+            changedKeys,
+            removedKeys,
+            updatedAtMs: now,
+          });
+          if (binding.history.length > SHARED_ARTIFACT_MAX_HISTORY) {
+            binding.history.splice(0, binding.history.length - SHARED_ARTIFACT_MAX_HISTORY);
+          }
+        }
+        binding.lastKnownDataSnapshotId = record.currentDataSnapshotId;
+        binding.lastKnownStateRevision = snapshot.stateRevision;
+        binding.lastKnownState = { ...snapshot.userState };
+        binding.updatedAtMs = now;
+        dirty = true;
+        this.deps.onSharedArtifactChanged?.(
+          binding.tabId,
+          binding.shareArtifactId,
+          binding.epoch,
+          snapshot.stateRevision,
+          record.currentDataSnapshotId,
+          "current",
+        );
+        if (live.datasetsUpdateAvailable) {
+          this.#bumpSharedArtifactGrants(binding.tabId);
+        }
+      } else if (dirty) {
+        this.#bumpSharedArtifactGrants(binding.tabId);
+      }
+      if (dirty) this.#queueSharedArtifactSave(binding);
+    }
+  }
+
+  #handleDeletedLibraryArtifact(artifactId: string): void {
+    const affectedTabs = new Set<string>();
+    for (const binding of [...this.#sharedArtifacts.values()]) {
+      if (binding.artifactId !== artifactId) continue;
+      this.#notifyAllGrantedArtifactGuestsRevoked(binding, "artifact-deleted");
+      this.#sharedArtifacts.delete(binding.shareArtifactId);
+      this.#sharedArtifactDirty.delete(binding.shareArtifactId);
+      this.#sharedArtifactStore?.delete(binding.shareArtifactId);
+      affectedTabs.add(binding.tabId);
+    }
+    for (const tabId of affectedTabs) this.#bumpSharedArtifactGrants(tabId);
+  }
+
+  revokeSharedArtifactAccess(
+    principalId: string | null,
+    tabId: string | null,
+    reason: string,
+    principal: "guest" | "person" = "guest",
+  ): void {
+    const affectedTabs = new Set<string>();
+    for (const binding of this.#sharedArtifacts.values()) {
+      if (tabId !== null && binding.tabId !== tabId) continue;
+      if (principalId === null) {
+        if (Object.keys(binding.grants).length === 0) continue;
+        this.#notifyAllGrantedArtifactGuestsRevoked(binding, reason);
+        binding.grants = {};
+        binding.updatedAtMs = this.now();
+        this.#sharedArtifactStore?.save(binding);
+        affectedTabs.add(binding.tabId);
+        continue;
+      }
+      const keys = [`guest:${principalId}`, `person:${principalId}`];
+      let removed = false;
+      for (const key of keys) {
+        if (key in binding.grants) {
+          delete binding.grants[key];
+          removed = true;
+        }
+      }
+      if (!removed) continue;
+      for (const guestId of this.#artifactGuestIdsForPrincipal(principal, principalId)) {
+        this.deps.sendToGuest?.(guestId, "shared-artifact:revoked", [
+          binding.tabId,
+          binding.shareArtifactId,
+          reason,
+        ]);
+      }
+      binding.updatedAtMs = this.now();
+      this.#sharedArtifactStore?.save(binding);
+      affectedTabs.add(binding.tabId);
+    }
+    for (const t of affectedTabs) this.#bumpSharedArtifactGrants(t);
+  }
+
+  #downgradeSharedArtifactInteract(
+    principalId: string,
+    tabId: string | null,
+    principal: "guest" | "person",
+  ): void {
+    const key = `${principal}:${principalId}`;
+    const affectedTabs = new Set<string>();
+    for (const binding of this.#sharedArtifacts.values()) {
+      if (tabId !== null && binding.tabId !== tabId) continue;
+      if (binding.grants[key] !== "interact") continue;
+      binding.grants[key] = "view";
+      binding.updatedAtMs = this.now();
+      this.#sharedArtifactStore?.save(binding);
+      const live = this.#inspectBindingLiveStatus(binding);
+      this.deps.onSharedArtifactChanged?.(
+        binding.tabId,
+        binding.shareArtifactId,
+        binding.epoch,
+        live.stateRevision,
+        live.dataSnapshotId,
+        live.revisionStatus,
+      );
+      affectedTabs.add(binding.tabId);
+    }
+    for (const t of affectedTabs) this.#bumpSharedArtifactGrants(t);
+  }
+
+  #reconcileMemberSharedArtifactAccess(personId: string): void {
+    const person = this.#people.get(personId);
+    if (!person || person.status !== "active" || (person.expiresAtMs !== null && person.expiresAtMs <= this.now())) {
+      this.revokeSharedArtifactAccess(personId, null, "member-revoked", "person");
+      return;
+    }
+    const key = `person:${personId}`;
+    const scope = this.#freshMemberScope(person, this.now());
+    const probeAuth: NativeShareGuestAuth = {
+      kind: "guest",
+      guestId: `mbr:${personId}:probe`,
+      shareId: "",
+      scopeKind: "member",
+      tabId: "",
+      role: "viewer",
+      displayName: person.displayName,
+      hostLabel: "",
+      principalKind: "member",
+      personId,
+      credentialDigest: "",
+      memberScope: scope,
+    };
+    const affectedTabs = new Set<string>();
+    for (const binding of this.#sharedArtifacts.values()) {
+      const currentGrant = binding.grants[key];
+      if (!currentGrant) continue;
+      const caps = effectiveTabCapabilities(probeAuth, binding.tabId, this.isEligibleSession);
+      if (!caps.includes("view")) {
+        delete binding.grants[key];
+        for (const guestId of this.#artifactGuestIdsForPrincipal("person", personId)) {
+          this.deps.sendToGuest?.(guestId, "shared-artifact:revoked", [
+            binding.tabId,
+            binding.shareArtifactId,
+            "member-access-changed",
+          ]);
+        }
+        binding.updatedAtMs = this.now();
+        this.#sharedArtifactStore?.save(binding);
+        affectedTabs.add(binding.tabId);
+      } else if (currentGrant === "interact" && !caps.includes("edit_shared_content")) {
+        binding.grants[key] = "view";
+        binding.updatedAtMs = this.now();
+        this.#sharedArtifactStore?.save(binding);
+        const live = this.#inspectBindingLiveStatus(binding);
+        this.deps.onSharedArtifactChanged?.(
+          binding.tabId,
+          binding.shareArtifactId,
+          binding.epoch,
+          live.stateRevision,
+          live.dataSnapshotId,
+          live.revisionStatus,
+        );
+        affectedTabs.add(binding.tabId);
+      }
+    }
+    for (const t of affectedTabs) this.#bumpSharedArtifactGrants(t);
+  }
+
+  #artifactGuestIdsForPrincipal(principal: "guest" | "person", principalId: string): string[] {
+    if (principal === "guest") return [principalId];
+    const out = new Set<string>();
+    const person = this.#people.get(principalId);
+    if (person) {
+      for (const d of person.devices) out.add(memberGuestId(person.personId, d.deviceId));
+    }
+    for (const [gId, conn] of this.#connectedMemberDevices) {
+      if (conn.personId === principalId) out.add(gId);
+    }
+    return [...out];
+  }
+
+  #notifyAllGrantedArtifactGuestsRevoked(binding: StoredSharedArtifact, reason: string): void {
+    const guestIds = new Set<string>();
+    for (const key of Object.keys(binding.grants)) {
+      const sep = key.indexOf(":");
+      if (sep < 0) continue;
+      const principal = key.slice(0, sep) === "person" ? "person" : "guest";
+      const id = key.slice(sep + 1);
+      for (const gId of this.#artifactGuestIdsForPrincipal(principal, id)) {
+        guestIds.add(gId);
+      }
+    }
+    for (const gId of guestIds) {
+      this.deps.sendToGuest?.(gId, "shared-artifact:revoked", [
+        binding.tabId,
+        binding.shareArtifactId,
+        reason,
+      ]);
+    }
+  }
+
+  #bumpSharedArtifactGrants(tabId: string): void {
+    this.#sharedArtifactGrantsGeneration += 1;
+    this.deps.onSharedArtifactGrants?.(tabId, this.#sharedArtifactGrantsGeneration);
+  }
+
+  #queueSharedArtifactSave(binding: StoredSharedArtifact): void {
+    if (this.#sharedArtifactStore === null) return;
+    this.#sharedArtifactDirty.add(binding.shareArtifactId);
+    if (this.#sharedArtifactSaveTimer !== undefined) return;
+    this.#sharedArtifactSaveTimer = setTimeout(() => {
+      this.#sharedArtifactSaveTimer = undefined;
+      this.#flushSharedArtifactSaves();
+    }, 250);
+  }
+
+  #flushSharedArtifactSaves(): void {
+    clearTimeout(this.#sharedArtifactSaveTimer);
+    this.#sharedArtifactSaveTimer = undefined;
+    const store = this.#sharedArtifactStore;
+    if (store === null) return;
+    for (const shareArtifactId of this.#sharedArtifactDirty) {
+      const binding = this.#sharedArtifacts.get(shareArtifactId);
+      if (binding) store.save(binding);
+    }
+    this.#sharedArtifactDirty.clear();
   }
 }
 

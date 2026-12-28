@@ -1708,6 +1708,17 @@ A destination-bound, unaccepted set of dataset replacements from an **Artifact
 refresh**. Reporting captured data is not the same action as applying it.
 _Avoid_: refreshed artifact (before Apply), migration
 
+**Shared artifact**:
+A **Kept artifact** explicitly published by the host owner into one live shared
+session after reviewing its pre-publication disclosure (definition, accepted
+state, and approved dataset subset) behind an opaque `art_*` handle (ADR-0115,
+#1936). Collaborators hold explicit per-artifact `view` or `interact` grants;
+live multi-user editing runs on Managed OpenUI artifacts via the whitelisted
+React catalog with key-level conflict surfacing, while shared HTML artifacts
+remain script-free static previews in guest browsers (ADR-0082) with live
+read-only state updates.
+_Avoid_: shared library, live HTML guest script, synced artifact session
+
 
 **Knowledge vault**:
 The curated, human-readable store of decisions, lessons, and write-ups that

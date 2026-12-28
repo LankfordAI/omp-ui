@@ -12,6 +12,7 @@ import { AppFeedback } from "./components/AppFeedback";
 import { ManagedShareChip } from "./components/ManagedShareChip";
 import { BackdropLayer } from "./components/BackdropLayer";
 import { SharedDocPane } from "./components/SharedDocPane";
+import { SharedArtifactPane } from "./components/SharedArtifactPane";
 import { AppUpdateCard } from "./components/AppUpdateCard";
 import { CommandPalette } from "./components/CommandPalette";
 import { CornerTools } from "./components/CornerTools";
@@ -390,6 +391,9 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const [resumingTabId, setResumingTabId] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<{ code: string; message: string } | null>(null);
   const [docsOpen, setDocsOpen] = useState(false);
+  const sharedArtifactGrantsByTab = useStore((s) => s.sharedArtifactGrantsByTab);
+  const sharedArtifactPaneOpenByTab = useStore((s) => s.sharedArtifactPaneOpenByTab);
+  const setSharedArtifactPaneOpen = useStore((s) => s.setSharedArtifactPaneOpen);
 
   const sharedProjects = useMemo(() => {
     if (isMemberScope && guestSession.memberAccess) {
@@ -636,6 +640,25 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
               title="Shared documents"
             >
               Docs
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              selected={Boolean(sharedArtifactPaneOpenByTab[activeTabId])}
+              onClick={() =>
+                setSharedArtifactPaneOpen(
+                  activeTabId,
+                  !sharedArtifactPaneOpenByTab[activeTabId],
+                )
+              }
+              title="Shared artifacts"
+            >
+              <span>Artifacts</span>
+              {(sharedArtifactGrantsByTab[activeTabId]?.length ?? 0) > 0 && (
+                <span className="ml-1 rounded-full bg-signal/15 px-1.5 font-mono text-[10px] leading-4 text-signal">
+                  {sharedArtifactGrantsByTab[activeTabId]!.length}
+                </span>
+              )}
             </Button>
             <Button
               size="xs"
@@ -946,6 +969,12 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                     onClose={() => setDocsOpen(false)}
                   />
                 )}
+                {Boolean(sharedArtifactPaneOpenByTab[activeTabId]) && (
+                  <SharedArtifactPane
+                    tabId={activeTabId}
+                    onClose={() => setSharedArtifactPaneOpen(activeTabId, false)}
+                  />
+                )}
               </div>
             </>
           )}
@@ -954,6 +983,23 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
       <TooltipLayer />
       <ImageViewerHost />
       <AppFeedback />
+    </div>
+  );
+}
+
+function DesktopRpcWithSharedArtifacts({ tabId, active }: { tabId: string; active: boolean }) {
+  const paneOpen = useStore((s) => Boolean(s.sharedArtifactPaneOpenByTab[tabId]));
+  const grantCount = useStore((s) => s.sharedArtifactGrantsByTab[tabId]?.length ?? 0);
+  const setPaneOpen = useStore((s) => s.setSharedArtifactPaneOpen);
+  if (!paneOpen || grantCount === 0) {
+    return <RpcTab tabId={tabId} active={active} />;
+  }
+  return (
+    <div className="flex h-full min-h-0 overflow-hidden">
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        <RpcTab tabId={tabId} active={active} />
+      </div>
+      <SharedArtifactPane tabId={tabId} onClose={() => setPaneOpen(tabId, false)} />
     </div>
   );
 }
@@ -1375,7 +1421,7 @@ function OwnerShell() {
               >
                 <AndroidBackTab.Provider value={t.tabId}>
                   <Deferred>
-                    <RpcTab tabId={t.tabId} active={shown} />
+                    <DesktopRpcWithSharedArtifacts tabId={t.tabId} active={shown} />
                   </Deferred>
                 </AndroidBackTab.Provider>
               </div>
@@ -1479,7 +1525,7 @@ function OwnerShell() {
                   <AndroidBackTab.Provider value={t.tabId}>
                   <Deferred>
                   {t.mode === "rpc-ui" ? (
-                    <RpcTab tabId={t.tabId} active={shown} />
+                    <DesktopRpcWithSharedArtifacts tabId={t.tabId} active={shown} />
                   ) : (
                     <TerminalTab tabId={t.tabId} active={shown} />
                   )}

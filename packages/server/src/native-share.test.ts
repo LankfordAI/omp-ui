@@ -763,3 +763,299 @@ describe("native share transport", () => {
     ).toBe(false);
   });
 });
+
+describe("shared-artifact WebSocket subscription, mutation, and revocation gate (#1936)", () => {
+  it("enforces two concurrent editors, viewer write denial, subscription eviction on revocation, and owner-only library blocking", async () => {
+    const ART_ID = "art_" + "a".repeat(32);
+    const EPOCH = randomUUID();
+    const CODE_REV = randomUUID();
+    let snapId = randomUUID();
+    let stateRev = 0;
+    const state: Record<string, unknown> = { item_1: "todo", item_2: "todo" };
+
+    const editorAToken = `${NATIVE_SHARE_TOKEN_PREFIX}editor-a`;
+    const editorBToken = `${NATIVE_SHARE_TOKEN_PREFIX}editor-b`;
+    const viewerToken = `${NATIVE_SHARE_TOKEN_PREFIX}viewer-c`;
+    const editorA: NativeShareGuestAuth = { ...GUEST, guestId: "guest-a", displayName: "Alice", credentialDigest: "dig-a" };
+    const editorB: NativeShareGuestAuth = { ...GUEST, guestId: "guest-b", displayName: "Bob", credentialDigest: "dig-b" };
+    const viewerC: NativeShareGuestAuth = { ...GUEST, guestId: "guest-c", role: "viewer", displayName: "Vera", credentialDigest: "dig-c" };
+
+    const grantsByGuest = new Map<string, "view" | "interact">([
+      ["guest-a", "interact"],
+      ["guest-b", "interact"],
+      ["guest-c", "view"],
+    ]);
+
+    const sinks = new Set<(channel: string, args: unknown[]) => void>();
+    const emit = (channel: string, args: unknown[]) => {
+      for (const s of sinks) s(channel, args);
+    };
+
+    let releasePendingPatch: (() => void) | null = null;
+    const pendingPatchEntered = new Promise<void>((resolve) => {
+      releasePendingPatch = resolve;
+    });
+    let resolveDelayedPatch!: () => void;
+    const delayedPatchGate = new Promise<void>((resolve) => {
+      resolveDelayedPatch = resolve;
+    });
+
+    const host: RemoteHost = {
+      handlers: () =>
+        ({
+          request: {
+            [CH.artifactList]: () => ({ artifacts: [{ artifactId: "secret-uuid", title: "Owner Secret" }] }),
+            [CH.sharedArtifactPreviewPublish]: () => ({ artifactId: "secret-uuid" }),
+            [CH.sharedArtifactList]: () => [],
+            [CH.sharedArtifactOpen]: (_tabId: string, id: string) => {
+              const auth = currentRemoteAuth();
+              const guestId = auth?.kind === "guest" ? auth.guestId : "";
+              return {
+              shareArtifactId: id,
+              tabId: "tab-1",
+              title: "Board",
+              epoch: EPOCH,
+              format: "openui",
+              managed: true,
+              interactiveSupported: true,
+              unsupportedReason: null,
+              access: grantsByGuest.get(guestId) ?? "view",
+              code: 'root = Card([TextContent("Board")])',
+              codeRevisionId: CODE_REV,
+              revisionNumber: 1,
+              dataSnapshotId: snapId,
+              stateRevision: stateRev,
+              revisionStatus: "current",
+              definition: null,
+              state: { ...state },
+              datasets: { approved: { id: "approved", title: "Approved", schema: "v1", value: [1], provenance: { source: { kind: "manual", label: "ok" }, method: { kind: "manual", description: "ok" }, recordedAt: "2026-01-01T00:00:00.000Z", trust: "agent-reported" } } },
+              withheldDatasetCount: 1,
+              keyAttribution: {},
+              recentEdits: [],
+              updatedAtMs: 1,
+              };
+            },
+            [CH.sharedArtifactSubscribe]: () => ({ ok: true }),
+            [CH.sharedArtifactPatchState]: async (_tabId: string, _id: string, op: { opId: string; set: Record<string, unknown> }) => {
+              if (op.set.item_1 === "delayed") {
+                releasePendingPatch?.();
+                await delayedPatchGate;
+              }
+              Object.assign(state, op.set);
+              stateRev += 1;
+              snapId = randomUUID();
+              emit(CH.onSharedArtifactChanged, ["tab-1", ART_ID, EPOCH, stateRev, snapId, "current"]);
+              return {
+                status: "accepted",
+                opId: op.opId,
+                idempotent: false,
+                epoch: EPOCH,
+                codeRevisionId: CODE_REV,
+                dataSnapshotId: snapId,
+                stateRevision: stateRev,
+                state: { ...state },
+                keyAttribution: {},
+                edit: null,
+              };
+            },
+          },
+          notify: {},
+        }) as unknown as ChannelTable,
+      addSink: (sink) => {
+        sinks.add(sink);
+        return () => sinks.delete(sink);
+      },
+    };
+
+    const nativeShare: NativeShareAuth = {
+      enabled: () => true,
+      lookupShare: () => null,
+      redeem: () => ({ status: 401, error: "unused" }),
+      resolveGuestToken: (token) => {
+        if (token === editorAToken) return editorA;
+        if (token === editorBToken) return editorB;
+        if (token === viewerToken) return viewerC;
+        return null;
+      },
+      isGuestActive: () => true,
+      canConnectGuest: () => true,
+      isEligibleSession: (tabId) =>
+        tabId === "tab-1"
+          ? { live: true, owned: true, local: true, private: false, chat: false, mode: "rpc" }
+          : null,
+      resolveSharedArtifactGrants: (auth, tabId) => {
+        if (tabId !== "tab-1") return [];
+        const access = grantsByGuest.get(auth.guestId);
+        if (!access) return [];
+        return [
+          {
+            shareArtifactId: ART_ID,
+            tabId: "tab-1",
+            title: "Board",
+            format: "openui",
+            managed: true,
+            interactiveSupported: true,
+            access,
+            revisionNumber: 1,
+            stateRevision: stateRev,
+            revisionStatus: "current",
+          },
+        ];
+      },
+      checkSharedArtifactResponse: (auth, _tabId, _id, epoch) => {
+        if (auth?.kind !== "guest") return true;
+        return grantsByGuest.has(auth.guestId) && epoch === EPOCH;
+      },
+    };
+
+    const handle = await startRemoteServer({
+      host,
+      token: TOKEN,
+      bind: "localhost",
+      port: 0,
+      webRoot: "/nonexistent",
+      nativeShare,
+    });
+    handles.push(handle);
+
+    const openGuest = async (cookieToken: string) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${handle.port}${REMOTE_WS_PATH}`, {
+        headers: { Cookie: `${NATIVE_SHARE_COOKIE}=${cookieToken}` },
+      });
+      sockets.push(ws);
+      const events: Array<{ ch: string; args: unknown[] }> = [];
+      const waiters: Array<{ predicate: (e: { ch: string; args: unknown[] }) => boolean; resolve: () => void }> = [];
+      const pending = new Map<number, (frame: { ok: boolean; value?: unknown; error?: string }) => void>();
+      ws.on("message", (raw) => {
+        const msg = JSON.parse(raw.toString()) as { t: string; id?: number; ok?: boolean; value?: unknown; message?: string; ch?: string; args?: unknown[] };
+        if (msg.t === "res" && typeof msg.id === "number") {
+          pending.get(msg.id)?.({ ok: Boolean(msg.ok), value: msg.value, error: msg.message });
+          pending.delete(msg.id);
+        } else if (msg.t === "ev" && msg.ch) {
+          const evt = { ch: msg.ch, args: msg.args ?? [] };
+          events.push(evt);
+          for (let i = waiters.length - 1; i >= 0; i--) {
+            if (waiters[i]!.predicate(evt)) {
+              const [{ resolve }] = waiters.splice(i, 1);
+              resolve();
+            }
+          }
+        }
+      });
+      const waitForEvent = (predicate: (e: { ch: string; args: unknown[] }) => boolean) => {
+        if (events.some(predicate)) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          waiters.push({ predicate, resolve });
+        });
+      };
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+      let seq = 1;
+      const call = (ch: string, args: unknown[]) =>
+        new Promise<{ ok: boolean; value?: unknown; error?: string }>((resolve) => {
+          const id = seq++;
+          pending.set(id, resolve);
+          ws.send(JSON.stringify({ t: "req", id, ch, args }));
+        });
+      return { ws, events, call, waitForEvent };
+    };
+
+    const clientA = await openGuest(editorAToken);
+    const clientB = await openGuest(editorBToken);
+    const clientV = await openGuest(viewerToken);
+
+    // Owner-only channels blocked for guests
+    expect((await clientA.call(CH.artifactList, [])).ok).toBe(false);
+    expect((await clientA.call(CH.sharedArtifactPreviewPublish, ["tab-1", randomUUID()])).ok).toBe(false);
+
+    // Unsubscribed clients do NOT receive shared-artifact:changed
+    const openA = await clientA.call(CH.sharedArtifactOpen, ["tab-1", ART_ID]);
+    expect(openA.ok).toBe(true);
+    expect(JSON.stringify(openA.value)).not.toContain("unapproved");
+
+    // Subscribe A, B, V
+    expect((await clientA.call(CH.sharedArtifactSubscribe, ["tab-1", ART_ID, true])).ok).toBe(true);
+    expect((await clientB.call(CH.sharedArtifactSubscribe, ["tab-1", ART_ID, true])).ok).toBe(true);
+    expect((await clientV.call(CH.sharedArtifactSubscribe, ["tab-1", ART_ID, true])).ok).toBe(true);
+
+    // Viewer cannot mutate
+    const viewerPatch = await clientV.call(CH.sharedArtifactPatchState, [
+      "tab-1",
+      ART_ID,
+      {
+        opId: randomUUID(),
+        epoch: EPOCH,
+        baseCodeRevisionId: CODE_REV,
+        baseDataSnapshotId: snapId,
+        baseStateRevision: stateRev,
+        set: { item_1: "hack" },
+        remove: [],
+        base: { item_1: { present: true, value: "todo" } },
+      },
+    ]);
+    expect(viewerPatch.ok).toBe(false);
+    expect(viewerPatch.error).toContain("Forbidden");
+
+    // Editor A patches -> B and V receive shared-artifact:changed over wire
+    const patchA = await clientA.call(CH.sharedArtifactPatchState, [
+      "tab-1",
+      ART_ID,
+      {
+        opId: randomUUID(),
+        epoch: EPOCH,
+        baseCodeRevisionId: CODE_REV,
+        baseDataSnapshotId: snapId,
+        baseStateRevision: stateRev,
+        set: { item_1: "ok" },
+        remove: [],
+        base: { item_1: { present: true, value: "todo" } },
+      },
+    ]);
+    expect(patchA.ok).toBe(true);
+    await Promise.all([
+      clientB.waitForEvent((e) => e.ch === CH.onSharedArtifactChanged),
+      clientV.waitForEvent((e) => e.ch === CH.onSharedArtifactChanged),
+    ]);
+    expect(clientB.events.some((e) => e.ch === CH.onSharedArtifactChanged)).toBe(true);
+    expect(clientV.events.some((e) => e.ch === CH.onSharedArtifactChanged)).toBe(true);
+
+    // Start in-flight patch from Editor B, then revoke Editor B before handler resolves -> response gate rejects!
+    const inFlightB = clientB.call(CH.sharedArtifactPatchState, [
+      "tab-1",
+      ART_ID,
+      {
+        opId: randomUUID(),
+        epoch: EPOCH,
+        baseCodeRevisionId: CODE_REV,
+        baseDataSnapshotId: snapId,
+        baseStateRevision: stateRev,
+        set: { item_1: "delayed" },
+        remove: [],
+        base: { item_1: { present: true, value: "ok" } },
+      },
+    ]);
+    await pendingPatchEntered;
+    grantsByGuest.delete("guest-b");
+    handle.sendToGuest("guest-b", CH.onSharedArtifactRevoked, ["tab-1", ART_ID, "artifact-access-revoked"]);
+    const bChangedBefore = clientB.events.filter((e) => e.ch === CH.onSharedArtifactChanged).length;
+    resolveDelayedPatch();
+    const resB = await inFlightB;
+    expect(resB.ok).toBe(false);
+    expect(resB.error).toContain("ended");
+
+    // Further updates reach A and V, NOT revoked B
+    const nextRev = stateRev + 1;
+    emit(CH.onSharedArtifactChanged, ["tab-1", ART_ID, EPOCH, nextRev, randomUUID(), "current"]);
+    await Promise.all([
+      clientA.waitForEvent((e) => e.ch === CH.onSharedArtifactChanged && e.args[3] === nextRev),
+      clientV.waitForEvent((e) => e.ch === CH.onSharedArtifactChanged && e.args[3] === nextRev),
+      clientB.waitForEvent((e) => e.ch === CH.onSharedArtifactRevoked),
+    ]);
+    // Synchronize on clientB socket by sending a rejected probe so any earlier frame would have arrived
+    await clientB.call(CH.sharedArtifactList, ["tab-1"]);
+    expect(clientB.events.filter((e) => e.ch === CH.onSharedArtifactChanged).length).toBe(bChangedBefore);
+    expect(clientB.events.some((e) => e.ch === CH.onSharedArtifactRevoked)).toBe(true);
+  });
+});

@@ -332,6 +332,12 @@ import type {
   SharedDocOp,
   SharedDocSendSelection,
 } from "@omp-ui/core/native-share-docs";
+import type {
+  SharedArtifactId,
+  SharedArtifactOwnerEdit,
+  SharedArtifactPatchOp,
+  SharedArtifactSyncCursor,
+} from "@omp-ui/core/native-share-artifacts";
 import { resolveReviewSources } from "./native-review-source";
 import {
   NativeShareManager,
@@ -875,7 +881,10 @@ export class MainBackend {
         return record === undefined ? null : {tabId: record.tabId, sessionId: record.sessionId!, toolCallId: source.toolCallId};
       },
       sourcePath: (tabId) => this.sessions.transcriptPath(tabId),
-      onChanged: (change) => this.send(CH.onArtifactLibraryChanged, change),
+      onChanged: (change) => {
+        this.send(CH.onArtifactLibraryChanged, change);
+        this.nativeShare?.onArtifactLibraryChanged(change);
+      },
     });
     const routineHistory = new RoutineRunHistory(
       opts.routineRunsFile ?? path.join(path.dirname(registryFile), "routine-runs.json"),
@@ -1258,6 +1267,41 @@ export class MainBackend {
         this.send(CH.onSharedDocPresence, tabId, docId, cursors),
       onSharedDocGrants: (tabId, generation) =>
         this.send(CH.onSharedDocGrants, tabId, generation),
+      artifacts: {
+        enabled: () => this.artifacts.enabled,
+        readCurrent: (artifactId) => this.artifacts.readSharedPublicationSource(artifactId),
+        readCode: (artifactId, codeRevisionId) =>
+          this.artifacts.readSharedCodeRevision(artifactId, codeRevisionId),
+        readApprovedDatasets: (artifactId, currentSnapshotId, pinnedSnapshotId, ids, heads) =>
+          this.artifacts.readSharedApprovedDatasets(
+            artifactId,
+            currentSnapshotId,
+            pinnedSnapshotId,
+            ids,
+            heads,
+          ),
+        patchUserState: (request, authorizeCommit) =>
+          this.artifacts.patchSharedUserState(request, authorizeCommit),
+      },
+      onSharedArtifactChanged: (
+        tabId,
+        shareArtifactId,
+        epoch,
+        stateRevision,
+        dataSnapshotId,
+        revisionStatus,
+      ) =>
+        this.send(
+          CH.onSharedArtifactChanged,
+          tabId,
+          shareArtifactId,
+          epoch,
+          stateRevision,
+          dataSnapshotId,
+          revisionStatus,
+        ),
+      onSharedArtifactGrants: (tabId, generation) =>
+        this.send(CH.onSharedArtifactGrants, tabId, generation),
       reviewBindingCurrent: (tabId, binding) => {
         const session = this.resolveShareSession(tabId);
         if (!session || session.status === "ineligible") return false;
@@ -3938,6 +3982,44 @@ export class MainBackend {
           this.nativeShare.ownerEditSharedDoc(edit),
         [CH.sharedDocOwnerGrants]: (tabId: string) =>
           this.nativeShare.sharedDocOwnerGrants(tabId),
+        [CH.sharedArtifactList]: (tabId: string) =>
+          this.nativeShare.sharedArtifactList(currentRemoteAuth(), tabId),
+        [CH.sharedArtifactOpen]: (tabId: string, shareArtifactId: SharedArtifactId) =>
+          this.nativeShare.sharedArtifactOpen(currentRemoteAuth(), tabId, shareArtifactId),
+        [CH.sharedArtifactSync]: (
+          tabId: string,
+          shareArtifactId: SharedArtifactId,
+          cursor: SharedArtifactSyncCursor,
+        ) =>
+          this.nativeShare.sharedArtifactSync(currentRemoteAuth(), tabId, shareArtifactId, cursor),
+        [CH.sharedArtifactSubscribe]: (
+          tabId: string,
+          shareArtifactId: SharedArtifactId,
+          subscribed: boolean,
+        ) =>
+          this.nativeShare.sharedArtifactSubscribe(
+            currentRemoteAuth(),
+            tabId,
+            shareArtifactId,
+            subscribed,
+          ),
+        [CH.sharedArtifactPatchState]: (
+          tabId: string,
+          shareArtifactId: SharedArtifactId,
+          op: SharedArtifactPatchOp,
+        ) =>
+          this.nativeShare.sharedArtifactPatchState(
+            currentRemoteAuth(),
+            tabId,
+            shareArtifactId,
+            op,
+          ),
+        [CH.sharedArtifactPreviewPublish]: (tabId: string, artifactId: string) =>
+          this.nativeShare.previewSharedArtifactPublish(tabId, artifactId),
+        [CH.sharedArtifactOwnerEdit]: (edit: SharedArtifactOwnerEdit) =>
+          this.nativeShare.ownerEditSharedArtifact(edit),
+        [CH.sharedArtifactOwnerGrants]: (tabId: string) =>
+          this.nativeShare.sharedArtifactOwnerGrants(tabId),
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
         [CH.nativeShareStartSession]: async (
           projectHandle: string,

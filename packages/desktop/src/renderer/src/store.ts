@@ -43,6 +43,7 @@ import { createEditorPaneSlice } from "./store/slices/editor-pane";
 import { createCollabSlice } from "./store/slices/collab";
 import { createNativeShareSlice } from "./store/slices/native-share";
 import { createSharedDocsSlice } from "./store/slices/native-share-docs";
+import { createSharedArtifactsSlice } from "./store/slices/native-share-artifacts";
 import { createCommitRequestSlice, installCommitRequestRunner } from "./store/slices/commit-request";
 import { createFrameReductionSlice } from "./store/slices/frame-reduction";
 import { createStatsSlice } from "./store/slices/stats";
@@ -553,6 +554,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     });
     get().reconcileReviews(previous, reconnect);
     get().reconcileSharedDocs(previous, reconnect);
+    get().reconcileSharedArtifacts(previous, reconnect);
     for (const tabId of reboot) void get().bootRpcTab(tabId);
     for (const tabId of reloadSwarm) void get().loadSwarm(tabId);
     // Raise a single unread mark on the planner when a linked plan review concludes (approved or needs-human).
@@ -648,6 +650,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...collab,
     ...createNativeShareSlice(set, get),
     ...createSharedDocsSlice(set, get),
+    ...createSharedArtifactsSlice(set, get),
     ...sideQuestions,
     ...migrate,
     ...handoff,
@@ -898,6 +901,34 @@ export const useStore = create<UiStore>()((set, get, api) => {
           ...(reason !== "grant-revoked" ? { guestRevokedReason: reason } : {}),
         });
       });
+      const sharedArtifactSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+      backend.onSharedArtifactChanged?.((tabId, shareArtifactId) => {
+        clearTimeout(sharedArtifactSyncTimers.get(shareArtifactId));
+        sharedArtifactSyncTimers.set(
+          shareArtifactId,
+          setTimeout(() => {
+            sharedArtifactSyncTimers.delete(shareArtifactId);
+            const current = get();
+            const activeTab = current.state?.guestSession?.tabId ?? tabId;
+            if (current.sharedArtifactById[shareArtifactId]) {
+              void current.syncSharedArtifact(activeTab, shareArtifactId).catch(() => {});
+            } else {
+              void current.refreshSharedArtifactList(activeTab).catch(() => {});
+            }
+          }, 90),
+        );
+      });
+      backend.onSharedArtifactGrants?.((tabId) => {
+        void get().refreshSharedArtifactList(tabId).catch(() => {});
+        if (IS_ELECTRON) {
+          void get().refreshSharedArtifactOwnerGrants(tabId).catch(() => {});
+        }
+      });
+      backend.onSharedArtifactRevoked?.((tabId, shareArtifactId, reason) => {
+        clearTimeout(sharedArtifactSyncTimers.get(shareArtifactId));
+        sharedArtifactSyncTimers.delete(shareArtifactId);
+        get().handleSharedArtifactRevoked(tabId, shareArtifactId, reason);
+      });
       if (IS_ELECTRON) {
         void backend.managedShareGetState?.()
           .then((ms) => get().replaceManagedShareState(ms))
@@ -1047,6 +1078,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       if (connection !== get().reviewConnection) return;
       applyAuthoritativeState(state, true);
       void get().resyncSharedDocsAfterReconnect();
+      void get().resyncSharedArtifactsAfterReconnect();
       if (state.artifactLibraryEnabled === true) void get().refreshArtifactSummary();
       for (const tab of get().tabs) {
         if (tab.hidden) continue;

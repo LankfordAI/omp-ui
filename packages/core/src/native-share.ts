@@ -28,6 +28,10 @@ import {
   type SharedDocSendSelection,
 } from "./native-share-docs";
 import {
+  isSharedArtifactId,
+  type SharedArtifactGrant,
+} from "./native-share-artifacts";
+import {
   makeShareProjectKey,
   type MemberEffectiveAccessView,
   type MemberEffectiveProjectView,
@@ -444,6 +448,15 @@ export const GUEST_READ_CHANNELS: ReadonlySet<string> = new Set([
   "shared-doc:list",
   "shared-doc:open",
   "shared-doc:sync",
+  "shared-artifact:list",
+  "shared-artifact:open",
+  "shared-artifact:sync",
+  "shared-artifact:subscribe",
+]);
+
+/** Request channels for mutating a shared artifact (requires edit_shared_content + interact grant). */
+export const GUEST_SHARED_ARTIFACT_MUTATE_CHANNELS: ReadonlySet<string> = new Set([
+  "shared-artifact:patchState",
 ]);
 
 /** Request channels only a participant guest may invoke on their own bound tab (verified against CH). */
@@ -489,6 +502,9 @@ export const GUEST_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "shared-doc:presenceChanged",
   "shared-doc:grantsChanged",
   "shared-doc:revoked",
+  "shared-artifact:changed",
+  "shared-artifact:grantsChanged",
+  "shared-artifact:revoked",
 ]);
 
 export const REVIEW_PROSE = "Please address the selected review feedback.";
@@ -521,6 +537,37 @@ export function guestHasSharedDocGrant(
   return grants.some(
     (grant) => grant.docId === docId && grant.tabId === tabId &&
       (action === "read" || grant.access === "edit"),
+  );
+}
+
+/** Pure predicate for the shared-artifact guest channel family. */
+export function isSharedArtifactChannel(channel: string): boolean {
+  return (
+    channel.startsWith("shared-artifact:") &&
+    (GUEST_READ_CHANNELS.has(channel) || GUEST_SHARED_ARTIFACT_MUTATE_CHANNELS.has(channel))
+  );
+}
+
+/** One caller's live, opaque shared-artifact grants for a tab (no code, state, or library IDs). */
+export interface SharedArtifactGrantResolver {
+  (auth: NativeShareGuestAuth, tabId: string): readonly SharedArtifactGrant[];
+}
+
+/** Whether `auth` holds the required live grant on `shareArtifactId` for `tabId`. */
+export function guestHasSharedArtifactGrant(
+  auth: NativeShareGuestAuth,
+  tabId: string,
+  shareArtifactId: unknown,
+  action: "view" | "interact",
+  resolveGrants?: SharedArtifactGrantResolver,
+): boolean {
+  if (!isSharedArtifactId(shareArtifactId) || resolveGrants === undefined) return false;
+  const grants = resolveGrants(auth, tabId);
+  return grants.some(
+    (grant) =>
+      grant.shareArtifactId === shareArtifactId &&
+      grant.tabId === tabId &&
+      (action === "view" || (grant.access === "interact" && grant.interactiveSupported)),
   );
 }
 
@@ -1459,6 +1506,7 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
   resolveSession: GuestSessionResolver,
   isGuestActive?: (auth: NativeShareGuestAuth) => boolean,
   resolveSharedDocGrants?: SharedDocGrantResolver,
+  resolveSharedArtifactGrants?: SharedArtifactGrantResolver,
 ): T {
   const initial = getAuth();
   if (initial?.kind !== "guest") return table;
@@ -1490,12 +1538,39 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
       request[channel] = (...args) => {
         const auth = connectedGuest();
         const tabId = args[0];
+        const requiresArtifactGrant =
+          isSharedArtifactChannel(channel) &&
+          channel !== "shared-artifact:list" &&
+          !(channel === "shared-artifact:subscribe" && args[2] === false);
         if (
           auth === null ||
           typeof tabId !== "string" ||
           !guestCanAccessTab(auth, tabId, resolveSession) ||
           (isSharedDocChannel(channel) && channel !== "shared-doc:list" &&
-            !guestHasSharedDocGrant(auth, tabId, args[1], "read", resolveSharedDocGrants))
+            !guestHasSharedDocGrant(auth, tabId, args[1], "read", resolveSharedDocGrants)) ||
+          (requiresArtifactGrant &&
+            !guestHasSharedArtifactGrant(auth, tabId, args[1], "view", resolveSharedArtifactGrants))
+        ) {
+          throw new Error("Forbidden");
+        }
+        return local(...args);
+      };
+      continue;
+    }
+    if (GUEST_SHARED_ARTIFACT_MUTATE_CHANNELS.has(channel)) {
+      request[channel] = (...args) => {
+        const auth = connectedGuest();
+        const tabId = args[0];
+        const caps =
+          auth !== null && typeof tabId === "string"
+            ? effectiveTabCapabilities(auth, tabId, resolveSession)
+            : [];
+        if (
+          auth === null ||
+          typeof tabId !== "string" ||
+          !caps.includes("view") ||
+          !caps.includes("edit_shared_content") ||
+          !guestHasSharedArtifactGrant(auth, tabId, args[1], "interact", resolveSharedArtifactGrants)
         ) {
           throw new Error("Forbidden");
         }
@@ -1864,6 +1939,7 @@ export function projectStateForGuest(
   state: BackendState,
   guest: NativeShareGuestAuth,
   resolveSharedDocGrantsForGuest?: (guest: NativeShareGuestAuth) => readonly SharedDocGrant[],
+  resolveSharedArtifactGrantsForGuest?: (guest: NativeShareGuestAuth) => readonly SharedArtifactGrant[],
 ): BackendState {
   const isMember = (guest.scopeKind ?? "tab") === "member";
   const memberProjection = isMember ? projectMemberProjects(state, guest) : null;
@@ -1984,6 +2060,11 @@ export function projectStateForGuest(
   (projected as BackendState & { sharedDocGrants?: SharedDocGrant[] }).sharedDocGrants =
     resolveSharedDocGrantsForGuest !== undefined
       ? [...resolveSharedDocGrantsForGuest(guest)]
+      : [];
+  // Only the caller's own opaque shared-artifact grants (never code, state, or library IDs).
+  (projected as BackendState & { sharedArtifactGrants?: SharedArtifactGrant[] }).sharedArtifactGrants =
+    resolveSharedArtifactGrantsForGuest !== undefined
+      ? [...resolveSharedArtifactGrantsForGuest(guest)]
       : [];
   return projected;
 }

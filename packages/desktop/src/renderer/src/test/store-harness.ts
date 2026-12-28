@@ -5,6 +5,14 @@
 // nothing else from here — no test file may import ../store directly.
 import type { WebhookSecretReveal, WebhooksState } from "@omp-ui/core/webhook";
 import type { SharedDocGrant, SharedDocRevision } from "@omp-ui/core/native-share-docs";
+import type {
+  SharedArtifactGrant,
+  SharedArtifactOwnerGrantEntry,
+  SharedArtifactPatchAck,
+  SharedArtifactPublishPreview,
+  SharedArtifactSnapshot,
+  SharedArtifactSyncResult,
+} from "@omp-ui/core/native-share-artifacts";
 import type { McpEndpointState, McpTokenReveal } from "@omp-ui/core/mcp-endpoint";
 import { beforeEach, vi } from "vitest";
 import type {
@@ -217,6 +225,17 @@ const mockBackend = {
   sharedDocOwnerEdit: vi.fn(),
   sharedDocOwnerGrants: vi.fn(async () => []),
   sharedDocSendToAgent: vi.fn(),
+  onSharedArtifactChanged: vi.fn(),
+  onSharedArtifactGrants: vi.fn(),
+  onSharedArtifactRevoked: vi.fn(),
+  sharedArtifactList: vi.fn(async (): Promise<SharedArtifactGrant[]> => []),
+  sharedArtifactOpen: vi.fn<(...args: [string, string]) => Promise<SharedArtifactSnapshot | null>>(),
+  sharedArtifactSync: vi.fn<(...args: [string, string, unknown]) => Promise<SharedArtifactSyncResult>>(),
+  sharedArtifactSubscribe: vi.fn(async () => ({ ok: true as const })),
+  sharedArtifactPatchState: vi.fn<(...args: [string, string, unknown]) => Promise<SharedArtifactPatchAck>>(),
+  sharedArtifactPreviewPublish: vi.fn<(...args: [string, string]) => Promise<SharedArtifactPublishPreview>>(),
+  sharedArtifactOwnerEdit: vi.fn(async (): Promise<SharedArtifactGrant | null> => null),
+  sharedArtifactOwnerGrants: vi.fn(async (): Promise<SharedArtifactOwnerGrantEntry[]> => []),
   onArtifactLibraryChanged: vi.fn(),
   setArtifactLibraryEnabled: vi.fn(async () => {}),
   onBranchChanged: vi.fn(),

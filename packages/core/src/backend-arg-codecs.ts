@@ -31,6 +31,16 @@ import {
   type SharedDocOp,
   type SharedDocSendSelection,
 } from "./native-share-docs";
+import {
+  isSharedArtifactId,
+  isSharedArtifactUuid,
+  SHARED_ARTIFACT_MAX_PATCH_KEYS,
+  validateSharedArtifactPatchOp,
+  type SharedArtifactBaseEntry,
+  type SharedArtifactOwnerEdit,
+  type SharedArtifactPatchOp,
+  type SharedArtifactSyncCursor,
+} from "./native-share-artifacts";
 import { parseAgentCommand, parseAgentQuery } from "./agents/parse";
 import {
   SETTLED_RETENTION_MAX_DAYS,
@@ -2458,6 +2468,148 @@ export const sharedDocEditCodec: ArgCodec<SharedDocEdit> = {
       case "revoke": return sharedDocRevokeCodec.decode(value, path);
       case "delete": return sharedDocDeleteCodec.decode(value, path);
       default: return fail(`${path}.kind`, '"create" | "rename" | "grant" | "revoke" | "delete"');
+    }
+  },
+};
+
+export const sharedArtifactIdCodec: ArgCodec<string> = codec<string>(
+  "an opaque shared artifact id",
+  (v) => isSharedArtifactId(v),
+);
+export const sharedArtifactUuidCodec: ArgCodec<string> = codec<string>(
+  "a UUID",
+  (v) => isSharedArtifactUuid(v),
+);
+const sharedArtifactAccessCodec = oneOf("view", "interact");
+const sharedArtifactPrincipalCodec = oneOf("guest", "person");
+const sharedArtifactPrincipalIdCodec = codec<string>(
+  "a bounded principal id",
+  (v) => typeof v === "string" && v.length > 0 && v.length <= 128,
+);
+const sharedArtifactNonNegIntCodec = codec<number>(
+  "a non-negative safe integer",
+  (v) => Number.isSafeInteger(v) && (v as number) >= 0,
+);
+export const sharedArtifactSyncCursorCodec: ArgCodec<SharedArtifactSyncCursor> =
+  objectOf<SharedArtifactSyncCursor>({
+    epoch: sharedArtifactUuidCodec,
+    stateRevision: sharedArtifactNonNegIntCodec,
+    dataSnapshotId: sharedArtifactUuidCodec,
+  });
+const sharedArtifactBaseRecordCodec: ArgCodec<Record<string, SharedArtifactBaseEntry>> = {
+  expected: "a record of shared artifact base entries",
+  decode(value, path) {
+    if (!isPlainRecord(value)) fail(path, this.expected);
+    const keys = Object.keys(value);
+    if (keys.length > SHARED_ARTIFACT_MAX_PATCH_KEYS) {
+      fail(path, `at most ${SHARED_ARTIFACT_MAX_PATCH_KEYS} base entries`);
+    }
+    const out: Record<string, SharedArtifactBaseEntry> = {};
+    for (const key of keys) {
+      try {
+        assertArtifactKey(key);
+      } catch {
+        fail(`${path}.${key}`, "a valid artifact key");
+      }
+      const raw = value[key];
+      if (!isPlainRecord(raw)) fail(`${path}.${key}`, "a base entry object");
+      exactKeys(raw, ["present", "value"], `${path}.${key}`);
+      if (typeof raw.present !== "boolean") {
+        fail(`${path}.${key}.present`, "a boolean");
+      }
+      if (raw.present) {
+        if (!Object.prototype.hasOwnProperty.call(raw, "value")) {
+          fail(`${path}.${key}.value`, "a JSON value when present is true");
+        }
+        out[key] = { present: true, value: raw.value as SharedArtifactBaseEntry["value"] };
+      } else {
+        if (raw.value !== undefined) {
+          fail(`${path}.${key}.value`, "omitted when present is false");
+        }
+        out[key] = { present: false };
+      }
+    }
+    return out;
+  },
+};
+const sharedArtifactPatchOpBaseCodec = objectOf<SharedArtifactPatchOp>({
+  opId: sharedArtifactUuidCodec,
+  epoch: sharedArtifactUuidCodec,
+  baseCodeRevisionId: sharedArtifactUuidCodec,
+  baseDataSnapshotId: sharedArtifactUuidCodec,
+  baseStateRevision: sharedArtifactNonNegIntCodec,
+  set: artifactJsonObjectCodec,
+  remove: arrayOf(artifactKeyCodec),
+  base: sharedArtifactBaseRecordCodec,
+});
+export const sharedArtifactPatchOpCodec: ArgCodec<SharedArtifactPatchOp> = {
+  expected: "a valid SharedArtifactPatchOp",
+  decode(value, path) {
+    const decoded = sharedArtifactPatchOpBaseCodec.decode(value, path);
+    const err = validateSharedArtifactPatchOp(decoded);
+    if (err !== null) fail(path, err);
+    return decoded;
+  },
+};
+const sharedArtifactInitialGrantCodec = objectOf<{
+  principal: "guest" | "person";
+  principalId: string;
+  access: "view" | "interact";
+}>({
+  principal: sharedArtifactPrincipalCodec,
+  principalId: sharedArtifactPrincipalIdCodec,
+  access: sharedArtifactAccessCodec,
+});
+const sharedArtifactPublishCodec = objectOf<Extract<SharedArtifactOwnerEdit, { kind: "publish" }>>({
+  kind: lit("publish"),
+  tabId: shortStr(200),
+  artifactId: sharedArtifactUuidCodec,
+  expectedCodeRevisionId: sharedArtifactUuidCodec,
+  expectedDataSnapshotId: sharedArtifactUuidCodec,
+  approvedDatasetIds: arrayOf(artifactKeyCodec),
+  initialGrants: arrayOf(sharedArtifactInitialGrantCodec),
+});
+const sharedArtifactUpdatePublicationCodec = objectOf<
+  Extract<SharedArtifactOwnerEdit, { kind: "updatePublication" }>
+>({
+  kind: lit("updatePublication"),
+  shareArtifactId: sharedArtifactIdCodec,
+  expectedCodeRevisionId: sharedArtifactUuidCodec,
+  expectedDataSnapshotId: sharedArtifactUuidCodec,
+  approvedDatasetIds: arrayOf(artifactKeyCodec),
+});
+const sharedArtifactGrantCodec = objectOf<Extract<SharedArtifactOwnerEdit, { kind: "grant" }>>({
+  kind: lit("grant"),
+  shareArtifactId: sharedArtifactIdCodec,
+  principal: sharedArtifactPrincipalCodec,
+  principalId: sharedArtifactPrincipalIdCodec,
+  access: sharedArtifactAccessCodec,
+});
+const sharedArtifactRevokeCodec = objectOf<Extract<SharedArtifactOwnerEdit, { kind: "revoke" }>>({
+  kind: lit("revoke"),
+  shareArtifactId: sharedArtifactIdCodec,
+  principal: sharedArtifactPrincipalCodec,
+  principalId: sharedArtifactPrincipalIdCodec,
+});
+const sharedArtifactUnpublishCodec = objectOf<Extract<SharedArtifactOwnerEdit, { kind: "unpublish" }>>({
+  kind: lit("unpublish"),
+  shareArtifactId: sharedArtifactIdCodec,
+});
+export const sharedArtifactOwnerEditCodec: ArgCodec<SharedArtifactOwnerEdit> = {
+  expected: "a shared artifact owner edit",
+  decode(value, path) {
+    if (!isPlainRecord(value)) fail(path, this.expected);
+    switch (value.kind) {
+      case "publish": return sharedArtifactPublishCodec.decode(value, path);
+      case "updatePublication": return sharedArtifactUpdatePublicationCodec.decode(value, path);
+      case "grant": return sharedArtifactGrantCodec.decode(value, path);
+      case "revoke": return sharedArtifactRevokeCodec.decode(value, path);
+      case "unpublish": return sharedArtifactUnpublishCodec.decode(value, path);
+      default:
+        return fail(
+          `${path}.kind`,
+          '"publish" | "updatePublication" | "grant" | "revoke" | "unpublish"',
+        );
     }
   },
 };
