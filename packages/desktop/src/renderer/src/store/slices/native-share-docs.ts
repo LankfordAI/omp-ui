@@ -147,13 +147,16 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
     windowStart: number,
     accepted: SharedDocRevision,
   ): SharedDocOp {
-    const diffStart = windowStart + findCommonPrefix(beforeText, afterText);
-    const diffEndLocal = windowStart + findCommonSuffix(beforeText, afterText, diffStart - windowStart);
-    const diffEndAfter = diffEndLocal + (afterText.length - beforeText.length);
-    const deleted = accepted.text.slice(diffStart, diffEndLocal);
-    const insert = afterText.slice(diffStart - windowStart, diffEndAfter - windowStart);
-    const from = Math.min(diffStart, accepted.text.length);
-    const to = Math.min(diffStart + deleted.length, accepted.text.length);
+    const localStart = findCommonPrefix(beforeText, afterText);
+    const localEnd = findCommonSuffix(beforeText, afterText, localStart);
+    const anchor = beforeText.slice(Math.max(0, localStart - 16), localStart);
+    const searchFrom = Math.max(0, windowStart - 48);
+    const foundAt = anchor.length > 0 ? accepted.text.indexOf(anchor, searchFrom) : Math.max(0, windowStart + (accepted.text.length - beforeText.length - 64));
+    const shift = foundAt === -1 ? 0 : foundAt - Math.max(0, windowStart - 16);
+    const from = Math.min(Math.max(0, windowStart + localStart + shift), accepted.text.length);
+    const deletedLength = localEnd - localStart;
+    const to = Math.min(from + deletedLength, accepted.text.length);
+    const insert = afterText.slice(localStart, localEnd + (afterText.length - beforeText.length));
     return {
       ...op,
       baseRevision: accepted.revision,

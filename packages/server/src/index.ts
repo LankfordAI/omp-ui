@@ -2492,7 +2492,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             guestStateCache.clear();
           }
           const grants = nativeShare?.resolveSharedDocGrants?.(auth, auth.tabId) ?? [];
-          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}\u0000${auth.allowStartSession ? 1 : 0}\u0000${auth.allowResumeSession ? 1 : 0}\u0000${auth.projectHostStatus ?? ""}\u0000${auth.authVersion ?? 0}\u0000${grants.map((g) => `${g.docId}:${g.access}`).join(",")}`;
+          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}\u0000${auth.allowStartSession ? 1 : 0}\u0000${auth.allowResumeSession ? 1 : 0}\u0000${auth.projectHostStatus ?? ""}\u0000${auth.authVersion ?? 0}\u0000${grants.map((g) => `${g.docId}:${g.access}:${g.title}`).join(",")}`;
           let projected = guestStateCache.get(cacheKey);
           if (projected === undefined) {
             projected = JSON.stringify(makeServerEventFrame(channel, [
