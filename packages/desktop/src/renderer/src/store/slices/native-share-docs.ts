@@ -149,10 +149,13 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
   ): SharedDocOp {
     const localStart = findCommonPrefix(beforeText, afterText);
     const localEnd = findCommonSuffix(beforeText, afterText, localStart);
-    const anchor = beforeText.slice(Math.max(0, localStart - 16), localStart);
-    const searchFrom = Math.max(0, windowStart - 48);
-    const foundAt = anchor.length > 0 ? accepted.text.indexOf(anchor, searchFrom) : Math.max(0, windowStart + (accepted.text.length - beforeText.length - 64));
-    const shift = foundAt === -1 ? 0 : foundAt - Math.max(0, windowStart - 16);
+    const anchorStart = Math.max(0, localStart - 16);
+    const anchor = beforeText.slice(anchorStart, localStart);
+    const anchorTarget = windowStart + anchorStart;
+    const foundAt = anchor.length > 0
+      ? accepted.text.indexOf(anchor, Math.max(0, anchorTarget - 48))
+      : -1;
+    const shift = foundAt === -1 ? 0 : foundAt - anchorTarget;
     const from = Math.min(Math.max(0, windowStart + localStart + shift), accepted.text.length);
     const deletedLength = localEnd - localStart;
     const to = Math.min(from + deletedLength, accepted.text.length);
@@ -494,7 +497,7 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
             if (!existing || epochChanged) {
               locals[grant.docId] = {
                 pending: [],
-                atoms: emptyAtoms(result.revision.epoch),
+                atoms: atomsFromRevision(result.revision.epoch, result.revision.text),
                 undoStack: [],
                 redoStack: [],
                 conflict: null,
