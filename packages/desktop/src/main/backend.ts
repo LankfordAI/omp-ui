@@ -374,6 +374,12 @@ import { HeadWatcherHub } from "./git-head-watchers";
 import { OmpUpdater } from "./omp-update";
 import { AppUpdater, isAutoUpdateFormat } from "./app-update";
 import { RemoteServerManager } from "./remote-server";
+import {
+  INITIAL_MANAGED_SHARE_STATE,
+  type ManagedShareRelayConfigureInput,
+  type ManagedShareStartInput,
+} from "@omp-ui/core/managed-share";
+import { ManagedShareController } from "./managed-share/controller";
 import { detectTailscaleServeInfo, discoverFleetPeers } from "./fleet-discovery";
 import { RemoteInstanceManager } from "./remote-instance-manager";
 import { routeByTab } from "./remote-route";
@@ -523,6 +529,7 @@ export class MainBackend {
   private readonly appUpdater: AppUpdater;
   private readonly ompUpdater: OmpUpdater;
   private readonly remote: RemoteServerManager;
+  private readonly managedShare: ManagedShareController;
   /** Experimental single-session browser sharing; in-memory only. */
   private readonly nativeShare: NativeShareManager;
   /** Webhooks (issue #997, ADR-0075): the store, the audit list, and the intake the remote server calls. */
@@ -1231,7 +1238,10 @@ export class MainBackend {
     this.nativeShare = new NativeShareManager({
       onReviewChanged: (tabId, epoch, version) =>
         this.send(CH.onNativeShareReviewChanged, tabId, epoch, version),
-      sendToGuest: (guestId, channel, args) => this.remote.sendToGuest(guestId, channel, args),
+      sendToGuest: (guestId, channel, args) => {
+        this.remote.sendToGuest(guestId, channel, args);
+        this.managedShare?.sendToGuest(guestId, channel, args);
+      },
       sessionBindingCurrent: (tabId) => {
         const session = this.resolveShareSession(tabId);
         if (!session || session.status === "ineligible") return false;
@@ -1277,8 +1287,12 @@ export class MainBackend {
       },
       enabled: () => this.registry.getSetting("nativeSharingEnabled"),
       remoteState: () => this.remote.state,
-      resolveShareOrigin: (remoteState) =>
-        resolveShareOrigin(remoteState),
+      managedShareState: () => this.managedShare?.getState() ?? INITIAL_MANAGED_SHARE_STATE,
+      resolveShareOrigin: (remoteState) => {
+        const ms = this.managedShare?.getState();
+        if (ms?.status === "reachable" && ms.publicOrigin) return ms.publicOrigin;
+        return resolveShareOrigin(remoteState);
+      },
       hostLabel: () => os.hostname(),
       sessionTitle: (tabId) => this.resolveShareSession(tabId)?.title ?? "New session",
       sessionEligibility: (tabId) => {
@@ -1385,13 +1399,30 @@ export class MainBackend {
         }
         return { projects, sessions };
       },
-      disconnectGuest: (guestId, reason) => this.remote.disconnectGuest(guestId, reason),
-      disconnectAllGuests: (reason) => this.remote.disconnectAllGuests(reason),
-      disconnectMember: (personId, reason) => this.remote.disconnectMember(personId, reason),
-      refreshMemberAuth: (personId, resolveForDevice) =>
-        this.remote.refreshMemberAuth(personId, resolveForDevice),
-      refreshGuestRole: (guestId, role) => this.remote.refreshGuestRole(guestId, role),
-      detachGuestLink: (guestId) => this.remote.detachGuestLink(guestId),
+      disconnectGuest: (guestId, reason) => {
+        this.remote.disconnectGuest(guestId, reason);
+        this.managedShare?.disconnectGuest(guestId, reason);
+      },
+      disconnectAllGuests: (reason) => {
+        this.remote.disconnectAllGuests(reason);
+        this.managedShare?.disconnectAllGuests(reason);
+      },
+      disconnectMember: (personId, reason) => {
+        this.remote.disconnectMember(personId, reason);
+        this.managedShare?.disconnectMember(personId, reason);
+      },
+      refreshMemberAuth: (personId, resolveForDevice) => {
+        this.remote.refreshMemberAuth(personId, resolveForDevice);
+        this.managedShare?.refreshMemberAuth(personId, resolveForDevice);
+      },
+      refreshGuestRole: (guestId, role) => {
+        this.remote.refreshGuestRole(guestId, role);
+        this.managedShare?.refreshGuestRole(guestId, role);
+      },
+      detachGuestLink: (guestId) => {
+        this.remote.detachGuestLink(guestId);
+        this.managedShare?.detachGuestLink(guestId);
+      },
       storeFile: path.join(path.dirname(registryFile), "native-shares.json"),
       // Active share summaries carry copyable `#secret` URLs: send only to the
       // local desktop renderer, never to remote/peer WS sinks.
@@ -1439,8 +1470,13 @@ export class MainBackend {
       }),
       setToken: (token) => this.registry.setSetting("remoteToken", token),
       send: (state) => {
-        if (state.status !== "listening") this.nativeShare.suspendAll();
-        else this.nativeShare.resumeAll();
+        if (state.status !== "listening") {
+          if (this.managedShare?.getState().status !== "reachable") {
+            this.nativeShare.suspendAll();
+          }
+        } else {
+          this.nativeShare.resumeAll();
+        }
         // The remote port joins the browser pane's denied loopback ports (#531).
         this.sessions.setRemoteAccessPort(state.status === "listening" ? state.port : null);
         // The local window gets the full state (settings page reveals, copies,
@@ -1461,6 +1497,23 @@ export class MainBackend {
           if (sink === this.rendererSink) continue; // local window got the full state above
           sink(CH.onRemoteState, [stripped]);
         }
+      },
+    });
+    this.managedShare = new ManagedShareController({
+      dataDir: path.dirname(registryFile),
+      cipher: electronKeyCipher(),
+      host: { handlers: () => this.handlers("remote"), addSink: (s) => this.addSink(s) },
+      webRoot: opts.webRoot ?? "",
+      nativeShare: this.nativeShare,
+      onGuestPortChanged: (port) => this.sessions.setManagedSharePort(port),
+      onStateChanged: (state) => {
+        if (state.status === "reachable") {
+          this.nativeShare.resumeAll();
+        } else if (state.status === "stopped" && this.remote.state.status !== "listening") {
+          this.nativeShare.suspendAll();
+        }
+        this.nativeShare.publishAll();
+        this.sendToRenderers(CH.onManagedShareState, [state]);
       },
     });
     // A registry that already carries a life — projects or sessions — is not a
@@ -2677,7 +2730,10 @@ export class MainBackend {
             this.agents.routinesChanged();
           },
           onNativeSharingEnabledChanged: (on) => {
-            if (!on) this.nativeShare.clearAll();
+            if (!on) {
+              this.nativeShare.clearAll();
+              void this.managedShare.stop();
+            }
           },
           desktopNativeSharing: () => {
             if (scope !== "desktop" || currentRemoteAuth() !== null) {
@@ -3414,6 +3470,12 @@ export class MainBackend {
           this.remote.refreshPublicOrigin();
           this.nativeShare.publishAll();
         },
+        [CH.managedShareGetState]: () => this.managedShare.getState(),
+        [CH.managedShareConfigureRelay]: (input: ManagedShareRelayConfigureInput) =>
+          this.managedShare.configureRelay(input),
+        [CH.managedShareStart]: (input: ManagedShareStartInput) => this.managedShare.start(input),
+        [CH.managedShareStop]: () => this.managedShare.stop(),
+        [CH.managedShareCheckCloudflared]: () => this.managedShare.checkCloudflared(),
         [CH.remoteTailscaleInfo]: () =>
           detectTailscaleServeInfo(
             this.registry.getSetting("remotePort"),
@@ -4526,6 +4588,21 @@ export class MainBackend {
           },
           [CH.setRemotePublicOrigin]: () => {
             throw new Error("Changing Public share URL is only available in the desktop app.");
+          },
+          [CH.managedShareGetState]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
+          },
+          [CH.managedShareConfigureRelay]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
+          },
+          [CH.managedShareStart]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
+          },
+          [CH.managedShareStop]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
+          },
+          [CH.managedShareCheckCloudflared]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
           },
           [CH.remoteTailscaleInfo]: () => {
             throw new Error("Tailscale Serve info is only available in the desktop app.");
@@ -5723,8 +5800,10 @@ export class MainBackend {
     this.capabilitiesProbe.dispose();
     this.remoteInstances.stop();
     this.nativeShare.suspendAll();
+    const managedShareStopped = this.managedShare.stop();
     void this.remote.stop();
     return Promise.allSettled([
+      managedShareStopped,
       agentsSettled,
       statsSettled,
       headsSettled,

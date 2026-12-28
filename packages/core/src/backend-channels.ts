@@ -170,6 +170,12 @@ import type {
   NativeShareRole,
   NativeShareTabSummary,
 } from "./native-share";
+import type {
+  ManagedShareCloudflaredView,
+  ManagedShareRelayConfigureInput,
+  ManagedShareStartInput,
+  ManagedShareState,
+} from "./managed-share";
 import type { ReviewAck, ReviewEdit, ReviewRange, ReviewResolution, ReviewSnapshot } from "./native-share-review";
 import type {
   DocEpoch,
@@ -451,6 +457,8 @@ import {
   customizationsSkillshareActionCodec,
   guestUploadRequestCodec,
   nativeShareCreateOptionsCodec,
+  managedShareRelayConfigureInputCodec,
+  managedShareStartInputCodec,
   reviewEditCodec,
   reviewRangesCodec,
   reviewTabCodec,
@@ -3372,6 +3380,33 @@ export const BACKEND_CHANNELS = {
   /** Clears the password; remote access falls back to token-only. Restarts the server. */
   clearRemotePassword: { channel: "remote:clearPassword", ...request<[], void>([]) },
   onRemoteState: { channel: "remote:state", ...event<[state: RemoteState]>() },
+  /** Managed HTTPS connectivity for Native Multiplayer (#1935). Desktop-local only. */
+  managedShareGetState: {
+    channel: "managed-share:getState",
+    ...request<[], ManagedShareState>([]),
+  },
+  managedShareConfigureRelay: {
+    channel: "managed-share:configureRelay",
+    ...request<[input: ManagedShareRelayConfigureInput], ManagedShareState>([
+      managedShareRelayConfigureInputCodec,
+    ]),
+  },
+  managedShareStart: {
+    channel: "managed-share:start",
+    ...request<[input: ManagedShareStartInput], ManagedShareState>([managedShareStartInputCodec]),
+  },
+  managedShareStop: {
+    channel: "managed-share:stop",
+    ...request<[], ManagedShareState>([]),
+  },
+  managedShareCheckCloudflared: {
+    channel: "managed-share:checkCloudflared",
+    ...request<[], ManagedShareCloudflaredView>([]),
+  },
+  onManagedShareState: {
+    channel: "managed-share:state",
+    ...event<[state: ManagedShareState]>(),
+  },
   /**
    * Webhooks (issue #997, ADR-0075). Host-local like the remote:* channels:
    * never in REMOTE_PROXY_CHANNELS, and the state carries no secret.

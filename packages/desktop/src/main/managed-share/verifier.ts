@@ -1,0 +1,383 @@
+import { randomBytes } from "node:crypto";
+import https from "node:https";
+import { WebSocket } from "ws";
+import type { ManagedShareVerification } from "@omp-ui/core/managed-share";
+import { GUEST_SHARE_PROBE_COOKIE, type GuestShareProbeChallenge } from "@omp-ui/server";
+
+export interface ProbeVerifyOptions {
+  publicOrigin: string;
+  challenge: GuestShareProbeChallenge;
+  /** Optional custom CA for tests with self-signed TLS certificates. */
+  ca?: string | Buffer | Array<string | Buffer>;
+  /** Total deadline for Step 1 DNS propagation retries (default 30s). */
+  dnsBudgetMs?: number;
+  /** Retry interval for Step 1 (default 1000ms). */
+  retryIntervalMs?: number;
+  signal?: AbortSignal;
+  onUpdate?: (verification: ManagedShareVerification, phaseDetail: string) => void;
+}
+
+export interface ProbeVerifyFailure {
+  ok: false;
+  verification: ManagedShareVerification;
+  error: string;
+  recoveryHint: string;
+}
+
+export interface ProbeVerifySuccess {
+  ok: true;
+  verification: ManagedShareVerification;
+}
+
+export type ProbeVerifyResult = ProbeVerifySuccess | ProbeVerifyFailure;
+
+export function mintGuestShareProbeChallenge(ttlMs = 30_000): GuestShareProbeChallenge {
+  return {
+    probeId: randomBytes(12).toString("base64url"),
+    probeSecret: randomBytes(18).toString("base64url"),
+    wsProbeToken: randomBytes(18).toString("base64url"),
+    expiresAtMs: Date.now() + ttlMs,
+  };
+}
+
+interface HttpResponse {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+function httpsRequest(
+  urlStr: string,
+  opts: {
+    method: "GET" | "POST";
+    headers?: Record<string, string>;
+    body?: string;
+    ca?: string | Buffer | Array<string | Buffer>;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  },
+): Promise<HttpResponse> {
+  const parsed = new URL(urlStr);
+  if (parsed.protocol !== "https:") {
+    return Promise.reject(new Error("HTTPS is required for managed share verification"));
+  }
+  const { promise, resolve, reject } = Promise.withResolvers<HttpResponse>();
+  const req = https.request(
+    {
+      protocol: "https:",
+      hostname: parsed.hostname,
+      port: parsed.port || 443,
+      path: `${parsed.pathname}${parsed.search}`,
+      method: opts.method,
+      headers: opts.headers,
+      ca: opts.ca,
+      rejectUnauthorized: true,
+      timeout: opts.timeoutMs ?? 10_000,
+    },
+    (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => {
+        resolve({
+          status: res.statusCode ?? 0,
+          headers: res.headers,
+          body: Buffer.concat(chunks).toString("utf8"),
+        });
+      });
+    },
+  );
+  req.on("timeout", () => {
+    req.destroy(new Error("Request timed out"));
+  });
+  req.on("error", reject);
+  if (opts.signal) {
+    if (opts.signal.aborted) {
+      req.destroy(new Error("Verification cancelled"));
+      return promise;
+    }
+    opts.signal.addEventListener("abort", () => req.destroy(new Error("Verification cancelled")), {
+      once: true,
+    });
+  }
+  if (opts.body !== undefined) req.write(opts.body);
+  req.end();
+  return promise;
+}
+
+function classifyTlsOrNetworkError(err: unknown): { error: string; recoveryHint: string } {
+  const msg = err instanceof Error ? err.message : String(err);
+  const code = (err as NodeJS.ErrnoException)?.code ?? "";
+  if (
+    code.includes("CERT") ||
+    code.includes("TLS") ||
+    /certificate|self-signed|unable to verify/i.test(msg)
+  ) {
+    return {
+      error: `TLS certificate verification failed: ${msg}`,
+      recoveryHint:
+        "Ensure your public HTTPS endpoint serves a valid certificate trusted by the OS (no self-signed certs).",
+    };
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    return {
+      error: `Public hostname could not be resolved (${code})`,
+      recoveryHint:
+        "Wait a few seconds for DNS propagation and try again, or verify your relay domain's DNS record.",
+    };
+  }
+  return {
+    error: `Public HTTPS probe failed: ${msg}`,
+    recoveryHint: "Check that your relay or tunnel is reachable over HTTPS from this machine.",
+  };
+}
+
+/**
+ * Runs the 3-step public HTTPS/WSS readiness probe:
+ * 1. GET /share/_probe/:probeId (retries for DNS propagation, rejects HTTP downgrade redirects)
+ * 2. POST /share/redeem with Origin + probeId/probeSecret (verifies 200, Secure HttpOnly Set-Cookie, probeOk)
+ * 3. WSS /ws with Origin + probe cookie (verifies probe_ok frame & clean 1000 close)
+ */
+export async function verifyManagedSharePublicOrigin(
+  opts: ProbeVerifyOptions,
+): Promise<ProbeVerifyResult> {
+  const verification: ManagedShareVerification = {
+    guestPage: "pending",
+    redeemPath: "pending",
+    liveSocket: "pending",
+  };
+  const emit = (detail: string): void => {
+    opts.onUpdate?.({ ...verification }, detail);
+  };
+
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(opts.publicOrigin);
+    if (parsedOrigin.protocol !== "https:") {
+      throw new Error("not https");
+    }
+  } catch {
+    verification.guestPage = "failed";
+    return {
+      ok: false,
+      verification,
+      error: "Public origin must be a valid https:// URL",
+      recoveryHint: "Configure an https:// relay URL or retry starting the tunnel.",
+    };
+  }
+
+  // Step 1: GET /share/_probe/:probeId (retry for DNS propagation)
+  emit("Verifying public guest page over HTTPS…");
+  const deadline = Date.now() + (opts.dnsBudgetMs ?? 30_000);
+  const retryInterval = opts.retryIntervalMs ?? 1_000;
+  let step1Ok = false;
+  let lastStep1Err: { error: string; recoveryHint: string } | null = null;
+
+  while (Date.now() <= deadline) {
+    if (opts.signal?.aborted) {
+      verification.guestPage = "failed";
+      return {
+        ok: false,
+        verification,
+        error: "Verification cancelled",
+        recoveryHint: "Try enabling public HTTPS again when ready.",
+      };
+    }
+    try {
+      const res = await httpsRequest(`${parsedOrigin.origin}/share/_probe/${opts.challenge.probeId}`, {
+        method: "GET",
+        ca: opts.ca,
+        signal: opts.signal,
+      });
+      if (res.status >= 300 && res.status < 400) {
+        const loc = String(res.headers.location ?? "");
+        verification.guestPage = "failed";
+        return {
+          ok: false,
+          verification,
+          error: loc.startsWith("http://")
+            ? "Public endpoint attempted an HTTP downgrade redirect"
+            : `Public endpoint returned unexpected redirect (${res.status})`,
+          recoveryHint: "Configure your relay or reverse proxy to serve HTTPS directly without redirecting guest routes.",
+        };
+      }
+      if (res.status === 200 && res.headers["x-omp-share-probe"] === "page") {
+        step1Ok = true;
+        break;
+      }
+      lastStep1Err = {
+        error: `Guest page check returned HTTP ${res.status}`,
+        recoveryHint: "Confirm your relay forwards /share/* requests to omp-ui without rewriting paths.",
+      };
+    } catch (err) {
+      lastStep1Err = classifyTlsOrNetworkError(err);
+    }
+    if (Date.now() + retryInterval > deadline) break;
+    await new Promise((r) => setTimeout(r, retryInterval));
+  }
+
+  if (!step1Ok) {
+    verification.guestPage = "failed";
+    return {
+      ok: false,
+      verification,
+      error: lastStep1Err?.error ?? "Guest page verification timed out",
+      recoveryHint: lastStep1Err?.recoveryHint ?? "Check DNS and HTTPS reachability and try again.",
+    };
+  }
+  verification.guestPage = "ok";
+
+  // Step 2: POST /share/redeem
+  emit("Verifying share redemption path and cookies…");
+  let probeCookieValue: string | null = null;
+  try {
+    const res = await httpsRequest(`${parsedOrigin.origin}/share/redeem`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: parsedOrigin.origin,
+      },
+      body: JSON.stringify({
+        probeId: opts.challenge.probeId,
+        probeSecret: opts.challenge.probeSecret,
+      }),
+      ca: opts.ca,
+      signal: opts.signal,
+    });
+    if (res.status !== 200) {
+      verification.redeemPath = "failed";
+      return {
+        ok: false,
+        verification,
+        error: `Redemption path check failed with HTTP ${res.status}`,
+        recoveryHint:
+          res.status === 403
+            ? "Your reverse proxy may be stripping the Origin or X-Forwarded-Proto header."
+            : "Confirm POST /share/redeem is forwarded cleanly through your relay or proxy.",
+      };
+    }
+    const parsedBody = JSON.parse(res.body) as { probeOk?: boolean };
+    const setCookies = res.headers["set-cookie"];
+    const cookieList = Array.isArray(setCookies) ? setCookies : setCookies ? [setCookies] : [];
+    const probeCookieLine = cookieList.find((c) => c.startsWith(`${GUEST_SHARE_PROBE_COOKIE}=`));
+    if (!parsedBody.probeOk || !probeCookieLine || !/;\s*Secure\b/i.test(probeCookieLine)) {
+      verification.redeemPath = "failed";
+      return {
+        ok: false,
+        verification,
+        error: "Redemption response did not preserve the Secure probe cookie",
+        recoveryHint: "Ensure your reverse proxy does not strip Set-Cookie headers or Secure attributes.",
+      };
+    }
+    probeCookieValue = probeCookieLine.split(";")[0] ?? null;
+  } catch (err) {
+    verification.redeemPath = "failed";
+    const classified = classifyTlsOrNetworkError(err);
+    return { ok: false, verification, ...classified };
+  }
+  verification.redeemPath = "ok";
+
+  // Step 3: WSS /ws
+  emit("Verifying live WebSocket connection…");
+  const wsUrl = `wss://${parsedOrigin.host}/ws`;
+  const wsResult = await new Promise<{ ok: true } | { ok: false; error: string; recoveryHint: string }>((resolve) => {
+    const ws = new WebSocket(wsUrl, {
+      headers: {
+        Origin: parsedOrigin.origin,
+        Cookie: probeCookieValue!,
+      },
+      ca: opts.ca,
+      rejectUnauthorized: true,
+    });
+    let done = false;
+    const timer = setTimeout(() => {
+      if (!done) {
+        done = true;
+        ws.terminate();
+        resolve({
+          ok: false,
+          error: "Live WebSocket verification timed out",
+          recoveryHint: "Ensure your relay or reverse proxy supports WebSocket Upgrade on /ws.",
+        });
+      }
+    }, 10_000);
+
+    ws.on("message", (raw) => {
+      if (done) return;
+      try {
+        const msg = JSON.parse(raw.toString("utf8")) as { type?: string; probeId?: string };
+        if (msg.type === "probe_ok" && msg.probeId === opts.challenge.probeId) {
+          done = true;
+          clearTimeout(timer);
+          ws.close(1000);
+          resolve({ ok: true });
+        }
+      } catch {
+        // ignore
+      }
+    });
+    ws.on("unexpected-response", (_req, res) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({
+        ok: false,
+        error: `WebSocket upgrade rejected (HTTP ${res.statusCode ?? 0})`,
+        recoveryHint: "Ensure your reverse proxy forwards Upgrade/Connection headers and Cookie/Origin on /ws.",
+      });
+    });
+    ws.on("error", (err) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const classified = classifyTlsOrNetworkError(err);
+      resolve({ ok: false, ...classified });
+    });
+    ws.on("close", () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({
+        ok: false,
+        error: "WebSocket closed before completing readiness handshake",
+        recoveryHint: "Check relay WebSocket forwarding and try again.",
+      });
+    });
+  });
+
+  if (!wsResult.ok) {
+    verification.liveSocket = "failed";
+    return {
+      ok: false,
+      verification,
+      error: wsResult.error,
+      recoveryHint: wsResult.recoveryHint,
+    };
+  }
+
+  verification.liveSocket = "ok";
+  emit("Public HTTPS link verified and ready");
+  return { ok: true, verification };
+}
+
+/**
+ * Lightweight periodic liveness check against `GET https://<origin>/share/_probe/health`.
+ */
+export async function checkManagedShareLiveness(
+  publicOrigin: string,
+  ca?: string | Buffer | Array<string | Buffer>,
+): Promise<boolean> {
+  try {
+    const parsed = new URL(publicOrigin);
+    if (parsed.protocol !== "https:") return false;
+    const res = await httpsRequest(`${parsed.origin}/share/_probe/health`, {
+      method: "GET",
+      ca,
+      timeoutMs: 8_000,
+    });
+    if (res.status !== 200) return false;
+    const body = JSON.parse(res.body) as { ok?: boolean };
+    return body.ok === true;
+  } catch {
+    return false;
+  }
+}

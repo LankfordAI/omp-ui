@@ -22,6 +22,7 @@ export default tseslint.config(
       "packages/desktop/src/main/**/*.ts",
       "packages/desktop/src/preload/**/*.ts",
       "packages/server/**/*.ts",
+      "packages/relay/**/*.ts",
       "packages/host-lite/**/*.ts",
       "packages/desktop/*.ts",
       "packages/desktop/scripts/**/*.{mjs,cjs}",
@@ -38,7 +39,7 @@ export default tseslint.config(
   },
   {
     // ADR-0002 backstop: core and the remote server stay transport-agnostic, zero Electron imports.
-    files: ["packages/core/**/*.ts", "packages/server/**/*.ts"],
+    files: ["packages/core/**/*.ts", "packages/server/**/*.ts", "packages/relay/**/*.ts"],
     rules: {
       "no-restricted-imports": ["error", { patterns: ["electron", "node:electron"] }],
     },

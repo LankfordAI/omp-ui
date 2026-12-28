@@ -63,6 +63,20 @@ import {
 import { computeSpkiFingerprint } from "./tls";
 import { memberEnrollmentPage, memberSignInPage, sharePage, shareStatusPage } from "./share-page";
 import {
+  handleGuestProbeGet,
+  tryHandleGuestProbeRedeem,
+  tryHandleGuestProbeUpgrade,
+  type GuestShareProbeChallenge,
+  type GuestShareServerHandle,
+  type GuestShareServerOptions,
+} from "./guest-routes";
+export {
+  GUEST_SHARE_PROBE_COOKIE,
+  type GuestShareProbeChallenge,
+  type GuestShareServerHandle,
+  type GuestShareServerOptions,
+} from "./guest-routes";
+import {
   authorizeGuestChannelTable,
   GUEST_ALLOWED_EVENTS,
   GUEST_CONTROL_NOTIFIES,
@@ -745,7 +759,60 @@ async function statOrNull(file: string): Promise<fs.Stats | null> {
   }
 }
 
+interface RemoteServerInternalOptions extends RemoteServerOptions {
+  guestOnly?: boolean;
+  activeProbe?: () => GuestShareProbeChallenge | null;
+  consumeProbeWsToken?: (token: string) => string | null;
+  onGuestCountChanged?: (count: number) => void;
+}
+
 export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServerHandle> {
+  return startRemoteServerInternal(opts);
+}
+
+/**
+ * Starts a strictly isolated loopback-only (`127.0.0.1:0`) guest share ingress
+ * for Managed HTTPS connectivity (#1935). Exposes zero owner, peer, webhook,
+ * MCP, discovery, or agent-intake routes.
+ */
+export async function startGuestShareServer(
+  opts: GuestShareServerOptions,
+): Promise<GuestShareServerHandle> {
+  let latestGuestCount = 0;
+  const handle = await startRemoteServerInternal({
+    host: opts.host,
+    token: randomBytes(32).toString("hex"),
+    bind: "localhost",
+    port: 0,
+    webRoot: opts.webRoot,
+    nativeShare: opts.nativeShare,
+    publicOrigin: opts.publicOrigin,
+    keepAliveIntervalMs: opts.keepAliveIntervalMs,
+    guestOnly: true,
+    activeProbe: opts.activeProbe,
+    consumeProbeWsToken: opts.consumeProbeWsToken,
+    onGuestCountChanged: (count) => {
+      latestGuestCount = count;
+      opts.onGuestCountChanged?.(count);
+    },
+  });
+  return {
+    port: handle.port,
+    connectedGuestCount: () => latestGuestCount,
+    disconnectGuest: (guestId, reason) => handle.disconnectGuest(guestId, reason),
+    disconnectShare: (shareId, reason) => handle.disconnectShare(shareId, reason),
+    disconnectAllGuests: (reason) => handle.disconnectAllGuests(reason),
+    disconnectMember: (personId, reason) => handle.disconnectMember(personId, reason),
+    refreshMemberAuth: (personId, resolve) => handle.refreshMemberAuth(personId, resolve),
+    refreshGuestRole: (guestId, role) => handle.refreshGuestRole(guestId, role),
+    detachGuestLink: (guestId) => handle.detachGuestLink(guestId),
+    sendToGuest: (guestId, channel, args) => handle.sendToGuest(guestId, channel, args),
+    close: () => handle.close(),
+  };
+}
+
+function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<RemoteServerHandle> {
+  const guestOnly = opts.guestOnly === true;
   const { host, token, bind, port, webRoot } = opts;
   const tlsOpts = opts.tls ?? null;
   const tlsEnabled = tlsOpts !== null;
@@ -765,7 +832,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
 
   /** Accepts the bearer token or the password-derived session credential. */
   const credentialMatches = (value: string | null): boolean => {
-    if (value === null) return false;
+    if (guestOnly || value === null) return false;
     return tokenMatches(token, value) || (sessionCred !== null && tokenMatches(sessionCred, value));
   };
   /** High-entropy digest of the accepted WS connection credential, for fleet grant binding (finding 6). */
@@ -780,6 +847,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
   /** Resolves a presented WS credential to a shared, per-peer, or guest auth context. */
   const resolveWsAuth = (value: string | null, machine: boolean): RemoteAuthContext | null => {
     if (machine) {
+      if (guestOnly) return null;
       // Machine-credential sockets are gated below to AGENT_PEER_CHANNEL and
       // instance:identity; a peer token authenticates the peer identity here.
       if (fleetPeers !== null && value !== null && value.startsWith(FLEET_PEER_TOKEN_PREFIX)) {
@@ -796,8 +864,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       }
       return null;
     }
-    const shared = acceptedCredentialDigest(value);
-    if (shared !== null) return { kind: "shared", credentialDigest: shared };
+    if (!guestOnly) {
+      const shared = acceptedCredentialDigest(value);
+      if (shared !== null) return { kind: "shared", credentialDigest: shared };
+    }
     if (
       nativeShare !== null &&
       nativeShare.enabled() &&
@@ -1228,7 +1298,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       });
       res.end(text);
     };
-    if (nativeShare === null || !nativeShare.enabled()) {
+    if (nativeShare === null || (!nativeShare.enabled() && !guestOnly)) {
       json(404, { error: "not found" });
       return;
     }
@@ -1289,6 +1359,13 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         return;
       }
       const body = rawBody as Record<string, unknown>;
+      if (guestOnly && tryHandleGuestProbeRedeem(body, res, opts.activeProbe)) {
+        return;
+      }
+      if (!nativeShare.enabled()) {
+        json(404, { error: "not found" });
+        return;
+      }
       const displayName = parseGuestDisplayName(body.displayName);
       const shareId = body.shareId;
       const secret = body.secret;
@@ -1337,7 +1414,31 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       send(res, 400, "bad request");
       return;
     }
+    if (guestOnly) {
+      if (handleGuestProbeGet(req, res, url.pathname, opts.activeProbe)) {
+        return;
+      }
+      if (
+        url.pathname === "/login" ||
+        url.pathname.startsWith("/agents/v1/") ||
+        url.pathname.startsWith("/webhooks/") ||
+        url.pathname === "/mcp" ||
+        url.pathname.startsWith("/mcp/") ||
+        url.pathname.startsWith("/fleet/")
+      ) {
+        send(res, 404, "not found");
+        return;
+      }
+      if (
+        url.pathname === "/healthz" &&
+        (url.searchParams.get("discover") === "1" || singleHeader(req, "x-omp-discover") === "1")
+      ) {
+        send(res, 404, "not found");
+        return;
+      }
+    }
     if (
+      !guestOnly &&
       url.pathname === "/healthz" &&
       req.method === "GET" &&
       (url.searchParams.get("discover") === "1" || singleHeader(req, "x-omp-discover") === "1")
@@ -1873,6 +1974,22 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         res.setHeader("Set-Cookie", cookies);
       }
     };
+    if (guestOnly) {
+      const isGuestAssetOrHealth =
+        url.pathname === "/healthz" ||
+        url.pathname === "/" ||
+        url.pathname === "/index.html" ||
+        url.pathname.startsWith("/assets/") ||
+        url.pathname === "/icon.png" ||
+        url.pathname === "/manifest.webmanifest";
+      if (isGuestAssetOrHealth) {
+        clearProbeOn401();
+        send(res, 401, "unauthorized");
+        return;
+      }
+      send(res, 404, "not found");
+      return;
+    }
     if (password === null) {
       // Token-only mode: an unauthenticated caller learns nothing beyond the fact that
       // something listens here.
@@ -2099,6 +2216,14 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       socket.destroy();
       return;
     }
+    if (guestOnly && url.pathname === REMOTE_WS_PATH) {
+      const originOk =
+        req.headers.origin === undefined ||
+        isSameOriginRequest(req, tlsEnabled, opts.publicOrigin?.() ?? null);
+      if (tryHandleGuestProbeUpgrade(req, socket, head, wss, opts.consumeProbeWsToken, originOk)) {
+        return;
+      }
+    }
     // Pairing-friendly: the token in the upgrade query is the pairing flow's
     // very next step after the landing page; the frame socket additionally
     // requires a valid pair key below.
@@ -2209,6 +2334,11 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         guestSockets.set(authContext.guestId, set);
       }
       set.add(ws);
+      if (opts.onGuestCountChanged) {
+        let total = 0;
+        for (const s of guestSockets.values()) total += s.size;
+        opts.onGuestCountChanged(total);
+      }
       nativeShare?.onGuestConnected?.(authContext.guestId);
     }
     markAlive(ws);
@@ -2292,6 +2422,11 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         const set = guestSockets.get(authContext.guestId);
         const had = set?.delete(ws) === true;
         if (set?.size === 0) guestSockets.delete(authContext.guestId);
+        if (had && opts.onGuestCountChanged) {
+          let total = 0;
+          for (const s of guestSockets.values()) total += s.size;
+          opts.onGuestCountChanged(total);
+        }
         for (const key of [...guestStateCache.keys()]) {
           if (key.startsWith(`${authContext.guestId}\u0000`)) guestStateCache.delete(key);
         }

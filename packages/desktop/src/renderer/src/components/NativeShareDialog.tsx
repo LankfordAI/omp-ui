@@ -17,6 +17,7 @@ import {
 } from "@omp-ui/core/native-share";
 import { useStore } from "../store";
 import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
+import { ManagedSharePanel } from "./ManagedSharePanel";
 import { SharedDocsOwnerPanel } from "./SharedDocsOwnerPanel";
 import { PairingQr } from "./PairingQr";
 import { Button, Chip, ChoiceCapsule, CopyButton, Dot, Label, Modal } from "./ui";
@@ -107,7 +108,7 @@ export function NativeShareDialog(
   const gateKind = useStore((s) => {
     if (target.kind === "tab") return nativeShareEligibility(s, target.tabId).kind;
     if (s.state?.nativeSharingEnabled !== true) return "flag-off" as const;
-    if (s.remote.status !== "listening") return "remote-off" as const;
+    if (s.remote.status !== "listening" && s.managedShare.status !== "reachable") return "remote-off" as const;
     return "ready" as const;
   });
   const enabled = useStore((s) => s.state?.nativeSharingEnabled === true);
@@ -342,9 +343,10 @@ export function NativeShareDialog(
               {gateKind === "flag-off"
                 ? "Native session sharing is off. Turn it on in Settings → Experimental."
                 : gateKind === "remote-off"
-                  ? "Remote access is off. Turn it on in Settings → Remote access so coworkers can reach this host."
+                  ? "Enable Managed public HTTPS below or turn on Remote access in Settings so coworkers can reach this host."
                   : nativeShareUnavailableReason({ kind: gateKind })}
             </p>
+            {gateKind === "remote-off" && <ManagedSharePanel compact />}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={closeBoth}>Close</Button>
               {gateKind !== "ineligible" && (
@@ -363,6 +365,7 @@ export function NativeShareDialog(
           </>
         ) : (
           <>
+            <ManagedSharePanel compact />
             {links.length > 0 && (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">

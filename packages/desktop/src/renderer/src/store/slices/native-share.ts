@@ -9,6 +9,13 @@ import type {
   NativeShareRole,
   NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
+import {
+  INITIAL_MANAGED_SHARE_STATE,
+  type ManagedShareCloudflaredView,
+  type ManagedShareRelayConfigureInput,
+  type ManagedShareStartInput,
+  type ManagedShareState,
+} from "@omp-ui/core/managed-share";
 import type { UiStore } from "../types";
 import { createNativeReviewSlice, type NativeReviewSlice } from "./native-share-review";
 import type { GetState, SetState } from "./shared";
@@ -20,6 +27,12 @@ import { splitQueuedWireText } from "../../lib/queue-restore";
 export type NativeShareSlice = NativeReviewSlice & Pick<
   UiStore,
   | "nativeShares"
+  | "managedShare"
+  | "replaceManagedShareState"
+  | "configureManagedShareRelay"
+  | "startManagedShare"
+  | "stopManagedShare"
+  | "checkManagedShareCloudflared"
   | "nativeProjectShares"
   | "sharePeopleState"
   | "nativeSharePresence"
@@ -91,6 +104,50 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
   return {
     ...createNativeReviewSlice(set, get),
     nativeShares: [],
+    managedShare: INITIAL_MANAGED_SHARE_STATE,
+    replaceManagedShareState(state: ManagedShareState) {
+      set({ managedShare: state });
+    },
+    async configureManagedShareRelay(input: ManagedShareRelayConfigureInput) {
+      try {
+        const next = await backend.managedShareConfigureRelay(input);
+        set({ managedShare: next });
+        return next;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+    async startManagedShare(input: ManagedShareStartInput) {
+      try {
+        const next = await backend.managedShareStart(input);
+        set({ managedShare: next });
+        return next;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+    async stopManagedShare() {
+      try {
+        const next = await backend.managedShareStop();
+        set({ managedShare: next });
+        return next;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+    async checkManagedShareCloudflared(): Promise<ManagedShareCloudflaredView | null> {
+      try {
+        const view = await backend.managedShareCheckCloudflared();
+        set((s) => ({ managedShare: { ...s.managedShare, cloudflared: view } }));
+        return view;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
     nativeProjectShares: [],
     sharePeopleState: {
       enabled: false,

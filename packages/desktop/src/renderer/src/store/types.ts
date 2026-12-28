@@ -126,6 +126,12 @@ import type {
   SwarmRoleModels,
 } from "@omp-ui/core/types";
 import type { SwarmSlice } from "./slices/swarm";
+import type {
+  ManagedShareCloudflaredView,
+  ManagedShareRelayConfigureInput,
+  ManagedShareStartInput,
+  ManagedShareState,
+} from "@omp-ui/core/managed-share";
 import type { Annotation } from "@omp-ui/core/annotations";
 import type { DraftSessionReference } from "../lib/session-references";
 import type { ArtifactReference, ArtifactRefreshEntry, DraftArtifactReference } from "@omp-ui/core/artifacts";
@@ -1522,6 +1528,14 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   /** The tab whose Multiplayer dialog is open (issue #686); null = closed. */
   shareLiveTab: string | null;
   nativeShares: NativeShareTabSummary[];
+  managedShare: ManagedShareState;
+  replaceManagedShareState(state: ManagedShareState): void;
+  configureManagedShareRelay(
+    input: ManagedShareRelayConfigureInput,
+  ): Promise<ManagedShareState | null>;
+  startManagedShare(input: ManagedShareStartInput): Promise<ManagedShareState | null>;
+  stopManagedShare(): Promise<ManagedShareState | null>;
+  checkManagedShareCloudflared(): Promise<ManagedShareCloudflaredView | null>;
   nativeProjectShares: NativeShareProjectSummary[];
   sharePeopleState: SharePeopleSnapshot;
   nativeSharePresence: Record<string, NativeSharePresenceEntry[]>;

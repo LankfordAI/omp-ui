@@ -839,6 +839,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       });
       backend.onCollabChanged((tabId, state) => get().applyCollabState(tabId, state));
       backend.onNativeShareState?.((shares) => get().replaceNativeShares(shares));
+      backend.onManagedShareState?.((ms) => get().replaceManagedShareState(ms));
       backend.onNativeShareProjectsState?.((projects) => get().replaceNativeProjectShares(projects));
       backend.onSharePeopleState?.((peopleState) => get().replaceSharePeopleState(peopleState));
       backend.onNativeSharePresence?.((tabId, guests) => get().replaceNativeSharePresence(tabId, guests));
@@ -898,6 +899,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
         });
       });
       if (IS_ELECTRON) {
+        void backend.managedShareGetState?.()
+          .then((ms) => get().replaceManagedShareState(ms))
+          .catch(() => {});
         void backend.nativeShareList?.()
           .then((shares) => get().replaceNativeShares(shares))
           .catch((error: unknown) => {

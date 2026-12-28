@@ -1,0 +1,145 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { KeyCipher } from "@omp-ui/core";
+import type { ChannelTable } from "@omp-ui/core/backend-channels";
+import type { ManagedShareState } from "@omp-ui/core/managed-share";
+import { ManagedShareController } from "./controller";
+import type { ManagedShareProvider, ManagedShareProviderCallbacks } from "./provider";
+
+function makeCipher(available: boolean): KeyCipher {
+  return {
+    available,
+    backend: available ? "test" : "unavailable",
+    encrypt: (s) => Buffer.from(`enc:${s}`, "utf8"),
+    decrypt: (b) => b.toString("utf8").replace(/^enc:/, ""),
+  };
+}
+
+describe("ManagedShareController", () => {
+  let tmpDir: string | null = null;
+  let controller: ManagedShareController | null = null;
+
+  afterEach(async () => {
+    if (controller) {
+      await controller.stop();
+      controller = null;
+    }
+    if (tmpDir) {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+      tmpDir = null;
+    }
+  });
+
+  it("drives stopped -> connecting -> reachable -> interrupted -> reachable -> stopped and tracks guest port", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-ctrl-"));
+    const states: ManagedShareState[] = [];
+    const ports: Array<number | null> = [];
+    let savedCallbacks: ManagedShareProviderCallbacks | null = null;
+
+    const fakeProvider: ManagedShareProvider = {
+      kind: "relay",
+      async start(_guestPort, callbacks) {
+        savedCallbacks = callbacks;
+        callbacks.onPhase("Connecting fake relay…");
+        callbacks.onReady("https://share.example.com");
+        return { publicOrigin: "https://share.example.com" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: (s) => states.push(s),
+      onGuestPortChanged: (p) => ports.push(p),
+      createProvider: () => fakeProvider,
+      verifyOrigin: async () => ({
+        ok: true,
+        verification: { guestPage: "ok", redeemPath: "ok", liveSocket: "ok" },
+      }),
+      livenessIntervalMs: 0,
+    });
+
+    await controller.configureRelay({
+      url: "https://share.example.com",
+      routingMode: "single-host",
+      token: "ompui_rly_testtoken",
+    });
+
+    const started = await controller.start({ provider: "relay", disclosureAccepted: true });
+    expect(started.status).toBe("reachable");
+    expect(started.publicOrigin).toBe("https://share.example.com");
+    expect(ports.some((p) => typeof p === "number" && p > 0)).toBe(true);
+
+    // Simulate interruption
+    savedCallbacks!.onInterrupted("network dropped", "Check your connection");
+    expect(controller.getState().status).toBe("interrupted");
+    expect(controller.getState().error).toBe("network dropped");
+
+    // Simulate reconnect -> re-verifies -> reachable
+    savedCallbacks!.onReconnected("https://share.example.com");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(controller.getState().status).toBe("reachable");
+
+    // Stop -> clears port and returns to stopped
+    const stopped = await controller.stop();
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.publicOrigin).toBeNull();
+    expect(ports[ports.length - 1]).toBeNull();
+  });
+
+  it("refuses plaintext persistence when OS keyring is unavailable unless sessionOnlyToken is set", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-nokey-"));
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(false),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      livenessIntervalMs: 0,
+    });
+
+    await expect(
+      controller.configureRelay({
+        url: "https://share.example.com",
+        routingMode: "single-host",
+        token: "ompui_rly_secret",
+      }),
+    ).rejects.toThrow(/OS credential store is unavailable/i);
+
+    const sessionState = await controller.configureRelay({
+      url: "https://share.example.com",
+      routingMode: "single-host",
+      token: "ompui_rly_secret",
+      sessionOnlyToken: true,
+    });
+    expect(sessionState.relayConfig.hasToken).toBe(true);
+    expect(sessionState.relayConfig.sessionOnlyToken).toBe(true);
+
+    // Verify no plaintext token was written to disk
+    const onDisk = fs.readFileSync(path.join(tmpDir, "managed-share.json"), "utf8");
+    expect(onDisk).not.toContain("ompui_rly_secret");
+  });
+});

@@ -64,6 +64,9 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
   const setGroupGrants = useStore((s) => s.setShareGroupGrants);
   const stopNativeShare = useStore((s) => s.stopNativeShare);
   const stopNativeProjectShare = useStore((s) => s.stopNativeProjectShare);
+  const managedShare = useStore((s) => s.managedShare);
+  const ephemeralCloudflaredActive =
+    managedShare.status === "reachable" && managedShare.activeProvider === "cloudflared";
 
   const [selectedPersonId, setSelectedPersonId] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
@@ -821,6 +824,7 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                 <button
                   type="button"
                   onClick={() =>
+                    // Ephemeral Cloudflare Quick Tunnel hostnames rotate on restart; passkeys bind to hostname.
                     void issueInvite(selectedPerson.personId, {
                       ttlMs: inviteTtlMs,
                       requireApproval: inviteRequireApproval,
@@ -840,6 +844,14 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                   </button>
                 )}
               </div>
+              {ephemeralCloudflaredActive && (
+                <p
+                  role="note"
+                  className="rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-[var(--color-ink)]"
+                >
+                  {"Cloudflare Quick Tunnel uses an ephemeral trycloudflare.com hostname that rotates on restart. Passkeys bind to hostname — use Self-hosted relay or a stable Public share URL for durable passkey membership."}
+                </p>
+              )}
               {selectedPerson.activeInvite && (
                 <div className="flex items-center gap-2 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1.5">
                   <span className="flex-1 truncate font-mono text-[11px] text-[var(--color-ink)]">

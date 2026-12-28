@@ -7,7 +7,7 @@ export default defineConfig({
   main: {
     build: {
       minify: "esbuild",
-      externalizeDeps: { exclude: ["@omp-ui/core", "@omp-ui/server", "ws"] },
+      externalizeDeps: { exclude: ["@omp-ui/core", "@omp-ui/server", "@omp-ui/relay", "ws"] },
       // ws require()s these optional native accelerators inside try/catch and falls back to JS.
       rollupOptions: {
         // browser-pane-smoke is the Electron-runtime smoke of the pane host

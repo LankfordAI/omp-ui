@@ -220,6 +220,7 @@ export class BrowserPaneHost {
   private readonly onDesktopMedia: BrowserPaneHostDeps["onDesktopMedia"];
   private mediaGeneration = 0;
   private remoteAccessPort: number | null = null;
+  private managedSharePort: number | null = null;
   private denied: ReadonlySet<number> = new Set();
 
   constructor(deps: BrowserPaneHostDeps) {
@@ -503,6 +504,11 @@ export class BrowserPaneHost {
     this.recomputeDeniedPorts();
   }
 
+  setManagedSharePort(port: number | null): void {
+    this.managedSharePort = port;
+    this.recomputeDeniedPorts();
+  }
+
   deniedPorts(): ReadonlySet<number> {
     return this.denied;
   }
@@ -599,6 +605,7 @@ export class BrowserPaneHost {
       if (entry.listener !== null) denied.add(entry.listener.port);
     }
     if (this.remoteAccessPort !== null) denied.add(this.remoteAccessPort);
+    if (this.managedSharePort !== null) denied.add(this.managedSharePort);
     this.denied = denied;
   }
 

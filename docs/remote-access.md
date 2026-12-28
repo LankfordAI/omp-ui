@@ -307,6 +307,28 @@ older protocol-1 hosts continue working with an update hint instead of
 unsupported controls. Disconnecting or disabling clears client caches and
 suspends automatic participation leases after the 60-second heartbeat timeout.
 
+## Managed public HTTPS for Native Multiplayer
+
+For off-network Native Multiplayer sharing without opening Remote access or forwarding ports,
+omp-ui provides opt-in **Managed public HTTPS** in the Multiplayer dialog and in
+**Settings → Remote access**.
+
+- **Isolated guest-only ingress:** Managed public HTTPS starts a dedicated loopback-only guest
+  server (`127.0.0.1:0`) exposing strictly Native Multiplayer guest routes (`/share/*`, guest
+  assets, and guest `/ws`). Owner sign-in (`/login`, `/?t=`), discovery (`/healthz?discover=1`),
+  webhooks, MCP, Fleet pairing, and Persistent Agent endpoints are never mounted on it.
+- **Two providers:**
+  - **Self-hosted relay (`@omp-ui/relay`):** Outbound WSS tunnel to your own HTTPS relay server
+    (`single-host` default needs no wildcard TLS; optional `subdomain` mode supports multi-host
+    teams). See [Self-hosted relay](managed-share-relay.md).
+  - **Cloudflare Quick Tunnel (`cloudflared`):** Zero-VPS ephemeral `trycloudflare.com` fallback
+    with explicit TLS-termination and ephemeral-origin disclosure. Prefers a system `cloudflared`
+    binary on `PATH` (or `OMP_UI_CLOUDFLARED_PATH`) and otherwise downloads a pinned,
+    SHA-256-verified release only after confirmation.
+- **Non-destructive:** Enabling or stopping Managed public HTTPS never modifies Remote access
+  settings or your configured **Public share URL** (`remotePublicOrigin`). While active, a
+  TitleBar chip displays live status and provides one-click **Stop public access**.
+
 ## Related guides
 
 - [Settings](settings.md) covers the rest of the Settings surface.

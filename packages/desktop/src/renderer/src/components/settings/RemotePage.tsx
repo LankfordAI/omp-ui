@@ -5,6 +5,7 @@ import type { RemoteState, RemoteTlsMode } from "@omp-ui/core/types";
 import { backend } from "../../backend";
 import { cn } from "../../lib/cn";
 import { useStore } from "../../store";
+import { ManagedSharePanel } from "../ManagedSharePanel";
 import {
   Button,
   ChoiceCapsule,
@@ -397,6 +398,13 @@ export function RemotePage() {
               <p role="alert" className="text-xs text-rose">{publicOriginError}</p>
             )}
           </div>
+        </Row>
+        <Row
+          title="Managed public HTTPS"
+          hint="Optional guest-only public HTTPS connectivity for Native Multiplayer. Leaves Remote access and Public share URL untouched."
+          stacked
+        >
+          <ManagedSharePanel />
         </Row>
         <Row title="Port" hint="A whole number between 1024 and 65535.">
           <CommitField

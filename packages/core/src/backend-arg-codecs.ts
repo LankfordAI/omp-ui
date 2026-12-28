@@ -8,6 +8,12 @@ import {
   type GuestUploadRequest,
   type NativeShareCreateOptions,
 } from "./native-share";
+import type {
+  ManagedShareProviderKind,
+  ManagedShareRelayConfigureInput,
+  ManagedShareRelayRoutingMode,
+  ManagedShareStartInput,
+} from "./managed-share";
 import type { ReviewEdit, ReviewRange, ReviewSource } from "./native-share-review";
 import {
   isDocEpoch,
@@ -2548,6 +2554,68 @@ export const shareProjectLaunchPolicyCodec: ArgCodec<ShareProjectLaunchPolicy> =
       maxCostUsd,
       maxConcurrentSessions,
     };
+  },
+};
+
+export const managedShareRelayConfigureInputCodec: ArgCodec<ManagedShareRelayConfigureInput> = {
+  expected: "a ManagedShareRelayConfigureInput object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a ManagedShareRelayConfigureInput object");
+    exactKeys(value, ["url", "routingMode", "subdomain", "token", "sessionOnlyToken"], path);
+    if (typeof value.url !== "string" || value.url.length > 512) {
+      return fail(`${path}.url`, "a string (<= 512 chars)");
+    }
+    if (value.routingMode !== "single-host" && value.routingMode !== "subdomain") {
+      return fail(`${path}.routingMode`, '"single-host" | "subdomain"');
+    }
+    const out: ManagedShareRelayConfigureInput = {
+      url: value.url,
+      routingMode: value.routingMode as ManagedShareRelayRoutingMode,
+    };
+    if (value.subdomain !== undefined) {
+      if (typeof value.subdomain !== "string" || value.subdomain.length > 64) {
+        return fail(`${path}.subdomain`, "a string (<= 64 chars)");
+      }
+      out.subdomain = value.subdomain;
+    }
+    if (value.token !== undefined) {
+      if (typeof value.token !== "string" || value.token.length > 512) {
+        return fail(`${path}.token`, "a string (<= 512 chars)");
+      }
+      out.token = value.token;
+    }
+    if (value.sessionOnlyToken !== undefined) {
+      if (typeof value.sessionOnlyToken !== "boolean") {
+        return fail(`${path}.sessionOnlyToken`, "a boolean");
+      }
+      out.sessionOnlyToken = value.sessionOnlyToken;
+    }
+    return out;
+  },
+};
+
+export const managedShareStartInputCodec: ArgCodec<ManagedShareStartInput> = {
+  expected: "a ManagedShareStartInput object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a ManagedShareStartInput object");
+    exactKeys(value, ["provider", "disclosureAccepted", "allowBinaryDownload"], path);
+    if (value.provider !== "relay" && value.provider !== "cloudflared") {
+      return fail(`${path}.provider`, '"relay" | "cloudflared"');
+    }
+    if (value.disclosureAccepted !== true) {
+      return fail(`${path}.disclosureAccepted`, "true");
+    }
+    const out: ManagedShareStartInput = {
+      provider: value.provider as ManagedShareProviderKind,
+      disclosureAccepted: true,
+    };
+    if (value.allowBinaryDownload !== undefined) {
+      if (typeof value.allowBinaryDownload !== "boolean") {
+        return fail(`${path}.allowBinaryDownload`, "a boolean");
+      }
+      out.allowBinaryDownload = value.allowBinaryDownload;
+    }
+    return out;
   },
 };
 

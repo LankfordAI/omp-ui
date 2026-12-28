@@ -892,4 +892,5 @@ See [Troubleshooting](troubleshooting.md) when a session cannot resume, a worktr
 - [Settings](settings.md)
 - [Remote access](remote-access.md)
 - [Multiplayer](collab-sharing.md)
+- [Managed public HTTPS relay](managed-share-relay.md)
 - [Troubleshooting](troubleshooting.md)

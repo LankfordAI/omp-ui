@@ -115,6 +115,8 @@
     "./fleet": "./src/fleet.ts",
     "./fleet-peers": "./src/fleet-peers.ts",
     "./native-share": "./src/native-share.ts",
+    "./managed-share": "./src/managed-share.ts",
+    "./cloudflared-install": "./src/cloudflared-install.ts",
     "./annotations": "./src/annotations.ts",
     "./diff-rows": "./src/diff-rows.ts",
     "./native-share-review": "./src/native-share-review.ts",

@@ -266,6 +266,7 @@ export interface NativeShareManagerDeps {
   enabled(): boolean;
   remoteState(): RemoteState;
   /** Public origin seam for Phase 2 relay: given remote URLs, returns the base origin. */
+  managedShareState?: () => { status: string; publicOrigin: string | null };
   resolveShareOrigin(remoteState: RemoteState): string | null;
   hostLabel(): string;
   sessionTitle(tabId: string): string;
@@ -590,7 +591,9 @@ export class NativeShareManager {
 
   /** implements NativeShareAuth.enabled */
   enabled(): boolean {
-    return this.deps.enabled() && this.deps.remoteState().status === "listening";
+    if (!this.deps.enabled()) return false;
+    if (this.deps.remoteState().status === "listening") return true;
+    return this.deps.managedShareState?.().status === "reachable";
   }
 
   /**
