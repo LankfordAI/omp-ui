@@ -7,7 +7,7 @@
 
 import {
   DOC_PROSE,
-  applySharedDocOp,
+  applyReplacement,
   atomsToText,
   emptyAtoms,
   makeOpContext,
@@ -66,6 +66,38 @@ export interface SharedDocsSlice {
 
 const MAX_UNDO = 100;
 
+function findCommonPrefix(a: string, b: string): number {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  return i;
+}
+
+function findCommonSuffix(a: string, b: string, minStart: number): number {
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > minStart && endB > minStart && a[endA - 1] === b[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  return endA;
+}
+
+/** Local atom projection seeded from a host-accepted text revision. */
+function atomsFromRevision(epoch: string, text: string): SharedDocAtoms {
+  return {
+    epoch,
+    revision: 1,
+    lamport: 1,
+    atoms: [...text].map((ch, index) => ({
+      id: [1, "host", index] as const,
+      ch,
+      deleted: false,
+      author: "host",
+      groupId: null,
+    })),
+  };
+}
+
 function localFor(state: SharedDocsSlice, docId: SharedDocId): SharedDocLocalState {
   return state.docsLocalByDoc[docId] ?? {
     pending: [],
@@ -112,7 +144,25 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
     const local = localFor(slice, docId);
     const revision = slice.docsByDoc[docId];
     if (!revision || local.conflict || local.pending.length === 0) return;
-    const op = local.pending[0]!;
+    let op = local.pending[0]!;
+    // Queued local edits were seeded from the local buffer; rebase the head
+    // onto the accepted revision before building its op context and offsets.
+    const localText = local.atoms ? atomsToText(local.atoms) : revision.text;
+    if (op.insert === "" && localText !== revision.text) {
+      const diffStart = findCommonPrefix(localText, revision.text);
+      const diffEndLocal = findCommonSuffix(localText, revision.text, diffStart);
+      const diffEndRemote = revision.text.length - (localText.length - diffEndLocal);
+      const insert = localText.slice(diffStart, diffEndLocal);
+      const context = makeOpContext(revision.text, diffStart, diffEndRemote);
+      op = {
+        ...op,
+        baseRevision: revision.revision,
+        context,
+        from: diffStart,
+        to: diffEndRemote,
+        insert,
+      };
+    }
     try {
       const ack: SharedDocAck = await backend.sharedDocApply(tabId, docId, op);
       if (ack.conflict) {
@@ -128,7 +178,9 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       const atoms = currentLocal.atoms;
       let nextAtoms = atoms;
       if (atoms && ack.text !== undefined) {
-        nextAtoms = { ...atoms, epoch: ack.epoch, revision: ack.revision };
+        nextAtoms = atomsToText(atoms) === ack.text
+          ? { ...atoms, epoch: ack.epoch, revision: ack.revision }
+          : atomsFromRevision(ack.epoch, ack.text);
       }
       updateLocal(set, docId, current, { pending: rest, atoms: nextAtoms, conflict: null });
       if (ack.text !== undefined && ack.hash !== undefined) {
@@ -184,7 +236,6 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           const revision = await backend.sharedDocOpen(tabId, docId);
           if (revision) {
             const current = get();
-            const previous = current.docsByDoc[docId];
             const local = localFor(current, docId);
             set({
               docsByDoc: { ...current.docsByDoc, [docId]: revision },
@@ -192,9 +243,7 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
                 ...current.docsLocalByDoc,
                 [docId]: {
                   ...local,
-                  atoms: previous?.epoch === revision.epoch && local.atoms
-                    ? local.atoms
-                    : emptyAtoms(revision.epoch),
+                  atoms: atomsFromRevision(revision.epoch, revision.text),
                 },
               },
             });
@@ -218,9 +267,7 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           const local = localFor(get(), rev.docId);
           docsLocalByDoc[rev.docId] = {
             ...local,
-            atoms: docsByDoc[rev.docId]?.epoch === rev.epoch && local.atoms
-              ? local.atoms
-              : emptyAtoms(rev.epoch),
+            atoms: atomsFromRevision(rev.epoch, rev.text),
           };
         }
         set({ docsByDoc, docsLocalByDoc });
@@ -256,47 +303,44 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       if (!revision || !writableGrant(get, tabId, docId)) return;
       const local = localFor(get(), docId);
       if (local.conflict) return;
-      // Serialize edits while an ack is in flight: CodeMirror offsets are
-      // against the local buffer, so building a second op against the older
-      // accepted revision would target the wrong range.
-      if (local.pending.length > 0) return;
-      const atoms = local.atoms ?? emptyAtoms(revision.epoch);
-      const baseForOp = atomsToText(atoms);
-      const clampedFrom = Math.min(Math.max(from, 0), baseForOp.length);
-      const clampedTo = Math.min(Math.max(to, clampedFrom), baseForOp.length);
-      const context = makeOpContext(baseForOp, clampedFrom, clampedTo);
-      const groupId = randomUuid();
-      const op: SharedDocOp = {
-        opId: randomUuid(),
-        epoch: revision.epoch,
-        baseRevision: revision.revision,
-        context,
-        from: clampedFrom,
-        to: clampedTo,
-        insert,
-        undoGroup: { groupId, before: baseForOp, after: baseForOp.slice(0, clampedFrom) + insert + baseForOp.slice(clampedTo) },
-      };
-      const optimistic = applySharedDocOp(atoms, op, {
+      const atoms = local.atoms ?? atomsFromRevision(revision.epoch, revision.text);
+      const currentText = atomsToText(atoms);
+      const clampedFrom = Math.min(Math.max(from, 0), currentText.length);
+      const clampedTo = Math.min(Math.max(to, clampedFrom), currentText.length);
+      const optimistic = applyReplacement(atoms, clampedFrom, clampedTo, insert, {
         siteId: authorFor(get).key,
         author: authorFor(get),
-      }, groupId);
+      });
       if (!optimistic.ok) {
         updateLocal(set, docId, get(), { conflict: { reason: optimistic.reason ?? "rejected", message: optimistic.message ?? "Invalid edit" } });
         return;
       }
-      const entry: UndoEntry = {
-        groupId,
-        authorKey: authorFor(get).key,
-        insertedIds: optimistic.insertedIds ?? [],
-        deletedIds: optimistic.deletedIds ?? [],
+      const groupId = randomUuid();
+      const op: SharedDocOp = {
+        opId: randomUuid(),
+        epoch: revision.epoch,
+        // Queued edits are sent only after earlier pending ops are acked;
+        // sendPending rebases them onto the then-current accepted revision.
+        baseRevision: revision.revision,
+        context: makeOpContext(revision.text, 0, 0),
+        from: 0,
+        to: 0,
+        insert: "",
+        undoGroup: { groupId, before: currentText, after: currentText.slice(0, clampedFrom) + insert + currentText.slice(clampedTo) },
       };
       updateLocal(set, docId, get(), {
         atoms: optimistic.state,
         pending: [...local.pending, op],
-        undoStack: [...local.undoStack, entry].slice(-MAX_UNDO),
+        undoStack: [...local.undoStack, {
+          groupId,
+          authorKey: authorFor(get).key,
+          insertedIds: optimistic.insertedIds ?? [],
+          deletedIds: optimistic.deletedIds ?? [],
+        }].slice(-MAX_UNDO),
         redoStack: [],
       });
-      await sendPending(tabId, docId);
+      if (local.pending.length === 0) await sendPending(tabId, docId);
+      return;
     },
 
     sendSharedDocPresence(tabId, docId, cursor) {

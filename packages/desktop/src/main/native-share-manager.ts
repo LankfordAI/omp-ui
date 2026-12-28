@@ -3541,7 +3541,6 @@ export class NativeShareManager {
       const status = this.deps.sessionStatus(doc.tabId);
       // During boot the owning session may not be registered yet; keep saved
       // revisions until a later authoritative prune, never delete on uncertainty.
-      if (status === "ineligible") continue;
       eligible.add(doc.tabId);
       if (status === "live-eligible" &&
           this.deps.sessionBindingCurrent?.(doc.tabId, doc.epoch) === false) {
@@ -4042,7 +4041,9 @@ export class NativeShareManager {
   }
 
   #clearSharedDocPresenceForGuest(guestId: string): void {
-    const key = guestId.startsWith("mbr:") ? guestId : `guest:${guestId}`;
+    const key = guestId.startsWith("mbr:")
+      ? `person:${guestId.slice("mbr:".length).split(":")[0]}`
+      : `guest:${guestId}`;
     for (const [docId, byAuthor] of this.#sharedDocPresence) {
       if (!byAuthor.delete(key)) continue;
       const doc = this.#sharedDocs.get(docId);
