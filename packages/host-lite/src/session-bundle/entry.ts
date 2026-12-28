@@ -146,6 +146,8 @@ import { AgentService, type AgentServiceOptions } from "../../../desktop/src/mai
 import { buildSealedProviderResolver } from "../../../desktop/src/main/agents/connections";
 import { readCurrentSessionBranch } from "../../../desktop/src/main/agents/session-context";
 import { HeadWatcherHub } from "../../../desktop/src/main/git-head-watchers";
+import { resolveReviewSources } from "../../../desktop/src/main/native-review-source";
+import type { ReviewRange } from "@omp-ui/core/native-share-review";
 import { readConfinedPlanFile } from "../../../desktop/src/main/plan-file";
 import { PullRequestPoller } from "../../../desktop/src/main/pull-request-poller";
 import { RoutineCatalogService } from "../../../desktop/src/main/routine-catalog";
@@ -1500,6 +1502,8 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.resumeSwarm]: () => {
       throw new Error("/swarm orchestration is only supported on the desktop host (ADR-0103).");
     },
+    [CH.resolveReviewSources]: (tabId: string, ranges: ReviewRange[]) =>
+      resolveReviewSources(tabId, ranges, manager, input.registry.sessions.find((s) => s.tabId === tabId)),
     [CH.getBranchDiff]: (projectCwd: string, base?: string | null) => {
       registeredProjectOrWorktreePath(projectCwd);
       return readBranchDiff(projectCwd, base ?? null);

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
+import { reviewRange, reviewRevision } from "@omp-ui/core/native-share-review";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -11,7 +12,7 @@ vi.mock("../backend", () => ({
   backendFor: () => new Proxy({}, { get: () => vi.fn(async () => undefined) }),
 }));
 
-import type { DiffRow } from "../lib/omp-diff";
+import type { DiffRow } from "@omp-ui/core/diff-rows";
 import { useStore } from "../store";
 import { DiffViewer, type DiffViewerProps } from "./DiffViewer";
 import { TONE_CHIP } from "./ui/tone";
@@ -101,6 +102,59 @@ const GAP_ROWS: DiffRow[] = [
 ];
 
 describe("DiffViewer", () => {
+  it("uses the clicked split side for reversed keyboard ranges and rejects mixed endpoints", () => {
+    useStore.setState({ diffViewLayout: "split" });
+    render(GAP_ROWS, "a.ts", {
+      defaultOpen: true,
+      review: {
+        source: { kind: "branch", path: "a.ts" }, revision: reviewRevision(GAP_ROWS, "update", null),
+        tabId: "shared", epoch: "e", editable: true, threads: [],
+      },
+    });
+    const triggers = (n: number) =>
+      document.querySelectorAll<HTMLButtonElement>(`button[aria-label="Comment on line ${n}"]`);
+    act(() => triggers(2)[0]!.click());
+    act(() => {
+      triggers(1)[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true }));
+    });
+    expect(document.body.textContent).toContain("old L1–2");
+    expect(document.body.textContent).toContain("Post to review");
+    act(() => {
+      triggers(1)[1]!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("same side");
+    expect(document.body.textContent).not.toContain("Post to review");
+  });
+
+  it("lets a viewer expand resolved replies without offering mutation or selection", () => {
+    const source = { kind: "branch" as const, path: "a.ts" };
+    const revision = reviewRevision(GAP_ROWS, "update", null);
+    const { range, quote } = reviewRange(GAP_ROWS, source, revision, "old", 2, 2);
+    const author = { kind: "guest" as const, name: "Viewer", key: "abc123" };
+    render(GAP_ROWS, source.path, {
+      defaultOpen: true,
+      review: {
+        source, revision, tabId: "shared", epoch: "e", editable: false,
+        threads: [{
+          id: "thread", version: 3, resolved: true, changedBy: author, changedAtMs: 1,
+          anchor: { ...range, path: source.path, quote, status: "current" },
+          messages: [
+            { id: "root", atMs: 1, author, text: "Original" },
+            { id: "reply", atMs: 2, author, text: "<b>Reply</b>" },
+          ],
+        }],
+      },
+    });
+    const thread = document.querySelector<HTMLElement>("[data-review-thread]")!;
+    expect(thread.previousElementSibling?.textContent).toContain("x");
+    expect(thread.textContent).not.toContain("Original");
+    act(() => thread.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+    expect(thread.textContent).toContain("<b>Reply</b>");
+    expect(thread.querySelector("b, input, textarea")).toBeNull();
+    expect(thread.textContent).not.toContain("Reopen");
+    expect(document.querySelector('button[aria-label^="Comment on"]')).toBeNull();
+  });
+
   it("renders only the header card by default (issue #34)", () => {
     render([
       { kind: "add", lineNum: 1, text: "one" },

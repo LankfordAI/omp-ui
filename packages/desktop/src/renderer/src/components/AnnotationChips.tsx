@@ -1,4 +1,4 @@
-import { annotationQuotePreview, type Annotation } from "../lib/annotations";
+import { annotationQuotePreview, type Annotation } from "@omp-ui/core/annotations";
 import { cn } from "../lib/cn";
 import { IconButton, IconClose } from "./ui";
 

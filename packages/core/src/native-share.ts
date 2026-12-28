@@ -16,6 +16,7 @@ import type {
   SessionSummary,
   SharedLaunchRecord,
 } from "./types";
+import type { ReviewSelection } from "./native-share-review";
 import {
   makeShareProjectKey,
   type MemberEffectiveAccessView,
@@ -421,6 +422,7 @@ export interface GuestSessionResolver {
 export const GUEST_READ_CHANNELS: ReadonlySet<string> = new Set([
   "plan:read",
   "native-share:getChat",
+  "native-share:getReview",
   "native-share:getQueueOwners",
   "native-share:diff",
   "native-share:diffStat",
@@ -434,6 +436,7 @@ export const GUEST_READ_CHANNELS: ReadonlySet<string> = new Set([
 /** Request channels only a participant guest may invoke on their own bound tab (verified against CH). */
 export const GUEST_PARTICIPANT_REQUEST_CHANNELS: ReadonlySet<string> = new Set([
   "native-share:sendChat",
+  "native-share:editReview",
   "native-share:uploadAttachment",
   "native-share:abort",
 ]);
@@ -459,11 +462,35 @@ export const GUEST_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "browser-pane:frame",
   "native-share:presence",
   "native-share:chat",
+  "native-share:reviewChanged",
   "native-share:chatDelivered",
   "native-share:queueOwners",
   "native-share:diffChanged",
   "native-share:restoredDrafts",
 ]);
+
+export const REVIEW_PROSE = "Please address the selected review feedback.";
+
+export function isReviewId(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+}
+
+export function isReviewHash(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+export function isReviewSelection(value: unknown): value is ReviewSelection {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const { epoch, messageIds, previewHash } = value as Record<string, unknown>;
+  if (Object.keys(value).length !== 3 || !isReviewId(epoch) || !isReviewHash(previewHash) ||
+      !Array.isArray(messageIds) || messageIds.length < 1 || messageIds.length > 50) return false;
+  const ids = new Set<string>();
+  for (const id of messageIds) {
+    if (!isReviewId(id) || ids.has(id)) return false;
+    ids.add(id);
+  }
+  return true;
+}
 
 /** Read-only RPC query command types both viewers and participants may send for transcript boot. */
 export const GUEST_READ_RPC_TYPES: ReadonlySet<string> = new Set([
@@ -711,6 +738,21 @@ export function sanitizeGuestRpcCommand(
       return null;
     }
     id = raw.id;
+  }
+
+  // Both admission passes must preserve the selector. Attribution belongs on the
+  // reconstructed body, never the fixed prose, which cannot be sent by itself.
+  if ("reviewSelection" in raw) {
+    if (role !== "participant" || type !== "prompt" || raw.message !== REVIEW_PROSE ||
+        (raw.streamingBehavior !== undefined && raw.streamingBehavior !== "followUp") ||
+        !isReviewSelection(raw.reviewSelection) ||
+        Object.keys(raw).some(key => !["type", "id", "message", "streamingBehavior", "reviewSelection"].includes(key))) {
+      return null;
+    }
+    return {
+      type, ...(id === undefined ? {} : { id }), message: REVIEW_PROSE,
+      streamingBehavior: "followUp", reviewSelection: raw.reviewSelection,
+    };
   }
 
   if (GUEST_READ_RPC_TYPES.has(type)) {

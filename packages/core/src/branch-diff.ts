@@ -17,16 +17,39 @@ const MAX_CONTEXT_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_CONTEXT_LINE_SPAN = 500;
 
 /** Reads a working-tree file for the diff viewer; null when unreadable. */
-function readWorkingFile(absPath: string, maxBytes = MAX_UNTRACKED_BYTES): BranchDiff["untracked"][number] | null {
+function readWorkingFile(absPath: string, strict = false): BranchDiff["untracked"][number] | null {
+  let fd: number | undefined;
   try {
-    const stat = fs.statSync(absPath);
-    if (stat.size > maxBytes) return null;
-    const buf = fs.readFileSync(absPath);
+    let stat: fs.Stats;
+    if (strict) {
+      const before = fs.lstatSync(absPath);
+      if (!before.isFile() || fs.realpathSync.native(absPath) !== absPath) return null;
+      fd = fs.openSync(absPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+      stat = fs.fstatSync(fd);
+      if (before.dev !== stat.dev || before.ino !== stat.ino || !stat.isFile()) return null;
+    } else stat = fs.statSync(absPath);
+    if (stat.size > MAX_UNTRACKED_BYTES) return null;
+    let buf: Buffer;
+    if (fd === undefined) {
+      buf = fs.readFileSync(absPath);
+    } else {
+      // A growing file must not turn a bounded owner read into an unbounded one.
+      buf = Buffer.allocUnsafe(stat.size);
+      let offset = 0;
+      while (offset < buf.length) {
+        const count = fs.readSync(fd, buf, offset, buf.length - offset, offset);
+        if (!count) return null;
+        offset += count;
+      }
+      if (fs.fstatSync(fd).ctimeMs !== stat.ctimeMs) return null;
+    }
     if (buf.includes(0)) return { path: "", text: "", binary: true };
     return { path: "", text: buf.toString("utf8"), binary: false };
   } catch {
     // A file deleted between ls-files and read is not an error worth raising.
     return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -144,7 +167,7 @@ async function readTrackedDiff(
 }
 
 /** New untracked files read as creates, bounded in count and size. */
-async function readUntracked(root: string): Promise<BranchDiff["untracked"]> {
+async function readUntracked(root: string, strictRoot?: string): Promise<BranchDiff["untracked"]> {
   const untracked: BranchDiff["untracked"] = [];
   try {
     // `-z` so a path with a newline cannot split a record.
@@ -152,7 +175,12 @@ async function readUntracked(root: string): Promise<BranchDiff["untracked"]> {
     for (const rel of listed.split("\0")) {
       if (!rel) continue;
       if (untracked.length >= MAX_UNTRACKED_FILES) break;
-      const read = readWorkingFile(`${root}/${rel}`);
+      const abs = path.join(root, rel);
+      if (strictRoot) {
+        if (!isConfinedWithin(strictRoot, abs) || /[\\\p{Cc}]/u.test(rel) ||
+            rel.split("/").some((s) => !s || s === "." || s === ".." || s.toLowerCase() === ".git")) continue;
+      }
+      const read = readWorkingFile(abs, strictRoot !== undefined);
       if (!read) continue;
       untracked.push({ ...read, path: rel });
     }
@@ -171,13 +199,16 @@ async function readUntracked(root: string): Promise<BranchDiff["untracked"]> {
 export async function readBranchDiff(
   projectCwd: string,
   base: string | null = null,
+  opts?: { strictRoot?: boolean },
 ): Promise<BranchDiff> {
   const head = await readRepoHead(projectCwd);
   if (head === null) {
     return { branch: null, repoRoot: null, diff: "", untracked: [], mergeBase: null, baseRef: null };
   }
   const { mergeBase, baseRef, diff } = await readTrackedDiff(head.root, head.branch, base, []);
-  const untracked = await readUntracked(head.root);
+  const untracked = opts?.strictRoot
+    ? await readUntracked(fs.realpathSync.native(head.root), fs.realpathSync.native(projectCwd))
+    : await readUntracked(head.root);
   return { branch: head.branch, repoRoot: head.root, diff, untracked, mergeBase, baseRef };
 }
 

@@ -140,7 +140,13 @@ async function boot(): Promise<void> {
   useStore.subscribe((s) => {
     if (s.state?.guestSession != null) latchedGuest = true;
   });
-  connection.onStatus((up) => { if (!up) useStore.getState().clearAgents(); });
+  connection.onStatus((up) => {
+    if (!up) {
+      useStore.getState().disconnectReviews();
+      useStore.getState().clearAgents();
+    }
+  });
+  connection.onRevoked(() => useStore.getState().disconnectReviews(true));
   mountReconnectBanner(
     connection.onStatus,
     connection.onRevoked,

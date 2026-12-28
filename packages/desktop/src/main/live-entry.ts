@@ -40,6 +40,8 @@ export interface RpcLiveEntry extends LiveEntryBase {
   rpc: RpcClient | null;
   /** Main-issued draft provenance identity, never an OMP answer correlation id. */
   readonly runtimeKey: string;
+  /** Includes the provisional ID before omp writes its first transcript. */
+  observedSessionId?: string;
   /** Resolved working directory (`record.worktree?.path ?? record.projectCwd`) this process launched in. */
   readonly launchedCwd: string;
   /** Captured registration membership; hot updates change only artifacts. */

@@ -5,7 +5,7 @@
 import { splitChatDigestContext, splitGuestPromptPrefix } from "@omp-ui/core/native-share";
 import type { ImageAttachment, SessionReference } from "@omp-ui/core/types";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
-import { type Annotation } from "./annotations";
+import { type Annotation } from "@omp-ui/core/annotations";
 import { splitWireBlockStack } from "./wire-blocks";
 import { stripTrailingAttachmentRoutingContext } from "./attachment-routing";
 import { splitDocumentContext, type DocumentRef } from "./document-context";

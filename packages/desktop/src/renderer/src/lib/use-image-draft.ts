@@ -10,7 +10,7 @@ import {
   readDocumentFiles,
   readImageFiles,
 } from "./clipboard-image";
-import type { Annotation } from "./annotations";
+import type { Annotation } from "@omp-ui/core/annotations";
 import type { DraftSessionReference } from "./session-references";
 import { sanitizeDocumentName } from "./document-context";
 

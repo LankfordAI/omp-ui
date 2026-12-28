@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const backendMocks = vi.hoisted(() => ({
   getBranchDiff: vi.fn(),
+  nativeShareGetReview: vi.fn(),
+  nativeShareEditReview: vi.fn(),
   getBranchFileLines: vi.fn(),
   getBranchDiffStat: vi.fn(async () => ({ added: 1, removed: 0, uncommittedFiles: 2 })),
   browserPaneSetOpen: vi.fn(),
@@ -27,6 +29,7 @@ vi.mock(import("../../lib/highlight"), async (importOriginal) => {
 });
 
 import type { BackendState, BranchDiff, BranchList } from "@omp-ui/core/types";
+import { reviewRange, reviewRevision, type ReviewSnapshot } from "@omp-ui/core/native-share-review";
 import type { RenderItem } from "../../lib/transcript";
 import { useStore } from "../../store";
 import { rpcTabState } from "../../test/fixtures";
@@ -94,6 +97,9 @@ afterEach(() => {
   document.body.replaceChildren();
   backendMocks.getBranchDiff.mockReset();
   backendMocks.getBranchFileLines.mockReset();
+  backendMocks.nativeShareGetReview.mockReset();
+  backendMocks.nativeShareEditReview.mockReset();
+  useStore.getState().clearReview(TAB);
   useStore.setState({ rpc: {}, state: null });
 });
 
@@ -107,6 +113,90 @@ function renderPane(): void {
 }
 
 describe("DiffPane", () => {
+  it("keeps same-file Turn notes on the exact edit, preserves private shortcuts, and lists outdated replies without a file", async () => {
+    const rows = [{ kind: "add" as const, lineNum: 1, text: "identical" }];
+    const source = { kind: "turn" as const, toolCallId: "second", fileIndex: 0, spawnId: null };
+    const { range, quote } = reviewRange(rows, source, reviewRevision(rows, "update", null), "new", 0, 0);
+    const author = { kind: "guest" as const, name: "Dana", key: "012345" };
+    const snapshot: ReviewSnapshot = {
+      epoch: "shared", version: 1, threads: [{
+        id: "theme", version: 1, resolved: false, changedBy: author, changedAtMs: 0,
+        anchor: { ...range, path: "app.ts", quote, status: "current" },
+        messages: [
+          { id: "first", author, atMs: 0, text: "Check the second edit" },
+          { id: "reply", author, atMs: 1, text: "This reply only" },
+        ],
+      }],
+    };
+    backendMocks.nativeShareGetReview.mockResolvedValue(snapshot);
+    backendMocks.getBranchDiff.mockResolvedValue({ ...diffOf("unused"), diff: "", untracked: [] });
+    seedStore(["first", "second"].map((toolCallId) => ({
+      kind: "tool", name: "edit", status: "done", id: toolCallId, toolCallId,
+      path: "app.ts", op: "update", args: {}, diff: rows,
+    })));
+    useStore.setState((s) => ({ state: { ...s.state!, nativeSharingEnabled: true } }));
+    renderPane();
+    await settle();
+    const editors = document.querySelectorAll("[data-selectable]");
+    expect(editors[0]?.textContent).not.toContain("Check the second edit");
+    expect(editors[1]?.textContent).toContain("Check the second edit");
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Comment on line 1"]')!.click());
+    const draft = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Review draft"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(draft, "Private note");
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      draft.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    });
+    expect(useStore.getState().rpc[TAB]!.composerQueue?.annotations?.[0]?.comment).toBe("Private note");
+    expect(backendMocks.nativeShareEditReview).not.toHaveBeenCalled();
+    const thread = snapshot.threads[0]!;
+    backendMocks.nativeShareGetReview.mockResolvedValue({
+      ...snapshot, threads: [{ ...thread, anchor: { ...thread.anchor, quote: null, status: "outdated" } }],
+    });
+    await act(async () => { await useStore.getState().refreshReview(TAB); });
+    expect(document.querySelector("[data-review-thread]")).toBeNull();
+    act(() => useStore.getState().setDiffPaneScope(TAB, "branch"));
+    act(() => Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Review (1)")!.click());
+    const list = document.querySelector('[aria-label="Review discussions"]')!;
+    expect(list.textContent).toContain("Outdated");
+    expect(list.textContent).not.toContain("identical");
+    act(() => list.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[1]!.click());
+    expect(useStore.getState().reviewLocalByTab[TAB]?.messageIds).toEqual(["reply"]);
+    expect(useStore.getState().rpc[TAB]!.diffPane.scope).toBe("branch");
+  });
+
+  it("keeps a newer Branch draft when a posted selection is acknowledged late", async () => {
+    const receipt = Promise.withResolvers<{ version: number; threadId: string; messageId: string }>();
+    const snapshot = { epoch: "branch", version: 0, threads: [] };
+    backendMocks.nativeShareGetReview.mockResolvedValue(snapshot);
+    backendMocks.nativeShareEditReview.mockReturnValue(receipt.promise);
+    backendMocks.getBranchDiff.mockResolvedValue(diffOf("test.ts"));
+    seedStore([], "branch");
+    useStore.setState((s) => ({ state: { ...s.state!, nativeSharingEnabled: true } }));
+    renderPane();
+    await settle();
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="Comment on line 1"]')!.click());
+    const draft = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Review draft"]')!;
+    const type = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(draft, value);
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    type("Keep this line");
+    expect(backendMocks.nativeShareEditReview).not.toHaveBeenCalled();
+    act(() => Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Post to review")!.click());
+    expect(backendMocks.nativeShareEditReview.mock.calls[0]?.[1]).toMatchObject({
+      kind: "post", text: "Keep this line",
+      range: { source: { kind: "branch", path: "test.ts" }, side: "new", startLine: 1, endLine: 1 },
+    });
+    type("Actually, change it");
+    backendMocks.nativeShareGetReview.mockResolvedValue({ ...snapshot, version: 1 });
+    await act(async () => receipt.resolve({ version: 1, threadId: "t", messageId: "m" }));
+    expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Review draft"]')?.value).toBe("Actually, change it");
+    expect(useStore.getState().rpc[TAB]?.composerQueue?.annotations ?? []).toEqual([]);
+  });
+
   it("lists turn-edited files in the sidebar, filters them, marks viewed, and queues inline comments to the composer", async () => {
     backendMocks.getBranchDiff.mockResolvedValue({
       branch: "main",

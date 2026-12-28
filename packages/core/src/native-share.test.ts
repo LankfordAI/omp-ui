@@ -4,6 +4,7 @@ import {
   GUEST_ALLOWED_EVENTS,
   GUEST_CONTROL_NOTIFIES,
   GUEST_MAX_MESSAGE_CHARS,
+  REVIEW_PROSE,
   GUEST_READ_CHANNELS,
   authorizeGuestChannelTable,
   classifyShareOriginReachability,
@@ -120,6 +121,30 @@ describe("splitGuestPromptPrefix", () => {
 });
 
 describe("sanitizeGuestRpcCommand", () => {
+  it("retains only a validated review selector through both passes, without early attribution", () => {
+    const selection = {
+      epoch: "01234567-89ab-4cde-8123-456789abcdef",
+      messageIds: ["11234567-89ab-4cde-8123-456789abcdef"],
+      previewHash: "a".repeat(64),
+    };
+    const frame = {
+      type: "prompt", id: "req", message: REVIEW_PROSE, streamingBehavior: "followUp", reviewSelection: selection,
+    };
+    const sanitize = (cmd: unknown) => sanitizeGuestRpcCommand(cmd, "participant", "Alex", "member");
+    expect(sanitize(sanitize(frame))).toEqual(frame);
+    expect(sanitizeGuestRpcCommand(frame, "viewer")).toBeNull();
+    for (const patch of [
+      { type: "abort_and_prompt" }, { type: "get_messages" }, { message: "replacement" }, { streamingBehavior: "steer" },
+      { images: [] }, { guestAttachmentIds: ["gst_upl_abcdefgh"] }, { reviewGuard: {} }, { reviewSelection: null },
+      ...[
+        { messageIds: [] }, { messageIds: [...selection.messageIds, ...selection.messageIds] },
+        { messageIds: ["bad"] }, { previewHash: "A".repeat(64) }, { author: "Host" },
+      ].map(change => ({ reviewSelection: { ...selection, ...change } })),
+    ]) {
+      expect(sanitize({ ...frame, ...patch })).toBeNull();
+    }
+  });
+
   it("allows read-only RPC query commands for viewers and strips unexpected fields", () => {
     expect(
       sanitizeGuestRpcCommand({ type: "get_state", id: "req-1", extra: "drop-me" }, "viewer"),
@@ -213,6 +238,26 @@ describe("sanitizeGuestRpcCommand", () => {
 });
 
 describe("authorizeGuestChannelTable", () => {
+  it("keeps review owner bindings private and gates edits on current participation", () => {
+    const { table, calls } = fakeTable();
+    const channels = [CH.nativeShareGetReview, CH.nativeShareEditReview, CH.resolveReviewSources];
+    const base = {
+      ...table,
+      request: Object.fromEntries(channels.map(channel => [channel, () => calls.push(channel)])),
+    };
+    let auth = GUEST;
+    const gated = authorizeGuestChannelTable(base, () => auth, ELIGIBLE);
+    const invoke = (channel: string, tab = "tab-shared") =>
+      (gated.request[channel] as (tabId: string) => unknown)(tab);
+    invoke(CH.nativeShareGetReview);
+    expect(() => invoke(CH.nativeShareGetReview, "other-tab")).toThrow("Forbidden");
+    expect(() => invoke(CH.nativeShareEditReview)).toThrow("Forbidden");
+    auth = { ...GUEST, role: "participant" };
+    invoke(CH.nativeShareEditReview);
+    expect(() => invoke(CH.resolveReviewSources)).toThrow("Forbidden");
+    expect(calls).toEqual([CH.nativeShareGetReview, CH.nativeShareEditReview]);
+  });
+
   it("passes non-guest tables through untouched", () => {
     const { table } = fakeTable();
     expect(authorizeGuestChannelTable(table, () => null, ELIGIBLE)).toBe(table);

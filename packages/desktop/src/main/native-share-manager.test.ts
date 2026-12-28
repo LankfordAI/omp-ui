@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { reviewBody, reviewHash, type ReviewRange } from "@omp-ui/core/native-share-review";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -78,6 +80,180 @@ function harness(patch: Partial<NativeShareManagerDeps> = {}) {
   };
   return { deps, manager: new NativeShareManager(deps) };
 }
+
+describe("shared session review", () => {
+  const range: ReviewRange = {
+    source: { kind: "branch", path: "src/main.ts" },
+    revision: "a".repeat(64), quoteHash: "b".repeat(64), side: "new",
+    firstRow: 0, lastRow: 0, startLine: 7, endLine: 7,
+  };
+
+  async function reviewHarness() {
+    const binding = { root: "/project", runtimeKey: "runtime", sessionId: "session" };
+    const { manager, deps } = harness({
+      resolveReviewSources: async (_, ranges) => ({
+        binding: { ...binding },
+        results: ranges.map(() => ({ status: "current", quote: "+hello", path: "src/main.ts" })),
+      }),
+      onReviewChanged: vi.fn(),
+    });
+    const share = await manager.createShare("t", "participant", NATIVE_SHARE_MIN_TTL_MS);
+    const redeemed = manager.redeem({
+      shareId: share.link.shareId, secret: share.url.split("#")[1]!, displayName: "Alex", role: "participant",
+    });
+    if (!("token" in redeemed)) throw new Error("expected redemption");
+    const auth = redeemed.auth;
+    const { epoch } = (await manager.getReview(auth, "t"))!;
+    const post = { epoch, opId: randomUUID(), kind: "post" as const, range, text: " root only " };
+    return { manager, auth, deps, post, epoch, share, binding };
+  }
+
+  it("commits a retry once, orders simultaneous replies and detects stale status changes", async () => {
+    const { manager, auth, deps, post, epoch } = await reviewHarness();
+    const [a, b] = await Promise.all([manager.editReview(auth, "t", post), manager.editReview(auth, "t", post)]);
+    expect(a).toEqual(b);
+    expect(deps.onReviewChanged).toHaveBeenCalledExactlyOnceWith("t", epoch, 1);
+    await expect(manager.editReview(auth, "t", { ...post, text: "different" })).rejects.toThrow(/already used/);
+    const reply = { epoch, kind: "reply" as const, threadId: a.threadId, text: "first", opId: randomUUID() };
+    await Promise.all([
+      manager.editReview(null, "t", reply),
+      manager.editReview(auth, "t", { ...reply, text: "second" }),
+    ]);
+    const status = { epoch, kind: "resolve" as const, threadId: a.threadId, expectedVersion: 2, opId: randomUUID() };
+    await expect(manager.editReview(auth, "t", status)).rejects.toThrow(/changed/);
+    const closing = manager.editReview(auth, "t", { ...status, expectedVersion: 3 });
+    const lateReply = manager.editReview(auth, "t", { ...reply, opId: randomUUID() });
+    await closing;
+    await expect(lateReply).rejects.toThrow(/changed/);
+    const thread = (await manager.getReview(null, "t"))!.threads[0]!;
+    expect(thread.messages.map((m) => m.text)).toEqual(["root only", "first", "second"]);
+    expect(thread.changedBy).toEqual(thread.messages[0]!.author);
+    expect(thread.changedBy.key).not.toEqual(thread.messages[1]!.author.key);
+    expect(JSON.stringify(thread)).not.toContain(auth.guestId);
+    expect(manager.getChatMessages("t")).toEqual([]);
+  });
+
+  it("rejects delayed writes after a role change, approval loss, expiry or replacement", async () => {
+    for (const reason of ["role", "unpin", "expire", "session", "revoke"]) {
+      const { manager, deps, auth, post, binding } = await reviewHarness();
+      const pending = manager.editReview(auth, "t", post);
+      if (reason === "role") await manager.setGuestRole(auth.guestId, "viewer");
+      if (reason === "unpin") deps.needsWriteApprovalPin = () => true;
+      if (reason === "expire") manager.now = () => Date.now() + NATIVE_SHARE_DEFAULT_TTL_MS * 2;
+      if (reason === "revoke") manager.kickGuest(auth.guestId);
+      if (reason === "session") {
+        binding.sessionId = "new";
+        deps.reviewBindingCurrent = (_, b) => b.sessionId === binding.sessionId;
+      }
+      await expect(pending).rejects.toThrow(/denied|changed/);
+      expect((await manager.getReview(null, "t"))?.threads ?? []).toEqual([]);
+    }
+  });
+
+  it("coalesces owner reads without sharing authority and rejects mixed versions", async () => {
+    const { manager, deps, auth, post, epoch } = await reviewHarness();
+    const resolve = vi.fn(deps.resolveReviewSources!);
+    deps.resolveReviewSources = resolve;
+    const guest = manager.getReview(auth, "t");
+    const owner = manager.getReview(null, "t");
+    manager.kickGuest(auth.guestId);
+    await expect(guest).rejects.toThrow(/denied/);
+    expect((await owner)?.epoch).toEqual(epoch);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    const posting = manager.editReview(null, "t", post);
+    const pending = manager.getReview(null, "t");
+    await posting;
+    await expect(pending).rejects.toThrow(/changed/);
+    expect(manager.checkReviewResponse(null, "t", epoch, 0)).toBe(false);
+    await expect(manager.getReview(auth, "t")).rejects.toThrow(/denied/);
+  });
+
+  it("keeps the project discussion across tab stop and dormancy but not the last grant or Fleet owner switch", async () => {
+    const { manager, deps, auth, post, epoch, binding } = await reviewHarness();
+    const eligibility = deps.sessionEligibility;
+    deps.sessionEligibility = (id) => ({ ...eligibility(id)!, projectKey: "local\0/project" });
+    deps.resolveProject = () => ({ projectCwd: "/project", instanceId: null, projectName: "Project", liveEligibleTabIds: ["t"] });
+    await manager.createProjectShare("/project", null, "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    await manager.editReview(auth, "t", post);
+    manager.stopShare("t");
+    deps.sessionStatus = () => "dormant-eligible";
+    manager.revokeIneligible();
+    await expect(manager.getReview(null, "t")).rejects.toThrow(/denied/);
+    deps.sessionStatus = () => "live-eligible";
+    binding.runtimeKey = "resumed";
+    expect(await manager.getReview(null, "t")).toMatchObject({ epoch, version: 1 });
+    manager.stopProjectShare("/project", null);
+    expect(await manager.getReview(null, "t")).toBeNull();
+    await manager.createShare("t", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const fresh = (await manager.getReview(null, "t"))!;
+    expect(fresh.epoch).not.toBe(epoch);
+    expect(fresh.threads).toEqual([]);
+    deps.sessionEligibility = (id) => ({ ...eligibility(id)!, remoteInstanceId: "fleet" });
+    expect((await manager.getReview(null, "t"))!.epoch).not.toBe(fresh.epoch);
+  });
+
+  it("reconstructs only the selected reply, rejects a changed quote and hides unsafe paths", async () => {
+    const { manager, auth, deps, post, epoch, binding } = await reviewHarness();
+    const { threadId } = await manager.editReview(null, "t", post);
+    const { messageId } = await manager.editReview(auth, "t", {
+      epoch, opId: randomUUID(), threadId, kind: "reply", text: "reply only",
+    });
+    const messageIds = [messageId!];
+    const body = reviewBody((await manager.getReview(auth, "t"))!, messageIds);
+    const selection = { epoch, messageIds, previewHash: reviewHash(body) };
+    const prepared = await manager.prepareReview(auth, "t", selection);
+    expect(prepared.body).toContain("reply only");
+    expect(prepared.body).not.toContain("root only");
+    expect(prepared.actor).toMatchObject({ kind: "guest", name: "Alex" });
+    deps.resolveReviewSources = async () => ({ binding, results: [{ path: "src/main.ts", quote: null, status: "outdated" }] });
+    await expect(manager.prepareReview(auth, "t", selection)).rejects.toThrow(/changed/);
+    deps.resolveReviewSources = async () => ({ binding, results: [{ path: "", quote: null, status: "unavailable" }] });
+    const unavailable = (await manager.getReview(auth, "t"))!;
+    expect(JSON.stringify(unavailable)).not.toContain("src/main.ts");
+    expect(unavailable.threads[0]!.anchor.quote).toBeNull();
+    await expect(manager.editReview(auth, "t", {
+      epoch, opId: randomUUID(), threadId, kind: "reply", text: "unsafe",
+    })).rejects.toThrow(/unavailable/);
+  });
+
+  it("withholds a changed historical Turn quote, including after a fresh read for Send", async () => {
+    const { manager, auth, deps, post, binding, epoch } = await reviewHarness();
+    let fingerprint = "first";
+    deps.resolveReviewSources = async () => ({
+      binding, results: [{ path: "src/main.ts", quote: "+hello", status: "current", fingerprint }],
+    });
+    const ack = await manager.editReview(auth, "t", {
+      ...post, range: { ...range, source: { kind: "turn", toolCallId: "edit", fileIndex: 0, spawnId: null } },
+    });
+    const snapshot = (await manager.getReview(null, "t"))!;
+    const messageIds = [ack.messageId!];
+    const selection = { epoch, messageIds, previewHash: reviewHash(reviewBody(snapshot, messageIds)) };
+    const previous = manager.getReview(auth, "t");
+    fingerprint = "second";
+    const sending = manager.prepareReview(auth, "t", selection);
+    expect((await previous)?.threads[0]?.anchor.quote).toBe("+hello");
+    await expect(sending).rejects.toThrow(/changed/);
+    expect((await manager.getReview(null, "t"))!.threads[0]!.anchor).toMatchObject({ status: "outdated", quote: null });
+    await manager.editReview(auth, "t", {
+      epoch, opId: randomUUID(), kind: "reply", threadId: ack.threadId, text: "Still relevant",
+    });
+    expect((await manager.getReview(null, "t"))!.threads[0]!.messages[1]?.text).toBe("Still relevant");
+  });
+
+  it("accounts for JSON-escaped quote bytes and keeps existing discussions when full", async () => {
+    const { manager, auth, deps, post, binding } = await reviewHarness();
+    deps.resolveReviewSources = async (_, ranges) => ({
+      binding, results: ranges.map(() => ({ path: "src/main.ts", quote: "+".padEnd(8192, "\x01"), status: "current" })),
+    });
+    for (let i = 0; i < 40; i++) await manager.editReview(auth, "t", { ...post, opId: randomUUID() });
+    await expect((async () => {
+      for (let i = 0; i < 4; i++) await manager.editReview(auth, "t", { ...post, opId: randomUUID() });
+    })()).rejects.toThrow(/storage/);
+    const snapshot = (await manager.getReview(auth, "t"))!;
+    expect(snapshot.threads[0]?.messages[0]?.text).toBe("root only");
+    expect(Buffer.byteLength(JSON.stringify(snapshot))).toBeLessThanOrEqual(2 * 1024 * 1024);
+  });
+});
 
 describe("classifyNativeShareSessionStatus (#1922)", () => {
   it("treats freshly created sessions with movedTo omitted (undefined) as live-eligible", () => {

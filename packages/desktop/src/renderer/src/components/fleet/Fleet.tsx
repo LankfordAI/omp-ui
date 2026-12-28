@@ -20,7 +20,7 @@ import {
 import { backendFor } from "../../backend";
 import { formatDuration } from "../../lib/duration";
 import { formatCost, shortModelLabel } from "../../lib/format";
-import { diffCounts, parseBranchDiff } from "../../lib/omp-diff";
+import { diffCounts, parseBranchDiff } from "@omp-ui/core/diff-rows";
 import { startVisibleInterval } from "../../lib/visible-interval";
 import { deriveSidebarSessionState, useStore, type SidebarSessionState } from "../../store";
 import { SESSION_FACE } from "../SessionRow";

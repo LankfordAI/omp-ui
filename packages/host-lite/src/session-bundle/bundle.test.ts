@@ -795,6 +795,7 @@ describe("session bundle", () => {
       const call = (key: string, ...args: unknown[]) =>
         (lite.handlers[bundle.CH[key] as string] as (...a: unknown[]) => unknown)(...args);
 
+      await expect(call("resolveReviewSources", rogueDir, [])).rejects.toThrow("Review unavailable");
       const rejectedCalls: Array<[string, unknown[]]> = [
         ["listBranches", [rogueDir]],
         ["getBranchDiff", [rogueDir]],

@@ -82,6 +82,52 @@ describe("NativeShareManager: Named Membership, Groups, Persistence & Lifecycle"
     }
   });
 
+  it("uses current per-session grants and the enrolled device, never a member's aggregate participant role", async () => {
+    const dir = makeTempDir();
+    tempDirs.push(dir);
+    const project = { projectCwd: "/proj/alpha", instanceId: null, projectName: "Alpha" };
+    const { deps } = makeDeps(path.join(dir, "native-shares.json"), {
+      projects: [project],
+      sessions: ["t1", "t2"].map((tabId) => ({ ...project, tabId, title: tabId, eligible: true })),
+    });
+    const remote = deps.remoteState();
+    deps.remoteState = () => ({ ...remote, status: "listening" });
+    deps.resolveReviewSources = async () => ({
+      binding: { root: "/proj/alpha", sessionId: "alpha", runtimeKey: "runtime" }, results: [],
+    });
+    const mgr = new NativeShareManager(deps);
+    const person = await mgr.createPerson({
+      displayName: "Alex", defaultPreset: "collaborator",
+      projectGrants: [{ ...project, grantId: "g1", capabilities: ["view", "participate"] }],
+      sessionRestrictions: [{ restrictionId: "r1", tabId: "t2", restriction: { kind: "cap", maxCapabilities: ["view"] } }],
+    });
+    const invite = mgr.issuePersonInvite(person.personId, { requireApproval: false });
+    const redemption = mgr.redeemMemberInvite({
+      inviteId: invite.inviteId, secret: invite.url!.split("#")[1]!, deviceLabel: "Phone",
+      origin: "https://share.example.com", userAgent: "Chrome", remoteAddress: "127.0.0.1",
+    });
+    if (redemption.status !== "active") throw new Error("expected active");
+    const { auth } = redemption;
+    expect(mgr.authorizeReview(auth, "t1", "send")?.role).toEqual("participant");
+    expect(mgr.authorizeReview(auth, "t2", "read")?.role).toEqual("viewer");
+    expect(() => mgr.authorizeReview(auth, "t2", "edit")).toThrow(/denied/);
+    const initial = (await mgr.getReview(auth, "t1"))!;
+    await mgr.setPersonGrants(person.personId, {
+      projectGrants: [], sessionGrants: [{ grantId: "g2", tabId: "t1", capabilities: ["view"] }],
+      sessionRestrictions: [],
+    });
+    expect(() => mgr.authorizeReview(auth, "t1", "send")).toThrow(/denied/);
+    expect(() => mgr.authorizeReview(auth, "t2", "read")).toThrow(/denied/);
+    expect(mgr.checkReviewResponse(auth, "t1", initial.epoch, 0)).toBe(true);
+    const pending = mgr.getReview(auth, "t1");
+    mgr.revokeMemberDevice(person.personId, auth.deviceId!);
+    await expect(pending).rejects.toThrow(/denied/);
+    expect(mgr.checkReviewResponse(auth, "t1", initial.epoch, 0)).toBe(false);
+    expect((await mgr.getReview(null, "t1"))?.epoch).toBe(initial.epoch);
+    mgr.deletePerson(person.personId);
+    expect(await mgr.getReview(null, "t1")).toBeNull();
+  });
+
   it("handles enrollment, atomic single-use consume, restart persistence (zero plaintext secrets), device revoke, rotate, suspend, and revoke-all", async () => {
     const dir = makeTempDir();
     tempDirs.push(dir);

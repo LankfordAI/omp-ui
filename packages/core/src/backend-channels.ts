@@ -170,6 +170,7 @@ import type {
   NativeShareRole,
   NativeShareTabSummary,
 } from "./native-share";
+import type { ReviewAck, ReviewEdit, ReviewRange, ReviewResolution, ReviewSnapshot } from "./native-share-review";
 import type {
   ShareGrantsPatch,
   ShareGroupCreateInput,
@@ -437,6 +438,9 @@ import {
   customizationsSkillshareActionCodec,
   guestUploadRequestCodec,
   nativeShareCreateOptionsCodec,
+  reviewEditCodec,
+  reviewRangesCodec,
+  reviewTabCodec,
   shareGrantsPatchCodec,
   shareGroupCreateInputCodec,
   shareGroupUpdateInputCodec,
@@ -2755,6 +2759,19 @@ export const BACKEND_CHANNELS = {
     channel: "native-share:getChat",
     ...request<[tabId: string], NativeShareChatMessage[]>([str()]),
   },
+  /** Trusted owner read; the binding never travels through a guest channel. */
+  resolveReviewSources: {
+    channel: "session:resolveReviewSources",
+    ...request<[tabId: string, ranges: ReviewRange[]], ReviewResolution>([reviewTabCodec, reviewRangesCodec]),
+  },
+  nativeShareGetReview: {
+    channel: "native-share:getReview",
+    ...request<[tabId: string], ReviewSnapshot | null>([reviewTabCodec]),
+  },
+  nativeShareEditReview: {
+    channel: "native-share:editReview",
+    ...request<[tabId: string, edit: ReviewEdit], ReviewAck>([reviewTabCodec, reviewEditCodec]),
+  },
   /** Fetches per-sender queue ownership arrays for a shared tab. */
   nativeShareGetQueueOwners: {
     channel: "native-share:getQueueOwners",
@@ -2830,6 +2847,10 @@ export const BACKEND_CHANNELS = {
   onNativeSharePresence: {
     channel: "native-share:presence",
     ...event<[tabId: string, guests: NativeSharePresenceEntry[]]>(),
+  },
+  onNativeShareReviewChanged: {
+    channel: "native-share:reviewChanged",
+    ...event<[tabId: string, epoch: string, version: number]>(),
   },
   /** One human chat message was appended to a shared tab. */
   onNativeShareChat: {

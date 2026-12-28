@@ -5,7 +5,7 @@ import {
   normalizeAnnotationQuote,
   annotationQuotePreview,
   type Annotation,
-} from "../lib/annotations";
+} from "@omp-ui/core/annotations";
 import { cn } from "../lib/cn";
 import { useDismissal } from "../lib/use-dismissal";
 import { Button, IconPencil, Panel } from "./ui";

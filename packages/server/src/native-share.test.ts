@@ -3,13 +3,17 @@ import { WebSocket } from "ws";
 import { CH, type ChannelTable } from "@omp-ui/core";
 import {
   NATIVE_SHARE_COOKIE,
+  NATIVE_SHARE_MEMBER_COOKIE,
+  NATIVE_SHARE_MEMBER_TOKEN_PREFIX,
   NATIVE_SHARE_PATH_PREFIX,
   NATIVE_SHARE_REDEEM_PATH,
   NATIVE_SHARE_TOKEN_PREFIX,
   type NativeShareGuestAuth,
 } from "@omp-ui/core/native-share";
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import {
+  currentRemoteAuth,
   isHttpsRequest,
   isSameOriginRequest,
   REMOTE_CLOSE_REVOKED,
@@ -186,6 +190,152 @@ function sendRequest(ws: WebSocket, id: number, ch: string, args: unknown[] = []
 }
 
 describe("native share transport", () => {
+  it("scopes review reads, writes and invalidations to each authenticated socket", async () => {
+    const { base, host, nativeShare } = await serve();
+    const url = `ws://${base.slice(7)}${REMOTE_WS_PATH}`;
+    const epoch = randomUUID();
+    const threadId = randomUUID();
+    const projectKey = "local\0/repo";
+    const projectToken = `${NATIVE_SHARE_TOKEN_PREFIX}project`;
+    const memberToken = `${NATIVE_SHARE_MEMBER_TOKEN_PREFIX}member`;
+    const viewerToken = `${NATIVE_SHARE_TOKEN_PREFIX}viewer`;
+    nativeShare.resolveGuestToken = (token) => {
+      if (token === projectToken) return { ...GUEST, guestId: "project", scopeKind: "project", projectKey, tabId: "" };
+      if (token === viewerToken) return { ...GUEST, guestId: "viewer", role: "viewer" };
+      return token === GUEST_TOKEN ? GUEST : null;
+    };
+    nativeShare.resolveMemberToken = (token) => token !== memberToken ? null : {
+      ...GUEST, guestId: "member", personId: "person", deviceId: "device", principalKind: "member",
+      scopeKind: "member", tabId: "", shareId: null,
+      memberScope: {
+        projects: {},
+        sessionOverrides: {
+          "tab-1": { capabilities: ["view"], restricted: true },
+          "tab-2": { capabilities: ["view", "participate"], restricted: false },
+        },
+      },
+    };
+    let unpinned = false;
+    nativeShare.isEligibleSession = (tabId) => ({
+      live: true, owned: true, local: true, private: false, chat: false, mode: "rpc",
+      projectKey: tabId === "tab-1" ? projectKey : "local\0/elsewhere",
+      needsWriteApprovalPin: unpinned,
+    });
+    nativeShare.checkReviewResponse = (_auth, _tabId, candidate) => candidate === epoch;
+    const writes: string[] = [];
+    Object.assign(host.handlers().request, {
+      [CH.resolveReviewSources]: () => ({ binding: "owner-only" }),
+      [CH.nativeShareGetReview]: () => ({ epoch, version: 0, threads: [] }),
+      [CH.nativeShareEditReview]: (tabId: string) => {
+        const auth = currentRemoteAuth();
+        writes.push(auth?.kind === "guest" ? auth.guestId : String(auth?.kind));
+        const version = writes.length;
+        host.emit(CH.onNativeShareReviewChanged, [tabId, epoch, version]);
+        return { threadId, version };
+      },
+    });
+    const [owner, guest, project, member, viewer] = await Promise.all([
+      connectWs(url, `${REMOTE_COOKIE}=${TOKEN}`),
+      connectWs(url, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`),
+      connectWs(url, `${NATIVE_SHARE_COOKIE}=${projectToken}`),
+      connectWs(url, `${NATIVE_SHARE_MEMBER_COOKIE}=${memberToken}`),
+      connectWs(url, `${NATIVE_SHARE_COOKIE}=${viewerToken}`),
+    ]);
+    let id = 0;
+    const edit = (ws: WebSocket, tabId = "tab-1") => sendRequest(ws, ++id, CH.nativeShareEditReview, [
+      tabId, { kind: "reply", opId: randomUUID(), epoch, threadId, text: "private until published" },
+    ]);
+    for (const client of [owner, guest, project, member, viewer]) {
+      expect(await sendRequest(client, ++id, CH.nativeShareGetReview, ["tab-1"])).toMatchObject({
+        ok: true, value: { epoch, version: 0, threads: [] },
+      });
+    }
+    expect((await sendRequest(owner, ++id, CH.resolveReviewSources, ["tab-1", []])).ok).toBe(true);
+    expect((await sendRequest(guest, ++id, CH.resolveReviewSources, ["tab-1", []])).ok).toBe(false);
+    expect((await sendRequest(project, ++id, CH.nativeShareGetReview, ["tab-2"])).ok).toBe(false);
+    expect((await edit(viewer)).ok).toBe(false);
+    expect((await edit(member)).ok).toBe(false);
+    expect((await edit(guest, "tab-2")).ok).toBe(false);
+    expect((await edit(member, "tab-2")).ok).toBe(true);
+    expect((await edit(owner)).ok).toBe(true);
+    expect((await edit(project)).ok).toBe(true);
+    expect((await edit(guest)).ok).toBe(true);
+    for (const client of [guest, project, viewer]) {
+      await waitForFrame(client, (f) => f.ch === CH.onNativeShareReviewChanged && (f.args as unknown[])[2] === 4);
+      const events = frames.get(client)!.map((raw) => JSON.parse(raw)).filter((f) => f.ch === CH.onNativeShareReviewChanged);
+      expect(events.map((f) => f.args)).toEqual([2, 3, 4].map((version) => ["tab-1", epoch, version]));
+    }
+    const log = frames.get(guest)!.map((raw) => JSON.parse(raw));
+    expect(log.findIndex((f) => f.ch === CH.onNativeShareReviewChanged && f.args[2] === 4))
+      .toBeLessThan(log.findIndex((f) => f.t === "res" && f.id === id));
+    unpinned = true;
+    expect((await edit(project)).ok).toBe(false);
+    expect(writes).toEqual(["member", "shared", "project", GUEST.guestId]);
+    expect(host.notifies).toEqual([]);
+  });
+
+  it.each(["expiry", "lost view", "replacement", "superseded", "downgrade", "missing check", "reconnect"])(
+    "rechecks a delayed review response after %s",
+    async (race) => {
+      const { base, handle, host, nativeShare } = await serve();
+      const epoch = randomUUID();
+      let currentEpoch: string = epoch;
+      let version = 1;
+      let release!: () => void;
+      let entered!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      const started = new Promise<void>((resolve) => { entered = resolve; });
+      const sensitive = { epoch, version, threads: [{ anchor: { quote: "confidential" } }] };
+      Object.assign(host.handlers().request, {
+        [CH.nativeShareGetReview]: async () => {
+          const snapshot = version === 1 ? sensitive : { epoch, version, threads: [] };
+          entered();
+          if (snapshot === sensitive) await pending;
+          return snapshot;
+        },
+      });
+      if (race !== "missing check") {
+        nativeShare.checkReviewResponse = (auth, tabId, candidate, seq) =>
+          tabId === "tab-1" && candidate === currentEpoch && seq === version &&
+          (race !== "downgrade" || auth.role === "viewer");
+      }
+      const ws = await connectWs(`ws://${base.slice(7)}${REMOTE_WS_PATH}`, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`);
+      const first = sendRequest(ws, 1, CH.nativeShareGetReview, ["tab-1"]);
+      await started;
+      if (race === "expiry") nativeShare.active = false;
+      if (race === "lost view") nativeShare.isEligibleSession = () => null;
+      if (race === "replacement") currentEpoch = randomUUID();
+      if (race === "downgrade") handle.refreshGuestRole(GUEST.guestId, "viewer");
+      if (race === "reconnect") {
+        const closed = new Promise<number>((resolve) => ws.once("close", resolve));
+        handle.disconnectGuest(GUEST.guestId);
+        expect(await closed).toBe(REMOTE_CLOSE_REVOKED);
+        version++;
+        const fresh = await connectWs(`ws://${base.slice(7)}${REMOTE_WS_PATH}`, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`);
+        release();
+        expect(await sendRequest(fresh, 1, CH.nativeShareGetReview, ["tab-1"])).toMatchObject({
+          ok: true, value: { epoch, version, threads: [] },
+        });
+        expect(frames.get(ws)!.join("")).not.toContain("confidential");
+        expect(frames.get(fresh)!.join("")).not.toContain("confidential");
+        return;
+      }
+      if (race === "superseded") {
+        version++;
+        expect(await sendRequest(ws, 2, CH.nativeShareGetReview, ["tab-1"])).toMatchObject({
+          ok: true, value: { epoch, version, threads: [] },
+        });
+      }
+      release();
+      if (race === "downgrade") {
+        expect(await first).toMatchObject({ ok: true, value: sensitive });
+      } else {
+        expect(await first).toEqual({ t: "res", id: 1, ok: false, message: "Review changed. Refresh and try again." });
+        expect(frames.get(ws)!.join("")).not.toContain("confidential");
+      }
+    },
+  );
+
   it("serves a scanner-safe GET without mutating state and redeems with an isolated HttpOnly cookie", async () => {
     const { base, nativeShare } = await serve();
     const getRes = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`);

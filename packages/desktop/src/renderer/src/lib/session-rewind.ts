@@ -9,7 +9,7 @@
 
 import type { SessionReference } from "@omp-ui/core/types";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
-import type { Annotation } from "./annotations";
+import type { Annotation } from "@omp-ui/core/annotations";
 import { strField } from "./fields";
 import { isObj } from "./fields";
 import { userContentFromContent } from "./transcript";

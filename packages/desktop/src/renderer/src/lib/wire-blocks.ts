@@ -22,7 +22,7 @@
 import { splitArtifactRefreshContext, splitArtifactReferenceContext, splitLegacyArtifactRefreshRequest } from "@omp-ui/core/artifact-references";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import type { SessionReference } from "@omp-ui/core/types";
-import { splitAnnotationContext, type Annotation } from "./annotations";
+import { splitAnnotationContext, type Annotation } from "@omp-ui/core/annotations";
 import { splitSessionReferenceContext } from "./session-references";
 
 export interface WireBlocks {

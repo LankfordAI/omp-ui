@@ -6,7 +6,7 @@ import {
   splitAnnotationContext,
   withAnnotationContext,
   type Annotation,
-} from "./annotations";
+} from "@omp-ui/core/annotations";
 import { withAttachmentRoutingContext } from "./attachment-routing";
 import { withDocumentContext } from "./document-context";
 import { userContentFromContent } from "./transcript";

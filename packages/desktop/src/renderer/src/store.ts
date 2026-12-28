@@ -468,7 +468,8 @@ export const useStore = create<UiStore>()((set, get, api) => {
       void get().refreshArtifactSummary();
     }, 200);
   };
-  const applyAuthoritativeState = (state: BackendState): void => {
+  const applyAuthoritativeState = (state: BackendState, reconnect = false): void => {
+    const previous = get().state;
     const wasArtifactEnabled = get().state?.artifactLibraryEnabled === true;
     const prevPlanReviews = get().state?.planReviews ?? [];
     const { reboot, reloadSwarm } = reconcileTabs(state);
@@ -548,6 +549,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
         ...(nextSwarmsById !== undefined ? { swarmsById: nextSwarmsById } : {}),
       };
     });
+    get().reconcileReviews(previous, reconnect);
     for (const tabId of reboot) void get().bootRpcTab(tabId);
     for (const tabId of reloadSwarm) void get().loadSwarm(tabId);
     // Raise a single unread mark on the planner when a linked plan review concludes (approved or needs-human).
@@ -711,6 +713,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       // on the focus/menu network paths. Skip projects no snapshot exists for:
       // their chip will fetch on mount.
       backend.onBranchChanged((projectCwd, instanceId) => {
+        get().invalidateReviews(projectCwd, instanceId ?? null);
         const key = projectKey(instanceId ?? null, projectCwd);
         if (get().branches[key] === undefined) return;
         void get().refreshBranches(projectCwd, { fetchUpstream: false }, instanceId ?? null);
@@ -834,6 +837,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onSharePeopleState?.((peopleState) => get().replaceSharePeopleState(peopleState));
       backend.onNativeSharePresence?.((tabId, guests) => get().replaceNativeSharePresence(tabId, guests));
       backend.onNativeShareChat?.((tabId, msg) => get().appendNativeShareChat(tabId, msg));
+      backend.onNativeShareReviewChanged?.((tabId, epoch, version) => get().invalidateReview(tabId, epoch, version));
       backend.onNativeShareChatDelivered?.((tabId, ids) => get().markNativeShareChatDelivered(tabId, ids));
       backend.onNativeShareQueueOwners?.((tabId, owners) => get().replaceNativeShareQueueOwners(tabId, owners));
       backend.onNativeShareDiffChanged?.((tabId) => get().bumpGuestDiffRevision(tabId));
@@ -973,6 +977,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     // unmounting anything. PTY tabs need nothing: their xterm buffers are intact
     // in the live page and onPtyData resumes on the shared backend's listeners.
     async resyncAfterReconnect() {
+      const connection = get().reviewConnection;
       let state: BackendState;
       try {
         state = await backend.getState();
@@ -980,7 +985,8 @@ export const useStore = create<UiStore>()((set, get, api) => {
         // A socket that died again mid-resync: the next status(true) re-runs this.
         return;
       }
-      applyAuthoritativeState(state);
+      if (connection !== get().reviewConnection) return;
+      applyAuthoritativeState(state, true);
       if (state.artifactLibraryEnabled === true) void get().refreshArtifactSummary();
       for (const tab of get().tabs) {
         if (tab.hidden) continue;

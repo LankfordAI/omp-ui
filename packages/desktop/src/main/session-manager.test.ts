@@ -3618,6 +3618,45 @@ describe("lineage leaf identity adoption (#1806)", () => {
     expect(diskSession(registryFile, TAB)?.sessionId).toBe("bbbb");
   });
 
+  it("keeps late internal history replies off the broadcast after timeout", async () => {
+    const { manager, sent } = setup({ mode: "rpc-ui" });
+    await resume(manager);
+    const rpc = rpcInstances.at(-1)!;
+    const request = manager.internalRpcRequest(TAB, { type: "get_messages" }, 0);
+    const id = (rpc.send.mock.calls.at(-1)![0] as Core.RpcFrame).id;
+    await expect(request).resolves.toBeNull();
+    rpc.frame({ type: "response", command: "get_messages", id, success: true, data: { messages: ["secret"] } });
+    expect(sent.some(({ args }) => (args[1] as Core.RpcFrame)?.id === id)).toBe(false);
+
+    // Client-chosen IDs with the internal prefix are not swallowed.
+    const clientId = "omp-ui-internal-client-chosen";
+    rpc.frame({ type: "response", command: "prompt", id: clientId, success: true });
+    expect(sent.some(({ args }) => (args[1] as Core.RpcFrame)?.id === clientId)).toBe(true);
+  });
+
+  it("admits guarded feedback only to the observed session and strips owner provenance", async () => {
+    const { manager, registry, sent } = setup({ mode: "rpc-ui" });
+    await resume(manager);
+    const rpc = rpcInstances.at(-1)!;
+    rpc.frame({ type: "session_info_update", sessionId: "first" });
+    const binding = { root: PROJECT, sessionId: "first", runtimeKey: manager.artifactRuntimeKey(TAB)! };
+    expect(manager.reviewBindingCurrent(TAB, binding)).toBe(true);
+    expect(registry.findSession(TAB)?.sessionId).toBeNull();
+    const prompt = { type: "prompt", id: "feedback", message: "selected" };
+    expect(manager.clientRpcSend(TAB, { ...prompt, reviewGuard: { binding, requireApproval: true } })).toBe(false);
+    expect(sent.some(({ args }) => args[0] === TAB && (args[1] as Core.RpcFrame)?.id === prompt.id &&
+      (args[1] as Core.RpcFrame).success === false)).toBe(true);
+    const guarded = { ...prompt, reviewGuard: { binding, requireApproval: false } };
+    expect(manager.clientRpcSend(TAB, guarded)).toBe(true);
+    expect(rpc.send).toHaveBeenCalledWith(prompt);
+    expect(manager.clientRpcSend(TAB, { ...guarded, reviewGuard: {
+      binding: { ...binding, runtimeKey: "another-owner" }, requireApproval: false,
+    } })).toBe(false);
+    rpc.frame({ type: "session_switch", sessionId: "second" });
+    expect(manager.reviewBindingCurrent(TAB, binding)).toBe(false);
+    expect(manager.clientRpcSend(TAB, guarded)).toBe(false);
+  });
+
   it("ignores unmaterialized get_state sessionId so relaunching a fresh session succeeds (#1915)", async () => {
     const hooks = identityHooks();
     const { manager, registry, sessionsRoot, registryFile } = setup({

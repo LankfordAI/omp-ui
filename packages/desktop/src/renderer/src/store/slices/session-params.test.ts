@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EXPERIMENT_PROPOSAL_SENTINEL, type ExperimentProposal } from "@omp-ui/core/autoresearch";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
+import { REVIEW_PROSE } from "@omp-ui/core/native-share";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import type { SessionReference } from "@omp-ui/core/types";
 import {
@@ -12,7 +13,7 @@ import {
   withArtifactRefreshContext,
   withArtifactReferenceContext,
 } from "@omp-ui/core/artifact-references";
-import { withAnnotationContext } from "../../lib/annotations";
+import { withAnnotationContext } from "@omp-ui/core/annotations";
 import { setSttCaptureFactoryForTests, type SttCaptureEvents } from "../../lib/stt-capture";
 import { withAttachmentRoutingContext } from "../../lib/attachment-routing";
 import { withDocumentContext } from "../../lib/document-context";
@@ -26,6 +27,7 @@ import { emptySessionRuntime } from "../../lib/rpc-types";
 import { backendState, remoteOwnedState, rpcTabState, tabInfo } from "../../test/fixtures";
 import { historyToItems, type RenderItem } from "../../lib/transcript";
 import { h } from "../../test/store-harness";
+import { backend } from "../../backend";
 import { createMachinery, peekTabRuntime, resetTabRuntimesForTests, stopOwnedLiveCallsForUnload } from "./shared";
 import { installLiveVoiceParkResumeGuard } from "./view";
 import { setLivePeerFactoryForTests } from "../../lib/live-peer";
@@ -49,6 +51,75 @@ describe("prompting, slash commands, and session ops", () => {
       for (const { tabId, cmd } of h.sent.splice(0)) h.respond(tabId, cmd, data);
     }
   };
+
+  it.each(["host", "participant"])("admits one isolated %s review selector, never the fallback on an older backend", async actor => {
+    const original = Object.getOwnPropertyDescriptor(backend, "nativeShareGetReview");
+    const previous = h.useStore.getState();
+    const state = h.stateWithRecord("sess-1");
+    state.nativeSharingEnabled = true;
+    state.projects[0]!.sessions[0]!.approvalMode = "write";
+    if (actor === "participant") state.guestSession = {
+      guestId: "g-1", shareId: "link", tabId: h.TAB, role: "participant", displayName: "Alex", hostLabel: "Host",
+    };
+    const selection = {
+      epoch: "784be92c-4761-40f1-8e14-acf2be7a6d3e",
+      messageIds: ["31681d1d-a289-4376-b60f-ffedac6ef553"],
+      previewHash: "a".repeat(64),
+    };
+    h.useStore.setState({
+      state, activeTabId: h.TAB, reviewComposerReady: { [h.TAB]: true },
+      reviewsByTab: { [h.TAB]: { epoch: selection.epoch, version: 1, threads: [] } },
+      reviewLocalByTab: { [h.TAB]: { drafts: {}, messageIds: selection.messageIds, preview: selection } },
+    });
+    const send = () => h.useStore.getState().sendPrompt(h.TAB, REVIEW_PROSE, "follow_up", undefined, undefined, { reviewSelection: selection });
+    try {
+      Reflect.deleteProperty(backend, "nativeShareGetReview");
+      await expect(send()).resolves.toBe(false);
+      expect(h.sent).toHaveLength(0);
+      Object.assign(backend, { nativeShareGetReview: async () => null });
+      const sent = send();
+      await expect(send()).resolves.toBe(false);
+      expect(h.sent.filter(s => s.cmd.type === "prompt").map(s => s.cmd)).toEqual([{
+        id: expect.any(String), type: "prompt", streamingBehavior: "followUp", message: REVIEW_PROSE, reviewSelection: selection,
+      }]);
+      await settleAll();
+      await expect(sent).resolves.toBe(true);
+    } finally {
+      if (original) Object.defineProperty(backend, "nativeShareGetReview", original);
+      else Reflect.deleteProperty(backend, "nativeShareGetReview");
+      h.useStore.setState(previous);
+    }
+  });
+
+  it("withdraws a participant's queued annotations privately and round-trips them on explicit send or interrupt", async () => {
+    const annotations = [{ quote: "f.ts · old 7\n-foo()", comment: "[Bo · bb22] check @\u200bliteral ultrathink" }];
+    const body = withAnnotationContext(REVIEW_PROSE, annotations);
+    const wire = `[Member Alex]\n${body}`;
+    const state = h.stateWithRecord("sess-1");
+    state.guestSession = {
+      guestId: "g-1", shareId: "link", tabId: h.TAB, role: "participant", displayName: "Alex", hostLabel: "Host",
+    };
+    h.useStore.setState({ state });
+    const store = h.useStore.getState();
+    store.applyRestoredDrafts(h.TAB, {
+      steering: [], followUp: [{ text: wire, images: [] }], imagesDropped: false, truncated: false,
+    });
+    const queued = store.drainComposerQueue(h.TAB);
+    expect(queued).toMatchObject({ text: [REVIEW_PROSE], annotations });
+    expect(h.sent).toHaveLength(0);
+    expect(historyToItems([{ role: "user", content: wire }])[0]).toMatchObject({
+      kind: "user", guestSender: "Alex", text: REVIEW_PROSE, annotations,
+    });
+    const restored = { annotations: queued!.annotations };
+    const sent = store.sendPrompt(h.TAB, "", "prompt", undefined, undefined, restored);
+    expect(h.sent.find(s => s.cmd.type === "prompt")?.cmd.message).toEqual(withAnnotationContext("", annotations));
+    await settleAll();
+    await expect(sent).resolves.toBe(true);
+    const interrupted = store.abortAndPrompt(h.TAB, REVIEW_PROSE, undefined, undefined, restored);
+    expect(h.sent.find(s => s.cmd.type === "abort_and_prompt")?.cmd.message).toEqual(body);
+    await settleAll();
+    await expect(interrupted).resolves.toBe(true);
+  });
 
   it("sendPrompt always sends the prompt frame, with steer as the streaming behaviour", async () => {
     const ready = h.useStore.getState().sendPrompt(h.TAB, "do the thing");

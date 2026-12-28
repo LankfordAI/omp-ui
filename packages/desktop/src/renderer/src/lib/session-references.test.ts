@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { keywordsIn } from "@omp-ui/core/magic-keywords";
 import { SESSION_REFERENCE_HINT, SESSION_REFERENCE_HINT_V2, SESSION_REFERENCE_HINT_V3 } from "@omp-ui/core/artifact-references";
 import type { SessionReference } from "@omp-ui/core/types";
-import { withAnnotationContext } from "./annotations";
+import { withAnnotationContext } from "@omp-ui/core/annotations";
 import { withDocumentContext } from "./document-context";
 import { splitQueuedWireText } from "./queue-restore";
 import { splitSessionReferenceContext, withSessionReferenceContext } from "./session-references";

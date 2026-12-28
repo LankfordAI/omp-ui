@@ -19,7 +19,8 @@ import { isHtmlPlanPath, planMessage } from "@omp-ui/core/plan";
 import type { ScheduledPromptRequest } from "@omp-ui/core/scheduled-prompt";
 import { parseExperimentProposalTitle } from "@omp-ui/core/autoresearch";
 import { approvalReply, parseApprovalPrompt } from "@omp-ui/core/approval";
-import { effectiveGuestViewRole } from "@omp-ui/core/native-share";
+import { effectiveGuestViewRole, REVIEW_PROSE } from "@omp-ui/core/native-share";
+import { canPreviewReview } from "../../lib/review-preview";
 import {
   goalOwnsSession as coreGoalOwnsSession,
   guidedGoalPrompt,
@@ -40,7 +41,7 @@ import {
   type PreciseSubcommand,
 } from "@omp-ui/core/precise";
 import { backend, backendFor, displayMessage } from "../../backend";
-import { withAnnotationContext, type Annotation } from "../../lib/annotations";
+import { withAnnotationContext, type Annotation } from "@omp-ui/core/annotations";
 import { withSessionReferenceContext, type DraftSessionReference } from "../../lib/session-references";
 import { withAttachmentRoutingContext } from "../../lib/attachment-routing";
 import { withDocumentContext, type DocumentRef } from "../../lib/document-context";
@@ -836,6 +837,9 @@ export function createSessionParamsSlice(
     }
   };
 
+  // The composer may remount (for example, while inspecting a subagent)
+  // before the correlated response settles. Retain the lock across that gap.
+  const pendingReviews = new Set<string>();
   const sendPrompt = async (
     tabId: string,
     message: string,
@@ -849,6 +853,14 @@ export function createSessionParamsSlice(
     const references = attachments?.references;
     const artifactReferences = attachments?.artifactReferences;
     const refreshes = attachments?.refreshes;
+    const reviewSelection = attachments?.reviewSelection;
+    if (reviewSelection && (
+      message !== REVIEW_PROSE || route !== "follow_up" || images || docRefs ||
+      annotations || references || artifactReferences || refreshes || attachments?.guestAttachmentIds ||
+      pendingReviews.has(tabId) || !reviewSelection.previewHash ||
+      !canPreviewReview(get(), tabId) || get().reviewLocalByTab[tabId]?.preview !== reviewSelection ||
+      typeof backend.nativeShareGetReview !== "function"
+    )) return false;
     if (!admitArtifactReferences(tabId, artifactReferences)) return false;
     if (route === "advisor_reply" || route === "stall_continue") {
       // omp-ui's own prompt (a late-review answer, a stall continue): it
@@ -878,12 +890,13 @@ export function createSessionParamsSlice(
     const guestAttachmentIds = attachments?.guestAttachmentIds;
     const imageFiles = !isGuest && images?.length ? await materializeImages(tabId, images) : undefined;
     const wireMessage = isGuest
-      ? message
+      ? withAnnotationContext(message, annotations ?? [])
       : promptWireText(tabId, message, images, docRefs, annotations, references, imageFiles, artifactReferences, refreshes);
     const cmd = {
       type: "prompt" as const,
       message: wireMessage,
       streamingBehavior,
+      ...(reviewSelection && { reviewSelection }),
       ...(isGuest
         ? guestAttachmentIds?.length
           ? { guestAttachmentIds }
@@ -892,6 +905,14 @@ export function createSessionParamsSlice(
           ? { images }
           : {}),
     };
+    if (reviewSelection) {
+      pendingReviews.add(tabId);
+      try {
+        return (await m.runCommand(tabId, cmd)) !== null;
+      } finally {
+        pendingReviews.delete(tabId);
+      }
+    }
     // `images` is omitted entirely when empty: omp's own client sends no key
     // rather than an empty array, and every byte here is on one JSON line.
     const response = await m.runCommand(tabId, cmd);
@@ -971,7 +992,7 @@ export function createSessionParamsSlice(
     docRefs?: DocumentRef[],
     attachments?: PromptAttachments,
   ): Promise<boolean> => {
-    if (!m.acceptsCommands(tabId)) return false;
+    if (attachments?.reviewSelection || !m.acceptsCommands(tabId)) return false;
     const annotations = attachments?.annotations;
     const references = attachments?.references;
     const artifactReferences = attachments?.artifactReferences;
@@ -986,7 +1007,7 @@ export function createSessionParamsSlice(
     const type = "abort_and_prompt";
     const imageFiles = !isGuest && images?.length ? await materializeImages(tabId, images) : undefined;
     const wireMessage = isGuest
-      ? message
+      ? withAnnotationContext(message, annotations ?? [])
       : promptWireText(tabId, message, images, docRefs, annotations, references, imageFiles, artifactReferences, refreshes);
     const cmd = {
       type: type as "abort_and_prompt",
@@ -1133,6 +1154,7 @@ export function createSessionParamsSlice(
     docRefs: DocumentRef[] = [],
     attachments?: PromptAttachments,
   ): Promise<boolean> => {
+    if (attachments?.reviewSelection) return false;
     const annotations = attachments?.annotations ?? [];
     const references = attachments?.references ?? [];
     const artifactReferences = attachments?.artifactReferences ?? [];

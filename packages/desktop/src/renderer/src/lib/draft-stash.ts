@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { DocumentAttachment, ImageAttachment } from "@omp-ui/core/types";
-import type { Annotation } from "./annotations";
+import type { Annotation } from "@omp-ui/core/annotations";
 import type { DraftSessionReference } from "./session-references";
 import type { ArtifactRefreshEntry, DraftArtifactReference } from "@omp-ui/core/artifacts";
 import { randomId } from "./random-id";

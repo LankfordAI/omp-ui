@@ -1,11 +1,14 @@
 import { isObject } from "./guards";
 import { APPROVAL_MODES } from "./approval";
 import {
+  isReviewHash,
+  isReviewId,
   parseShareLabel,
   parseShareMaxUses,
   type GuestUploadRequest,
   type NativeShareCreateOptions,
 } from "./native-share";
+import type { ReviewEdit, ReviewRange, ReviewSource } from "./native-share-review";
 import { parseAgentCommand, parseAgentQuery } from "./agents/parse";
 import {
   SETTLED_RETENTION_MAX_DAYS,
@@ -2270,6 +2273,66 @@ export const hostToolPreferenceCodec = codec<HostToolPreference>(
   'one of "inherit", "enabled", "disabled"',
   isHostToolPreference,
 );
+
+function reviewLabel(max: number): ArgCodec<string> {
+  return codec("a bounded review identifier", value =>
+    typeof value === "string" && value.length <= max && value.trim() !== "" && !/\p{Cc}/u.test(value));
+}
+export const reviewTabCodec = reviewLabel(512);
+const reviewId = codec<string>("a review UUID", isReviewId);
+const reviewHash = codec<string>("a review hash", isReviewHash);
+const reviewIndex = codec<number>("a nonnegative index", value => Number.isSafeInteger(value) && Number(value) >= 0);
+const reviewLine = codec<number>("a positive line", value => Number.isSafeInteger(value) && Number(value) > 0);
+const reviewBranch = objectOf({ kind: lit("branch"), path: reviewLabel(1024) });
+const reviewTurn = objectOf({
+  kind: lit("turn"), toolCallId: reviewLabel(512), spawnId: nullable(reviewLabel(128)), fileIndex: reviewIndex,
+});
+const reviewSource: ArgCodec<ReviewSource> = {
+  expected: "a review source",
+  decode(value, path) {
+    return (isPlainRecord(value) && value.kind === "branch" ? reviewBranch : reviewTurn).decode(value, path);
+  },
+};
+const rangeFields = objectOf<ReviewRange>({
+  source: reviewSource, revision: reviewHash, side: oneOf("old", "new"),
+  firstRow: reviewIndex, lastRow: reviewIndex, startLine: reviewLine, endLine: reviewLine, quoteHash: reviewHash,
+});
+const reviewRangeCodec: ArgCodec<ReviewRange> = {
+  expected: "an ordered review range of at most 100 lines",
+  decode(value, path) {
+    const range = rangeFields.decode(value, path);
+    const span = range.endLine - range.startLine;
+    if (span < 0 || span >= 100 || range.lastRow - range.firstRow < span) fail(path, this.expected);
+    return range;
+  },
+};
+const reviewBatch = arrayOf(reviewRangeCodec);
+export const reviewRangesCodec: ArgCodec<ReviewRange[]> = {
+  expected: "at most 100 review ranges",
+  decode(value, path) {
+    if (!Array.isArray(value) || value.length > 100) fail(path, this.expected);
+    return reviewBatch.decode(value, path);
+  },
+};
+const reviewText = codec<string>("a nonempty review comment of at most 4096 characters", value =>
+  typeof value === "string" && value.length <= 4096 && value.trim() !== "" && !value.includes("\0"));
+const reviewOp = { epoch: reviewId, opId: reviewId };
+const reviewPost = objectOf({ ...reviewOp, kind: lit("post"), range: reviewRangeCodec, text: reviewText });
+const reviewReply = objectOf({ ...reviewOp, kind: lit("reply"), threadId: reviewId, text: reviewText });
+const reviewStatus = objectOf({
+  ...reviewOp, kind: oneOf("resolve", "reopen"), threadId: reviewId, expectedVersion: reviewIndex,
+});
+export const reviewEditCodec: ArgCodec<ReviewEdit> = {
+  expected: "a review edit",
+  decode(value, path) {
+    if (!isPlainRecord(value)) fail(path, this.expected);
+    switch (value.kind) {
+      case "post": return reviewPost.decode(value, path);
+      case "reply": return reviewReply.decode(value, path);
+      default: return reviewStatus.decode(value, path);
+    }
+  },
+};
 
 export const guestUploadRequestCodec: ArgCodec<GuestUploadRequest> = {
   expected: "a GuestUploadRequest object",

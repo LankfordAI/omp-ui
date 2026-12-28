@@ -794,7 +794,7 @@ export function createFrameReductionSlice(
         // cards. Settle the effective items — frames still pending in the
         // batch are part of the transcript up to the failure (issue #187).
         const settledItems = settleRunningItems(m.effectiveItems(tabId), "aborted");
-        disposeTabRuntime(tabId, "the session process stopped", deps, m);
+        disposeTabRuntime(tabId, "the session process stopped", deps, m, get().clearReview);
         m.patchRpc(tabId, {
           status: "error",
           failure: {

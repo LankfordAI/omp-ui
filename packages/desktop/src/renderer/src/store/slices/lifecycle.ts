@@ -46,7 +46,7 @@ import { supportsNativeLive } from "../../lib/live-voice";
 import { isRemoteSurface } from "../../lib/responsive";
 import { planSeedInfo, planSeedText } from "../../lib/plan-seed";
 import { composeCarryoverContext } from "../../lib/carryover-context";
-import type { Annotation } from "../../lib/annotations";
+import type { Annotation } from "@omp-ui/core/annotations";
 import type { DraftSessionReference } from "../../lib/session-references";
 import type { ArtifactReference, ArtifactRefreshEntry, DraftArtifactReference } from "@omp-ui/core/artifacts";
 import type { DocumentRef } from "../../lib/document-context";
@@ -312,6 +312,7 @@ export function createLifecycleSlice(
       hibernated ? "the session was hibernated" : "the session process exited",
       deps,
       m,
+      get().clearReview,
     );
     // A settled/hibernated session holds no unread mark (CONTEXT.md Attention
     // stack, #1305); clear it here so stale marks do not linger in localStorage.
@@ -416,7 +417,7 @@ export function createLifecycleSlice(
    */
   const dropTabs = (gone: readonly string[], reason: string): void => {
     for (const id of gone) {
-      disposeTabRuntime(id, reason, deps, m);
+      disposeTabRuntime(id, reason, deps, m, get().clearReview);
       forgetPlanOwner(id);
     }
     set((s) => {

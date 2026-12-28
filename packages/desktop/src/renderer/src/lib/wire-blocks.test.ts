@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { withArtifactReferenceContext, withArtifactRefreshContext } from "@omp-ui/core/artifact-references";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import type { SessionReference } from "@omp-ui/core/types";
-import { withAnnotationContext } from "./annotations";
+import { withAnnotationContext } from "@omp-ui/core/annotations";
 import { splitWireBlockStack } from "./wire-blocks";
 import { withSessionReferenceContext } from "./session-references";
 

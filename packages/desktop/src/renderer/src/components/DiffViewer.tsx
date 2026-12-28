@@ -7,23 +7,15 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
 import type { ThemedToken } from "shiki/core";
+import { reviewRange, sameReviewSource, type ReviewRange, type ReviewSource } from "@omp-ui/core/native-share-review";
+import { ReviewDiscussion, ReviewEditor, type InlineReview } from "./diff-pane/ReviewDiscussion";
 import { cn } from "../lib/cn";
 import { HIGHLIGHT_CHAR_CAP, langFromPath, useHighlightTokens } from "../lib/highlight";
-import {
-  computeDiffGaps,
-  computeDualLineNumbers,
-  diffCounts,
-  findHunkIndices,
-  pairWordRanges,
-  rowSegments,
-  type DiffGap,
-  type DiffLineComment,
-  type DiffRow,
-  type DiffSegment,
-  type DualLineNum,
-} from "../lib/omp-diff";
+import { computeDualLineNumbers, diffCounts, type DiffRow, type DualLineNum } from "@omp-ui/core/diff-rows";
+import { computeDiffGaps, findHunkIndices, pairWordRanges, rowSegments, type DiffGap, type DiffLineComment, type DiffSegment } from "../lib/omp-diff";
 import { useStore } from "../store";
 import { FileIcon } from "./FileIcon";
 import {
@@ -114,8 +106,14 @@ interface DisplayRow {
 }
 
 interface CommentDraft {
-  anchorIdx: number;
-  endIdx: number;
+  anchor: string;
+  end: string;
+  side: ReviewRange["side"];
+  endSide: ReviewRange["side"];
+  rows: DiffRow[];
+  epoch?: string;
+  source?: ReviewSource;
+  revision?: string;
 }
 
 interface PostedCommentNote {
@@ -235,6 +233,8 @@ function CodeSegments({
   );
 }
 
+type CommentEvent = MouseEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>;
+
 function CommentTrigger({
   lineNum,
   selected,
@@ -242,14 +242,20 @@ function CommentTrigger({
 }: {
   lineNum: number | undefined;
   selected: boolean;
-  onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+  onClick: (e: CommentEvent) => void;
 }) {
   return (
     <button
       type="button"
       aria-label={lineNum !== undefined ? `Comment on line ${lineNum}` : "Comment on line"}
-      title="Add review comment (Shift+click for range)"
+      title="Add review comment (Shift+click or Shift+Enter for range)"
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && e.shiftKey) {
+          e.preventDefault();
+          onClick(e);
+        }
+      }}
       className={cn(
         "absolute left-0.5 top-1/2 -translate-y-1/2 inline-flex size-4 shrink-0 items-center justify-center rounded text-[11px] font-semibold leading-none transition-opacity",
         selected
@@ -281,7 +287,7 @@ function UnifiedRow({
   showNewCol: boolean;
   commentable: boolean;
   selected: boolean;
-  onStartComment?: (e: MouseEvent<HTMLButtonElement>) => void;
+  onStartComment?: (e: CommentEvent) => void;
   hunkIndex?: number;
 }) {
   const { row, oldNum, newNum } = item;
@@ -290,6 +296,7 @@ function UnifiedRow({
   return (
     <div
       data-hunk-index={hunkIndex}
+      data-review-row={item.key}
       className={cn(
         "group/row flex border-l-2",
         ROW_CLASS[row.kind],
@@ -334,7 +341,7 @@ function SplitCell({
   divider?: boolean;
   commentable?: boolean;
   selected?: boolean;
-  onStartComment?: (e: MouseEvent<HTMLButtonElement>) => void;
+  onStartComment?: (e: CommentEvent) => void;
 }) {
   return (
     <div
@@ -533,6 +540,7 @@ export interface DiffViewerProps {
   onLoadContext?: (startLine: number, endLine: number) => Promise<string[] | null>;
   /** Called when the user submits an inline line/range review comment (#1430). */
   onAddComment?: (comment: DiffLineComment) => void;
+  review?: InlineReview;
   /** Optional viewed state synced with the Diff pane file list (#1430). */
   viewed?: boolean;
   onViewedChange?: (viewed: boolean) => void;
@@ -751,6 +759,9 @@ export function DiffViewer(props: DiffViewerProps) {
             {viewedControl}
           </div>
         </div>
+        {binary && props.review?.editable && (
+          <p className="px-3 py-1 text-xs text-ink-dim">Binary files have no lines to review.</p>
+        )}
         {expandable && (
           <Collapsible open={open}>
             <div ref={bodyHostRef} className="overflow-hidden rounded-b-lg">
@@ -764,6 +775,7 @@ export function DiffViewer(props: DiffViewerProps) {
                 wrap={wrap}
                 onLoadContext={onLoadContext}
                 onAddComment={onAddComment}
+                review={binary ? undefined : props.review}
               />
             </div>
           </Collapsible>
@@ -837,6 +849,7 @@ export function DiffViewer(props: DiffViewerProps) {
               wrap={wrap}
               onLoadContext={onLoadContext}
               onAddComment={onAddComment}
+              review={binary ? undefined : props.review}
             />
           </div>
         </Collapsible>
@@ -859,6 +872,7 @@ function DiffBody({
   wrap,
   onLoadContext,
   onAddComment,
+  review,
 }: {
   rows: DiffRow[];
   dual: DualLineNum[];
@@ -869,6 +883,7 @@ function DiffBody({
   wrap: boolean;
   onLoadContext?: (startLine: number, endLine: number) => Promise<string[] | null>;
   onAddComment?: (comment: DiffLineComment) => void;
+  review?: InlineReview;
 }) {
   // Narrow fallback: measure the scroller; under ~48rem split loses more
   // than it gains, so unified wins regardless of the preference.
@@ -890,6 +905,11 @@ function DiffBody({
   const [leadingExpanded, setLeadingExpanded] = useState<LeadingExpansionState>({ lines: [] });
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   const [postedNotes, setPostedNotes] = useState<PostedCommentNote[]>([]);
+  // A demotion closes the editor, not its private text. Promotion must not
+  // reopen it or take focus until the reviewer selects the range again.
+  useEffect(() => {
+    if (!review?.editable && !onAddComment) setDraft(null);
+  }, [review?.editable, onAddComment]);
 
   // Reset expansions & comment drafts when the underlying diff changes.
   useEffect(() => {
@@ -1136,28 +1156,49 @@ function DiffBody({
 
   // Comment selection range helpers.
   const commentRange = useMemo(() => {
-    if (draft === null) return null;
-    const min = Math.min(draft.anchorIdx, draft.endIdx);
-    const max = Math.max(draft.anchorIdx, draft.endIdx);
+    if (!draft || draft.rows !== rows || draft.epoch !== review?.epoch || draft.revision !== review?.revision) return null;
+    if (review && (!draft.source || !sameReviewSource(draft.source, review.source))) return null;
+    const anchor = displayRows.findIndex((row) => row.key === draft.anchor);
+    const end = displayRows.findIndex((row) => row.key === draft.end);
+    if (anchor < 0 || end < 0) return null;
+    const min = Math.min(anchor, end);
+    const max = Math.max(anchor, end);
     const picked = displayRows.slice(min, max + 1).filter((d) => d.row.kind !== "meta");
     const nums = picked
       .map((d) => d.newNum ?? d.oldNum)
       .filter((n): n is number => n !== undefined);
     const startLine = nums.length > 0 ? Math.min(...nums) : 1;
     const endLine = nums.length > 0 ? Math.max(...nums) : startLine;
-    return { min, max, startLine, endLine, picked };
-  }, [draft, displayRows]);
+    let range: ReviewRange | undefined;
+    let error: string | undefined;
+    if (review?.editable) {
+      try {
+        if (draft.side !== draft.endSide) throw new Error("Select endpoints on the same side of the diff.");
+        if (picked.some((row) => row.expanded)) throw new Error("Select lines from the original diff, not expanded context.");
+        range = reviewRange(rows, review.source, review.revision, draft.side,
+          displayRows[min]!.baseIndex, displayRows[max]!.baseIndex).range;
+      } catch (err) {
+        error = err instanceof Error ? err.message : "Choose a contiguous range in one hunk.";
+      }
+    }
+    return { min, max, startLine, endLine, picked, range, error };
+  }, [draft, rows, displayRows, review]);
 
   const handleTriggerComment = useCallback(
-    (displayIdx: number, e: MouseEvent<HTMLButtonElement>) => {
+    (displayIdx: number, e: CommentEvent, oldContext = false) => {
       e.stopPropagation();
-      if (e.shiftKey && draft !== null) {
-        setDraft({ anchorIdx: draft.anchorIdx, endIdx: displayIdx });
+      const item = displayRows[displayIdx]!;
+      const side = oldContext || item.row.kind === "del" ? "old" : "new";
+      if (e.shiftKey && draft && commentRange) {
+        setDraft({ ...draft, end: item.key, endSide: side });
       } else {
-        setDraft({ anchorIdx: displayIdx, endIdx: displayIdx });
+        setDraft({
+          anchor: item.key, end: item.key, side, endSide: side, rows,
+          epoch: review?.epoch, source: review?.source, revision: review?.revision,
+        });
       }
     },
-    [draft],
+    [draft, commentRange, displayRows, rows, review],
   );
 
   const submitComment = useCallback(
@@ -1185,11 +1226,47 @@ function DiffBody({
     [onAddComment, commentRange, path],
   );
 
-  const commentable = onAddComment !== undefined;
+  const commentable = onAddComment !== undefined || review?.editable === true;
+  const editor = commentRange && (
+    review?.editable && commentRange.range
+      ? <ReviewEditor
+          key={review.epoch}
+          tabId={review.tabId}
+          target={{ range: commentRange.range }}
+          close={() => setDraft((current) => current === draft ? null : current)}
+          addPrivate={onAddComment ? submitComment : undefined}
+        />
+      : <>
+          {commentRange.error && <p className="bg-raised px-3 py-2 font-sans text-xs text-rose" role="alert">{commentRange.error}</p>}
+          {onAddComment && <InlineCommentBox
+            path={path ?? "diff"}
+            startLine={commentRange.startLine}
+            endLine={commentRange.endLine}
+            onCancel={() => setDraft(null)}
+            onSubmit={submitComment}
+          />}
+        </>
+  );
+  const sharedNotes = useMemo(() => {
+    if (!review?.threads.length) return;
+    const byRow = new Map<number, ReactNode[]>();
+    for (const thread of review.threads) {
+      const row = thread.anchor.lastRow;
+      let notes = byRow.get(row);
+      if (!notes) {
+        notes = [];
+        byRow.set(row, notes);
+      }
+      notes.push(<ReviewDiscussion key={thread.id} tabId={review.tabId} editable={review.editable} thread={thread} />);
+    }
+    return byRow;
+  }, [review]);
   const renderPostedAfter = (idx: number) => {
+    const shared = sharedNotes?.get(displayRows[idx]!.baseIndex);
+    if (postedNotes.length === 0) return shared;
     const notes = postedNotes.filter((n) => n.afterIdx === idx);
-    if (notes.length === 0) return null;
-    return (
+    if (notes.length === 0) return shared;
+    return <>{shared}
       <div className="space-y-1 border-y border-iris/25 bg-iris-wash/40 px-3 py-1.5 font-sans text-xs">
         {notes.map((n, k) => (
           <div key={k} className="flex items-baseline gap-2">
@@ -1201,11 +1278,11 @@ function DiffBody({
           </div>
         ))}
       </div>
-    );
+    </>;
   };
 
   return (
-    <div ref={scrollerRef} className="overflow-x-auto font-mono text-xs leading-[1.5]">
+    <div ref={scrollerRef} className="overflow-x-auto font-mono text-xs leading-[1.5] [container-type:inline-size]">
       {leadingBounds !== null && leadingRemaining > 0 && !leadingExpanded.unavailable && (
         <div className="flex items-center gap-2 border-b border-line-soft/60 bg-surface/60 px-2 py-0.5 font-sans text-xs text-ink-dim">
           <span className="h-px flex-1 bg-line-soft" />
@@ -1269,10 +1346,12 @@ function DiffBody({
               const sel = commentRange !== null && line.row >= commentRange.min && line.row <= commentRange.max;
               return (
                 <Fragment key={item.key}>
-                  <div className="flex">
+                  <div className="flex" data-review-row={item.key}>
                     <SplitCell
                       row={item.row}
                       lineNum={item.oldNum}
+                      commentable={review?.editable}
+                      onStartComment={review?.editable ? (e) => handleTriggerComment(line.row, e, true) : undefined}
                       segments={seg(line.row)}
                       wash={ROW_CLASS.ctx}
                       wrap={wrap}
@@ -1290,15 +1369,7 @@ function DiffBody({
                       onStartComment={commentable ? (e) => handleTriggerComment(line.row, e) : undefined}
                     />
                   </div>
-                  {commentRange?.max === line.row && (
-                    <InlineCommentBox
-                      path={path ?? "diff"}
-                      startLine={commentRange.startLine}
-                      endLine={commentRange.endLine}
-                      onCancel={() => setDraft(null)}
-                      onSubmit={submitComment}
-                    />
-                  )}
+                  {commentRange?.max === line.row && editor}
                   {renderPostedAfter(line.row)}
                 </Fragment>
               );
@@ -1313,7 +1384,7 @@ function DiffBody({
               const showEditorAfter = commentRange !== null && (commentRange.max === line.left || commentRange.max === line.right);
               return (
                 <Fragment key={`${leftItem.key}-${rightItem.key}`}>
-                  <div data-hunk-index={leftHunk ?? rightHunk} className="flex">
+                  <div data-review-row={leftItem.key} data-hunk-index={leftHunk ?? rightHunk} className="flex">
                     <SplitCell
                       row={leftItem.row}
                       lineNum={leftItem.oldNum}
@@ -1336,15 +1407,7 @@ function DiffBody({
                       onStartComment={commentable ? (e) => handleTriggerComment(line.right, e) : undefined}
                     />
                   </div>
-                  {showEditorAfter && (
-                    <InlineCommentBox
-                      path={path ?? "diff"}
-                      startLine={commentRange.startLine}
-                      endLine={commentRange.endLine}
-                      onCancel={() => setDraft(null)}
-                      onSubmit={submitComment}
-                    />
-                  )}
+                  {showEditorAfter && editor}
                   {renderPostedAfter(line.left)}
                   {renderPostedAfter(line.right)}
                 </Fragment>
@@ -1379,7 +1442,7 @@ function DiffBody({
             );
             return (
               <Fragment key={`${item.key}-${i}`}>
-                <div data-hunk-index={hunk} className="flex">
+                <div data-review-row={item.key} data-hunk-index={hunk} className="flex">
                   {line.kind === "del" ? (
                     <>
                       {real}
@@ -1392,15 +1455,7 @@ function DiffBody({
                     </>
                   )}
                 </div>
-                {commentRange?.max === line.row && (
-                  <InlineCommentBox
-                    path={path ?? "diff"}
-                    startLine={commentRange.startLine}
-                    endLine={commentRange.endLine}
-                    onCancel={() => setDraft(null)}
-                    onSubmit={submitComment}
-                  />
-                )}
+                {commentRange?.max === line.row && editor}
                 {renderPostedAfter(line.row)}
               </Fragment>
             );
@@ -1449,15 +1504,7 @@ function DiffBody({
                       : undefined
                   }
                 />
-                {commentRange?.max === i && (
-                  <InlineCommentBox
-                    path={path ?? "diff"}
-                    startLine={commentRange.startLine}
-                    endLine={commentRange.endLine}
-                    onCancel={() => setDraft(null)}
-                    onSubmit={submitComment}
-                  />
-                )}
+                {commentRange?.max === i && editor}
                 {renderPostedAfter(i)}
               </Fragment>
             );
