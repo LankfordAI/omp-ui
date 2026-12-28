@@ -1,7 +1,6 @@
 import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
 import { effectiveGuestViewRole, type NativeSharePresenceEntry } from "@omp-ui/core/native-share";
-import type { SessionSummary } from "@omp-ui/core/types";
 import { backend } from "./backend";
 import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
@@ -47,7 +46,6 @@ const HINTS: [action: KeybindingActionId, what: string][] = [
 /** Stable fallback so the selector never hands App a fresh array before state lands. */
 const EMPTY_FLEET_TERMINALS: FleetTerminalRecord[] = [];
 const EMPTY_PRESENCE: NativeSharePresenceEntry[] = [];
-const EMPTY_SESSIONS: SessionSummary[] = [];
 
 /**
  * React.lazy that stops suspending once its chunk has loaded. A plain lazy

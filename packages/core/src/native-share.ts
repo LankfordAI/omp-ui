@@ -607,8 +607,8 @@ export function splitGuestPromptPrefix(text: string): {
   principalKind?: SharePrincipalKind;
   text: string;
 } {
-  let prefixLen = 0;
-  let principalKind: SharePrincipalKind | undefined;
+  let prefixLen: number;
+  let principalKind: SharePrincipalKind;
   if (text.startsWith("[From ")) {
     prefixLen = 6;
     principalKind = "guest";

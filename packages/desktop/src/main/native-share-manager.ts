@@ -62,13 +62,8 @@ import {
   type SharePersonCreateInput,
   type SharePersonIssueInviteOptions,
   type SharePersonPresenceState,
-  type SharePersonStatus,
   type SharePersonSummary,
   type SharePersonUpdateInput,
-  type ShareProjectGrant,
-  type ShareRolePreset,
-  type ShareSessionGrant,
-  type ShareSessionRestrictionEntry,
 } from "@omp-ui/core/share-people";
 import {
   resolveWebAuthnRpId,
