@@ -851,7 +851,7 @@ export function resolvePersonEffectiveAccess(
     snapshotProjects[p.projectKey] = {
       capabilities: p.capabilities,
       projectName: p.projectName,
-      projectHandle: resolveProjectHandle ? resolveProjectHandle(p.projectKey) : p.projectKey,
+      projectHandle: resolveProjectHandle ? resolveProjectHandle(p.projectKey) : "",
       hostLabel: p.hostLabel,
       hostStatus: p.hostStatus,
       launchPolicy: p.launchPolicy,

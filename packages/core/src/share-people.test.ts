@@ -473,5 +473,23 @@ describe("share-people: capability normalization & effective access", () => {
     const key = makeShareProjectKey(p1, null);
     expect(snapshot.projects[key]!.projectHandle).toBe("proj_opaque_1");
     expect(snapshot.projects[key]!.hostStatus).toBe("online");
+
+    // Omitting resolveProjectHandle must fail closed to "" rather than leaking projectKey/path.
+    const { snapshot: withoutResolver } = resolvePersonEffectiveAccess(
+      {
+        personId: "per_1",
+        status: "active",
+        expiresAtMs: null,
+        projectGrants: [
+          { grantId: "g_direct", projectCwd: p1, instanceId: null, capabilities: ["view"] },
+        ],
+        sessionGrants: [],
+        sessionRestrictions: [],
+      },
+      [],
+      { projects: [{ projectCwd: p1, instanceId: null, projectName: "Alpha" }], sessions: [] },
+      1_000,
+    );
+    expect(withoutResolver.projects[key]!.projectHandle).toBe("");
   });
 });

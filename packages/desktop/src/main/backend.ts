@@ -3946,10 +3946,15 @@ export class MainBackend {
             this.broadcast();
             return { ok: true, tabId };
           } catch (err) {
+            console.warn("[native-share] collaborator start failed:", err);
+            const rawMsg = err instanceof Error ? err.message : "";
+            const message = rawMsg.includes("No model provider is configured")
+              ? "No model provider is configured on the host."
+              : "Failed to start session on the host.";
             return {
               ok: false,
               code: "launch_failed",
-              message: err instanceof Error ? err.message : "Failed to start session.",
+              message,
             };
           } finally {
             const cur = this.#inflightStartCountByProject.get(projectKey) ?? 1;
@@ -4067,10 +4072,11 @@ export class MainBackend {
                 }
                 return { ok: true, tabId };
               } catch (err) {
+                console.warn("[native-share] collaborator resume failed:", err);
                 return {
                   ok: false,
                   code: "launch_failed",
-                  message: err instanceof Error ? err.message : "Failed to resume session.",
+                  message: "Failed to resume session on the host.",
                 };
               }
             })();

@@ -2952,6 +2952,7 @@ export class NativeShareManager {
       Array.from(this.#groups.values()),
       this.#catalog(),
       this.now(),
+      (k) => this.projectHandleForKey(k),
     );
     const projCount = report.projects.length;
     return {
