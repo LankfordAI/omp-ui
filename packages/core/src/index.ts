@@ -920,3 +920,4 @@ export {
   type TempSweepOptions,
   type TempSweepResult,
 } from "./session-temp";
+export * from "./share-people";

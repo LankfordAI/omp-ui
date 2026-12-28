@@ -50,6 +50,7 @@ import { ComposerEditor, type ComposerEditorHandle } from "./ComposerEditor";
 import { contextReadout } from "../lib/context-readout";
 import type { DocumentRef } from "../lib/document-context";
 import {
+  effectiveGuestViewRole,
   formatPersonMentionToken,
   GUEST_MAX_ATTACHMENTS_PER_PROMPT,
   hasAgentMention,
@@ -175,7 +176,7 @@ export const Composer = memo(function Composer({
   const setComposerChatMode = useStore((s) => s.setComposerChatMode);
   const sendNativeShareChat = useStore((s) => s.sendNativeShareChat);
   const canUseHumanChat = isGuest
-    ? guestSession.role === "participant"
+    ? effectiveGuestViewRole(guestSession, tabId) === "participant"
     : (nativeSharePresence?.some((g: NativeSharePresenceEntry) => g.role === "participant") ?? false);
   const inPeopleMode = canUseHumanChat && chatMode === "people";
   const activeModel = useStore((s) => s.rpc[tabId]?.model ?? null);
@@ -719,7 +720,7 @@ export const Composer = memo(function Composer({
   const atQuery = inCode ? null : detectAtQuery(text, caret);
   const mentionKey = atQuery === null ? null : `${atQuery.start}:${atQuery.query}`;
   const mentionOpen =
-    (!isGuest || guestSession.role === "participant") &&
+    (!isGuest || effectiveGuestViewRole(guestSession, tabId) === "participant") &&
     !unavailable &&
     mentionKey !== null &&
     mentionKey !== mentionDismissedFor;
@@ -1084,7 +1085,7 @@ export const Composer = memo(function Composer({
       // ("what is this?"), so emptiness is judged on the whole draft.
       if (isGuest) {
         if (message === "" && payload.length === 0 && documents.length === 0) return;
-        if (guestSession.role !== "participant") {
+        if (effectiveGuestViewRole(guestSession, tabId) !== "participant") {
           setPasteError("Your access is View-only.");
           return;
         }
@@ -2608,7 +2609,7 @@ export const Composer = memo(function Composer({
           )}
           {isGuest && (
             <div className="flex items-center gap-2 px-2 pb-1.5 text-xs">
-              {guestSession.role === "participant" && (
+              {effectiveGuestViewRole(guestSession, tabId) === "participant" && (
                 <Button
                   size="xs"
                   variant="ghost"
@@ -2651,9 +2652,9 @@ export const Composer = memo(function Composer({
               <ComposerActions
                 layout={compact ? "compact" : "desktop"}
                 atReset={undefined}
-                running={running && guestSession.role === "participant"}
+                running={running && effectiveGuestViewRole(guestSession, tabId) === "participant"}
                 isSlash={false}
-                canSend={canSend && guestSession.role === "participant"}
+                canSend={canSend && effectiveGuestViewRole(guestSession, tabId) === "participant"}
                 contextRing={null}
                 onSubmit={(route) => void submit(route)}
                 onAbort={() => void abortAgent(tabId)}
@@ -2877,7 +2878,7 @@ export const Composer = memo(function Composer({
               />
             </div>
           )}
-          {(!isGuest || guestSession.role === "participant") && (
+          {(!isGuest || effectiveGuestViewRole(guestSession, tabId) === "participant") && (
           <input
             ref={filePicker}
             type="file"

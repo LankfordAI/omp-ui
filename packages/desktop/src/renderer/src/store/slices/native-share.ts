@@ -19,6 +19,7 @@ export type NativeShareSlice = Pick<
   UiStore,
   | "nativeShares"
   | "nativeProjectShares"
+  | "sharePeopleState"
   | "nativeSharePresence"
   | "nativeShareQueueOwners"
   | "composerChatMode"
@@ -38,6 +39,26 @@ export type NativeShareSlice = Pick<
   | "kickNativeShareGuest"
   | "replaceNativeShares"
   | "replaceNativeProjectShares"
+  | "replaceSharePeopleState"
+  | "setSharePeopleApprovalDefault"
+  | "createSharePerson"
+  | "updateSharePerson"
+  | "deleteSharePerson"
+  | "suspendSharePerson"
+  | "restoreSharePerson"
+  | "revokeSharePersonAccess"
+  | "rotateSharePersonCredentials"
+  | "issueSharePersonInvite"
+  | "revokeSharePersonInvite"
+  | "approveShareMemberDevice"
+  | "denyShareMemberDevice"
+  | "revokeShareMemberDevice"
+  | "setSharePersonGrants"
+  | "createShareGroup"
+  | "updateShareGroup"
+  | "deleteShareGroup"
+  | "setShareGroupMembers"
+  | "setShareGroupGrants"
   | "replaceNativeSharePresence"
   | "setComposerChatMode"
   | "sendNativeShareChat"
@@ -66,6 +87,13 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
   return {
     nativeShares: [],
     nativeProjectShares: [],
+    sharePeopleState: {
+      enabled: false,
+      requireApprovalByDefault: false,
+      people: [],
+      groups: [],
+      pendingApprovalCount: 0,
+    },
     nativeSharePresence: {},
     nativeShareQueueOwners: {},
     composerChatMode: {},
@@ -143,6 +171,167 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
 
     replaceNativeProjectShares(projects) {
       set({ nativeProjectShares: projects });
+    },
+
+    replaceSharePeopleState(state) {
+      set({ sharePeopleState: state });
+    },
+
+    async setSharePeopleApprovalDefault(requireApproval) {
+      try {
+        const next = await backend.sharePeopleSetApprovalDefault(requireApproval);
+        set({ sharePeopleState: next });
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async createSharePerson(input) {
+      try {
+        return await backend.sharePeopleCreatePerson(input);
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+
+    async updateSharePerson(personId, patch) {
+      try {
+        return await backend.sharePeopleUpdatePerson(personId, patch);
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+
+    async deleteSharePerson(personId) {
+      try {
+        await backend.sharePeopleDeletePerson(personId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async suspendSharePerson(personId) {
+      try {
+        await backend.sharePeopleSuspendPerson(personId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async restoreSharePerson(personId) {
+      try {
+        await backend.sharePeopleRestorePerson(personId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async revokeSharePersonAccess(personId) {
+      try {
+        await backend.sharePeopleRevokePersonAccess(personId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async rotateSharePersonCredentials(personId) {
+      try {
+        await backend.sharePeopleRotateCredentials(personId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async issueSharePersonInvite(personId, options) {
+      try {
+        return await backend.sharePeopleIssueInvite(personId, options);
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+
+    async revokeSharePersonInvite(personId) {
+      try {
+        await backend.sharePeopleRevokeInvite(personId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async approveShareMemberDevice(personId, deviceId) {
+      try {
+        await backend.sharePeopleApproveDevice(personId, deviceId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async denyShareMemberDevice(personId, deviceId) {
+      try {
+        await backend.sharePeopleDenyDevice(personId, deviceId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async revokeShareMemberDevice(personId, deviceId) {
+      try {
+        await backend.sharePeopleRevokeDevice(personId, deviceId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async setSharePersonGrants(personId, grants) {
+      try {
+        await backend.sharePeopleSetPersonGrants(personId, grants);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async createShareGroup(input) {
+      try {
+        return await backend.sharePeopleCreateGroup(input);
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+
+    async updateShareGroup(groupId, patch) {
+      try {
+        await backend.sharePeopleUpdateGroup(groupId, patch);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async deleteShareGroup(groupId) {
+      try {
+        await backend.sharePeopleDeleteGroup(groupId);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async setShareGroupMembers(groupId, memberPersonIds) {
+      try {
+        await backend.sharePeopleSetGroupMembers(groupId, memberPersonIds);
+      } catch (err) {
+        get().reportError(err);
+      }
+    },
+
+    async setShareGroupGrants(groupId, grants) {
+      try {
+        await backend.sharePeopleSetGroupGrants(groupId, grants);
+      } catch (err) {
+        get().reportError(err);
+      }
     },
 
     async revokeNativeShareLink(shareId: string, removeGuests: boolean) {

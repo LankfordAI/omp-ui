@@ -36,6 +36,18 @@ import type {
   NativeShareRole,
   NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
+import type {
+  ShareGrantsPatch,
+  ShareGroupCreateInput,
+  ShareGroupSummary,
+  ShareGroupUpdateInput,
+  ShareMemberInviteSummary,
+  SharePeopleSnapshot,
+  SharePersonCreateInput,
+  SharePersonIssueInviteOptions,
+  SharePersonSummary,
+  SharePersonUpdateInput,
+} from "@omp-ui/core/share-people";
 import type { MagicKeyword } from "@omp-ui/core/magic-keywords";
 import type { SessionCommand } from "@omp-ui/core/session-command";
 import type { ProjectSettingsSectionId } from "../components/ProjectSettings";
@@ -861,6 +873,7 @@ export type SettingsPage =
   | "artifacts"
   | "swarm"
   | "experimental"
+  | "people"
   | "advanced"
   | "about";
 
@@ -1503,6 +1516,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   shareLiveTab: string | null;
   nativeShares: NativeShareTabSummary[];
   nativeProjectShares: NativeShareProjectSummary[];
+  sharePeopleState: SharePeopleSnapshot;
   nativeSharePresence: Record<string, NativeSharePresenceEntry[]>;
   nativeShareQueueOwners: Record<string, NativeShareQueueOwners>;
   composerChatMode: Record<string, "agent" | "people">;
@@ -1533,6 +1547,29 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   kickNativeShareGuest(guestId: string): Promise<void>;
   replaceNativeShares(tabs: NativeShareTabSummary[]): void;
   replaceNativeProjectShares(projects: NativeShareProjectSummary[]): void;
+  replaceSharePeopleState(state: SharePeopleSnapshot): void;
+  setSharePeopleApprovalDefault(requireApproval: boolean): Promise<void>;
+  createSharePerson(input: SharePersonCreateInput): Promise<SharePersonSummary | null>;
+  updateSharePerson(personId: string, patch: SharePersonUpdateInput): Promise<SharePersonSummary | null>;
+  deleteSharePerson(personId: string): Promise<void>;
+  suspendSharePerson(personId: string): Promise<void>;
+  restoreSharePerson(personId: string): Promise<void>;
+  revokeSharePersonAccess(personId: string): Promise<void>;
+  rotateSharePersonCredentials(personId: string): Promise<void>;
+  issueSharePersonInvite(
+    personId: string,
+    options?: SharePersonIssueInviteOptions,
+  ): Promise<ShareMemberInviteSummary | null>;
+  revokeSharePersonInvite(personId: string): Promise<void>;
+  approveShareMemberDevice(personId: string, deviceId: string): Promise<void>;
+  denyShareMemberDevice(personId: string, deviceId: string): Promise<void>;
+  revokeShareMemberDevice(personId: string, deviceId: string): Promise<void>;
+  setSharePersonGrants(personId: string, grants: ShareGrantsPatch): Promise<void>;
+  createShareGroup(input: ShareGroupCreateInput): Promise<ShareGroupSummary | null>;
+  updateShareGroup(groupId: string, patch: ShareGroupUpdateInput): Promise<void>;
+  deleteShareGroup(groupId: string): Promise<void>;
+  setShareGroupMembers(groupId: string, memberPersonIds: string[]): Promise<void>;
+  setShareGroupGrants(groupId: string, grants: ShareGrantsPatch): Promise<void>;
   replaceNativeSharePresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
   setComposerChatMode(tabId: string, mode: "agent" | "people"): void;
   sendNativeShareChat(tabId: string, text: string): Promise<boolean>;

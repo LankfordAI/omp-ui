@@ -7,6 +7,7 @@ import { findMatches, preExchange, type RenderItem } from "../lib/transcript";
 import { findOwner, findRecord, useStore, type RpcFailure } from "../store";
 import { backend } from "../backend";
 import type { ModelCatalogSnapshot } from "@omp-ui/core/types";
+import { effectiveGuestViewRole } from "@omp-ui/core/native-share";
 import { presentArtifacts } from "../lib/artifact-placement";
 import { useLiveTalkHotkey } from "../lib/use-live-talk-hotkey";
 import { Composer } from "./Composer";
@@ -257,7 +258,9 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
   // Report before paint so a switch-in flushes held batches in the same frame.
   const setTabPainting = useStore((s) => s.setTabPainting);
   const isGuest = useStore((s) => s.state?.guestSession !== null && s.state?.guestSession !== undefined);
-  const guestViewer = useStore((s) => s.state?.guestSession?.role === "viewer");
+  const guestViewer = useStore((s) =>
+    s.state?.guestSession ? effectiveGuestViewRole(s.state.guestSession, tabId) === "viewer" : false,
+  );
   useLayoutEffect(() => {
     setTabPainting(tabId, active);
   }, [tabId, active, setTabPainting]);

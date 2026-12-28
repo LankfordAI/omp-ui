@@ -170,6 +170,18 @@ import type {
   NativeShareTabSummary,
 } from "./native-share";
 import type {
+  ShareGrantsPatch,
+  ShareGroupCreateInput,
+  ShareGroupSummary,
+  ShareGroupUpdateInput,
+  ShareMemberInviteSummary,
+  SharePeopleSnapshot,
+  SharePersonCreateInput,
+  SharePersonIssueInviteOptions,
+  SharePersonSummary,
+  SharePersonUpdateInput,
+} from "./share-people";
+import type {
   FleetAuditEntry,
   FleetDetachedExecRequest,
   FleetDetachedExecStartOutcome,
@@ -424,6 +436,12 @@ import {
   customizationsSkillshareActionCodec,
   guestUploadRequestCodec,
   nativeShareCreateOptionsCodec,
+  shareGrantsPatchCodec,
+  shareGroupCreateInputCodec,
+  shareGroupUpdateInputCodec,
+  sharePersonCreateInputCodec,
+  sharePersonIssueInviteOptionsCodec,
+  sharePersonUpdateInputCodec,
 } from "./backend-arg-codecs";
 import type {
   CustomizationsBrowseGithubMcpRequest,
@@ -2821,6 +2839,109 @@ export const BACKEND_CHANNELS = {
   onNativeShareRestoredDrafts: {
     channel: "native-share:restoredDrafts",
     ...event<[tabId: string, drafts: NativeShareRestoredDrafts]>(),
+  },
+  // ── Named Membership & Groups (desktop owner only) ──────────────────────
+  sharePeopleGetState: {
+    channel: "share-people:getState",
+    ...request<[], SharePeopleSnapshot>([]),
+  },
+  sharePeopleSetApprovalDefault: {
+    channel: "share-people:setApprovalDefault",
+    ...request<[requireApproval: boolean], SharePeopleSnapshot>([bool()]),
+  },
+  sharePeopleCreatePerson: {
+    channel: "share-people:createPerson",
+    ...request<[input: SharePersonCreateInput], SharePersonSummary>([sharePersonCreateInputCodec]),
+  },
+  sharePeopleUpdatePerson: {
+    channel: "share-people:updatePerson",
+    ...request<[personId: string, patch: SharePersonUpdateInput], SharePersonSummary>([
+      str(),
+      sharePersonUpdateInputCodec,
+    ]),
+  },
+  sharePeopleDeletePerson: {
+    channel: "share-people:deletePerson",
+    ...request<[personId: string], void>([str()]),
+  },
+  sharePeopleSuspendPerson: {
+    channel: "share-people:suspendPerson",
+    ...request<[personId: string], SharePersonSummary>([str()]),
+  },
+  sharePeopleRestorePerson: {
+    channel: "share-people:restorePerson",
+    ...request<[personId: string], SharePersonSummary>([str()]),
+  },
+  sharePeopleRevokePersonAccess: {
+    channel: "share-people:revokePersonAccess",
+    ...request<[personId: string], SharePersonSummary>([str()]),
+  },
+  sharePeopleRotateCredentials: {
+    channel: "share-people:rotateCredentials",
+    ...request<[personId: string], SharePersonSummary>([str()]),
+  },
+  sharePeopleIssueInvite: {
+    channel: "share-people:issueInvite",
+    ...request<
+      [personId: string, options?: SharePersonIssueInviteOptions],
+      ShareMemberInviteSummary
+    >([str(), trailingOptional(sharePersonIssueInviteOptionsCodec)]),
+  },
+  sharePeopleRevokeInvite: {
+    channel: "share-people:revokeInvite",
+    ...request<[personId: string], void>([str()]),
+  },
+  sharePeopleApproveDevice: {
+    channel: "share-people:approveDevice",
+    ...request<[personId: string, deviceId: string], SharePersonSummary>([str(), str()]),
+  },
+  sharePeopleDenyDevice: {
+    channel: "share-people:denyDevice",
+    ...request<[personId: string, deviceId: string], SharePersonSummary>([str(), str()]),
+  },
+  sharePeopleRevokeDevice: {
+    channel: "share-people:revokeDevice",
+    ...request<[personId: string, deviceId: string], SharePersonSummary>([str(), str()]),
+  },
+  sharePeopleSetPersonGrants: {
+    channel: "share-people:setPersonGrants",
+    ...request<[personId: string, grants: ShareGrantsPatch], SharePersonSummary>([
+      str(),
+      shareGrantsPatchCodec,
+    ]),
+  },
+  sharePeopleCreateGroup: {
+    channel: "share-people:createGroup",
+    ...request<[input: ShareGroupCreateInput], ShareGroupSummary>([shareGroupCreateInputCodec]),
+  },
+  sharePeopleUpdateGroup: {
+    channel: "share-people:updateGroup",
+    ...request<[groupId: string, patch: ShareGroupUpdateInput], ShareGroupSummary>([
+      str(),
+      shareGroupUpdateInputCodec,
+    ]),
+  },
+  sharePeopleDeleteGroup: {
+    channel: "share-people:deleteGroup",
+    ...request<[groupId: string], void>([str()]),
+  },
+  sharePeopleSetGroupMembers: {
+    channel: "share-people:setGroupMembers",
+    ...request<[groupId: string, memberPersonIds: string[]], ShareGroupSummary>([
+      str(),
+      arrayOf(str()),
+    ]),
+  },
+  sharePeopleSetGroupGrants: {
+    channel: "share-people:setGroupGrants",
+    ...request<[groupId: string, grants: ShareGrantsPatch], ShareGroupSummary>([
+      str(),
+      shareGrantsPatchCodec,
+    ]),
+  },
+  onSharePeopleState: {
+    channel: "share-people:state",
+    ...event<[state: SharePeopleSnapshot]>(),
   },
   /** Per-tab Collab state changed; `null` means the tab stopped hosting. */
   onCollabChanged: {

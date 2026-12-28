@@ -40,6 +40,7 @@ export interface RemoteSettings {
   publicOrigin?: string;
 }
 
+import type { NativeShareGuestAuth } from "@omp-ui/core/native-share";
 import type { AgentPeerHandler } from "@omp-ui/server/agent-peer";
 import type { AgentIntake } from "@omp-ui/server/agent-intake";
 export interface RemoteServerManagerDeps {
@@ -190,6 +191,15 @@ export class RemoteServerManager {
   /** Immediately closes every guest WebSocket (4001 unless `reason === "going-away"`). */
   disconnectAllGuests(reason?: string): void {
     this.#handle?.disconnectAllGuests(reason);
+  }
+  disconnectMember(personId: string, reason?: string): void {
+    this.#handle?.disconnectMember(personId, reason);
+  }
+  refreshMemberAuth(
+    personId: string,
+    resolveForDevice: (deviceId: string) => NativeShareGuestAuth | null,
+  ): void {
+    this.#handle?.refreshMemberAuth(personId, resolveForDevice);
   }
   /** Updates live WS auth context for `guestId` and pushes a newly projected state frame. */
   refreshGuestRole(guestId: string, role: "viewer" | "participant"): void {

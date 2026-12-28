@@ -35,6 +35,7 @@ import { MemoryDomain } from "./settings/MemoryDomain";
 import { MemoryFooter } from "./settings/MemoryPage";
 import { ModelsDomain } from "./settings/ModelsDomain";
 import { NetworkDomain } from "./settings/NetworkDomain";
+import { PeopleDomain } from "./settings/PeopleDomain";
 import { OmpFooter, ROW_HINTS } from "./settings/OmpPage";
 import type { DomainViewContext } from "./settings/omp-helpers";
 import { ProvidersFooter } from "./settings/ProvidersPage";
@@ -112,6 +113,8 @@ function renderDomainBody(domain: SettingsDomainId, ctx: DomainViewContext): Rea
       return <CapabilitiesDomain ctx={ctx} />;
     case "network":
       return <NetworkDomain ctx={ctx} />;
+    case "people":
+      return <PeopleDomain ctx={ctx} />;
     case "system":
       return <SystemDomain ctx={ctx} />;
   }

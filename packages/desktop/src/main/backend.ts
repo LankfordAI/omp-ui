@@ -330,6 +330,7 @@ import {
 } from "./native-share-manager";
 import {
   guestCanAccessTab,
+  guestCanParticipateTab,
   parsePublicShareOrigin,
   sanitizeGuestRpcCommand,
   splitChatDigestContext,
@@ -1245,8 +1246,63 @@ export class MainBackend {
         await this.sessions.setSessionApprovalMode(tabId, "write");
       },
       resolveProject: (projectCwd, instanceId) => this.resolveShareProject(projectCwd, instanceId),
+      listAllEligibleCatalog: () => {
+        const projects: Array<{ projectCwd: string; instanceId: string | null; projectName: string }> = [];
+        const sessions: Array<{
+          tabId: string;
+          projectCwd: string;
+          instanceId: string | null;
+          projectName: string;
+          title: string;
+          eligible: boolean;
+        }> = [];
+        const localNameByCwd = new Map<string, string>();
+        for (const p of this.registry.projects) {
+          localNameByCwd.set(p.path, p.name);
+          projects.push({ projectCwd: p.path, instanceId: null, projectName: p.name });
+        }
+        for (const s of this.registry.sessions) {
+          const status = classifyNativeShareSessionStatus(s, this.sessions.liveEntry(s.tabId)?.kind);
+          sessions.push({
+            tabId: s.tabId,
+            projectCwd: s.projectCwd,
+            instanceId: null,
+            projectName: localNameByCwd.get(s.projectCwd) ?? s.projectCwd,
+            title: this.resolveShareSession(s.tabId)?.title ?? s.tabId,
+            eligible: status !== "ineligible",
+          });
+        }
+        for (const inst of this.remoteInstances.summaries()) {
+          if (inst.status !== "joined") continue;
+          for (const g of inst.projects) {
+            projects.push({
+              projectCwd: g.project.path,
+              instanceId: inst.id,
+              projectName: g.project.name,
+            });
+            for (const s of g.sessions) {
+              const status = classifyNativeShareSessionStatus(
+                s,
+                s.live === "live" ? "rpc-ui" : undefined,
+              );
+              sessions.push({
+                tabId: s.tabId,
+                projectCwd: g.project.path,
+                instanceId: inst.id,
+                projectName: g.project.name,
+                title: s.title,
+                eligible: status !== "ineligible",
+              });
+            }
+          }
+        }
+        return { projects, sessions };
+      },
       disconnectGuest: (guestId, reason) => this.remote.disconnectGuest(guestId, reason),
       disconnectAllGuests: (reason) => this.remote.disconnectAllGuests(reason),
+      disconnectMember: (personId, reason) => this.remote.disconnectMember(personId, reason),
+      refreshMemberAuth: (personId, resolveForDevice) =>
+        this.remote.refreshMemberAuth(personId, resolveForDevice),
       refreshGuestRole: (guestId, role) => this.remote.refreshGuestRole(guestId, role),
       detachGuestLink: (guestId) => this.remote.detachGuestLink(guestId),
       storeFile: path.join(path.dirname(registryFile), "native-shares.json"),
@@ -1256,6 +1312,8 @@ export class MainBackend {
         this.sendToRenderers(CH.onNativeShareState, [tabs]),
       publishProjectsState: (projects: NativeShareProjectSummary[]) =>
         this.sendToRenderers(CH.onNativeShareProjectsState, [projects]),
+      publishPeopleState: (peopleState) =>
+        this.sendToRenderers(CH.onSharePeopleState, [peopleState]),
       publishPresence: (tabId: string, guests: NativeSharePresenceEntry[]) =>
         this.send(CH.onNativeSharePresence, tabId, guests),
       publishChat: (tabId: string, message: NativeShareChatMessage) =>
@@ -3656,13 +3714,42 @@ export class MainBackend {
         [CH.nativeShareStopProject]: (projectCwd: string, instanceId: string | null) =>
           this.nativeShare.stopProjectShare(projectCwd, instanceId),
         [CH.nativeShareListProjects]: () => this.nativeShare.listProjects(),
+        [CH.sharePeopleGetState]: () => this.nativeShare.getPeopleState(),
+        [CH.sharePeopleSetApprovalDefault]: (requireApproval: boolean) =>
+          this.nativeShare.setRequireApprovalByDefault(requireApproval),
+        [CH.sharePeopleCreatePerson]: (input) => this.nativeShare.createPerson(input),
+        [CH.sharePeopleUpdatePerson]: (personId, patch) =>
+          this.nativeShare.updatePerson(personId, patch),
+        [CH.sharePeopleDeletePerson]: (personId) => this.nativeShare.deletePerson(personId),
+        [CH.sharePeopleSuspendPerson]: (personId) => this.nativeShare.suspendPerson(personId),
+        [CH.sharePeopleRestorePerson]: (personId) => this.nativeShare.restorePerson(personId),
+        [CH.sharePeopleRevokePersonAccess]: (personId) =>
+          this.nativeShare.revokePersonAccess(personId),
+        [CH.sharePeopleRotateCredentials]: (personId) =>
+          this.nativeShare.rotatePersonCredentials(personId),
+        [CH.sharePeopleIssueInvite]: (personId, options) =>
+          this.nativeShare.issuePersonInvite(personId, options),
+        [CH.sharePeopleRevokeInvite]: (personId) => this.nativeShare.revokePersonInvite(personId),
+        [CH.sharePeopleApproveDevice]: (personId, deviceId) =>
+          this.nativeShare.approveMemberDevice(personId, deviceId),
+        [CH.sharePeopleDenyDevice]: (personId, deviceId) =>
+          this.nativeShare.denyMemberDevice(personId, deviceId),
+        [CH.sharePeopleRevokeDevice]: (personId, deviceId) =>
+          this.nativeShare.revokeMemberDevice(personId, deviceId),
+        [CH.sharePeopleSetPersonGrants]: (personId, grants) =>
+          this.nativeShare.setPersonGrants(personId, grants),
+        [CH.sharePeopleCreateGroup]: (input) => this.nativeShare.createGroup(input),
+        [CH.sharePeopleUpdateGroup]: (groupId, patch) =>
+          this.nativeShare.updateGroup(groupId, patch),
+        [CH.sharePeopleDeleteGroup]: (groupId) => this.nativeShare.deleteGroup(groupId),
+        [CH.sharePeopleSetGroupMembers]: (groupId, memberPersonIds) =>
+          this.nativeShare.setGroupMembers(groupId, memberPersonIds),
+        [CH.sharePeopleSetGroupGrants]: (groupId, grants) =>
+          this.nativeShare.setGroupGrants(groupId, grants),
         [CH.nativeShareSendChat]: (tabId: string, text: string) => {
           const auth = currentRemoteAuth();
           if (auth?.kind === "guest") {
-            if (
-              auth.role !== "participant" ||
-              !guestCanAccessTab(auth, tabId, this.nativeShare.isEligibleSession)
-            ) {
+            if (!guestCanParticipateTab(auth, tabId, this.nativeShare.isEligibleSession)) {
               throw new Error("Forbidden");
             }
             return this.nativeShare.appendChatMessage(
@@ -3683,8 +3770,7 @@ export class MainBackend {
           const auth = currentRemoteAuth();
           if (
             auth?.kind !== "guest" ||
-            auth.role !== "participant" ||
-            !guestCanAccessTab(auth, tabId, this.nativeShare.isEligibleSession)
+            !guestCanParticipateTab(auth, tabId, this.nativeShare.isEligibleSession)
           ) {
             throw new Error("Forbidden");
           }
@@ -3931,6 +4017,66 @@ export class MainBackend {
           },
           [CH.nativeShareList]: () => {
             throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleGetState]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleSetApprovalDefault]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleCreatePerson]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleUpdatePerson]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleDeletePerson]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleSuspendPerson]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleRestorePerson]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleRevokePersonAccess]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleRotateCredentials]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleIssueInvite]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleRevokeInvite]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleApproveDevice]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleDenyDevice]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleRevokeDevice]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleSetPersonGrants]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleCreateGroup]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleUpdateGroup]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleDeleteGroup]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleSetGroupMembers]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
+          },
+          [CH.sharePeopleSetGroupGrants]: () => {
+            throw new Error("People and access can only be managed in the desktop app.");
           },
         } : {}),
       },

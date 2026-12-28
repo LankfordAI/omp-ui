@@ -10,17 +10,23 @@
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import {
+  MEMBER_INVITE_DEFAULT_TTL_MS,
+  MEMBER_INVITE_MAX_TTL_MS,
+  MEMBER_SESSION_COOKIE_MAX_AGE_MS,
   NATIVE_SHARE_DEFAULT_TTL_MS,
+  NATIVE_SHARE_INVITE_PATH_PREFIX,
   NATIVE_SHARE_MAX_CHAT_CHARS,
   NATIVE_SHARE_MAX_CHAT_MESSAGES,
   NATIVE_SHARE_MAX_GUESTS_PER_TAB,
   NATIVE_SHARE_MAX_LINKS_PER_TAB,
   NATIVE_SHARE_MAX_RECORDS_PER_SHARE,
   NATIVE_SHARE_MAX_TTL_MS,
+  NATIVE_SHARE_MEMBER_TOKEN_PREFIX,
   NATIVE_SHARE_MIN_TTL_MS,
   NATIVE_SHARE_PATH_PREFIX,
   NATIVE_SHARE_TOKEN_PREFIX,
   formatChatDigest,
+  parseGuestDisplayName,
   parseShareLabel,
   parseShareMaxUses,
   resolveShareOriginFromState,
@@ -40,6 +46,37 @@ import {
   type NativeShareScopeKind,
   type NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
+import {
+  normalizeShareCapabilities,
+  normalizeShareSessionRestriction,
+  resolvePersonEffectiveAccess,
+  type MemberCredentialType,
+  type ShareAccessCatalog,
+  type ShareGrantsPatch,
+  type ShareGroupCreateInput,
+  type ShareGroupSummary,
+  type ShareGroupUpdateInput,
+  type ShareMemberDeviceSummary,
+  type ShareMemberInviteSummary,
+  type SharePeopleSnapshot,
+  type SharePersonCreateInput,
+  type SharePersonIssueInviteOptions,
+  type SharePersonPresenceState,
+  type SharePersonStatus,
+  type SharePersonSummary,
+  type SharePersonUpdateInput,
+  type ShareProjectGrant,
+  type ShareRolePreset,
+  type ShareSessionGrant,
+  type ShareSessionRestrictionEntry,
+} from "@omp-ui/core/share-people";
+import {
+  resolveWebAuthnRpId,
+  verifyWebAuthnAssertion,
+  verifyWebAuthnRegistration,
+  WebAuthnChallengeStore,
+  type WebAuthnAlgorithm,
+} from "@omp-ui/server/webauthn";
 import { NativeShareQueueLedger } from "@omp-ui/core/native-share-queue";
 import {
   clearAllGuestUploads,
@@ -57,8 +94,13 @@ import {
   loadNativeShares,
   saveNativeShares,
   type NativeSharesFile,
+  type PersistedMemberDevice,
+  type PersistedMemberInvite,
+  type PersistedMemberPasskey,
   type PersistedNativeShareGuest,
   type PersistedNativeShareLink,
+  type PersistedShareGroup,
+  type PersistedSharePerson,
 } from "./native-share-store";
 
 /** Secret bytes per invite and per guest token (256 random bits, base64url). */
@@ -194,6 +236,58 @@ export interface NativeShareManagerDeps {
   publishQueueOwners?: (tabId: string, owners: NativeShareQueueOwners) => void;
   /** Optional path to `native-shares.json` for atomic 0600 persistence. */
   storeFile?: string;
+  /** Catalog of all local + joined remote projects and eligible sessions for member effective access. */
+  listAllEligibleCatalog?: () => ShareAccessCatalog;
+  /** Disconnects every WS belonging to `personId` across all devices. */
+  disconnectMember?: (personId: string, reason?: string) => void;
+  /** Recomputes live WS auth for every socket of `personId` and pushes fresh projected state. */
+  refreshMemberAuth?: (
+    personId: string,
+    resolveForDevice: (deviceId: string) => NativeShareGuestAuth | null,
+  ) => void;
+  /** Publishes owner-only People & Groups state snapshot to desktop renderers. */
+  publishPeopleState?: (state: SharePeopleSnapshot) => void;
+}
+
+interface PendingApprovalRecord {
+  requestId: string;
+  personId: string;
+  deviceId: string;
+  label: string;
+  credentialType: MemberCredentialType;
+  passkey?: PersistedMemberPasskey;
+  userAgent: string;
+  remoteAddress: string;
+  verificationCode: string;
+  pollSecretHashHex: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  decision: "pending" | "approved" | "denied";
+  /** One-time claimable token minted when the owner clicks Approve. */
+  approvedToken?: string;
+  approvedMaxAgeSeconds?: number;
+}
+
+type WebAuthnChallengeMeta =
+  | { kind: "enroll"; inviteId: string; personId: string; origin: string; rpId: string }
+  | { kind: "signin"; origin: string; rpId: string };
+
+const MEMBER_INVITE_SECRET_PREFIX = "ompui_enr_";
+const PENDING_APPROVAL_TTL_MS = 10 * 60 * 1000;
+
+function memberGuestId(personId: string, deviceId: string): string {
+  return `mbr:${personId}:${deviceId}`;
+}
+
+function generateVerificationCode(): string {
+  // 6 unambiguous uppercase alphanumeric characters
+  const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const bytes = randomBytes(6);
+  let out = "";
+  for (let i = 0; i < 6; i++) {
+    out += alphabet[bytes[i]! % alphabet.length];
+  }
+  return out;
 }
 
 export class NativeShareManager {
@@ -223,6 +317,21 @@ export class NativeShareManager {
   #expiryTimer: ReturnType<typeof setTimeout> | null = null;
   /** True when initial load hit a non-ENOENT I/O read error; prevents clobbering an unreadable file. */
   #loadUnreadable = false;
+
+  // ── Named Membership & Groups state ─────────────────────────────────────
+  readonly #people = new Map<string, PersistedSharePerson>();
+  readonly #groups = new Map<string, PersistedShareGroup>();
+  readonly #memberSessionTokens = new Map<string, { personId: string; deviceId: string }>();
+  readonly #passkeyCredentials = new Map<string, { personId: string; deviceId: string }>();
+  readonly #inviteIndex = new Map<string, string>(); // inviteId -> personId
+  readonly #liveInviteSecrets = new Map<string, string>(); // inviteId -> raw secret (RAM-only)
+  readonly #pendingApprovals = new Map<string, PendingApprovalRecord>(); // requestId -> record
+  readonly #connectedMemberDevices = new Map<string, { personId: string; deviceId: string; viewedTabId: string | null }>();
+  readonly #webauthnChallenges = new WebAuthnChallengeStore<WebAuthnChallengeMeta>({
+    now: () => this.now(),
+  });
+  #requireApprovalByDefault = false;
+  #memberAuthVersion = 1;
 
   constructor(private readonly deps: NativeShareManagerDeps) {
     if (deps.storeFile) {
@@ -275,6 +384,30 @@ export class NativeShareManager {
       });
       this.#tokens.set(g.tokenHashHex, g.guestId);
     }
+    this.#requireApprovalByDefault = loaded.requireApprovalByDefault === true;
+    for (const p of loaded.people ?? []) {
+      this.#people.set(p.personId, p);
+      if (p.activeInvite) {
+        this.#inviteIndex.set(p.activeInvite.inviteId, p.personId);
+      }
+      for (const d of p.devices) {
+        if (d.status === "active" && d.credentialEpoch === p.credentialEpoch) {
+          this.#memberSessionTokens.set(d.sessionTokenHashHex, {
+            personId: p.personId,
+            deviceId: d.deviceId,
+          });
+          if (d.passkey) {
+            this.#passkeyCredentials.set(d.passkey.credentialId, {
+              personId: p.personId,
+              deviceId: d.deviceId,
+            });
+          }
+        }
+      }
+    }
+    for (const g of loaded.groups ?? []) {
+      this.#groups.set(g.groupId, g);
+    }
     this.#scheduleExpiryTimer();
   }
 
@@ -322,7 +455,14 @@ export class NativeShareManager {
         expiresAtMs: g.expiresAtMs,
       });
     }
-    const data: NativeSharesFile = { schemaVersion: 2, links, guests };
+    const data: NativeSharesFile = {
+      schemaVersion: 3,
+      links,
+      guests,
+      requireApprovalByDefault: this.#requireApprovalByDefault,
+      people: Array.from(this.#people.values()),
+      groups: Array.from(this.#groups.values()),
+    };
     try {
       saveNativeShares(file, data);
       this.#loadUnreadable = false;
@@ -437,9 +577,22 @@ export class NativeShareManager {
     return out;
   }
 
-  /** implements NativeShareAuth.isGuestActive — re-checks guest expiry, record, and live eligibility. */
+  #isMemberActive(personId: string | undefined, deviceId: string | undefined): boolean {
+    if (!personId || !deviceId) return false;
+    const person = this.#people.get(personId);
+    if (!person || person.status !== "active") return false;
+    const now = this.now();
+    if (person.expiresAtMs !== null && person.expiresAtMs <= now) return false;
+    const device = person.devices.find((d) => d.deviceId === deviceId);
+    return device !== undefined && device.status === "active" && device.credentialEpoch === person.credentialEpoch;
+  }
+
+  /** implements NativeShareAuth.isGuestActive — re-checks guest/member expiry, record, and live eligibility. */
   isGuestActive(auth: NativeShareGuestAuth): boolean {
     if (!this.enabled()) return false;
+    if (auth.scopeKind === "member") {
+      return this.#isMemberActive(auth.personId, auth.deviceId);
+    }
     const guest = this.#guests.get(auth.guestId);
     if (guest === undefined) return false;
     if (guest.scopeKind === "tab" && guest.tabId !== auth.tabId) return false;
@@ -449,6 +602,9 @@ export class NativeShareManager {
   /** implements NativeShareAuth.isGuestSocketAllowed — true when active OR paused/hibernated. */
   isGuestSocketAllowed(auth: NativeShareGuestAuth): boolean {
     if (!this.enabled()) return false;
+    if (auth.scopeKind === "member") {
+      return this.#isMemberActive(auth.personId, auth.deviceId);
+    }
     const guest = this.#guests.get(auth.guestId);
     if (guest === undefined) return false;
     if (guest.scopeKind === "tab" && guest.tabId !== auth.tabId) return false;
@@ -458,6 +614,11 @@ export class NativeShareManager {
   /** implements NativeShareAuth.canConnectGuest — enforces per-scope connected guest cap on WS upgrade. */
   canConnectGuest(guestId: string): boolean {
     if (!this.enabled()) return false;
+    if (guestId.startsWith("mbr:")) {
+      const parts = guestId.split(":");
+      if (parts.length !== 3) return false;
+      return this.#isMemberActive(parts[1], parts[2]);
+    }
     const guest = this.#guests.get(guestId);
     if (guest === undefined || !this.#isGuestSocketPermitted(guest)) return false;
     if (guest.connected) return true;
@@ -622,8 +783,17 @@ export class NativeShareManager {
     return resolved?.status === "active" ? resolved.auth : null;
   }
 
-  /** Tracks which tab a project-scoped guest is currently viewing (for per-tab presence). */
+  /** Tracks which tab a project-scoped guest or named member is currently viewing (for per-tab presence). */
   setGuestViewedTab(guestId: string, tabId: string): void {
+    const memberConn = this.#connectedMemberDevices.get(guestId);
+    if (memberConn !== undefined) {
+      if (memberConn.viewedTabId === tabId) return;
+      const prev = memberConn.viewedTabId;
+      memberConn.viewedTabId = tabId;
+      if (prev) this.publishTabPresence(prev);
+      this.publishTabPresence(tabId);
+      return;
+    }
     const guest = this.#guests.get(guestId);
     if (guest === undefined || guest.scopeKind !== "project") return;
     if (guest.viewedTabId === tabId) return;
@@ -635,6 +805,22 @@ export class NativeShareManager {
 
   /** implements NativeShareAuth.onGuestConnected */
   onGuestConnected(guestId: string): void {
+    if (guestId.startsWith("mbr:")) {
+      const parts = guestId.split(":");
+      if (parts.length === 3) {
+        const personId = parts[1]!;
+        const deviceId = parts[2]!;
+        const existing = this.#connectedMemberDevices.get(guestId);
+        if (!existing) {
+          this.#connectedMemberDevices.set(guestId, { personId, deviceId, viewedTabId: null });
+        }
+        const person = this.#people.get(personId);
+        const device = person?.devices.find((d) => d.deviceId === deviceId);
+        if (device) device.lastSeenAtMs = this.now();
+        this.publishPeopleState();
+      }
+      return;
+    }
     const guest = this.#guests.get(guestId);
     if (guest === undefined) return;
     guest.connected = true;
@@ -643,6 +829,15 @@ export class NativeShareManager {
 
   /** implements NativeShareAuth.onGuestDisconnected */
   onGuestDisconnected(guestId: string): void {
+    if (guestId.startsWith("mbr:")) {
+      const conn = this.#connectedMemberDevices.get(guestId);
+      this.#connectedMemberDevices.delete(guestId);
+      if (conn?.viewedTabId) {
+        this.publishTabPresence(conn.viewedTabId);
+      }
+      this.publishPeopleState();
+      return;
+    }
     const guest = this.#guests.get(guestId);
     if (guest === undefined) return;
     guest.connected = false;
@@ -1268,9 +1463,13 @@ export class NativeShareManager {
     this.#liveSecrets.clear();
     this.#guests.clear();
     this.#tokens.clear();
+    this.#connectedMemberDevices.clear();
+    this.#pendingApprovals.clear();
+    this.#webauthnChallenges.clear();
     this.#persist(true);
     this.deps.disconnectAllGuests("sharing-disabled");
     if (hadAny) this.publishAll();
+    this.publishPeopleState();
   }
 
   /** Re-evaluates all tabs and projects against live/dormant/ineligible status and approval posture. */
@@ -1595,11 +1794,1087 @@ export class NativeShareManager {
         guestId: guest.guestId,
         displayName: guest.displayName,
         role: guest.role,
+        principalKind: "guest",
+      });
+    }
+    // Deduplicate connected member devices by personId
+    const seenPersons = new Set<string>();
+    const catalog = this.#catalog();
+    const allGroups = Array.from(this.#groups.values());
+    for (const [gId, conn] of this.#connectedMemberDevices) {
+      if (conn.viewedTabId !== tabId || seenPersons.has(conn.personId)) continue;
+      const person = this.#people.get(conn.personId);
+      if (!person || person.status !== "active") continue;
+      if (person.expiresAtMs !== null && person.expiresAtMs <= now) continue;
+      const { snapshot } = resolvePersonEffectiveAccess(person, allGroups, catalog, now);
+      const sessionInfo = this.deps.sessionEligibility(tabId);
+      const override = Object.prototype.hasOwnProperty.call(snapshot.sessionOverrides, tabId)
+        ? snapshot.sessionOverrides[tabId]!.capabilities
+        : sessionInfo?.projectKey
+          ? (snapshot.projects[sessionInfo.projectKey]?.capabilities ?? [])
+          : [];
+      if (!override.includes("view")) continue;
+      seenPersons.add(conn.personId);
+      entries.push({
+        guestId: gId,
+        displayName: person.displayName,
+        role: override.includes("participate") ? "participant" : "viewer",
+        principalKind: "member",
+        personId: person.personId,
       });
     }
     if (entries.length > 0) this.#publishedPresenceTabs.add(tabId);
     else this.#publishedPresenceTabs.delete(tabId);
     this.deps.publishPresence(tabId, entries);
+  }
+
+  // ── Named Membership & Groups implementation ────────────────────────────
+
+  hostLabel(): string {
+    return this.deps.hostLabel();
+  }
+
+  #catalog(): ShareAccessCatalog {
+    return this.deps.listAllEligibleCatalog?.() ?? { projects: [], sessions: [] };
+  }
+
+  #buildMemberAuth(person: PersistedSharePerson, device: PersistedMemberDevice, tokenHashHex: string): NativeShareGuestAuth | null {
+    const now = this.now();
+    if (!this.deps.enabled()) return null;
+    if (person.status !== "active") return null;
+    if (person.expiresAtMs !== null && person.expiresAtMs <= now) return null;
+    if (device.status !== "active" || device.credentialEpoch !== person.credentialEpoch) return null;
+
+    const { snapshot } = resolvePersonEffectiveAccess(
+      person,
+      Array.from(this.#groups.values()),
+      this.#catalog(),
+      now,
+    );
+    const hasAnyParticipate =
+      Object.values(snapshot.projects).some((p) => p.capabilities.includes("participate")) ||
+      Object.values(snapshot.sessionOverrides).some((s) => s.capabilities.includes("participate"));
+
+    return {
+      kind: "guest",
+      guestId: memberGuestId(person.personId, device.deviceId),
+      shareId: null,
+      scopeKind: "member",
+      principalKind: "member",
+      personId: person.personId,
+      deviceId: device.deviceId,
+      tabId: "",
+      role: hasAnyParticipate ? "participant" : "viewer",
+      displayName: person.displayName,
+      hostLabel: this.deps.hostLabel(),
+      credentialDigest: tokenHashHex,
+      memberScope: snapshot,
+      authVersion: this.#memberAuthVersion,
+    };
+  }
+
+  #buildPersonSummary(person: PersistedSharePerson): SharePersonSummary {
+    const now = this.now();
+    const allGroups = Array.from(this.#groups.values());
+    const { report } = resolvePersonEffectiveAccess(person, allGroups, this.#catalog(), now);
+    const groupIds = allGroups
+      .filter((g) => g.memberPersonIds.includes(person.personId))
+      .map((g) => g.groupId);
+
+    const origin = this.deps.resolveShareOrigin(this.deps.remoteState());
+    let activeInvite: ShareMemberInviteSummary | null = null;
+    if (person.activeInvite && person.activeInvite.expiresAtMs > now) {
+      const liveSecret = this.#liveInviteSecrets.get(person.activeInvite.inviteId);
+      const url =
+        origin && liveSecret
+          ? `${origin}${NATIVE_SHARE_INVITE_PATH_PREFIX}${encodeURIComponent(person.activeInvite.inviteId)}#${liveSecret}`
+          : null;
+      activeInvite = {
+        inviteId: person.activeInvite.inviteId,
+        url,
+        createdAtMs: person.activeInvite.createdAtMs,
+        expiresAtMs: person.activeInvite.expiresAtMs,
+        requireApproval: person.activeInvite.requireApproval,
+        reissueCount: person.activeInvite.reissueCount,
+      };
+    }
+
+    const devices: ShareMemberDeviceSummary[] = person.devices.map((d) => ({
+      deviceId: d.deviceId,
+      label: d.label,
+      credentialType: d.credentialType,
+      status: d.status,
+      createdAtMs: d.createdAtMs,
+      lastSeenAtMs: d.lastSeenAtMs,
+      connected: this.#connectedMemberDevices.has(memberGuestId(person.personId, d.deviceId)),
+      userAgent: d.userAgent,
+      remoteAddress: d.remoteAddress,
+    }));
+
+    const pendingDevices: ShareMemberDeviceSummary[] = [];
+    for (const pending of this.#pendingApprovals.values()) {
+      if (pending.personId !== person.personId || pending.decision !== "pending" || pending.expiresAtMs <= now) {
+        continue;
+      }
+      pendingDevices.push({
+        deviceId: pending.deviceId,
+        label: pending.label,
+        credentialType: pending.credentialType,
+        status: "pending_approval",
+        createdAtMs: pending.createdAtMs,
+        lastSeenAtMs: pending.createdAtMs,
+        connected: false,
+        userAgent: pending.userAgent,
+        remoteAddress: pending.remoteAddress,
+        verificationCode: pending.verificationCode,
+        approvalExpiresAtMs: pending.expiresAtMs,
+      });
+    }
+
+    let presenceState: SharePersonPresenceState;
+    if (person.status === "suspended") {
+      presenceState = "suspended";
+    } else if (person.expiresAtMs !== null && person.expiresAtMs <= now) {
+      presenceState = "expired";
+    } else if (devices.some((d) => d.connected)) {
+      presenceState = "online";
+    } else if (devices.length === 0 && activeInvite !== null) {
+      presenceState = "invited";
+    } else {
+      presenceState = "offline";
+    }
+
+    return {
+      personId: person.personId,
+      displayName: person.displayName,
+      note: person.note,
+      status: person.status,
+      presenceState,
+      defaultPreset: person.defaultPreset,
+      expiresAtMs: person.expiresAtMs,
+      credentialEpoch: person.credentialEpoch,
+      createdAtMs: person.createdAtMs,
+      updatedAtMs: person.updatedAtMs,
+      groupIds,
+      projectGrants: person.projectGrants.map((g) => ({ ...g, capabilities: [...g.capabilities] })),
+      sessionGrants: person.sessionGrants.map((g) => ({ ...g, capabilities: [...g.capabilities] })),
+      sessionRestrictions: person.sessionRestrictions.map((r) => ({ ...r })),
+      activeInvite,
+      devices,
+      pendingDevices,
+      effectiveAccess: report,
+    };
+  }
+
+  #buildGroupSummary(group: PersistedShareGroup): ShareGroupSummary {
+    return {
+      groupId: group.groupId,
+      name: group.name,
+      description: group.description,
+      memberPersonIds: [...group.memberPersonIds],
+      projectGrants: group.projectGrants.map((g) => ({ ...g, capabilities: [...g.capabilities] })),
+      sessionGrants: group.sessionGrants.map((g) => ({ ...g, capabilities: [...g.capabilities] })),
+      sessionRestrictions: group.sessionRestrictions.map((r) => ({ ...r })),
+      createdAtMs: group.createdAtMs,
+      updatedAtMs: group.updatedAtMs,
+    };
+  }
+
+  getPeopleState(): SharePeopleSnapshot {
+    const people = Array.from(this.#people.values())
+      .map((p) => this.#buildPersonSummary(p))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+    const groups = Array.from(this.#groups.values())
+      .map((g) => this.#buildGroupSummary(g))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const pendingApprovalCount = people.reduce((sum, p) => sum + p.pendingDevices.length, 0);
+    return {
+      enabled: this.deps.enabled(),
+      requireApprovalByDefault: this.#requireApprovalByDefault,
+      people,
+      groups,
+      pendingApprovalCount,
+    };
+  }
+
+  publishPeopleState(): void {
+    this.deps.publishPeopleState?.(this.getPeopleState());
+  }
+
+  #syncMemberSockets(personIds: Iterable<string>): void {
+    this.#memberAuthVersion += 1;
+    for (const personId of personIds) {
+      const person = this.#people.get(personId);
+      if (!person || person.status !== "active" || (person.expiresAtMs !== null && person.expiresAtMs <= this.now())) {
+        this.deps.disconnectMember?.(personId, "member-revoked");
+        continue;
+      }
+      this.deps.refreshMemberAuth?.(personId, (deviceId) => {
+        const device = person.devices.find((d) => d.deviceId === deviceId);
+        if (!device) return null;
+        return this.#buildMemberAuth(person, device, device.sessionTokenHashHex);
+      });
+    }
+  }
+
+  refreshAllMembers(): void {
+    if (this.#people.size === 0) return;
+    this.#syncMemberSockets(this.#people.keys());
+  }
+
+  async #pinWriteApprovalForGrants(grants: ShareGrantsPatch): Promise<void> {
+    const tabIds = new Set<string>();
+    for (const pg of grants.projectGrants) {
+      if (!pg.capabilities.includes("participate")) continue;
+      const info = this.deps.resolveProject?.(pg.projectCwd, pg.instanceId);
+      if (info) {
+        for (const tabId of info.liveEligibleTabIds) tabIds.add(tabId);
+      }
+    }
+    for (const sg of grants.sessionGrants) {
+      if (sg.capabilities.includes("participate")) tabIds.add(sg.tabId);
+    }
+    for (const tabId of tabIds) {
+      if (this.deps.needsWriteApprovalPin(tabId)) {
+        await this.deps.pinWriteApproval(tabId).catch(() => {});
+      }
+    }
+  }
+
+  setRequireApprovalByDefault(requireApproval: boolean): SharePeopleSnapshot {
+    this.#requireApprovalByDefault = Boolean(requireApproval);
+    this.#persist();
+    const state = this.getPeopleState();
+    this.deps.publishPeopleState?.(state);
+    return state;
+  }
+
+  async createPerson(input: SharePersonCreateInput): Promise<SharePersonSummary> {
+    const displayName = parseGuestDisplayName(input.displayName);
+    if (!displayName) throw new Error("Invalid display name");
+    const now = this.now();
+    const personId = `per_${randomBytes(16).toString("hex")}`;
+    const projectGrants = (input.projectGrants ?? []).map((g) => ({
+      ...g,
+      grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
+      capabilities: normalizeShareCapabilities(g.capabilities),
+    })).filter((g) => g.capabilities.length > 0);
+    const sessionGrants = (input.sessionGrants ?? []).map((g) => ({
+      ...g,
+      grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
+      capabilities: normalizeShareCapabilities(g.capabilities),
+    })).filter((g) => g.capabilities.length > 0);
+    const sessionRestrictions = (input.sessionRestrictions ?? []).map((r) => ({
+      ...r,
+      restrictionId: r.restrictionId || `rs_${randomUUID().slice(0, 8)}`,
+      restriction: normalizeShareSessionRestriction(r.restriction),
+    }));
+
+    const person: PersistedSharePerson = {
+      personId,
+      displayName,
+      note: (input.note ?? "").slice(0, 256),
+      status: "active",
+      defaultPreset: input.defaultPreset ?? "viewer",
+      expiresAtMs: input.expiresAtMs ?? null,
+      credentialEpoch: 1,
+      projectGrants,
+      sessionGrants,
+      sessionRestrictions,
+      activeInvite: null,
+      devices: [],
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    this.#people.set(personId, person);
+
+    for (const groupId of input.groupIds ?? []) {
+      const group = this.#groups.get(groupId);
+      if (group && !group.memberPersonIds.includes(personId)) {
+        group.memberPersonIds.push(personId);
+        group.updatedAtMs = now;
+      }
+    }
+
+    await this.#pinWriteApprovalForGrants({ projectGrants, sessionGrants, sessionRestrictions });
+    this.#persist();
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  updatePerson(personId: string, patch: SharePersonUpdateInput): SharePersonSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    if (patch.displayName !== undefined) {
+      const parsed = parseGuestDisplayName(patch.displayName);
+      if (!parsed) throw new Error("Invalid display name");
+      person.displayName = parsed;
+    }
+    if (patch.note !== undefined) person.note = patch.note.slice(0, 256);
+    if (patch.defaultPreset !== undefined) person.defaultPreset = patch.defaultPreset;
+    if (patch.expiresAtMs !== undefined) person.expiresAtMs = patch.expiresAtMs;
+    person.updatedAtMs = this.now();
+    this.#persist();
+    this.#syncMemberSockets([personId]);
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  deletePerson(personId: string): void {
+    const person = this.#people.get(personId);
+    if (!person) return;
+    if (person.activeInvite) {
+      this.#inviteIndex.delete(person.activeInvite.inviteId);
+      this.#liveInviteSecrets.delete(person.activeInvite.inviteId);
+    }
+    for (const d of person.devices) {
+      this.#memberSessionTokens.delete(d.sessionTokenHashHex);
+      if (d.passkey) this.#passkeyCredentials.delete(d.passkey.credentialId);
+      this.#connectedMemberDevices.delete(memberGuestId(personId, d.deviceId));
+    }
+    for (const [reqId, pending] of this.#pendingApprovals) {
+      if (pending.personId === personId) this.#pendingApprovals.delete(reqId);
+    }
+    for (const group of this.#groups.values()) {
+      const idx = group.memberPersonIds.indexOf(personId);
+      if (idx >= 0) {
+        group.memberPersonIds.splice(idx, 1);
+        group.updatedAtMs = this.now();
+      }
+    }
+    this.#people.delete(personId);
+    this.#persist();
+    this.deps.disconnectMember?.(personId, "member-revoked");
+    this.publishPeopleState();
+  }
+
+  suspendPerson(personId: string): SharePersonSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    person.status = "suspended";
+    person.updatedAtMs = this.now();
+    this.#persist();
+    this.deps.disconnectMember?.(personId, "member-suspended");
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  restorePerson(personId: string): SharePersonSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    person.status = "active";
+    person.updatedAtMs = this.now();
+    this.#persist();
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  revokePersonAccess(personId: string): SharePersonSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    person.projectGrants = [];
+    person.sessionGrants = [];
+    person.sessionRestrictions = [];
+    for (const group of this.#groups.values()) {
+      const idx = group.memberPersonIds.indexOf(personId);
+      if (idx >= 0) {
+        group.memberPersonIds.splice(idx, 1);
+        group.updatedAtMs = this.now();
+      }
+    }
+    this.#revokeAllPersonCredentials(person);
+    person.updatedAtMs = this.now();
+    this.#persist();
+    this.deps.disconnectMember?.(personId, "member-revoked");
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  #revokeAllPersonCredentials(person: PersistedSharePerson): void {
+    person.credentialEpoch += 1;
+    if (person.activeInvite) {
+      this.#inviteIndex.delete(person.activeInvite.inviteId);
+      this.#liveInviteSecrets.delete(person.activeInvite.inviteId);
+      person.activeInvite = null;
+    }
+    for (const d of person.devices) {
+      this.#memberSessionTokens.delete(d.sessionTokenHashHex);
+      if (d.passkey) this.#passkeyCredentials.delete(d.passkey.credentialId);
+      this.#connectedMemberDevices.delete(memberGuestId(person.personId, d.deviceId));
+    }
+    person.devices = [];
+    for (const [reqId, pending] of this.#pendingApprovals) {
+      if (pending.personId === person.personId) this.#pendingApprovals.delete(reqId);
+    }
+  }
+
+  rotatePersonCredentials(personId: string): SharePersonSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    this.#revokeAllPersonCredentials(person);
+    person.updatedAtMs = this.now();
+    this.#persist();
+    this.deps.disconnectMember?.(personId, "member-credentials-rotated");
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  issuePersonInvite(
+    personId: string,
+    options?: SharePersonIssueInviteOptions,
+  ): ShareMemberInviteSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    const now = this.now();
+    const rawTtl = options?.ttlMs ?? MEMBER_INVITE_DEFAULT_TTL_MS;
+    const ttlMs = Math.max(NATIVE_SHARE_MIN_TTL_MS, Math.min(MEMBER_INVITE_MAX_TTL_MS, rawTtl));
+    const requireApproval = options?.requireApproval ?? this.#requireApprovalByDefault;
+    const prevCount = person.activeInvite ? person.activeInvite.reissueCount + 1 : 0;
+
+    if (person.activeInvite) {
+      this.#inviteIndex.delete(person.activeInvite.inviteId);
+      this.#liveInviteSecrets.delete(person.activeInvite.inviteId);
+    }
+
+    const inviteId = `inv_${randomBytes(12).toString("base64url")}`;
+    const secret = randomSecret(MEMBER_INVITE_SECRET_PREFIX);
+    const invite: PersistedMemberInvite = {
+      inviteId,
+      secretHashHex: digestHex(secret),
+      createdAtMs: now,
+      expiresAtMs: now + ttlMs,
+      requireApproval,
+      reissueCount: prevCount,
+    };
+    person.activeInvite = invite;
+    person.updatedAtMs = now;
+    this.#inviteIndex.set(inviteId, personId);
+    this.#liveInviteSecrets.set(inviteId, secret);
+    this.#persist();
+    this.publishPeopleState();
+
+    const origin = this.deps.resolveShareOrigin(this.deps.remoteState());
+    return {
+      inviteId,
+      url: origin
+        ? `${origin}${NATIVE_SHARE_INVITE_PATH_PREFIX}${encodeURIComponent(inviteId)}#${secret}`
+        : null,
+      createdAtMs: invite.createdAtMs,
+      expiresAtMs: invite.expiresAtMs,
+      requireApproval: invite.requireApproval,
+      reissueCount: invite.reissueCount,
+    };
+  }
+
+  revokePersonInvite(personId: string): void {
+    const person = this.#people.get(personId);
+    if (!person || !person.activeInvite) return;
+    this.#inviteIndex.delete(person.activeInvite.inviteId);
+    this.#liveInviteSecrets.delete(person.activeInvite.inviteId);
+    person.activeInvite = null;
+    person.updatedAtMs = this.now();
+    this.#persist();
+    this.publishPeopleState();
+  }
+
+  approveMemberDevice(personId: string, deviceId: string): SharePersonSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    let pending: PendingApprovalRecord | undefined;
+    for (const p of this.#pendingApprovals.values()) {
+      if (p.personId === personId && p.deviceId === deviceId && p.decision === "pending") {
+        pending = p;
+        break;
+      }
+    }
+    if (!pending) throw new Error("Pending approval not found");
+
+    const now = this.now();
+    const token = randomSecret(NATIVE_SHARE_MEMBER_TOKEN_PREFIX);
+    const tokenHashHex = digestHex(token);
+    const device: PersistedMemberDevice = {
+      deviceId: pending.deviceId,
+      label: pending.label,
+      credentialType: pending.credentialType,
+      status: "active",
+      credentialEpoch: person.credentialEpoch,
+      sessionTokenHashHex: tokenHashHex,
+      ...(pending.passkey ? { passkey: pending.passkey } : {}),
+      createdAtMs: pending.createdAtMs,
+      lastSeenAtMs: now,
+      userAgent: pending.userAgent,
+      remoteAddress: pending.remoteAddress,
+    };
+    person.devices.push(device);
+    person.updatedAtMs = now;
+    this.#memberSessionTokens.set(tokenHashHex, { personId, deviceId: device.deviceId });
+    if (device.passkey) {
+      this.#passkeyCredentials.set(device.passkey.credentialId, { personId, deviceId: device.deviceId });
+    }
+    pending.decision = "approved";
+    pending.approvedToken = token;
+    pending.approvedMaxAgeSeconds = this.#memberCookieMaxAgeSeconds(person, now);
+
+    this.#persist();
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  denyMemberDevice(personId: string, deviceId: string): SharePersonSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    for (const p of this.#pendingApprovals.values()) {
+      if (p.personId === personId && p.deviceId === deviceId && p.decision === "pending") {
+        p.decision = "denied";
+        break;
+      }
+    }
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  revokeMemberDevice(personId: string, deviceId: string): SharePersonSummary {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    const idx = person.devices.findIndex((d) => d.deviceId === deviceId);
+    if (idx >= 0) {
+      const [removed] = person.devices.splice(idx, 1);
+      if (removed) {
+        this.#memberSessionTokens.delete(removed.sessionTokenHashHex);
+        if (removed.passkey) this.#passkeyCredentials.delete(removed.passkey.credentialId);
+      }
+      const gId = memberGuestId(personId, deviceId);
+      this.#connectedMemberDevices.delete(gId);
+      person.updatedAtMs = this.now();
+      this.#persist();
+      this.deps.disconnectGuest(gId, "device-revoked");
+      this.publishPeopleState();
+    }
+    return this.#buildPersonSummary(person);
+  }
+
+  async setPersonGrants(personId: string, grants: ShareGrantsPatch): Promise<SharePersonSummary> {
+    const person = this.#people.get(personId);
+    if (!person) throw new Error("Person not found");
+    person.projectGrants = grants.projectGrants
+      .map((g) => ({
+        ...g,
+        grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
+        capabilities: normalizeShareCapabilities(g.capabilities),
+      }))
+      .filter((g) => g.capabilities.length > 0);
+    person.sessionGrants = grants.sessionGrants
+      .map((g) => ({
+        ...g,
+        grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
+        capabilities: normalizeShareCapabilities(g.capabilities),
+      }))
+      .filter((g) => g.capabilities.length > 0);
+    person.sessionRestrictions = grants.sessionRestrictions.map((r) => ({
+      ...r,
+      restrictionId: r.restrictionId || `rs_${randomUUID().slice(0, 8)}`,
+      restriction: normalizeShareSessionRestriction(r.restriction),
+    }));
+    person.updatedAtMs = this.now();
+    await this.#pinWriteApprovalForGrants({
+      projectGrants: person.projectGrants,
+      sessionGrants: person.sessionGrants,
+      sessionRestrictions: person.sessionRestrictions,
+    });
+    this.#persist();
+    this.#syncMemberSockets([personId]);
+    this.publishPeopleState();
+    return this.#buildPersonSummary(person);
+  }
+
+  async createGroup(input: ShareGroupCreateInput): Promise<ShareGroupSummary> {
+    const name = input.name.trim().slice(0, 64);
+    if (!name) throw new Error("Group name required");
+    const now = this.now();
+    const groupId = `grp_${randomBytes(12).toString("hex")}`;
+    const projectGrants = (input.projectGrants ?? [])
+      .map((g) => ({
+        ...g,
+        grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
+        capabilities: normalizeShareCapabilities(g.capabilities),
+      }))
+      .filter((g) => g.capabilities.length > 0);
+    const sessionGrants = (input.sessionGrants ?? [])
+      .map((g) => ({
+        ...g,
+        grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
+        capabilities: normalizeShareCapabilities(g.capabilities),
+      }))
+      .filter((g) => g.capabilities.length > 0);
+    const sessionRestrictions = (input.sessionRestrictions ?? []).map((r) => ({
+      ...r,
+      restrictionId: r.restrictionId || `rs_${randomUUID().slice(0, 8)}`,
+      restriction: normalizeShareSessionRestriction(r.restriction),
+    }));
+    const memberPersonIds = Array.from(
+      new Set((input.memberPersonIds ?? []).filter((id) => this.#people.has(id))),
+    );
+    const group: PersistedShareGroup = {
+      groupId,
+      name,
+      description: (input.description ?? "").slice(0, 256),
+      memberPersonIds,
+      projectGrants,
+      sessionGrants,
+      sessionRestrictions,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    this.#groups.set(groupId, group);
+    await this.#pinWriteApprovalForGrants({ projectGrants, sessionGrants, sessionRestrictions });
+    this.#persist();
+    this.#syncMemberSockets(memberPersonIds);
+    this.publishPeopleState();
+    return this.#buildGroupSummary(group);
+  }
+
+  updateGroup(groupId: string, patch: ShareGroupUpdateInput): ShareGroupSummary {
+    const group = this.#groups.get(groupId);
+    if (!group) throw new Error("Group not found");
+    if (patch.name !== undefined) {
+      const name = patch.name.trim().slice(0, 64);
+      if (!name) throw new Error("Group name required");
+      group.name = name;
+    }
+    if (patch.description !== undefined) group.description = patch.description.slice(0, 256);
+    group.updatedAtMs = this.now();
+    this.#persist();
+    this.publishPeopleState();
+    return this.#buildGroupSummary(group);
+  }
+
+  deleteGroup(groupId: string): void {
+    const group = this.#groups.get(groupId);
+    if (!group) return;
+    const affected = [...group.memberPersonIds];
+    this.#groups.delete(groupId);
+    this.#persist();
+    this.#syncMemberSockets(affected);
+    this.publishPeopleState();
+  }
+
+  async setGroupMembers(groupId: string, memberPersonIds: string[]): Promise<ShareGroupSummary> {
+    const group = this.#groups.get(groupId);
+    if (!group) throw new Error("Group not found");
+    const next = Array.from(new Set(memberPersonIds.filter((id) => this.#people.has(id))));
+    const affected = new Set([...group.memberPersonIds, ...next]);
+    group.memberPersonIds = next;
+    group.updatedAtMs = this.now();
+    await this.#pinWriteApprovalForGrants({
+      projectGrants: group.projectGrants,
+      sessionGrants: group.sessionGrants,
+      sessionRestrictions: group.sessionRestrictions,
+    });
+    this.#persist();
+    this.#syncMemberSockets(affected);
+    this.publishPeopleState();
+    return this.#buildGroupSummary(group);
+  }
+
+  async setGroupGrants(groupId: string, grants: ShareGrantsPatch): Promise<ShareGroupSummary> {
+    const group = this.#groups.get(groupId);
+    if (!group) throw new Error("Group not found");
+    group.projectGrants = grants.projectGrants
+      .map((g) => ({
+        ...g,
+        grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
+        capabilities: normalizeShareCapabilities(g.capabilities),
+      }))
+      .filter((g) => g.capabilities.length > 0);
+    group.sessionGrants = grants.sessionGrants
+      .map((g) => ({
+        ...g,
+        grantId: g.grantId || `gr_${randomUUID().slice(0, 8)}`,
+        capabilities: normalizeShareCapabilities(g.capabilities),
+      }))
+      .filter((g) => g.capabilities.length > 0);
+    group.sessionRestrictions = grants.sessionRestrictions.map((r) => ({
+      ...r,
+      restrictionId: r.restrictionId || `rs_${randomUUID().slice(0, 8)}`,
+      restriction: normalizeShareSessionRestriction(r.restriction),
+    }));
+    group.updatedAtMs = this.now();
+    await this.#pinWriteApprovalForGrants({
+      projectGrants: group.projectGrants,
+      sessionGrants: group.sessionGrants,
+      sessionRestrictions: group.sessionRestrictions,
+    });
+    this.#persist();
+    this.#syncMemberSockets(group.memberPersonIds);
+    this.publishPeopleState();
+    return this.#buildGroupSummary(group);
+  }
+
+  // ── NativeShareAuth server hooks for Named Members ──────────────────────
+
+  #memberCookieMaxAgeSeconds(person: PersistedSharePerson, now: number): number {
+    const defaultSec = Math.floor(MEMBER_SESSION_COOKIE_MAX_AGE_MS / 1000);
+    if (person.expiresAtMs === null) return defaultSec;
+    const remainingSec = Math.floor((person.expiresAtMs - now) / 1000);
+    return Math.max(60, Math.min(defaultSec, remainingSec));
+  }
+
+  #validateActiveInvite(inviteId: string, secret: string):
+    | { ok: true; person: PersistedSharePerson; invite: PersistedMemberInvite }
+    | { ok: false; status: 401 | 404 | 410; error: string } {
+    if (!this.deps.enabled()) return { ok: false, status: 404, error: "Sharing is disabled" };
+    const personId = this.#inviteIndex.get(inviteId);
+    if (!personId) return { ok: false, status: 410, error: "Invite link is no longer valid" };
+    const person = this.#people.get(personId);
+    if (!person || !person.activeInvite || person.activeInvite.inviteId !== inviteId) {
+      return { ok: false, status: 410, error: "Invite link is no longer valid" };
+    }
+    const now = this.now();
+    if (person.activeInvite.expiresAtMs <= now) {
+      return { ok: false, status: 410, error: "Invite link has expired" };
+    }
+    if (person.status !== "active" || (person.expiresAtMs !== null && person.expiresAtMs <= now)) {
+      return { ok: false, status: 410, error: "Membership is not active" };
+    }
+    if (!safeEqualHex(digestHex(secret), person.activeInvite.secretHashHex)) {
+      return { ok: false, status: 401, error: "Invalid invite secret" };
+    }
+    return { ok: true, person, invite: person.activeInvite };
+  }
+
+  lookupMemberInvite(inviteId: string): { hostLabel: string } | null {
+    if (!this.deps.enabled()) return null;
+    const personId = this.#inviteIndex.get(inviteId);
+    if (!personId) return null;
+    const person = this.#people.get(personId);
+    if (!person || !person.activeInvite || person.activeInvite.inviteId !== inviteId) return null;
+    const now = this.now();
+    if (person.activeInvite.expiresAtMs <= now) return null;
+    if (person.status !== "active" || (person.expiresAtMs !== null && person.expiresAtMs <= now)) {
+      return null;
+    }
+    return { hostLabel: this.deps.hostLabel() };
+  }
+
+  previewMemberInvite(req: { inviteId: string; secret: string; origin: string }):
+    | {
+        displayName: string;
+        hostLabel: string;
+        requireApproval: boolean;
+        passkeySupported: boolean;
+        accessSummary: string;
+      }
+    | { status: 400 | 401 | 403 | 404 | 410; error: string } {
+    const check = this.#validateActiveInvite(req.inviteId, req.secret);
+    if (!check.ok) return { status: check.status, error: check.error };
+    const { report } = resolvePersonEffectiveAccess(
+      check.person,
+      Array.from(this.#groups.values()),
+      this.#catalog(),
+      this.now(),
+    );
+    const projCount = report.projects.length;
+    return {
+      displayName: check.person.displayName,
+      hostLabel: this.deps.hostLabel(),
+      requireApproval: check.invite.requireApproval,
+      passkeySupported: resolveWebAuthnRpId(req.origin) !== null,
+      accessSummary:
+        projCount === 0
+          ? "No projects granted yet"
+          : `${projCount} project${projCount === 1 ? "" : "s"}`,
+    };
+  }
+
+  beginMemberWebAuthnEnroll(req: { inviteId: string; secret: string; origin: string }):
+    | {
+        challenge: string;
+        rpId: string;
+        rpName: string;
+        userId: string;
+        userName: string;
+        userDisplayName: string;
+        pubKeyCredParams: Array<{ type: "public-key"; alg: number }>;
+      }
+    | { status: 400 | 401 | 403 | 404 | 410; error: string } {
+    const check = this.#validateActiveInvite(req.inviteId, req.secret);
+    if (!check.ok) return { status: check.status, error: check.error };
+    const rpId = resolveWebAuthnRpId(req.origin);
+    if (!rpId) return { status: 400, error: "WebAuthn passkeys are not supported on this origin" };
+    const challenge = this.#webauthnChallenges.issue({
+      kind: "enroll",
+      inviteId: req.inviteId,
+      personId: check.person.personId,
+      origin: req.origin,
+      rpId,
+    });
+    return {
+      challenge,
+      rpId,
+      rpName: this.deps.hostLabel(),
+      userId: Buffer.from(check.person.personId, "utf8").toString("base64url"),
+      userName: check.person.displayName,
+      userDisplayName: check.person.displayName,
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -8 },
+        { type: "public-key", alg: -257 },
+      ],
+    };
+  }
+
+  redeemMemberInvite(req: {
+    inviteId: string;
+    secret: string;
+    deviceLabel: string;
+    origin: string;
+    userAgent: string;
+    remoteAddress: string;
+    webauthn?: {
+      challenge: string;
+      clientDataJSON: string;
+      attestationObject: string;
+    } | null;
+  }):
+    | { status: "active"; token: string; maxAgeSeconds: number; auth: NativeShareGuestAuth }
+    | { status: "pending_approval"; requestId: string; verificationCode: string; pollSecret: string }
+    | { status: 400 | 401 | 403 | 404 | 409 | 410 | 429; error: string } {
+    const check = this.#validateActiveInvite(req.inviteId, req.secret);
+    if (!check.ok) return { status: check.status, error: check.error };
+
+    const { person, invite } = check;
+    let credentialType: MemberCredentialType = "device-token";
+    let passkey: PersistedMemberPasskey | undefined;
+
+    if (req.webauthn) {
+      const meta = this.#webauthnChallenges.consume(req.webauthn.challenge);
+      if (!meta || meta.kind !== "enroll" || meta.inviteId !== invite.inviteId || meta.personId !== person.personId) {
+        return { status: 401, error: "Invalid or expired passkey challenge" };
+      }
+      try {
+        const verified = verifyWebAuthnRegistration({
+          response: {
+            clientDataJSON: req.webauthn.clientDataJSON,
+            attestationObject: req.webauthn.attestationObject,
+          },
+          expectedChallenge: req.webauthn.challenge,
+          expectedOrigin: meta.origin,
+          expectedRpId: meta.rpId,
+        });
+        credentialType = "passkey";
+        passkey = {
+          credentialId: verified.credentialId,
+          spkiBase64: verified.spkiBase64,
+          alg: verified.alg as WebAuthnAlgorithm,
+          signCount: verified.signCount,
+        };
+      } catch (err) {
+        return { status: 400, error: err instanceof Error ? err.message : "Passkey verification failed" };
+      }
+    }
+
+    // Atomically consume the single-use invite synchronously before creating device/pending record
+    this.#inviteIndex.delete(invite.inviteId);
+    this.#liveInviteSecrets.delete(invite.inviteId);
+    person.activeInvite = null;
+
+    const now = this.now();
+    const deviceId = `dev_${randomBytes(16).toString("hex")}`;
+    const label = (req.deviceLabel || "Browser").trim().slice(0, 64) || "Browser";
+
+    if (invite.requireApproval) {
+      const requestId = `apr_${randomBytes(12).toString("base64url")}`;
+      const pollSecret = randomSecret("ompui_pol_");
+      const verificationCode = generateVerificationCode();
+      this.#pendingApprovals.set(requestId, {
+        requestId,
+        personId: person.personId,
+        deviceId,
+        label,
+        credentialType,
+        ...(passkey ? { passkey } : {}),
+        userAgent: req.userAgent.slice(0, 256),
+        remoteAddress: req.remoteAddress.slice(0, 128),
+        verificationCode,
+        pollSecretHashHex: digestHex(pollSecret),
+        createdAtMs: now,
+        expiresAtMs: now + PENDING_APPROVAL_TTL_MS,
+        decision: "pending",
+      });
+      person.updatedAtMs = now;
+      this.#persist();
+      this.publishPeopleState();
+      return {
+        status: "pending_approval",
+        requestId,
+        verificationCode,
+        pollSecret,
+      };
+    }
+
+    const token = randomSecret(NATIVE_SHARE_MEMBER_TOKEN_PREFIX);
+    const tokenHashHex = digestHex(token);
+    const device: PersistedMemberDevice = {
+      deviceId,
+      label,
+      credentialType,
+      status: "active",
+      credentialEpoch: person.credentialEpoch,
+      sessionTokenHashHex: tokenHashHex,
+      ...(passkey ? { passkey } : {}),
+      createdAtMs: now,
+      lastSeenAtMs: now,
+      userAgent: req.userAgent.slice(0, 256),
+      remoteAddress: req.remoteAddress.slice(0, 128),
+    };
+    person.devices.push(device);
+    person.updatedAtMs = now;
+    this.#memberSessionTokens.set(tokenHashHex, { personId: person.personId, deviceId });
+    if (passkey) {
+      this.#passkeyCredentials.set(passkey.credentialId, { personId: person.personId, deviceId });
+    }
+    this.#persist();
+    this.publishPeopleState();
+
+    const auth = this.#buildMemberAuth(person, device, tokenHashHex);
+    if (!auth) return { status: 403, error: "Membership is not active" };
+    return {
+      status: "active",
+      token,
+      maxAgeSeconds: this.#memberCookieMaxAgeSeconds(person, now),
+      auth,
+    };
+  }
+
+  claimApprovedMemberDevice(req: { requestId: string; pollSecret: string }):
+    | { status: "pending" }
+    | { status: "denied" }
+    | { status: "expired" }
+    | { status: "approved"; token: string; maxAgeSeconds: number; auth: NativeShareGuestAuth } {
+    const pending = this.#pendingApprovals.get(req.requestId);
+    if (!pending) return { status: "expired" };
+    if (!safeEqualHex(digestHex(req.pollSecret), pending.pollSecretHashHex)) {
+      return { status: "expired" };
+    }
+    const now = this.now();
+    if (pending.expiresAtMs <= now) {
+      this.#pendingApprovals.delete(req.requestId);
+      return { status: "expired" };
+    }
+    if (pending.decision === "pending") return { status: "pending" };
+    if (pending.decision === "denied") {
+      this.#pendingApprovals.delete(req.requestId);
+      return { status: "denied" };
+    }
+    // One-time claim
+    const token = pending.approvedToken;
+    const maxAgeSeconds = pending.approvedMaxAgeSeconds ?? 86400;
+    this.#pendingApprovals.delete(req.requestId);
+    if (!token) return { status: "expired" };
+    const person = this.#people.get(pending.personId);
+    const device = person?.devices.find((d) => d.deviceId === pending.deviceId);
+    if (!person || !device) return { status: "expired" };
+    const auth = this.#buildMemberAuth(person, device, device.sessionTokenHashHex);
+    if (!auth) return { status: "denied" };
+    return { status: "approved", token, maxAgeSeconds, auth };
+  }
+
+  beginMemberPasskeySignIn(req: { origin: string }):
+    | { challenge: string; rpId: string }
+    | { status: 400 | 403 | 404; error: string } {
+    if (!this.deps.enabled()) return { status: 404, error: "Sharing is disabled" };
+    const rpId = resolveWebAuthnRpId(req.origin);
+    if (!rpId) return { status: 400, error: "Passkey sign-in is not supported on this origin" };
+    const challenge = this.#webauthnChallenges.issue({
+      kind: "signin",
+      origin: req.origin,
+      rpId,
+    });
+    return { challenge, rpId };
+  }
+
+  authenticateMemberPasskey(req: {
+    challenge: string;
+    credentialId: string;
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+    origin: string;
+    userAgent: string;
+    remoteAddress: string;
+  }):
+    | { token: string; maxAgeSeconds: number; auth: NativeShareGuestAuth }
+    | { status: 400 | 401 | 403 | 404 | 410; error: string } {
+    if (!this.deps.enabled()) return { status: 404, error: "Sharing is disabled" };
+    const meta = this.#webauthnChallenges.consume(req.challenge);
+    if (!meta || meta.kind !== "signin") {
+      return { status: 401, error: "Invalid or expired sign-in challenge" };
+    }
+    const ref = this.#passkeyCredentials.get(req.credentialId);
+    if (!ref) return { status: 401, error: "Unknown passkey" };
+    const person = this.#people.get(ref.personId);
+    const device = person?.devices.find((d) => d.deviceId === ref.deviceId);
+    if (!person || !device || !device.passkey) return { status: 401, error: "Unknown passkey" };
+
+    const now = this.now();
+    if (person.status !== "active" || (person.expiresAtMs !== null && person.expiresAtMs <= now)) {
+      return { status: 403, error: "Membership is not active" };
+    }
+    if (device.status !== "active" || device.credentialEpoch !== person.credentialEpoch) {
+      return { status: 401, error: "Device credentials were rotated or revoked" };
+    }
+
+    try {
+      const verified = verifyWebAuthnAssertion({
+        response: {
+          credentialId: req.credentialId,
+          clientDataJSON: req.clientDataJSON,
+          authenticatorData: req.authenticatorData,
+          signature: req.signature,
+        },
+        expectedChallenge: req.challenge,
+        expectedOrigin: meta.origin,
+        expectedRpId: meta.rpId,
+        spkiBase64: device.passkey.spkiBase64,
+        alg: device.passkey.alg,
+        storedSignCount: device.passkey.signCount,
+      });
+      device.passkey.signCount = verified.signCount;
+    } catch (err) {
+      return { status: 401, error: err instanceof Error ? err.message : "Passkey assertion failed" };
+    }
+
+    // Rotate device's session token on fresh passkey sign-in
+    this.#memberSessionTokens.delete(device.sessionTokenHashHex);
+    const token = randomSecret(NATIVE_SHARE_MEMBER_TOKEN_PREFIX);
+    const tokenHashHex = digestHex(token);
+    device.sessionTokenHashHex = tokenHashHex;
+    device.lastSeenAtMs = now;
+    device.userAgent = req.userAgent.slice(0, 256);
+    device.remoteAddress = req.remoteAddress.slice(0, 128);
+    this.#memberSessionTokens.set(tokenHashHex, { personId: person.personId, deviceId: device.deviceId });
+    this.#persist();
+    this.publishPeopleState();
+
+    const auth = this.#buildMemberAuth(person, device, tokenHashHex);
+    if (!auth) return { status: 403, error: "Membership is not active" };
+    return {
+      token,
+      maxAgeSeconds: this.#memberCookieMaxAgeSeconds(person, now),
+      auth,
+    };
+  }
+
+  resolveMemberToken(token: string): NativeShareGuestAuth | null {
+    if (!this.deps.enabled()) return null;
+    if (!token.startsWith(NATIVE_SHARE_MEMBER_TOKEN_PREFIX)) return null;
+    const tokenHashHex = digestHex(token);
+    const ref = this.#memberSessionTokens.get(tokenHashHex);
+    if (!ref) return null;
+    const person = this.#people.get(ref.personId);
+    const device = person?.devices.find((d) => d.deviceId === ref.deviceId);
+    if (!person || !device) return null;
+    return this.#buildMemberAuth(person, device, tokenHashHex);
   }
 }
 

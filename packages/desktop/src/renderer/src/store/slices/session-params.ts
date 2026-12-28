@@ -19,6 +19,7 @@ import { isHtmlPlanPath, planMessage } from "@omp-ui/core/plan";
 import type { ScheduledPromptRequest } from "@omp-ui/core/scheduled-prompt";
 import { parseExperimentProposalTitle } from "@omp-ui/core/autoresearch";
 import { approvalReply, parseApprovalPrompt } from "@omp-ui/core/approval";
+import { effectiveGuestViewRole } from "@omp-ui/core/native-share";
 import {
   goalOwnsSession as coreGoalOwnsSession,
   guidedGoalPrompt,
@@ -909,7 +910,7 @@ export function createSessionParamsSlice(
   const abortAgent = async (tabId: string): Promise<void> => {
     const guestSession = get().state?.guestSession ?? null;
     if (guestSession !== null) {
-      if (guestSession.role !== "participant") return;
+      if (effectiveGuestViewRole(guestSession, tabId) !== "participant") return;
       try {
         const drafts = await backend.nativeShareAbort(tabId);
         get().applyRestoredDrafts(tabId, drafts);
