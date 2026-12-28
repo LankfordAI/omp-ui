@@ -4046,10 +4046,17 @@ export class NativeShareManager {
         }
         if (stillGranted) continue;
         const byAuthor = this.#sharedDocPresence.get(doc.docId);
+        let presenceChanged = false;
         if (byAuthor) {
           for (const key of [...byAuthor.keys()]) {
-            if (key === `guest:${guestId}` || key === `person:${principalId}`) byAuthor.delete(key);
+            if (key === `guest:${guestId}` || key === `person:${principalId}`) {
+              byAuthor.delete(key);
+              presenceChanged = true;
+            }
           }
+        }
+        if (presenceChanged) {
+          this.deps.onSharedDocPresence?.(doc.tabId, doc.docId, this.#visiblePresence(doc.docId));
         }
       }
       this.#sharedDocStore?.save(doc);

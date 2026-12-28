@@ -174,10 +174,18 @@ export function SharedDocEditor({
     if (!editor) return;
     const current = editor.state.doc.toString();
     if (current === text) return;
+    let start = 0;
+    while (start < current.length && start < text.length && current[start] === text[start]) start += 1;
+    let endCurrent = current.length;
+    let endText = text.length;
+    while (endCurrent > start && endText > start && current[endCurrent - 1] === text[endText - 1]) {
+      endCurrent -= 1;
+      endText -= 1;
+    }
     syncing.current = true;
     try {
       editor.dispatch({
-        changes: { from: 0, to: current.length, insert: text },
+        changes: { from: start, to: endCurrent, insert: text.slice(start, endText) },
       });
     } finally {
       syncing.current = false;

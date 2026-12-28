@@ -851,8 +851,15 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onSharedDocChanged?.((tabId, docId) => {
         const current = get();
         const activeTab = current.state?.guestSession?.tabId ?? tabId;
-        const unread = current.docsUnreadByDoc[docId] ?? 0;
-        set({ docsUnreadByDoc: { ...current.docsUnreadByDoc, [docId]: unread + 1 } });
+        const own = current.state?.guestSession?.guestId;
+        const ownAccount = (current.docsLocalByDoc[docId]?.undoStack ?? [])
+          .some((entry) => own !== undefined && entry.authorKey.includes(own));
+        void backend.sharedDocOpen(activeTab, docId).then((next) => {
+          const latest = get();
+          if (next && ownAccount && next.updatedBy.key.includes(own ?? "\0")) return;
+          const unread = latest.docsUnreadByDoc[docId] ?? 0;
+          set({ docsUnreadByDoc: { ...latest.docsUnreadByDoc, [docId]: unread + 1 } });
+        }).catch(() => {});
         if (current.docsByDoc[docId]) void current.refreshSharedDoc(activeTab, docId);
         else void current.refreshSharedDoc(activeTab, "");
       });

@@ -222,7 +222,16 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("Forbidden")) {
-        get().clearSharedDocs(tabId, "Shared document access was revoked.");
+        const current = get();
+        const docsByDoc = { ...current.docsByDoc };
+        const docsLocalByDoc = { ...current.docsLocalByDoc };
+        const docsPresenceByDoc = { ...current.docsPresenceByDoc };
+        delete docsByDoc[docId];
+        delete docsLocalByDoc[docId];
+        delete docsPresenceByDoc[docId];
+        const grants = { ...current.docsGrantsByTab };
+        grants[tabId] = (grants[tabId] ?? []).filter((g) => g.docId !== docId);
+        set({ docsByDoc, docsLocalByDoc, docsPresenceByDoc, docsGrantsByTab: grants });
         return;
       }
       updateLocal(set, docId, get(), { conflict: { reason: "rejected", message } });
