@@ -417,10 +417,22 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const [selectedProjectHandle, setSelectedProjectHandle] = useState<string | null>(
     () => sharedProjects[0]?.projectHandle ?? null,
   );
+  const pendingSelectedTabIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isProjectScope) {
+      pendingSelectedTabIdRef.current = null;
       setSelectedTabId(guestSession.tabId);
+      return;
+    }
+    const pendingTabId = pendingSelectedTabIdRef.current;
+    if (pendingTabId !== null) {
+      if (projectSessions.some((s) => s.tabId === pendingTabId)) {
+        pendingSelectedTabIdRef.current = null;
+        if (selectedTabId !== pendingTabId) setSelectedTabId(pendingTabId);
+      }
+      // Keep waiting for the newly started/resumed tab to land in state:changed
+      // instead of snapping back to a stale session.
       return;
     }
     if (
@@ -465,6 +477,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
     try {
       const res = await startGuestSession(projectHandle);
       if (res.ok) {
+        pendingSelectedTabIdRef.current = res.tabId;
         setSelectedProjectHandle(projectHandle);
         setSelectedTabId(res.tabId);
       } else {
@@ -481,6 +494,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
     try {
       const res = await resumeGuestSession(tabId);
       if (res.ok) {
+        pendingSelectedTabIdRef.current = res.tabId;
         setSelectedTabId(res.tabId);
       } else {
         setLaunchError({ code: res.code, message: res.message });
@@ -649,6 +663,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                       <button
                         type="button"
                         onClick={() => {
+                          pendingSelectedTabIdRef.current = null;
                           setSelectedProjectHandle(proj.projectHandle);
                           if (!proj.sessions.some((s) => s.tabId === selectedTabId)) {
                             const firstLive = proj.sessions.find((s) => s.live === "live");
@@ -692,6 +707,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                             <button
                               type="button"
                               onClick={() => {
+                                pendingSelectedTabIdRef.current = null;
                                 setSelectedProjectHandle(proj.projectHandle);
                                 setSelectedTabId(session.tabId);
                               }}

@@ -3997,6 +3997,37 @@ export class MainBackend {
             resolvedSession.status === "live-eligible" &&
             !this.#inflightCollaboratorResumes.has(tabId)
           ) {
+            const warnCostUsd =
+              launchPolicy.maxCostUsd !== null
+                ? Math.round(launchPolicy.maxCostUsd * 80) / 100
+                : null;
+            const liveReq: SpawnRequest = {
+              origin: "resume",
+              resumeTabId: tabId,
+              mode: "rpc-ui",
+              cols: 80,
+              rows: 24,
+              sharedResume: {
+                resumedBy: actor,
+                approvalFloor: "write",
+                maxCostUsd: launchPolicy.maxCostUsd,
+                warnCostUsd,
+              },
+            };
+            try {
+              if (instanceId === null) {
+                await this.sessions.spawn(liveReq);
+              } else {
+                await this.remoteInstances.request(instanceId, CH.spawnSession, [liveReq]);
+              }
+            } catch (err) {
+              console.warn("[native-share] collaborator live-resume pin failed:", err);
+              return {
+                ok: false,
+                code: "launch_failed",
+                message: "Failed to resume session on the host.",
+              };
+            }
             return { ok: true, tabId };
           }
 
@@ -4083,6 +4114,7 @@ export class MainBackend {
             entry = { promise, waiters, settled: false, remainingWaiters: 0, anyAuthorized: false };
             this.#inflightCollaboratorResumes.set(tabId, entry);
           }
+          const joinedExisting = entry.remainingWaiters > 0;
           entry.waiters.set(waiterId, { auth });
           entry.remainingWaiters += 1;
 
@@ -4092,6 +4124,33 @@ export class MainBackend {
             : null;
           if (postCheck?.ok) {
             entry.anyAuthorized = true;
+            // If this caller joined an earlier in-flight resume with a stricter policy,
+            // enforce its non-yolo approval floor and tighter spend cap before returning.
+            if (joinedExisting && launchPolicy.maxCostUsd !== null) {
+              const warnCostUsd = Math.round(launchPolicy.maxCostUsd * 80) / 100;
+              const tightenReq: SpawnRequest = {
+                origin: "resume",
+                resumeTabId: tabId,
+                mode: "rpc-ui",
+                cols: 80,
+                rows: 24,
+                sharedResume: {
+                  resumedBy: actor,
+                  approvalFloor: "write",
+                  maxCostUsd: launchPolicy.maxCostUsd,
+                  warnCostUsd,
+                },
+              };
+              try {
+                if (instanceId === null) {
+                  await this.sessions.spawn(tightenReq);
+                } else {
+                  await this.remoteInstances.request(instanceId, CH.spawnSession, [tightenReq]);
+                }
+              } catch (err) {
+                console.warn("[native-share] collaborator resume tighten failed:", err);
+              }
+            }
           }
           entry.remainingWaiters -= 1;
 

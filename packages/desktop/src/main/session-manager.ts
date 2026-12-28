@@ -208,6 +208,7 @@ import {
   type ObsidianListEntry,
   type RpcFrame,
   type ResumeSpawnRequest,
+  type SharedResumeSpawnSpec,
   type GoalState,
   type VibeSnapshot,
   type AutoresearchSnapshot,
@@ -1790,9 +1791,17 @@ export class SessionManager {
       return started;
     }
     const tabId = req.resumeTabId;
+    const sharedResume = req.sharedResume;
     const existingResume = this.#resumeInFlight.get(tabId);
     if (existingResume !== undefined) {
-      return existingResume;
+      if (sharedResume === undefined) {
+        return { tabId };
+      }
+      // Collaborator resume joining an in-flight resume: wait for it to finish,
+      // then enforce this collaborator's non-yolo approval floor and stricter spend cap.
+      const ans = await existingResume;
+      await this.#enforceSharedResumePostJoin(tabId, sharedResume);
+      return ans;
     }
     const pending = this.pendingOp(tabId);
     if (pending?.kind === "spawn") return { tabId };
@@ -1805,6 +1814,9 @@ export class SessionManager {
       this.deps.onSnoozeCleared?.(tabId);
     }
     if (pending === undefined && this.live.has(tabId)) {
+      if (sharedResume !== undefined) {
+        await this.#enforceSharedResumePostJoin(tabId, sharedResume);
+      }
       void this.deps.broadcast();
       return { tabId };
     }
@@ -2018,6 +2030,51 @@ export class SessionManager {
     } catch (err) {
       console.warn("[ask] could not resolve the pinned ask context:", err);
       return null;
+    }
+  }
+
+  /**
+   * Enforces collaborator resume invariants (non-yolo approval pin + tighter spend cap + attribution)
+   * when a collaborator resume joins an already-in-flight or already-live session.
+   */
+  async #enforceSharedResumePostJoin(
+    tabId: string,
+    spec: SharedResumeSpawnSpec,
+  ): Promise<void> {
+    const rec = this.deps.registry.findSession(tabId);
+    if (!rec) return;
+    if (
+      rec.mode !== "rpc-ui" ||
+      rec.private ||
+      rec.chat ||
+      rec.movedTo != null ||
+      rec.settledAtMs != null
+    ) {
+      throw new Error("This session is not eligible for collaborator resume.");
+    }
+    const tighterPositive = (a: number | null, b: number | null): number | null => {
+      if (a !== null && b !== null) return Math.min(a, b);
+      return a ?? b;
+    };
+    const prevShared = rec.sharedLaunch;
+    const nextMaxCost = tighterPositive(prevShared?.maxCostUsd ?? null, spec.maxCostUsd);
+    const nextWarnCost = tighterPositive(prevShared?.warnCostUsd ?? null, spec.warnCostUsd);
+    const spendTightened =
+      nextMaxCost !== (prevShared?.maxCostUsd ?? null) ||
+      nextWarnCost !== (prevShared?.warnCostUsd ?? null);
+    const nextSharedLaunch = {
+      startedBy: prevShared?.startedBy ?? null,
+      lastResumedBy: { ...spec.resumedBy },
+      maxCostUsd: nextMaxCost,
+      warnCostUsd: nextWarnCost,
+    };
+    this.deps.registry.updateSession(tabId, { sharedLaunch: nextSharedLaunch });
+    const needsPin = rec.approvalMode === null || rec.approvalMode === "yolo";
+    if (needsPin) {
+      await this.setSessionApprovalMode(tabId, spec.approvalFloor);
+    } else if (spendTightened && this.live.has(tabId)) {
+      // Relaunch with the tightened omp-ui-spend.yml overlay so the stricter cap takes effect.
+      await this.restart(tabId);
     }
   }
 
