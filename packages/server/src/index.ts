@@ -190,6 +190,10 @@ export interface NativeShareAuth {
   isGuestActive?(auth: NativeShareGuestAuth): boolean;
   /** Final synchronous authorization and snapshot freshness check before sending review data. */
   checkReviewResponse?(auth: NativeShareGuestAuth, tabId: string, epoch: string, version: number): boolean;
+  /** Final synchronous grant check before sending shared-document content. */
+  checkSharedDocResponse?(auth: RemoteAuthContext | null, tabId: string, docId: string, epoch: string, revision: number): boolean;
+  /** Live per-document grants for one guest, opaque ids only (no document bytes). */
+  resolveSharedDocGrants?(auth: NativeShareGuestAuth, tabId: string): readonly { docId: string; tabId: string; title: string; access: "read" | "edit" }[];
   /** True when the guest may maintain a WS connection (active OR paused/hibernated). */
   isGuestSocketAllowed?(auth: NativeShareGuestAuth): boolean;
   /** True when accepting another WS connection for `guestId` stays within the per-tab guest cap. */
@@ -1953,10 +1957,20 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     }
     return (auth.scopeKind ?? "tab") === "tab" && tabId === auth.tabId;
   };
+  const guestCanReceiveSharedDocEvent = (auth: NativeShareGuestAuth, tabId: unknown, docId: unknown): boolean => {
+    if (typeof docId !== "string" || docId.length === 0 || !guestCanAccessEventTab(auth, tabId)) return false;
+    const grants = nativeShare?.resolveSharedDocGrants?.(auth, tabId as string) ?? [];
+    return grants.some((g) => g.docId === docId);
+  };
   const guestEventAllowed = (channel: string, args: unknown[], auth: NativeShareGuestAuth): boolean => {
     if (!GUEST_ALLOWED_EVENTS.has(channel)) return false;
     if (!isGuestSocketActive(auth)) return false;
     if (channel === "state:changed") return true;
+    if (channel === CH.onSharedDocRevoked) return false; // unicast only through sendToGuest
+    if (channel === CH.onSharedDocGrants) return guestCanAccessEventTab(auth, args[0]);
+    if (channel === CH.onSharedDocChanged || channel === CH.onSharedDocPresence) {
+      return guestCanReceiveSharedDocEvent(auth, args[0], args[1]);
+    }
     return guestCanAccessEventTab(auth, args[0]);
   };
   const closeWithDrain = (ws: WebSocket, reason: string): void => {
@@ -2225,6 +2239,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             liveGuest,
             (tabId) => nativeShare?.isEligibleSession?.(tabId) ?? null,
             (auth) => isGuestSocketActive(auth),
+            (auth, tabId) => nativeShare?.resolveSharedDocGrants?.(auth, tabId) ?? [],
           )
         : null;
     // Let the shared notify decoder validate the tuple before recording it, then call the
@@ -2365,8 +2380,34 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         }
         // Guest request dispatch fails closed to the single bound tab and its role.
         const guestReviewRead = authContext?.kind === "guest" && frame.ch === CH.nativeShareGetReview;
+        const guestSharedDocRead = authContext?.kind === "guest" && (
+          frame.ch === CH.sharedDocOpen || frame.ch === CH.sharedDocSync ||
+          frame.ch === CH.sharedDocApply || frame.ch === CH.sharedDocUndo ||
+          frame.ch === CH.sharedDocSendToAgent
+        );
         void dispatchRequest(activeTable, frame.ch, frame.args)
           .then((value) => {
+            if (guestSharedDocRead) {
+              const live = liveGuest();
+              const tabId = frame.args[0];
+              const docId = frame.ch === CH.sharedDocSendToAgent
+                ? (frame.args[1] as { docId?: unknown } | undefined)?.docId
+                : frame.args[1];
+              const payload = value as { epoch?: unknown; revision?: unknown } | null;
+              const revision = payload !== null && typeof payload === "object" && frame.ch === CH.sharedDocSync
+                ? payload.revision as { epoch?: unknown; revision?: unknown } | null
+                : payload;
+              if (!live || !isGuestSocketActive(live) || typeof tabId !== "string" ||
+                  typeof docId !== "string" ||
+                  !guestCanReceiveSharedDocEvent(live, tabId, docId) ||
+                  (revision !== null && typeof revision === "object" &&
+                    typeof revision.epoch === "string" && typeof revision.revision === "number" &&
+                    nativeShare?.checkSharedDocResponse?.(caller, tabId, docId,
+                      revision.epoch, revision.revision) === false)) {
+                reply(ws, makeServerResponseErr(id, "Shared document changed. Refresh and try again."));
+                return;
+              }
+            }
             if (guestReviewRead) {
               // Reads can outlive a grant, a session or a newer snapshot. Do not
               // yield between these checks and serializing the response.
@@ -2382,7 +2423,8 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
               }
             }
             const projected = caller?.kind === "guest" && frame.ch === "state:get"
-              ? projectStateForGuest(value as GuestStateProjector, caller)
+              ? projectStateForGuest(value as GuestStateProjector, caller,
+                  (guest) => nativeShare?.resolveSharedDocGrants?.(guest, guest.tabId) ?? [])
               : value;
             reply(ws, makeServerResponseOk(id, projected));
           })
@@ -2452,10 +2494,13 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             guestStateTick = state;
             guestStateCache.clear();
           }
-          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}\u0000${auth.allowStartSession ? 1 : 0}\u0000${auth.allowResumeSession ? 1 : 0}\u0000${auth.projectHostStatus ?? ""}\u0000${auth.authVersion ?? 0}`;
+          const grants = nativeShare?.resolveSharedDocGrants?.(auth, auth.tabId) ?? [];
+          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}\u0000${auth.allowStartSession ? 1 : 0}\u0000${auth.allowResumeSession ? 1 : 0}\u0000${auth.projectHostStatus ?? ""}\u0000${auth.authVersion ?? 0}\u0000${grants.map((g) => `${g.docId}:${g.access}:${g.title}`).join(",")}`;
           let projected = guestStateCache.get(cacheKey);
           if (projected === undefined) {
-            projected = JSON.stringify(makeServerEventFrame(channel, [projectStateForGuest(state, auth)]));
+            projected = JSON.stringify(makeServerEventFrame(channel, [
+              projectStateForGuest(state, auth, () => grants),
+            ]));
             guestStateCache.set(cacheKey, projected);
           }
           client.send(projected);
@@ -2500,7 +2545,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       for (const { ws, auth } of updated) {
         if (ws.readyState !== WebSocket.OPEN) continue;
         const projected = JSON.stringify(
-          makeServerEventFrame("state:changed", [projectStateForGuest(latest, auth)]),
+          makeServerEventFrame("state:changed", [
+            projectStateForGuest(latest, auth,
+              (guest) => nativeShare?.resolveSharedDocGrants?.(guest, guest.tabId) ?? []),
+          ]),
         );
         ws.send(projected);
       }
@@ -2607,7 +2655,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             for (const { ws, auth } of updated) {
               if (ws.readyState !== WebSocket.OPEN) continue;
               const projected = JSON.stringify(
-                makeServerEventFrame("state:changed", [projectStateForGuest(latest, auth)]),
+                makeServerEventFrame("state:changed", [
+                  projectStateForGuest(latest, auth,
+                    (guest) => nativeShare?.resolveSharedDocGrants?.(guest, guest.tabId) ?? []),
+                ]),
               );
               ws.send(projected);
             }

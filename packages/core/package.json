@@ -118,6 +118,7 @@
     "./annotations": "./src/annotations.ts",
     "./diff-rows": "./src/diff-rows.ts",
     "./native-share-review": "./src/native-share-review.ts",
+    "./native-share-docs": "./src/native-share-docs.ts",
     "./native-share-queue": "./src/native-share-queue.ts",
     "./share-people": "./src/share-people.ts",
     "./session-dispatch": "./src/session-dispatch.ts",

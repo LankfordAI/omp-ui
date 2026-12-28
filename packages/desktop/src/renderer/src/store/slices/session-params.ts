@@ -20,6 +20,7 @@ import type { ScheduledPromptRequest } from "@omp-ui/core/scheduled-prompt";
 import { parseExperimentProposalTitle } from "@omp-ui/core/autoresearch";
 import { approvalReply, parseApprovalPrompt } from "@omp-ui/core/approval";
 import { effectiveGuestViewRole, REVIEW_PROSE } from "@omp-ui/core/native-share";
+import { DOC_PROSE } from "@omp-ui/core/native-share-docs";
 import { canPreviewReview } from "../../lib/review-preview";
 import {
   goalOwnsSession as coreGoalOwnsSession,
@@ -854,6 +855,12 @@ export function createSessionParamsSlice(
     const artifactReferences = attachments?.artifactReferences;
     const refreshes = attachments?.refreshes;
     const reviewSelection = attachments?.reviewSelection;
+    const sharedDocSelection = attachments?.sharedDocSelection;
+    if (sharedDocSelection && (
+      message !== DOC_PROSE || route !== "follow_up" || images || docRefs ||
+      annotations || references || artifactReferences || refreshes || attachments?.guestAttachmentIds ||
+      get().guestRevokedReason || get().docsByDoc[sharedDocSelection.docId]?.hash !== sharedDocSelection.hash
+    )) return false;
     if (reviewSelection && (
       message !== REVIEW_PROSE || route !== "follow_up" || images || docRefs ||
       annotations || references || artifactReferences || refreshes || attachments?.guestAttachmentIds ||
@@ -897,6 +904,7 @@ export function createSessionParamsSlice(
       message: wireMessage,
       streamingBehavior,
       ...(reviewSelection && { reviewSelection }),
+      ...(sharedDocSelection && { sharedDocSelection }),
       ...(isGuest
         ? guestAttachmentIds?.length
           ? { guestAttachmentIds }

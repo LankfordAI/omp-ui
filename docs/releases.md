@@ -4,6 +4,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- Share live sessions now support explicitly shared, session-scoped Markdown documents with live attributed cursors, host-authoritative concurrent editing, per-author undo, and saved revisions; recipients can preview and explicitly send a selected excerpt to the agent (#1934).
 - Share live reviewers can discuss changed lines in Changes, see when code is outdated, and preview selected feedback before explicitly sending it to the agent (#1933).
 - Server-reported context occupancy (#1900): the context breakdown now distinguishes omp 19.8.12+ server-measured occupancy from local estimates, showing "Server-reported at last reply" as a separate report beside the RPC gauge on compact and desktop surfaces.
 - Allowlisted `auth.broker.extensions` and `auth.gateway.extensions` (#1901) and `spotlight.experiment.find` (#1904); added the per-agent Spotlight overrides editor (#1904).
