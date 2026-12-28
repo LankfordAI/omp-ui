@@ -27,7 +27,7 @@ export function reviewRoot(record: OwnedSessionRecord | undefined): string | nul
 }
 
 function relative(label: string): string {
-  if (label.length > 1024 || /[\\:\x00-\x1f\x7f-\x9f\ufffd]/.test(label) ||
+  if (label.length > 1024 || /[\\:\p{Cc}\ufffd]/u.test(label) ||
       label.split("/").some((s) => !s || s === "." || s.toLowerCase() === ".git")) {
     throw new Error("Invalid path");
   }

@@ -177,7 +177,7 @@ async function readUntracked(root: string, strictRoot?: string): Promise<BranchD
       if (untracked.length >= MAX_UNTRACKED_FILES) break;
       const abs = path.join(root, rel);
       if (strictRoot) {
-        if (!isConfinedWithin(strictRoot, abs) || /[\\\x00-\x1f\x7f]/.test(rel) ||
+        if (!isConfinedWithin(strictRoot, abs) || /[\\\p{Cc}]/u.test(rel) ||
             rel.split("/").some((s) => !s || s === "." || s === ".." || s.toLowerCase() === ".git")) continue;
       }
       const read = readWorkingFile(abs, strictRoot !== undefined);
