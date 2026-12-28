@@ -196,7 +196,7 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       const atoms = currentLocal.atoms;
       let nextAtoms = atoms;
       if (atoms && ack.text !== undefined) {
-        nextAtoms = atomsToText(atoms) === ack.text
+        nextAtoms = rest.length > 0 || atomsToText(atoms) === ack.text
           ? { ...atoms, epoch: ack.epoch, revision: ack.revision }
           : atomsFromRevision(ack.epoch, ack.text);
       }
@@ -523,8 +523,10 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           }
           presence[grant.docId] = result.cursors;
         } catch {
-          get().clearSharedDocs(tabId, "Shared document access was revoked.");
-          return;
+          delete byDoc[grant.docId];
+          delete locals[grant.docId];
+          delete presence[grant.docId];
+          continue;
         }
         const reconnectedLocal = localFor(get(), grant.docId);
         if (epochChanged && local.pending.length > 0 && !local.conflict) {
