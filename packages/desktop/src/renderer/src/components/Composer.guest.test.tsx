@@ -230,6 +230,14 @@ describe("Composer guest participant mode", () => {
     expect(textarea.placeholder).toBe("Message the session as Alex…");
   });
 
+  it("shows an attached image without a markup button", () => {
+    act(() => root!.render(<Composer tabId={tabId} active />));
+    act(() => useStore.getState().queueComposerAttachment(tabId, { type: "image", data: "one", mimeType: "image/png" }, ""));
+    expect(container!.querySelector('img[alt="Attachment 1"]')).not.toBeNull();
+    expect(container!.querySelector('[aria-label="Remove attachment 1"]')).not.toBeNull();
+    expect(container!.querySelector('[aria-label^="Mark up"]')).toBeNull();
+  });
+
   it("refuses leading slash commands inline without clearing the draft or sending", async () => {
     act(() => {
       root!.render(<Composer tabId="tab-shared" active />);

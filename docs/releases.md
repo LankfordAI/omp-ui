@@ -4,6 +4,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- Mark up images and draw sketches for the agent: click an image in the composer, choose **Draw a sketch** in the `+` menu, or press **Mark up** on an enlarged conversation image. The result goes into the draft as a normal image (#1946).
 - Share live sessions now support explicitly shared, session-scoped Markdown documents with live attributed cursors, host-authoritative concurrent editing, per-author undo, and saved revisions; recipients can preview and explicitly send a selected excerpt to the agent (#1934).
 - Share live reviewers can discuss changed lines in Changes, see when code is outdated, and preview selected feedback before explicitly sending it to the agent (#1933).
 - Server-reported context occupancy (#1900): the context breakdown now distinguishes omp 19.8.12+ server-measured occupancy from local estimates, showing "Server-reported at last reply" as a separate report beside the RPC gauge on compact and desktop surfaces.

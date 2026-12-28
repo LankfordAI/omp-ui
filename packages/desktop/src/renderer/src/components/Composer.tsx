@@ -25,6 +25,7 @@ import { parseSwarmSteerInput } from "@omp-ui/core/swarm";
 import { supportsNativeBtwInject } from "../lib/btw-inject";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
+import type { ImageAttachment } from "@omp-ui/core/types";
 import { cn } from "../lib/cn";
 import { strField } from "../lib/fields";
 import { useCompactShell, useRemoteSurface } from "../lib/responsive";
@@ -97,6 +98,7 @@ import { ComposerActions } from "./ComposerActions";
 import { ComposerOptions } from "./ComposerOptions";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { ComposerSheet } from "./ComposerSheet";
+import { SketchEditor } from "./SketchEditor";
 import type { BranchChipExternalRequest } from "./BranchChip";
 import { answerPendingQuestion, freeTextTarget, skipPendingQuestion } from "./ExtensionDialogHost";
 import { MentionPalette, type MentionPaletteHandle, type MentionSession } from "./MentionPalette";
@@ -110,7 +112,7 @@ import { SlashPalette, type SlashPaletteHandle } from "./SlashPalette";
 import type { WorkspaceSelection } from "./WorktreeBranchFields";
 import { QueuedMessageList } from "./QueuedMessageList";
 import { HostRunControls } from "./HostRunControls";
-import { AttachmentButton, Button, Chevron, Chip, Dot, IconButton, IconClose, Label, Menu, MenuGroup, MenuItem, PerimeterGlow, PerimeterSweep } from "./ui";
+import { AttachmentButton, Button, Chevron, Chip, Dot, IconButton, IconClose, Label, Menu, MenuGroup, MenuItem, PerimeterGlow, PerimeterSweep, tipProps } from "./ui";
 import { DictationControl, DictationStrip } from "./ComposerDictation";
 import { useDictation } from "../lib/use-dictation";
 import { useDictationHotkey } from "../lib/use-dictation-hotkey";
@@ -532,6 +534,7 @@ export const Composer = memo(function Composer({
     addDocuments,
     addAnnotations,
     addReferences,
+    replaceImage,
     dropImage,
     dropDocument,
     dropAnnotation,
@@ -540,6 +543,8 @@ export const Composer = memo(function Composer({
     setPasteError,
     dismissError,
   } = useImageDraft();
+  /** The open sketch editor: a draft image to mark up, or `base: null` for a blank sheet. */
+  const [sketch, setSketch] = useState<{ base: ImageAttachment | null } | null>(null);
   /** Draft characters shimmer only while the box has focus. */
   const [focused, setFocused] = useState(false);
   /**
@@ -1939,14 +1944,15 @@ export const Composer = memo(function Composer({
     void stashOrPick();
   };
   // hotkeys.ts folds macOS's Option glyphs (Option+S reports `ß`) back to the key.
-  useActionHotkeys(activeHere && !recipient ? { stashDraft: stashKey } : {});
+  // Window chords reach past the sketch editor, which must not lose its draft.
+  useActionHotkeys(activeHere && !recipient && sketch === null ? { stashDraft: stashKey } : {});
   const backgroundChord = useKeybinding("sendInBackground");
 
   /** A drained take hands the caret back to the draft. */
   const focusDraft = useCallback(() => editor.current?.focus({ preventScroll: true }), []);
 
   const voice = useDictation({ insert: insertAtCaret, focus: focusDraft });
-  useDictationHotkey(tabId, voice, liveActive || suspended || recipient !== null);
+  useDictationHotkey(tabId, voice, liveActive || suspended || recipient !== null || sketch !== null);
   const dictationActive = voice.phase === "recording" || voice.phase === "requesting";
   useEffect(() => {
     onDictationActiveChange?.(dictationActive);
@@ -2203,6 +2209,7 @@ export const Composer = memo(function Composer({
   }
 
   return (
+    <>
     <div
       ref={composer}
       data-session-drop={dropping ? "over" : undefined}
@@ -2424,19 +2431,38 @@ export const Composer = memo(function Composer({
             <div className="flex flex-wrap items-center gap-1.5 border-b border-line px-2 pt-2 pb-1.5">
               {images.map((image, i) => (
                 <span key={i} className="group/att relative">
-                  <img
-                    src={`data:${image.mimeType};base64,${image.data}`}
-                    alt={`Attachment ${i + 1}`}
-                    title={image.mimeType}
-                    className="size-12 rounded border border-line-strong bg-sunken object-cover"
-                  />
-                  <span className="absolute -right-1 -top-1 opacity-0 transition-opacity group-hover/att:opacity-100 focus-within:opacity-100">
+                  {isGuest ? (
+                    <img
+                      src={`data:${image.mimeType};base64,${image.data}`}
+                      alt={`Attachment ${i + 1}`}
+                      title={image.mimeType}
+                      className="size-12 rounded border border-line-strong bg-sunken object-cover"
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Mark up attachment ${i + 1}`}
+                      {...tipProps("Mark up")}
+                      disabled={unavailable}
+                      onClick={() => setSketch({ base: image })}
+                      className="block size-12 rounded"
+                    >
+                      <img
+                        src={`data:${image.mimeType};base64,${image.data}`}
+                        alt={`Attachment ${i + 1}`}
+                        className="size-12 rounded border border-line-strong bg-sunken object-cover"
+                      />
+                    </button>
+                  )}
+                  <span className="absolute -right-1 -top-1">
+                    {/* The touch target stops at 32px: at 44px it would cover the
+                        thumbnail's centre and a tap to mark up would remove it. */}
                     <IconButton
                       label={`Remove attachment ${i + 1}`}
                       disabled={unavailable}
                       tone="rose"
                       onClick={() => dropImage(i)}
-                      className="size-4 rounded-full border border-line-strong bg-overlay"
+                      className="tap-target size-4 rounded-full border border-line-strong bg-overlay opacity-0 transition-opacity group-hover/att:opacity-100 focus-visible:opacity-100 any-pointer-coarse:after:size-8"
                     >
                       <IconClose />
                     </IconButton>
@@ -2705,6 +2731,7 @@ export const Composer = memo(function Composer({
               liveStartBlocked={voice.phase === "recording" || voice.phase === "requesting"}
               draftEmpty={text === ""}
               onAttach={() => filePicker.current?.click()}
+              onSketch={() => setSketch({ base: null })}
               onDictate={voice.toggle}
               onInsert={insertTrigger}
               stash={draftEmpty ? "pick" : "stash"}
@@ -3033,6 +3060,10 @@ export const Composer = memo(function Composer({
         liveVoiceVisible={liveVoiceVisible}
         canSend={canSend}
         onSubmit={(route) => void submit(route)}
+        onSketch={() => {
+          closeCompactSurface();
+          setSketch({ base: null });
+        }}
         stash={draftEmpty ? "pick" : "stash"}
         onStash={() => {
           closeCompactSurface();
@@ -3040,6 +3071,21 @@ export const Composer = memo(function Composer({
         }}
       />
     </div>
+    {/* Outside the drop area: React events bubble through portals, so a drag
+        inside the editor would otherwise reach the composer's handlers. */}
+    {sketch !== null && (
+      <SketchEditor
+        base={sketch.base}
+        doneLabel={sketch.base === null ? "Add to prompt" : "Save markup"}
+        onClose={() => setSketch(null)}
+        onDone={(image) => {
+          if (sketch.base === null) addImages([image]);
+          else replaceImage(sketch.base, image);
+          setSketch(null);
+        }}
+      />
+    )}
+    </>
   );
 });
 

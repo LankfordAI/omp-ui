@@ -14,7 +14,7 @@ import { Button, Chip, Sheet } from "./ui";
 
 /**
  * The compact options container: the same Model / Session / Workspace body
- * as the desktop popover, with queue, live voice, stash, and submit actions.
+ * as the desktop popover, with queue, live voice, sketch, stash, and submit actions.
  * Store-aware on `tabId`; only draft and pending-workspace state comes from
  * the composer.
  */
@@ -27,6 +27,7 @@ export function ComposerSheet({
   liveVoiceVisible = true,
   canSend,
   onSubmit,
+  onSketch,
   stash,
   onStash,
   workspace,
@@ -47,6 +48,8 @@ export function ComposerSheet({
   liveVoiceVisible?: boolean;
   canSend: boolean;
   onSubmit: (route: SubmitRoute) => void;
+  /** Opens the sketch editor on a blank sheet. */
+  onSketch: () => void;
   /** Draft stash (issue #989): "stash" parks the draft, "pick" opens the picker. */
   stash: "stash" | "pick";
   onStash: () => void;
@@ -134,6 +137,9 @@ export function ComposerSheet({
             )}
           />
         </div>
+        <Button disabled={unavailable} onClick={onSketch} className="min-h-11 w-full justify-center">
+          Draw a sketch
+        </Button>
         <Button disabled={unavailable} onClick={onStash} className="min-h-11 w-full justify-center">
           {stash === "pick" ? "Stashed drafts" : "Stash draft"}
         </Button>

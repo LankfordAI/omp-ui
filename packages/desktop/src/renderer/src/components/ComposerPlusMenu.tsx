@@ -2,10 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useKeybindingLabel } from "../lib/keybindings";
 import { useDismissal } from "../lib/use-dismissal";
 import { useStore } from "../store";
-import { ICON_STROKE, IconMic, IconPlus, Menu, MenuItem, MenuSeparator, tipProps } from "./ui";
+import { ICON_STROKE, IconMic, IconPencil, IconPlus, Menu, MenuItem, MenuSeparator, tipProps } from "./ui";
 
 /**
- * The desktop composer footer's `+` menu (issue #939): attachments, the one
+ * The desktop composer footer's `+` menu (issue #939): attachments, sketches, the one
  * voice affordance the footer slot also shows (#805), the line-start draft
  * triggers `/` `@` `!`, and the draft stash (#989). The compact shell keeps
  * its own paperclip row; its prompt-options sheet carries the stash button.
@@ -18,6 +18,7 @@ export function ComposerPlusMenu({
   liveStartBlocked,
   draftEmpty,
   onAttach,
+  onSketch,
   onDictate,
   onInsert,
   stash,
@@ -34,6 +35,8 @@ export function ComposerPlusMenu({
   draftEmpty: boolean;
   /** Clicks the hidden file input; must run inside the click for user activation. */
   onAttach: () => void;
+  /** Opens the sketch editor on a blank sheet. */
+  onSketch: () => void;
   onDictate: () => void;
   onInsert: (trigger: "/" | "@" | "!") => void;
   /** Draft stash (issue #989): "stash" parks the draft, "pick" opens the picker. */
@@ -93,6 +96,17 @@ export function ComposerPlusMenu({
         >
           <MenuItem glyph={<IconPaperclip />} hint="images · pdf" onSelect={run(onAttach)}>
             Attach files
+          </MenuItem>
+          <MenuItem
+            glyph={<IconPencil />}
+            onSelect={run(() => {
+              // This row unmounts with the menu; the editor hands focus back to
+              // whatever holds it when it opens.
+              triggerRef.current?.focus();
+              onSketch();
+            })}
+          >
+            Draw a sketch
           </MenuItem>
           {voiceRow === "dictate" && (
             <MenuItem glyph={<IconMic />} hint={`hold ${holdLabel}`} disabled={dictateDisabled} onSelect={run(onDictate)}>

@@ -144,6 +144,7 @@ function render(open = true): void {
         unavailable={false}
         canSend={true}
         onSubmit={(route) => onSubmitRoute(route)}
+        onSketch={() => {}}
         stash="stash"
         onStash={() => {}}
       />,

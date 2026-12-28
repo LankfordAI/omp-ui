@@ -22,7 +22,7 @@ const action = vi.fn();
 
 function Menu() {
   return <ComposerPlusMenu tabId="tab" disabled={false} voiceRow={null} dictateDisabled={false}
-    liveStartBlocked={false} draftEmpty stash="pick" onAttach={action} onDictate={action}
+    liveStartBlocked={false} draftEmpty stash="pick" onAttach={action} onSketch={action} onDictate={action}
     onInsert={action} onStash={action} />;
 }
 
