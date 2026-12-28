@@ -3818,7 +3818,15 @@ export class NativeShareManager {
     const receiptKey = `${docId}\0${principalKey}`;
     const receipts = this.#sharedDocReceipts.get(receiptKey) ?? {};
     const prior = receipts[op.opId];
-    if (prior) return prior;
+    if (prior) {
+      return {
+        ...prior,
+        epoch: doc.epoch,
+        revision: doc.revision,
+        text: doc.text,
+        hash: doc.hash,
+      };
+    }
     if (op.epoch !== doc.epoch) {
       return {
         docId,

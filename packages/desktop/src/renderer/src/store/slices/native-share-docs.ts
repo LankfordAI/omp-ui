@@ -568,9 +568,11 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
             savedDraft: atomsToText(local.atoms ?? emptyAtoms(rev?.epoch ?? "")),
           };
         }
-        if (local.pending.length > 0 && !local.conflict && !epochChanged) {
+        const transientReject = local.conflict?.reason === "rejected";
+        if (local.pending.length > 0 && (!local.conflict || transientReject) && !epochChanged) {
           const rev = byDoc[grant.docId];
           if (rev) {
+            let runningText = rev.text;
             const rebased = local.pending.map((op) => {
               const group = op.undoGroup;
               let found: { from: number; to: number } | null = null;
@@ -579,17 +581,26 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
                 const start = winStart + findCommonPrefix(group.before, group.after);
                 const end = winStart + findCommonSuffix(group.before, group.after, start - winStart);
                 const prefix = group.before.slice(0, Math.min(8, start - winStart));
-                const at = prefix.length > 0 ? rev.text.indexOf(prefix, Math.max(0, winStart - 32)) : winStart;
+                const at = prefix.length > 0 ? runningText.indexOf(prefix, Math.max(0, winStart - 32)) : winStart;
                 if (at !== -1) {
                   const shift = at - winStart;
                   const from = start + shift;
                   const to = end + shift;
-                  if (to <= rev.text.length) found = { from, to };
+                  if (to <= runningText.length) found = { from, to };
                 }
               } else {
-                found = rebaseOp(rev.text, op);
+                found = rebaseOp(runningText, op);
               }
-              return found ? { ...op, baseRevision: rev.revision, from: found.from, to: found.to, context: makeOpContext(rev.text, found.from, found.to) } : null;
+              if (!found) return null;
+              const nextOp = {
+                ...op,
+                baseRevision: rev.revision,
+                from: found.from,
+                to: found.to,
+                context: makeOpContext(runningText, found.from, found.to),
+              };
+              runningText = runningText.slice(0, found.from) + op.insert + runningText.slice(found.to);
+              return nextOp;
             });
             if (rebased.some((op) => op === null)) {
               locals[grant.docId] = {
@@ -598,7 +609,7 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
                 savedDraft: atomsToText(local.atoms ?? emptyAtoms(rev.epoch)),
               };
             } else {
-              locals[grant.docId] = { ...local, pending: rebased as SharedDocOp[] };
+              locals[grant.docId] = { ...local, pending: rebased as SharedDocOp[], conflict: null };
             }
           }
         }
