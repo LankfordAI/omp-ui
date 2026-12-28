@@ -120,7 +120,6 @@ describe("shared docs renderer slice", () => {
     const hostRevision = revision("Hello, other author world", 2);
     h.mockBackend.sharedDocSync.mockResolvedValue({
       revision: hostRevision,
-      ops: [],
       cursors: [],
     });
     h.useStore.setState({

@@ -1967,7 +1967,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     if (!isGuestSocketActive(auth)) return false;
     if (channel === "state:changed") return true;
     if (channel === CH.onSharedDocRevoked) return false; // unicast only through sendToGuest
-    if (channel === CH.onSharedDocGrants) return true;
+    if (channel === CH.onSharedDocGrants) return guestCanAccessEventTab(auth, args[0]);
     if (channel === CH.onSharedDocChanged || channel === CH.onSharedDocPresence) {
       return guestCanReceiveSharedDocEvent(auth, args[0], args[1]);
     }

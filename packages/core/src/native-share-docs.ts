@@ -123,7 +123,6 @@ export interface DocSyncCursor {
 
 export interface SharedDocSyncResult {
   revision: SharedDocRevision | null;
-  ops: SharedDocOp[]; // accepted ops with revision > sinceRevision, in order
   cursors: SharedDocCursor[];
   grantsChanged?: number;
 }

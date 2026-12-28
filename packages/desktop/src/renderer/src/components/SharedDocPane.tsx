@@ -97,8 +97,8 @@ export function SharedDocPane({ tabId, authorKey, displayName, onClose }: Props)
   };
 
   const buildSelection = (): SharedDocSendSelection | null => {
-    if (!activeId || !revision || !selectionRange || selectionRange.from === selectionRange.to) return null;
-    const quote = text.slice(selectionRange.from, selectionRange.to);
+    if (!activeId || !revision || local?.pending.length || !selectionRange || selectionRange.from === selectionRange.to) return null;
+    const quote = revision.text.slice(selectionRange.from, selectionRange.to);
     return {
       docId: activeId,
       epoch: revision.epoch,
@@ -116,7 +116,11 @@ export function SharedDocPane({ tabId, authorKey, displayName, onClose }: Props)
     setSending(true);
     setError(null);
     try {
-      await sendPrompt(tabId, DOC_PROSE, "follow_up", undefined, undefined, { sharedDocSelection: preview });
+      const sent = await sendPrompt(tabId, DOC_PROSE, "follow_up", undefined, undefined, { sharedDocSelection: preview });
+      if (sent === false) {
+        setError("Selection could not be sent. Reload the document and try again.");
+        return;
+      }
       setPreview(null);
       setSelectionRange(null);
       setNote("");
@@ -197,7 +201,7 @@ export function SharedDocPane({ tabId, authorKey, displayName, onClose }: Props)
       <footer className="flex flex-wrap items-center gap-2 border-t border-line px-3 py-2 text-xs">
         <Button size="sm" variant="ghost" disabled={!canEdit || !local?.undoStack.length} onClick={() => void undoSharedDoc(tabId, activeId!)}>Undo</Button>
         <Button size="sm" variant="ghost" disabled={!canEdit || !local?.redoStack.length} onClick={() => void redoSharedDoc(tabId, activeId!)}>Redo</Button>
-        {selectionRange && revision && !revokedReason && (
+        {selectionRange && revision && !local?.pending.length && !revokedReason && (
           <>
             <input
               className="min-w-0 flex-1 rounded border border-line bg-raised px-2 py-1 text-xs text-ink"
@@ -213,7 +217,7 @@ export function SharedDocPane({ tabId, authorKey, displayName, onClose }: Props)
       {preview && (
         <SharedDocSendPreview
           displayName={displayName}
-          quote={text.slice(preview.from, preview.to)}
+          quote={revision?.text.slice(preview.from, preview.to) ?? ""}
           sending={sending}
           onCancel={() => setPreview(null)}
           onSend={() => void confirmSend()}

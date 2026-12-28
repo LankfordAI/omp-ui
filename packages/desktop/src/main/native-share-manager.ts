@@ -3539,8 +3539,9 @@ export class NativeShareManager {
     const restored = store.loadAll();
     for (const doc of restored) {
       const status = this.deps.sessionStatus(doc.tabId);
-      // During boot the owning session may not be registered yet; keep saved
-      // revisions until a later authoritative prune, never delete on uncertainty.
+      // Documents whose tab is not yet resolvable during boot are kept in
+      // memory; a later authoritative prune removes true orphans.
+      if (status === "ineligible" && !this.#tabGeneration.has(doc.tabId)) continue;
       eligible.add(doc.tabId);
       if (status === "live-eligible" &&
           this.deps.sessionBindingCurrent?.(doc.tabId, doc.epoch) === false) {
@@ -3552,6 +3553,24 @@ export class NativeShareManager {
       this.#sharedDocs.set(doc.docId, doc);
     }
     store.pruneInvalid(eligible);
+    // After sessions finish registering, prune saved docs whose tabs never
+    // became resolvable, and drop them from memory as well.
+    setTimeout(() => {
+      if (!this.enabled() || this.#sharedDocStore !== store) return;
+      const liveTabs = new Set<string>();
+      for (const tabId of this.#tabGeneration.keys()) liveTabs.add(tabId);
+      for (const doc of this.#sharedDocs.values()) {
+        const status = this.deps.sessionStatus(doc.tabId);
+        if (status === "ineligible" && !liveTabs.has(doc.tabId)) {
+          this.#sharedDocs.delete(doc.docId);
+          this.#sharedDocPresence.delete(doc.docId);
+        } else {
+          liveTabs.add(doc.tabId);
+        }
+      }
+      const removed = store.pruneInvalid(liveTabs);
+      for (const docId of removed) this.#sharedDocs.delete(docId);
+    }, 10_000).unref();
     this.#sharedDocPresence.clear();
     this.#sharedDocReceipts.clear();
     this.#sharedDocUndo.clear();
@@ -3791,7 +3810,6 @@ export class NativeShareManager {
     }
     return {
       revision: toSharedDocRevision(doc),
-      ops: [],
       cursors: this.#visiblePresence(docId),
     };
   }
@@ -3933,11 +3951,7 @@ export class NativeShareManager {
       author: { key, name: verified.author.name, kind: verified.author.kind },
     };
     const byAuthor = this.#sharedDocPresence.get(docId) ?? new Map<string, SharedDocCursor>();
-    if (cursor.anchor === cursor.head && cursor.anchor === 0) {
-      byAuthor.delete(key);
-    } else {
-      byAuthor.set(key, attributed);
-    }
+    byAuthor.set(key, attributed);
     this.#sharedDocPresence.set(docId, byAuthor);
     this.deps.onSharedDocPresence?.(tabId, docId, this.#visiblePresence(docId));
   }
