@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Globe, Square } from "lucide-react";
 import { useStore } from "../store";
+import { Button, Chip, Dot, type Tone } from "./ui";
 
 /**
  * Always-visible TitleBar chip whenever Managed HTTPS public access is active
@@ -11,15 +12,37 @@ export function ManagedShareChip() {
   const managedShare = useStore((s) => s.managedShare);
   const stopManagedShare = useStore((s) => s.stopManagedShare);
   const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
 
   if (managedShare.status === "stopped") return null;
 
-  const dotClass =
+  const tone: Tone =
     managedShare.status === "reachable"
-      ? "bg-emerald-500"
+      ? "signal"
       : managedShare.status === "connecting"
-        ? "bg-amber-500 animate-pulse"
-        : "bg-rose-500";
+        ? "copper"
+        : "rose";
 
   const label =
     managedShare.status === "reachable"
@@ -29,30 +52,35 @@ export function ManagedShareChip() {
         : "Public link interrupted";
 
   return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface-2/80 px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-3"
+    <div ref={rootRef} className="relative">
+      <Button
+        size="xs"
+        variant="outline"
+        tone={tone}
+        className="bg-surface/90 backdrop-glass"
         title="Managed public HTTPS status"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
       >
-        <span className={`w-1.5 h-1.5 rounded-full ${dotClass}`} />
-        <Globe className="w-3 h-3 text-ink-2" />
+        <Dot tone={tone} pulse={managedShare.status === "connecting"} />
+        <Globe className="size-3" aria-hidden />
         <span>{label}</span>
-      </button>
+      </Button>
 
       {open && (
-        <div className="absolute right-0 mt-1.5 w-72 rounded-xl border border-hairline bg-surface-1 p-3 shadow-xl z-50 space-y-2">
+        <div className="absolute right-0 z-50 mt-1.5 w-72 space-y-2.5 rounded-lg border border-line-strong chrome-overlay p-3 shadow-xl">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium text-ink">Managed public HTTPS</span>
-            <span className="text-[11px] text-ink-3 capitalize">{managedShare.status}</span>
+            <Chip tone={tone} className="capitalize">
+              {managedShare.status}
+            </Chip>
           </div>
           {managedShare.publicOrigin && (
-            <div className="rounded bg-surface-2 px-2 py-1 text-[11px] font-mono text-ink truncate">
+            <div className="truncate rounded border border-line bg-sunken px-2 py-1 font-mono text-xs text-ink">
               {managedShare.publicOrigin}
             </div>
           )}
-          <div className="text-[11px] text-ink-3">
+          <div className="text-xs text-ink-dim">
             Provider:{" "}
             {managedShare.activeProvider === "relay"
               ? "Self-hosted relay"
@@ -61,19 +89,21 @@ export function ManagedShareChip() {
             {managedShare.connectedGuests === 1 ? "guest" : "guests"}
           </div>
           {managedShare.error && (
-            <div className="text-[11px] text-rose-400">{managedShare.error}</div>
+            <div className="text-xs text-rose">{managedShare.error}</div>
           )}
-          <button
-            type="button"
+          <Button
+            size="xs"
+            variant="outline"
+            tone="rose"
+            className="w-full justify-center"
             onClick={() => {
               setOpen(false);
               void stopManagedShare();
             }}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
           >
-            <Square className="w-3 h-3 fill-current" />
+            <Square className="size-3 fill-current" aria-hidden />
             Stop public access
-          </button>
+          </Button>
         </div>
       )}
     </div>
