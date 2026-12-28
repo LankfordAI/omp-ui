@@ -848,23 +848,27 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onNativeShareQueueOwners?.((tabId, owners) => get().replaceNativeShareQueueOwners(tabId, owners));
       backend.onNativeShareDiffChanged?.((tabId) => get().bumpGuestDiffRevision(tabId));
       backend.onNativeShareRestoredDrafts?.((tabId, drafts) => get().applyRestoredDrafts(tabId, drafts));
+      const sharedDocRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
       backend.onSharedDocChanged?.((tabId, docId) => {
-        const current = get();
-        const activeTab = current.state?.guestSession?.tabId ?? tabId;
-        const guestId = current.state?.guestSession?.guestId;
-        const ownKey = !guestId
-          ? "host"
-          : guestId.startsWith("mbr:")
-            ? `person:${guestId.slice("mbr:".length).split(":")[0]}`
-            : `guest:${guestId}`;
-        void backend.sharedDocOpen(activeTab, docId).then((next) => {
-          const latest = get();
-          if (next && next.updatedBy.key === ownKey) return;
-          const unread = latest.docsUnreadByDoc[docId] ?? 0;
-          set({ docsUnreadByDoc: { ...latest.docsUnreadByDoc, [docId]: unread + 1 } });
-        }).catch(() => {});
-        if (current.docsByDoc[docId]) void current.refreshSharedDoc(activeTab, docId);
-        else void current.refreshSharedDoc(activeTab, "");
+        clearTimeout(sharedDocRefreshTimers.get(docId));
+        sharedDocRefreshTimers.set(docId, setTimeout(() => {
+          sharedDocRefreshTimers.delete(docId);
+          const current = get();
+          const activeTab = current.state?.guestSession?.tabId ?? tabId;
+          const guestId = current.state?.guestSession?.guestId;
+          const ownKey = !guestId
+            ? "host"
+            : guestId.startsWith("mbr:")
+              ? `person:${guestId.slice("mbr:".length).split(":")[0]}`
+              : `guest:${guestId}`;
+          const hasDoc = Boolean(current.docsByDoc[docId]);
+          void current.refreshSharedDoc(activeTab, hasDoc ? docId : "").then((next) => {
+            if (!next || next.updatedBy.key === ownKey) return;
+            const latest = get();
+            const unread = latest.docsUnreadByDoc[docId] ?? 0;
+            set({ docsUnreadByDoc: { ...latest.docsUnreadByDoc, [docId]: unread + 1 } });
+          }).catch(() => {});
+        }, 120));
       });
       backend.onSharedDocPresence?.((_tabId, docId, cursors) => {
         set({ docsPresenceByDoc: { ...get().docsPresenceByDoc, [docId]: cursors } });
