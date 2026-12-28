@@ -3938,6 +3938,20 @@ export class NativeShareManager {
     this.deps.onSharedDocPresence?.(tabId, docId, this.#visiblePresence(docId));
   }
 
+  /** Removes only the authenticated principal's cursor from `docId`. */
+  clearSharedDocPresence(auth: NativeShareGuestAuth | null, tabId: string, docId: SharedDocId): void {
+    if (!auth) return;
+    let verified: ReturnType<typeof this.authorizeSharedDoc>;
+    try {
+      verified = this.authorizeSharedDoc(auth, tabId, docId, "read");
+    } catch {
+      return;
+    }
+    const byAuthor = this.#sharedDocPresence.get(docId);
+    if (!byAuthor?.delete(verified.principalKey)) return;
+    this.deps.onSharedDocPresence?.(tabId, docId, this.#visiblePresence(docId));
+  }
+
   /** Host-verified attribution for explicit send-to-agent. */
   prepareSharedDocSend(
     auth: RemoteAuthContext | null,

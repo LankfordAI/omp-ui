@@ -139,30 +139,46 @@ function writableGrant(get: GetState, tabId: string, docId: SharedDocId): boolea
 export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsSlice {
   const watchers = new Map<string, number>();
 
+  /** Locates a bounded local edit in the accepted revision to build an op. */
+  function queuedOpFor(
+    op: SharedDocOp,
+    beforeText: string,
+    afterText: string,
+    accepted: SharedDocRevision,
+  ): SharedDocOp {
+    const diffStart = findCommonPrefix(beforeText, afterText);
+    const diffEndLocal = findCommonSuffix(beforeText, afterText, diffStart);
+    const diffEndAfter = afterText.length - (beforeText.length - diffEndLocal);
+    const deleted = beforeText.slice(diffStart, diffEndLocal);
+    const insert = afterText.slice(diffStart, diffEndAfter);
+    const rebased = rebaseOp(accepted.text, {
+      ...op,
+      from: diffStart,
+      to: diffEndLocal,
+      context: makeOpContext(beforeText, diffStart, diffEndLocal),
+    });
+    const from = rebased?.from ?? Math.min(diffStart, accepted.text.length);
+    const to = rebased?.to ?? Math.min(diffStart + deleted.length, accepted.text.length);
+    return {
+      ...op,
+      baseRevision: accepted.revision,
+      context: makeOpContext(accepted.text, from, to),
+      from,
+      to,
+      insert,
+    };
+  }
+
   async function sendPending(tabId: string, docId: SharedDocId): Promise<void> {
     const slice = get();
     const local = localFor(slice, docId);
     const revision = slice.docsByDoc[docId];
     if (!revision || local.conflict || local.pending.length === 0) return;
-    let op = local.pending[0]!;
-    // Queued local edits were seeded from the local buffer; rebase the head
-    // onto the accepted revision before building its op context and offsets.
-    const localText = local.atoms ? atomsToText(local.atoms) : revision.text;
-    if (op.insert === "" && localText !== revision.text) {
-      const diffStart = findCommonPrefix(localText, revision.text);
-      const diffEndLocal = findCommonSuffix(localText, revision.text, diffStart);
-      const diffEndRemote = revision.text.length - (localText.length - diffEndLocal);
-      const insert = localText.slice(diffStart, diffEndLocal);
-      const context = makeOpContext(revision.text, diffStart, diffEndRemote);
-      op = {
-        ...op,
-        baseRevision: revision.revision,
-        context,
-        from: diffStart,
-        to: diffEndRemote,
-        insert,
-      };
-    }
+    const head = local.pending[0]!;
+    const group = head.undoGroup;
+    const op = group
+      ? queuedOpFor(head, group.before, group.after, revision)
+      : head;
     try {
       const ack: SharedDocAck = await backend.sharedDocApply(tabId, docId, op);
       if (ack.conflict) {
@@ -316,6 +332,8 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
         return;
       }
       const groupId = randomUuid();
+      const windowStart = Math.max(0, clampedFrom - 32);
+      const windowEnd = Math.min(currentText.length, clampedTo + 32);
       const op: SharedDocOp = {
         opId: randomUuid(),
         epoch: revision.epoch,
@@ -326,7 +344,11 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
         from: 0,
         to: 0,
         insert: "",
-        undoGroup: { groupId, before: currentText, after: currentText.slice(0, clampedFrom) + insert + currentText.slice(clampedTo) },
+        undoGroup: {
+          groupId,
+          before: currentText.slice(windowStart, windowEnd),
+          after: currentText.slice(windowStart, clampedFrom) + insert + currentText.slice(clampedTo, windowEnd),
+        },
       };
       updateLocal(set, docId, get(), {
         atoms: optimistic.state,
@@ -344,8 +366,11 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
     },
 
     sendSharedDocPresence(tabId, docId, cursor) {
-      const effective = cursor === null || get().docsHidePresence ? null : cursor;
-      backend.sharedDocPresence(tabId, docId, effective);
+      if (cursor === null || get().docsHidePresence) {
+        backend.sharedDocClearPresence?.(tabId, docId);
+        return;
+      }
+      backend.sharedDocPresence(tabId, docId, cursor);
     },
 
     async undoSharedDoc(tabId, docId) {
@@ -454,14 +479,22 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       for (const grant of grants) {
         const existing = byDoc[grant.docId];
         const local = localFor(get(), grant.docId);
+        let epochChanged = false;
         try {
           const result = await backend.sharedDocSync(tabId, grant.docId, {
             sinceRevision: existing?.revision ?? 0,
           });
           if (result.revision) {
             byDoc[grant.docId] = result.revision;
-            if (!existing || existing.epoch !== result.revision.epoch) {
-              locals[grant.docId] = { pending: [], atoms: emptyAtoms(result.revision.epoch), undoStack: [], redoStack: [], conflict: null };
+            epochChanged = existing !== undefined && existing.epoch !== result.revision.epoch;
+            if (!existing || epochChanged) {
+              locals[grant.docId] = {
+                pending: [],
+                atoms: emptyAtoms(result.revision.epoch),
+                undoStack: [],
+                redoStack: [],
+                conflict: null,
+              };
             }
           }
           presence[grant.docId] = result.cursors;
@@ -469,7 +502,20 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           get().clearSharedDocs(tabId, "Shared document access was revoked.");
           return;
         }
-        if (local.pending.length > 0 && !local.conflict) {
+        const reconnectedLocal = localFor(get(), grant.docId);
+        if (epochChanged && local.pending.length > 0 && !local.conflict) {
+          const rev = byDoc[grant.docId];
+          locals[grant.docId] = {
+            ...reconnectedLocal,
+            pending: [...local.pending],
+            undoStack: [...local.undoStack],
+            redoStack: [...local.redoStack],
+            atoms: local.atoms,
+            conflict: { reason: "diverged", message: "Shared document changed while you were offline. Reload to continue editing." },
+            savedDraft: atomsToText(local.atoms ?? emptyAtoms(rev?.epoch ?? "")),
+          };
+        }
+        if (local.pending.length > 0 && !local.conflict && !epochChanged) {
           const rev = byDoc[grant.docId];
           if (rev) {
             const rebased = local.pending.map((op) => {

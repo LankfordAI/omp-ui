@@ -157,7 +157,7 @@ describe("shared docs renderer slice", () => {
     expect(h.mockBackend.sharedDocPresence).toHaveBeenCalledWith(TAB, DOC_ID, expect.objectContaining({ author: { key: "guest:alice", name: "Alice", kind: "guest" } }));
     h.useStore.getState().toggleDocsHidePresence();
     h.useStore.getState().sendSharedDocPresence(TAB, DOC_ID, cursors[0]!);
-    expect(h.mockBackend.sharedDocPresence).toHaveBeenLastCalledWith(TAB, DOC_ID, null);
+    expect(h.mockBackend.sharedDocClearPresence).toHaveBeenLastCalledWith(TAB, DOC_ID);
     const listener = eventListeners.onSharedDocPresence[0];
     expect(listener).toBeDefined();
     listener?.(TAB, DOC_ID, cursors);

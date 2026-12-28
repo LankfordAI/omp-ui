@@ -860,6 +860,7 @@ const VALID_ARGS = {
     to: 5,
     quoteHash: "b".repeat(64),
   }],
+  sharedDocClearPresence: ["tab-1", "doc_" + "a".repeat(32)],
   sharedDocPresence: ["tab-1", "doc_" + "a".repeat(32), {
     author: { key: "g-1", name: "Alex", kind: "guest" },
     anchor: 0,

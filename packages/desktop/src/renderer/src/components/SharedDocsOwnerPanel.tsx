@@ -20,6 +20,7 @@ export function SharedDocsOwnerPanel({ tabId, guests }: {
   const refreshSharedDoc = useStore((s) => s.refreshSharedDoc);
   const refreshOwnerGrants = useStore((s) => s.refreshSharedDocOwnerGrants);
   const [title, setTitle] = useState("");
+  const [draftTitles, setDraftTitles] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -65,8 +66,19 @@ export function SharedDocsOwnerPanel({ tabId, guests }: {
             <div className="flex items-center justify-between gap-2">
               <input
                 className="min-w-0 flex-1 rounded border border-line bg-raised px-1.5 py-0.5 text-xs text-ink"
-                value={doc.title}
-                onChange={(e) => void run({ kind: "rename", docId: doc.docId, title: e.target.value.slice(0, 120) })}
+                value={draftTitles[doc.docId] ?? doc.title}
+                onChange={(e) => setDraftTitles((prev) => ({ ...prev, [doc.docId]: e.target.value.slice(0, 120) }))}
+                onBlur={() => {
+                  const next = draftTitles[doc.docId];
+                  setDraftTitles((prev) => {
+                    const rest = { ...prev };
+                    delete rest[doc.docId];
+                    return rest;
+                  });
+                  if (next !== undefined && next.trim() && next !== doc.title) {
+                    void run({ kind: "rename", docId: doc.docId, title: next.trim() });
+                  }
+                }}
                 aria-label={`Title for ${doc.title}`}
               />
               <Button size="xs" variant="ghost" tone="rose" disabled={busy} onClick={() => void run({ kind: "delete", docId: doc.docId })}>

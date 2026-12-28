@@ -213,6 +213,7 @@ const mockBackend = {
   sharedDocApply: vi.fn(),
   sharedDocUndo: vi.fn(),
   sharedDocPresence: vi.fn(),
+  sharedDocClearPresence: vi.fn(),
   sharedDocOwnerEdit: vi.fn(),
   sharedDocOwnerGrants: vi.fn(async () => []),
   sharedDocSendToAgent: vi.fn(),

@@ -2946,6 +2946,10 @@ export const BACKEND_CHANNELS = {
       nullable(sharedDocCursorCodec),
     ]),
   },
+  sharedDocClearPresence: {
+    channel: "shared-doc:clearPresence",
+    ...notify<[tabId: string, docId: SharedDocId]>([str(), sharedDocIdCodec]),
+  },
   sharedDocOwnerEdit: {
     channel: "shared-doc:ownerEdit",
     ...request<[edit: SharedDocEdit], SharedDocGrant | null>([sharedDocEditCodec]),

@@ -4632,6 +4632,11 @@ export class MainBackend {
           if (auth?.kind !== "guest") return;
           this.nativeShare.setSharedDocPresence(auth, tabId, docId, cursor);
         },
+        [CH.sharedDocClearPresence]: (tabId: string, docId: SharedDocId) => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest") return;
+          this.nativeShare.clearSharedDocPresence(auth, tabId, docId);
+        },
         [CH.ptyWrite]: (tabId: string, data: string) => this.sessions.ptyWrite(tabId, data),
         [CH.ptyResize]: (tabId: string, cols: number, rows: number) =>
           this.sessions.ptyResize(tabId, cols, rows),

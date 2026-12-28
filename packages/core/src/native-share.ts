@@ -468,6 +468,7 @@ export const GUEST_CONTROL_NOTIFIES: ReadonlySet<string> = new Set([
   "tab:viewed",
   "browser-pane:subscribe",
   "shared-doc:presence",
+  "shared-doc:clearPresence",
 ]);
 
 /** Server→client events a guest may receive (verified against CH). */
@@ -1606,9 +1607,9 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
           return;
         }
         if (isSharedDocChannel(channel)) {
+          if (!guestHasSharedDocGrant(auth, tabId, args[1], "read", resolveSharedDocGrants)) return;
           const cursor = args[2] as { hidePresence?: unknown } | null | undefined;
           if (cursor?.hidePresence === true) return;
-          if (!guestHasSharedDocGrant(auth, tabId, args[1], "read", resolveSharedDocGrants)) return;
         }
         local(...args);
       };
