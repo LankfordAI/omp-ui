@@ -58,6 +58,7 @@ export class ShareRelayClient {
   private reconnectAttempt = 0;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private readonly httpReqs = new Map<number, http.ClientRequest>();
+  private readonly httpResponses = new Map<number, http.IncomingMessage>();
   private readonly guestSockets = new Map<number, WebSocket>();
   private publicOrigin: string | null = null;
 
@@ -99,6 +100,10 @@ export class ShareRelayClient {
       req.destroy();
     }
     this.httpReqs.clear();
+    for (const res of this.httpResponses.values()) {
+      res.destroy();
+    }
+    this.httpResponses.clear();
     for (const gws of this.guestSockets.values()) {
       if (gws.readyState === WebSocket.OPEN || gws.readyState === WebSocket.CONNECTING) {
         gws.close(4001, "host_shutdown");
@@ -254,8 +259,10 @@ export class ShareRelayClient {
             method: meta.method,
             path: meta.path,
             headers,
+            timeout: 30_000,
           },
           (res) => {
+            this.httpResponses.set(streamId, res);
             const resHeaders: Array<[string, string]> = [];
             for (let i = 0; i < res.rawHeaders.length; i += 2) {
               resHeaders.push([res.rawHeaders[i]!, res.rawHeaders[i + 1]!]);
@@ -272,6 +279,7 @@ export class ShareRelayClient {
               if (ws.readyState !== WebSocket.OPEN) return;
               if (ws.bufferedAmount + chunk.length > RELAY_CLIENT_MAX_BUFFER_BYTES) {
                 this.httpReqs.delete(streamId);
+                this.httpResponses.delete(streamId);
                 req.destroy();
                 res.destroy();
                 ws.send(encodeFrame(FrameType.HTTP_RES_ABORT, streamId));
@@ -281,20 +289,30 @@ export class ShareRelayClient {
             });
             res.on("end", () => {
               this.httpReqs.delete(streamId);
+              this.httpResponses.delete(streamId);
               if (ws.readyState === WebSocket.OPEN) {
                 ws.send(encodeFrame(FrameType.HTTP_RES_END, streamId));
               }
             });
             res.on("error", () => {
               this.httpReqs.delete(streamId);
+              this.httpResponses.delete(streamId);
               if (ws.readyState === WebSocket.OPEN) {
                 ws.send(encodeFrame(FrameType.HTTP_RES_ABORT, streamId));
               }
             });
           },
         );
+        req.on("timeout", () => {
+          req.destroy(new Error("local guest ingress timeout"));
+        });
         req.on("error", () => {
           this.httpReqs.delete(streamId);
+          const activeRes = this.httpResponses.get(streamId);
+          if (activeRes) {
+            this.httpResponses.delete(streamId);
+            activeRes.destroy();
+          }
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(encodeFrame(FrameType.HTTP_RES_ABORT, streamId));
           }
@@ -319,6 +337,15 @@ export class ShareRelayClient {
       case FrameType.HTTP_REQ_END: {
         const req = this.httpReqs.get(streamId);
         if (req) req.end();
+        return;
+      }
+      case FrameType.HTTP_RES_ABORT: {
+        const req = this.httpReqs.get(streamId);
+        this.httpReqs.delete(streamId);
+        if (req) req.destroy();
+        const activeRes = this.httpResponses.get(streamId);
+        this.httpResponses.delete(streamId);
+        if (activeRes) activeRes.destroy();
         return;
       }
       case FrameType.WS_OPEN: {

@@ -303,6 +303,9 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
           clearTimeout(pending.timer);
           entry.httpStreams.delete(frame.streamId);
           pending.res.destroy();
+          if (entry.ws.readyState === WebSocket.OPEN) {
+            entry.ws.send(encodeFrame(FrameType.HTTP_RES_ABORT, frame.streamId));
+          }
           return;
         }
         if (!pending.headersSent) {
@@ -447,10 +450,23 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
 
     const streamId = entry.nextStreamId++;
     const startedAt = Date.now();
+    let aborted = false;
+    const cancelStreamToHost = (): void => {
+      const pending = entry.httpStreams.get(streamId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        entry.httpStreams.delete(streamId);
+      }
+      if (entry.ws.readyState === WebSocket.OPEN) {
+        entry.ws.send(encodeFrame(FrameType.HTTP_RES_ABORT, streamId));
+      }
+    };
+
     const timer = setTimeout(() => {
       const pending = entry.httpStreams.get(streamId);
       if (!pending) return;
-      entry.httpStreams.delete(streamId);
+      aborted = true;
+      cancelStreamToHost();
       if (!pending.headersSent) {
         rejectHttp(pending.res, 504, "upstream timeout");
       } else {
@@ -468,6 +484,13 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
       startedAt,
     });
 
+    res.on("close", () => {
+      if (!res.writableEnded && entry.httpStreams.has(streamId)) {
+        aborted = true;
+        cancelStreamToHost();
+      }
+    });
+
     const headers = sanitizeGuestRequestHeaders(req.headers, entry.publicHost);
     entry.ws.send(
       encodeJsonFrame(FrameType.HTTP_REQ_START, streamId, {
@@ -478,29 +501,23 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
     );
 
     let totalBytes = 0;
-    let aborted = false;
+    const abortRequestStream = (): void => {
+      if (aborted) return;
+      aborted = true;
+      cancelStreamToHost();
+    };
     req.on("data", (chunk: Buffer) => {
       if (aborted) return;
       totalBytes += chunk.length;
       if (totalBytes > RELAY_MAX_HTTP_BODY_BYTES) {
-        aborted = true;
-        const pending = entry.httpStreams.get(streamId);
-        if (pending) {
-          clearTimeout(pending.timer);
-          entry.httpStreams.delete(streamId);
-        }
+        abortRequestStream();
         rejectHttp(res, 413, "payload too large");
         req.destroy();
         return;
       }
       if (entry.ws.readyState === WebSocket.OPEN) {
         if (entry.ws.bufferedAmount + chunk.length > RELAY_MAX_WS_BUFFER_BYTES) {
-          aborted = true;
-          const pending = entry.httpStreams.get(streamId);
-          if (pending) {
-            clearTimeout(pending.timer);
-            entry.httpStreams.delete(streamId);
-          }
+          abortRequestStream();
           rejectHttp(res, 503, "relay busy");
           req.destroy();
           return;
@@ -514,13 +531,10 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
         entry.ws.send(encodeFrame(FrameType.HTTP_REQ_END, streamId));
       }
     });
-    req.on("error", () => {
-      aborted = true;
-      const pending = entry.httpStreams.get(streamId);
-      if (pending) {
-        clearTimeout(pending.timer);
-        entry.httpStreams.delete(streamId);
-      }
+    req.on("aborted", abortRequestStream);
+    req.on("error", abortRequestStream);
+    req.on("close", () => {
+      if (!req.complete) abortRequestStream();
     });
   };
 
