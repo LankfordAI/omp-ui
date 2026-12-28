@@ -56,7 +56,7 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
         "tunnel",
         "--no-autoupdate",
         "--loglevel",
-        "warn",
+        "info",
         "--url",
         `http://127.0.0.1:${guestPort}`,
       ],
