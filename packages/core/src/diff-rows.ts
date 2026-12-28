@@ -214,7 +214,9 @@ export function computeDualLineNumbers(rows: readonly DiffRow[]): DualLineNum[] 
         out.push({ oldNum: oldCur++, newNum: newCur++ });
       } else {
         const n = row.lineNum;
-        const o = n !== undefined ? n - delta : undefined;
+        const raw = n !== undefined ? n - delta : undefined;
+        // Omit non-positive inferred old numbers instead of rendering 0/negatives or fabricating line 1.
+        const o = raw !== undefined && raw >= 1 ? raw : undefined;
         out.push({ ...(o !== undefined ? { oldNum: o } : {}), ...(n !== undefined ? { newNum: n } : {}) });
       }
       continue;

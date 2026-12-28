@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { splitAnnotationContext, withAnnotationContext } from "./annotations";
-import { parseBranchDiff, parseOmpDiff, parseUnifiedDiff, turnFiles } from "./diff-rows";
+import { computeDualLineNumbers, parseBranchDiff, parseOmpDiff, parseUnifiedDiff, turnFiles } from "./diff-rows";
 import {
   branchReviewRevision,
   reviewBody,
@@ -55,7 +55,9 @@ describe("review range projection", () => {
     expect(() => select("+0|x", 0)).toThrow(/numbers/);
     expect(() => select(`+1|${"x".repeat(8192)}`, 0)).toThrow(/8,192/);
     expect(() => select(Array.from({ length: 101 }, (_, i) => `+${i + 1}|x`).join("\n"), 100)).toThrow(/100/);
-    expect(() => reviewRange(parseOmpDiff("+1|x\n 1|ctx"), source, revision, "old", 1, 1)).toThrow(/numbers/);
+    const shifted = parseOmpDiff("+1|x\n 1|ctx");
+    expect(computeDualLineNumbers(shifted)).toEqual([{ newNum: 1 }, { newNum: 1 }]);
+    expect(() => reviewRange(shifted, source, revision, "old", 1, 1)).toThrow(/numbers/);
   });
 });
 
