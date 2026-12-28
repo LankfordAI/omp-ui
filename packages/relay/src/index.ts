@@ -82,6 +82,9 @@ interface PendingWsUpgrade {
   timer: NodeJS.Timeout;
 }
 
+const RELAY_MAX_HTTP_RES_BUFFER_BYTES = 8 * 1024 * 1024;
+const RELAY_MAX_WS_BUFFER_BYTES = 16 * 1024 * 1024;
+
 interface ConnectedHostSlot {
   slot: string;
   sessionId: string;
@@ -91,6 +94,7 @@ interface ConnectedHostSlot {
   missedPongs: number;
   heartbeatTimer: NodeJS.Timeout;
   nextStreamId: number;
+  pausedByStreams: number;
   httpStreams: Map<number, PendingHttpStream>;
   pendingWs: Map<number, PendingWsUpgrade>;
   activeWs: Map<number, WebSocket>;
@@ -282,11 +286,38 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
       case FrameType.HTTP_RES_BODY: {
         const pending = entry.httpStreams.get(frame.streamId);
         if (!pending) return;
+        if (
+          pending.res.destroyed ||
+          pending.res.writableLength + frame.payload.length > RELAY_MAX_HTTP_RES_BUFFER_BYTES
+        ) {
+          clearTimeout(pending.timer);
+          entry.httpStreams.delete(frame.streamId);
+          pending.res.destroy();
+          return;
+        }
         if (!pending.headersSent) {
           pending.headersSent = true;
           pending.res.statusCode = 200;
         }
-        pending.res.write(frame.payload);
+        const ok = pending.res.write(frame.payload);
+        if (!ok && entry.ws.readyState === WebSocket.OPEN) {
+          entry.pausedByStreams += 1;
+          if (entry.pausedByStreams === 1) {
+            entry.ws.pause();
+          }
+          let resumed = false;
+          const releasePause = (): void => {
+            if (resumed) return;
+            resumed = true;
+            entry.pausedByStreams = Math.max(0, entry.pausedByStreams - 1);
+            if (entry.pausedByStreams === 0 && entry.ws.readyState === WebSocket.OPEN) {
+              entry.ws.resume();
+            }
+          };
+          pending.res.once("drain", releasePause);
+          pending.res.once("close", releasePause);
+          pending.res.once("error", releasePause);
+        }
         return;
       }
       case FrameType.HTTP_RES_END: {
@@ -319,6 +350,10 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
           gws.on("message", (msg, isBinary) => {
             if (entry.ws.readyState !== WebSocket.OPEN) return;
             const buf = rawDataToBuffer(msg);
+            if (entry.ws.bufferedAmount + buf.length > RELAY_MAX_WS_BUFFER_BYTES) {
+              gws.close(1008, "backpressure_limit");
+              return;
+            }
             entry.ws.send(
               encodeFrame(isBinary ? FrameType.WS_DATA_BIN : FrameType.WS_DATA_TEXT, frame.streamId, buf),
             );
@@ -355,6 +390,19 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
       case FrameType.WS_DATA_BIN: {
         const gws = entry.activeWs.get(frame.streamId);
         if (!gws || gws.readyState !== WebSocket.OPEN) return;
+        if (gws.bufferedAmount + frame.payload.length > RELAY_MAX_WS_BUFFER_BYTES) {
+          entry.activeWs.delete(frame.streamId);
+          gws.close(1008, "slow_consumer");
+          if (entry.ws.readyState === WebSocket.OPEN) {
+            entry.ws.send(
+              encodeJsonFrame(FrameType.WS_CLOSE, frame.streamId, {
+                code: 1008,
+                reason: "slow_consumer",
+              } satisfies WsClosePayload),
+            );
+          }
+          return;
+        }
         if (frame.type === FrameType.WS_DATA_TEXT) {
           gws.send(frame.payload.toString("utf8"));
         } else {
@@ -551,6 +599,7 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
             ws.send(encodeFrame(FrameType.PING, 0));
           }, heartbeatMs),
           nextStreamId: 1,
+          pausedByStreams: 0,
           httpStreams: new Map(),
           pendingWs: new Map(),
           activeWs: new Map(),
