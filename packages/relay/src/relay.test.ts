@@ -117,6 +117,19 @@ describe("packages/relay server + client integration", () => {
 
     // Verify token hash & logs contain no secrets
     expect(token.startsWith("ompui_rly_")).toBe(true);
+
+    // trustProxy without direct TLS rejects non-loopback bind addresses
+    await expect(
+      startShareRelayServer({
+        routingMode: "single-host",
+        publicUrl: "https://share.example.com",
+        tokenHash: sha256Hex,
+        trustProxy: true,
+        bind: "0.0.0.0",
+        port: 0,
+        log: null,
+      }),
+    ).rejects.toThrow(/loopback bind address/i);
     expect(logs.join("\n")).not.toContain(token);
     expect(guestPort).toBeGreaterThan(0);
     expect(seenHeaders).toEqual({});

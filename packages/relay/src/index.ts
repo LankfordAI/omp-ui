@@ -94,7 +94,6 @@ interface ConnectedHostSlot {
   missedPongs: number;
   heartbeatTimer: NodeJS.Timeout;
   nextStreamId: number;
-  pausedByStreams: number;
   httpStreams: Map<number, PendingHttpStream>;
   pendingWs: Map<number, PendingWsUpgrade>;
   activeWs: Map<number, WebSocket>;
@@ -120,9 +119,15 @@ function parseBearerToken(req: IncomingMessage): string | null {
   return match ? match[1] : null;
 }
 
+function isLoopbackAddress(addr: string | undefined): boolean {
+  if (!addr) return false;
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1" || addr === "localhost";
+}
+
 function isRequestHttps(req: IncomingMessage, directTls: boolean, trustProxy: boolean): boolean {
   if (directTls) return true;
   if (!trustProxy) return false;
+  if (!isLoopbackAddress(req.socket.remoteAddress)) return false;
   const proto = singleHeader(req, "x-forwarded-proto");
   if (!proto) return false;
   return proto.split(",")[0]?.trim().toLowerCase() === "https";
@@ -151,6 +156,11 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
     );
   }
   const bind = opts.bind ?? (trustProxy && !directTls ? "127.0.0.1" : "0.0.0.0");
+  if (trustProxy && !directTls && !isLoopbackAddress(bind)) {
+    return Promise.reject(
+      new Error("--trust-proxy without direct TLS requires a loopback bind address (127.0.0.1 or ::1)"),
+    );
+  }
   const port = opts.port ?? 0;
   const heartbeatMs = opts.heartbeatMs ?? RELAY_HEARTBEAT_MS;
   const upstreamTimeoutMs = opts.upstreamTimeoutMs ?? RELAY_HTTP_UPSTREAM_TIMEOUT_MS;
@@ -299,25 +309,9 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
           pending.headersSent = true;
           pending.res.statusCode = 200;
         }
-        const ok = pending.res.write(frame.payload);
-        if (!ok && entry.ws.readyState === WebSocket.OPEN) {
-          entry.pausedByStreams += 1;
-          if (entry.pausedByStreams === 1) {
-            entry.ws.pause();
-          }
-          let resumed = false;
-          const releasePause = (): void => {
-            if (resumed) return;
-            resumed = true;
-            entry.pausedByStreams = Math.max(0, entry.pausedByStreams - 1);
-            if (entry.pausedByStreams === 0 && entry.ws.readyState === WebSocket.OPEN) {
-              entry.ws.resume();
-            }
-          };
-          pending.res.once("drain", releasePause);
-          pending.res.once("close", releasePause);
-          pending.res.once("error", releasePause);
-        }
+        // Never pause the shared host control socket (would stall PING/PONG heartbeats and other guests);
+        // per-stream memory is strictly bounded by the RELAY_MAX_HTTP_RES_BUFFER_BYTES check above.
+        pending.res.write(frame.payload);
         return;
       }
       case FrameType.HTTP_RES_END: {
@@ -599,7 +593,6 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
             ws.send(encodeFrame(FrameType.PING, 0));
           }, heartbeatMs),
           nextStreamId: 1,
-          pausedByStreams: 0,
           httpStreams: new Map(),
           pendingWs: new Map(),
           activeWs: new Map(),
