@@ -8,11 +8,19 @@ import {
 import { resolveCloudflaredBinary } from "@omp-ui/core";
 import type { ManagedShareProvider, ManagedShareProviderCallbacks } from "./provider";
 
+const CLOUDFLARED_REGISTERED_RE = /\bRegistered tunnel connection\b/i;
+
 export interface CloudflaredProviderOptions {
   allowBinaryDownload?: boolean;
   startupTimeoutMs?: number;
+  /** Max time to wait for "Registered tunnel connection" after the URL line prints (default 8_000ms). */
+  registrationGraceMs?: number;
   onDownloadProgress?: (progress: { receivedBytes: number; totalBytes: number | null } | null) => void;
   onBinaryInstalled?: () => void;
+  /** Test seam: override binary resolution. */
+  resolveBinary?: typeof resolveCloudflaredBinary;
+  /** Test seam: override child_process.spawn. */
+  spawnImpl?: typeof spawn;
 }
 
 export class CloudflaredManagedShareProvider implements ManagedShareProvider {
@@ -20,6 +28,7 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
   private readonly opts: CloudflaredProviderOptions;
   private child: ChildProcess | null = null;
   private startAbort: AbortController | null = null;
+  private clearStartupTimers: (() => void) | null = null;
   private stopping = false;
 
   constructor(opts: CloudflaredProviderOptions = {}) {
@@ -33,7 +42,7 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     this.stopping = false;
     const abort = new AbortController();
     this.startAbort = abort;
-    let resolved = resolveCloudflaredBinary();
+    let resolved = (this.opts.resolveBinary ?? resolveCloudflaredBinary)();
     if (!resolved) {
       if (!this.opts.allowBinaryDownload) {
         throw new Error(
@@ -58,7 +67,8 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     }
 
     callbacks.onPhase("Starting Cloudflare Quick Tunnel…");
-    const child = spawn(
+    const spawnFn = this.opts.spawnImpl ?? spawn;
+    const child = spawnFn(
       resolved.path,
       [
         "tunnel",
@@ -76,13 +86,38 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     this.child = child;
 
     const timeoutMs = this.opts.startupTimeoutMs ?? 25_000;
+    const registrationGraceMs = this.opts.registrationGraceMs ?? 8_000;
     const { promise, resolve, reject } = Promise.withResolvers<{ publicOrigin: string }>();
     let settled = false;
     let lastScrubbedLine = "";
+    let assignedOrigin: string | null = null;
+    let connectionRegistered = false;
+    let registrationTimer: NodeJS.Timeout | null = null;
+
+    const clearTimers = (): void => {
+      clearTimeout(timer);
+      if (registrationTimer) {
+        clearTimeout(registrationTimer);
+        registrationTimer = null;
+      }
+      if (this.clearStartupTimers === clearTimers) {
+        this.clearStartupTimers = null;
+      }
+    };
+    this.clearStartupTimers = clearTimers;
+
+    const finishReady = (origin: string): void => {
+      if (settled) return;
+      settled = true;
+      clearTimers();
+      callbacks.onReady(origin);
+      resolve({ publicOrigin: origin });
+    };
 
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
+        clearTimers();
         void this.stop();
         reject(
           new Error(
@@ -98,12 +133,24 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
       const scrubbed = scrubManagedShareLogLine(rawLine.trim());
       if (scrubbed) lastScrubbedLine = scrubbed;
       if (settled) return;
-      const origin = parseCloudflaredQuickTunnelUrl(rawLine);
-      if (origin) {
-        settled = true;
-        clearTimeout(timer);
-        callbacks.onReady(origin);
-        resolve({ publicOrigin: origin });
+      if (!assignedOrigin) {
+        const origin = parseCloudflaredQuickTunnelUrl(rawLine);
+        if (origin) assignedOrigin = origin;
+      }
+      if (CLOUDFLARED_REGISTERED_RE.test(rawLine)) {
+        connectionRegistered = true;
+      }
+      if (assignedOrigin && connectionRegistered) {
+        finishReady(assignedOrigin);
+      } else if (assignedOrigin && !registrationTimer) {
+        callbacks.onPhase("Registering Cloudflare Quick Tunnel connection…");
+        const originForTimer = assignedOrigin;
+        registrationTimer = setTimeout(() => {
+          registrationTimer = null;
+          if (!settled && !this.stopping) {
+            finishReady(originForTimer);
+          }
+        }, registrationGraceMs);
       }
     };
 
@@ -126,7 +173,7 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     attachReader(child.stderr);
 
     child.on("error", (err) => {
-      clearTimeout(timer);
+      clearTimers();
       if (!settled) {
         settled = true;
         reject(new Error(`Failed to start cloudflared: ${scrubManagedShareLogLine(err.message)}`));
@@ -139,15 +186,23 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     });
 
     child.on("exit", (code, signal) => {
-      clearTimeout(timer);
+      clearTimers();
       if (this.child === child) this.child = null;
       if (!settled) {
         settled = true;
-        reject(
-          new Error(
-            `cloudflared exited before publishing a tunnel URL (code=${code ?? "null"}, signal=${signal ?? "null"})`,
-          ),
-        );
+        if (/\b429\b|rate[- ]?limit/i.test(lastScrubbedLine)) {
+          reject(
+            new Error(
+              `Cloudflare Quick Tunnel provisioning was rate-limited (HTTP 429): ${lastScrubbedLine}`,
+            ),
+          );
+        } else {
+          reject(
+            new Error(
+              `cloudflared exited before publishing a tunnel URL (code=${code ?? "null"}, signal=${signal ?? "null"})${lastScrubbedLine ? `: ${lastScrubbedLine}` : ""}`,
+            ),
+          );
+        }
       } else if (!this.stopping) {
         callbacks.onInterrupted(
           `Cloudflare Quick Tunnel exited unexpectedly (code=${code ?? "null"})`,
@@ -161,6 +216,8 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.clearStartupTimers?.();
+    this.clearStartupTimers = null;
     this.startAbort?.abort();
     this.startAbort = null;
     const child = this.child;

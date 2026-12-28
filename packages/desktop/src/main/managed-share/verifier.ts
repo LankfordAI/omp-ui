@@ -1,20 +1,227 @@
 import { randomBytes } from "node:crypto";
+import dns from "node:dns";
 import https from "node:https";
 import { WebSocket } from "ws";
-import type { ManagedShareVerification } from "@omp-ui/core/managed-share";
+import type {
+  ManagedShareProviderKind,
+  ManagedShareVerification,
+} from "@omp-ui/core/managed-share";
 import { GUEST_SHARE_PROBE_COOKIE, type GuestShareProbeChallenge } from "@omp-ui/server";
 
 export interface ProbeVerifyOptions {
   publicOrigin: string;
   challenge: GuestShareProbeChallenge;
+  provider?: ManagedShareProviderKind;
   /** Optional custom CA for tests with self-signed TLS certificates. */
   ca?: string | Buffer | Array<string | Buffer>;
+  /** Optional initial delay before Step 1's first HTTPS request (default 0ms). */
+  initialDelayMs?: number;
   /** Total deadline for Step 1 DNS propagation retries (default 30s). */
   dnsBudgetMs?: number;
   /** Retry interval for Step 1 (default 1000ms). */
   retryIntervalMs?: number;
   signal?: AbortSignal;
   onUpdate?: (verification: ManagedShareVerification, phaseDetail: string) => void;
+}
+
+export interface TryCloudflareDnsWaitOptions {
+  /** Total wait budget for authoritative DNS publication (default 180_000ms). */
+  budgetMs?: number;
+  /** Interval between authoritative NS polls (default 2_000ms). */
+  pollIntervalMs?: number;
+  /** Per-query UDP timeout in ms (default 3_000ms). */
+  queryTimeoutMs?: number;
+  /** Consecutive transport errors before degrading to OS-resolver fallback (default 3). */
+  maxTransportErrors?: number;
+  /** Elapsed threshold before appending propagation note to phaseDetail (default 15_000ms). */
+  slowNoticeThresholdMs?: number;
+  signal?: AbortSignal;
+  onPhase?: (detail: string) => void;
+  /** Test seam: resolve authoritative NS IP addresses for trycloudflare.com. */
+  resolveAuthNsIps?: () => Promise<string[]>;
+  /** Test seam: query authoritative NS for hostname records (throws NodeJS.ErrnoException on failure). */
+  queryAuthoritative?: (
+    hostname: string,
+    servers: string[],
+    signal?: AbortSignal,
+  ) => Promise<string[]>;
+}
+
+export type TryCloudflareDnsWaitResult =
+  | { status: "ready"; elapsedMs: number }
+  | { status: "fallback"; elapsedMs: number }
+  | { status: "timeout"; elapsedMs: number }
+  | { status: "aborted"; elapsedMs: number };
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const onAbort = (): void => {
+    clearTimeout(timer);
+    resolve();
+  };
+  const timer = setTimeout(() => {
+    signal?.removeEventListener("abort", onAbort);
+    resolve();
+  }, ms);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  return promise;
+}
+
+async function resolveDefaultTryCloudflareAuthNsIps(): Promise<string[]> {
+  const nsHosts = await dns.promises.resolveNs("trycloudflare.com");
+  const ips: string[] = [];
+  const seen = new Set<string>();
+  const addIps = (list: string[]): void => {
+    for (const ip of list) {
+      if (!seen.has(ip)) {
+        seen.add(ip);
+        ips.push(ip);
+        if (ips.length >= 4) return;
+      }
+    }
+  };
+
+  for (const host of nsHosts) {
+    if (ips.length >= 4) break;
+    try {
+      addIps(await dns.promises.resolve4(host));
+    } catch {
+      // try next NS host
+    }
+  }
+
+  if (ips.length === 0) {
+    for (const host of nsHosts) {
+      if (ips.length >= 4) break;
+      try {
+        addIps(await dns.promises.resolve6(host));
+      } catch {
+        // try next NS host
+      }
+    }
+  }
+
+  return ips.slice(0, 4);
+}
+
+async function queryAuthoritativeDefault(
+  hostname: string,
+  servers: string[],
+  queryTimeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const resolver = new dns.promises.Resolver({ timeout: queryTimeoutMs, tries: 1 });
+  resolver.setServers(servers);
+  const onAbort = (): void => {
+    resolver.cancel();
+  };
+  if (signal?.aborted) {
+    const err = new Error("DNS query cancelled") as NodeJS.ErrnoException;
+    err.code = "ECANCELLED";
+    throw err;
+  }
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    try {
+      const v4 = await resolver.resolve4(hostname);
+      if (v4.length > 0) return v4;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code ?? "";
+      if (code === "ENODATA") {
+        return await resolver.resolve6(hostname);
+      }
+      throw err;
+    }
+    return await resolver.resolve6(hostname);
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+export async function waitForTryCloudflareDns(
+  publicOrigin: string,
+  opts: TryCloudflareDnsWaitOptions = {},
+): Promise<TryCloudflareDnsWaitResult> {
+  let parsed: URL;
+  try {
+    parsed = new URL(publicOrigin);
+  } catch {
+    return { status: "ready", elapsedMs: 0 };
+  }
+  if (!parsed.hostname.endsWith(".trycloudflare.com")) {
+    return { status: "ready", elapsedMs: 0 };
+  }
+
+  const startedAt = Date.now();
+  if (opts.signal?.aborted) {
+    return { status: "aborted", elapsedMs: 0 };
+  }
+
+  opts.onPhase?.("Waiting for Cloudflare DNS to publish hostname…");
+
+  let servers: string[];
+  try {
+    servers = await (opts.resolveAuthNsIps ?? resolveDefaultTryCloudflareAuthNsIps)();
+  } catch {
+    return { status: "fallback", elapsedMs: Date.now() - startedAt };
+  }
+  if (servers.length === 0) {
+    return { status: "fallback", elapsedMs: Date.now() - startedAt };
+  }
+
+  const budgetMs = opts.budgetMs ?? 180_000;
+  const pollIntervalMs = opts.pollIntervalMs ?? 2_000;
+  const queryTimeoutMs = opts.queryTimeoutMs ?? 3_000;
+  const maxTransportErrors = opts.maxTransportErrors ?? 3;
+  const slowNoticeThresholdMs = opts.slowNoticeThresholdMs ?? 15_000;
+  const deadline = startedAt + budgetMs;
+  const queryFn =
+    opts.queryAuthoritative ??
+    ((hostname: string, srv: string[], sig?: AbortSignal) =>
+      queryAuthoritativeDefault(hostname, srv, queryTimeoutMs, sig));
+
+  let transportErrors = 0;
+
+  while (Date.now() <= deadline) {
+    if (opts.signal?.aborted) {
+      return { status: "aborted", elapsedMs: Date.now() - startedAt };
+    }
+    try {
+      const records = await queryFn(parsed.hostname, servers, opts.signal);
+      if (records.length > 0) {
+        return { status: "ready", elapsedMs: Date.now() - startedAt };
+      }
+      transportErrors = 0;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code ?? "";
+      if (opts.signal?.aborted || code === "ECANCELLED") {
+        return { status: "aborted", elapsedMs: Date.now() - startedAt };
+      }
+      if (code === "ENOTFOUND" || code === "ENODATA") {
+        transportErrors = 0;
+      } else {
+        transportErrors += 1;
+        if (transportErrors >= maxTransportErrors) {
+          return { status: "fallback", elapsedMs: Date.now() - startedAt };
+        }
+      }
+    }
+
+    const elapsedMs = Date.now() - startedAt;
+    if (elapsedMs >= slowNoticeThresholdMs) {
+      opts.onPhase?.(
+        `Waiting for Cloudflare DNS to publish hostname (${Math.floor(elapsedMs / 1000)}s) — trycloudflare.com propagation can take a few minutes…`,
+      );
+    }
+    if (Date.now() + pollIntervalMs > deadline) break;
+    await sleepAbortable(pollIntervalMs, opts.signal);
+  }
+
+  return {
+    status: opts.signal?.aborted ? "aborted" : "timeout",
+    elapsedMs: Date.now() - startedAt,
+  };
 }
 
 export interface ProbeVerifyFailure {
@@ -141,7 +348,10 @@ function httpsRequest(
   return promise;
 }
 
-function classifyTlsOrNetworkError(err: unknown): { error: string; recoveryHint: string } {
+function classifyTlsOrNetworkError(
+  err: unknown,
+  provider?: ManagedShareProviderKind,
+): { error: string; recoveryHint: string } {
   const msg = err instanceof Error ? err.message : String(err);
   const code = (err as NodeJS.ErrnoException)?.code ?? "";
   if (
@@ -156,6 +366,13 @@ function classifyTlsOrNetworkError(err: unknown): { error: string; recoveryHint:
     };
   }
   if (code === "ENOTFOUND" || code === "EAI_AGAIN") {
+    if (provider === "cloudflared") {
+      return {
+        error: `Cloudflare Quick Tunnel hostname could not be resolved (${code})`,
+        recoveryHint:
+          "Cloudflare Quick Tunnel DNS (trycloudflare.com) is taking longer than expected to publish. Try again later, or switch to Self-hosted relay or a stable Public share URL.",
+      };
+    }
     return {
       error: `Public hostname could not be resolved (${code})`,
       recoveryHint:
@@ -204,6 +421,18 @@ export async function verifyManagedSharePublicOrigin(
 
   // Step 1: GET /share/_probe/:probeId (retry for DNS propagation)
   emit("Verifying public guest page over HTTPS…");
+  if (opts.initialDelayMs && opts.initialDelayMs > 0) {
+    await sleepAbortable(opts.initialDelayMs, opts.signal);
+    if (opts.signal?.aborted) {
+      verification.guestPage = "failed";
+      return {
+        ok: false,
+        verification,
+        error: "Verification cancelled",
+        recoveryHint: "Try enabling public HTTPS again when ready.",
+      };
+    }
+  }
   const deadline = Date.now() + (opts.dnsBudgetMs ?? 30_000);
   const retryInterval = opts.retryIntervalMs ?? 1_000;
   let step1Ok = false;
@@ -241,15 +470,30 @@ export async function verifyManagedSharePublicOrigin(
         step1Ok = true;
         break;
       }
-      lastStep1Err = {
-        error: `Guest page check returned HTTP ${res.status}`,
-        recoveryHint: "Confirm your relay forwards /share/* requests to omp-ui without rewriting paths.",
-      };
+      if (opts.provider === "cloudflared") {
+        lastStep1Err =
+          res.status === 530
+            ? {
+                error: "Cloudflare edge returned HTTP 530 (Origin DNS error)",
+                recoveryHint:
+                  "Cloudflare Quick Tunnel routing is still propagating. Try again later, or switch to Self-hosted relay.",
+              }
+            : {
+                error: `Guest page check returned HTTP ${res.status}`,
+                recoveryHint:
+                  "Cloudflare Quick Tunnel could not reach the local guest ingress. Try starting a new tunnel, or switch to Self-hosted relay.",
+              };
+      } else {
+        lastStep1Err = {
+          error: `Guest page check returned HTTP ${res.status}`,
+          recoveryHint: "Confirm your relay forwards /share/* requests to omp-ui without rewriting paths.",
+        };
+      }
     } catch (err) {
-      lastStep1Err = classifyTlsOrNetworkError(err);
+      lastStep1Err = classifyTlsOrNetworkError(err, opts.provider);
     }
     if (Date.now() + retryInterval > deadline) break;
-    await new Promise((r) => setTimeout(r, retryInterval));
+    await sleepAbortable(retryInterval, opts.signal);
   }
 
   if (!step1Ok) {
@@ -308,7 +552,7 @@ export async function verifyManagedSharePublicOrigin(
     probeCookieValue = probeCookieLine.split(";")[0] ?? null;
   } catch (err) {
     verification.redeemPath = "failed";
-    const classified = classifyTlsOrNetworkError(err);
+    const classified = classifyTlsOrNetworkError(err, opts.provider);
     return { ok: false, verification, ...classified };
   }
   verification.redeemPath = "ok";
@@ -366,7 +610,7 @@ export async function verifyManagedSharePublicOrigin(
       if (done) return;
       done = true;
       clearTimeout(timer);
-      const classified = classifyTlsOrNetworkError(err);
+      const classified = classifyTlsOrNetworkError(err, opts.provider);
       resolve({ ok: false, ...classified });
     });
     ws.on("close", () => {
