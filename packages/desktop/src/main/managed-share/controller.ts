@@ -171,6 +171,7 @@ export class ManagedShareController {
       };
       this.emit();
 
+      const gen = this.runGeneration;
       try {
         // 1. Start isolated loopback-only guest ingress
         const guestServer = await startGuestShareServer({
@@ -196,13 +197,16 @@ export class ManagedShareController {
         });
         this.guestServer = guestServer;
         this.deps.onGuestPortChanged?.(guestServer.port);
+        if (gen !== this.runGeneration) {
+          await this.stopInternal();
+          return this.getState();
+        }
 
         // 2. Construct provider
         const provider = this.buildProvider(input);
         this.provider = provider;
 
         // 3. Start provider tunnel
-        const gen = this.runGeneration;
         const { publicOrigin } = await provider.start(guestServer.port, {
           onPhase: (detail) => {
             if (gen !== this.runGeneration) return;
@@ -229,11 +233,20 @@ export class ManagedShareController {
           },
         });
 
+        if (gen !== this.runGeneration) {
+          await this.stopInternal();
+          return this.getState();
+        }
+
         this.state.publicOrigin = publicOrigin;
         this.emit();
 
         // 4. Run 3-step public HTTPS/WSS readiness probe
-        const probeResult = await this.runPublicVerification(publicOrigin);
+        const probeResult = await this.runPublicVerification(publicOrigin, gen);
+        if (gen !== this.runGeneration) {
+          await this.stopInternal();
+          return this.getState();
+        }
         if (!probeResult.ok) {
           await this.stopInternal();
           this.state = {
@@ -261,6 +274,10 @@ export class ManagedShareController {
         this.startLivenessMonitor();
         return this.getState();
       } catch (err) {
+        if (gen !== this.runGeneration || this.state.status === "stopped") {
+          await this.stopInternal();
+          return this.getState();
+        }
         const msg = scrubManagedShareLogLine(err instanceof Error ? err.message : String(err));
         await this.stopInternal();
         this.state = {
@@ -283,10 +300,11 @@ export class ManagedShareController {
   }
 
   stop(): Promise<ManagedShareState> {
-    // Immediately invalidate any in-flight start/reconnect verification so stop()
-    // cancels it instead of waiting behind a 30s DNS/HTTP probe on this.chain.
+    // Immediately invalidate any in-flight start/download/verification so stop()
+    // cancels them instead of waiting behind a download or 30s probe on this.chain.
     this.runGeneration += 1;
     this.verifyAbort?.abort();
+    void this.provider?.stop().catch(() => {});
     return this.enqueue(async () => {
       await this.stopInternal();
       this.state = {
@@ -368,7 +386,18 @@ export class ManagedShareController {
     });
   }
 
-  private async runPublicVerification(publicOrigin: string): Promise<ProbeVerifyResult> {
+  private async runPublicVerification(
+    publicOrigin: string,
+    gen: number,
+  ): Promise<ProbeVerifyResult> {
+    if (gen !== this.runGeneration) {
+      return {
+        ok: false,
+        verification: { guestPage: "pending", redeemPath: "pending", liveSocket: "pending" },
+        error: "Verification cancelled",
+        recoveryHint: "Try enabling public HTTPS again when ready.",
+      };
+    }
     const challenge = mintGuestShareProbeChallenge(30_000);
     this.activeProbe = challenge;
     this.consumedProbeTokens.clear();
@@ -401,7 +430,7 @@ export class ManagedShareController {
     this.state.publicOrigin = origin;
     this.state.phaseDetail = "Re-verifying public HTTPS link…";
     this.emit();
-    const result = await this.runPublicVerification(origin);
+    const result = await this.runPublicVerification(origin, gen);
     if (gen !== this.runGeneration || (this.state.status as string) === "stopped") return;
     if (result.ok) {
       this.state.status = "reachable";

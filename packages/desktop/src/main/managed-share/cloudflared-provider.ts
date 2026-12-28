@@ -19,6 +19,7 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
   readonly kind = "cloudflared" as const;
   private readonly opts: CloudflaredProviderOptions;
   private child: ChildProcess | null = null;
+  private startAbort: AbortController | null = null;
   private stopping = false;
 
   constructor(opts: CloudflaredProviderOptions = {}) {
@@ -30,6 +31,8 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     callbacks: ManagedShareProviderCallbacks,
   ): Promise<{ publicOrigin: string }> {
     this.stopping = false;
+    const abort = new AbortController();
+    this.startAbort = abort;
     let resolved = resolveCloudflaredBinary();
     if (!resolved) {
       if (!this.opts.allowBinaryDownload) {
@@ -40,6 +43,7 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
       callbacks.onPhase("Downloading verified cloudflared binary…");
       try {
         const installed = await installManagedCloudflared({
+          signal: abort.signal,
           onProgress: (p) => this.opts.onDownloadProgress?.(p),
         });
         resolved = { path: installed.binaryPath, source: "managed" };
@@ -47,6 +51,10 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
       } finally {
         this.opts.onDownloadProgress?.(null);
       }
+    }
+
+    if (this.stopping || abort.signal.aborted) {
+      throw new Error("Cloudflare Quick Tunnel startup cancelled");
     }
 
     callbacks.onPhase("Starting Cloudflare Quick Tunnel…");
@@ -153,6 +161,8 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
 
   async stop(): Promise<void> {
     this.stopping = true;
+    this.startAbort?.abort();
+    this.startAbort = null;
     const child = this.child;
     this.child = null;
     if (!child || child.exitCode !== null) return;

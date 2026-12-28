@@ -146,6 +146,7 @@ export interface InstallManagedCloudflaredOptions {
   fetchImpl?: DownloadFetchLike;
   execImpl?: typeof execFile;
   maxBytes?: number;
+  signal?: AbortSignal;
   onProgress?: (progress: { receivedBytes: number; totalBytes: number | null }) => void;
 }
 
@@ -170,7 +171,12 @@ export async function installManagedCloudflared(
   const maxBytes = opts.maxBytes ?? MAX_CLOUDFLARED_BYTES;
   const fetchImpl = opts.fetchImpl ?? defaultDownloadFetch;
 
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(5 * 60_000) });
+  if (opts.signal?.aborted) {
+    throw new Error("cloudflared download cancelled");
+  }
+  const timeoutSignal = AbortSignal.timeout(5 * 60_000);
+  const combinedSignal = opts.signal ? AbortSignal.any([timeoutSignal, opts.signal]) : timeoutSignal;
+  const response = await fetchImpl(url, { signal: combinedSignal });
   if (!response.ok) {
     throw new Error(`Failed to download cloudflared: HTTP ${response.status}`);
   }
@@ -196,6 +202,12 @@ export async function installManagedCloudflared(
       if (body && typeof body.getReader === "function") {
         const reader = body.getReader();
         for (;;) {
+          if (opts.signal?.aborted) {
+            if ("cancel" in reader && typeof reader.cancel === "function") {
+              await (reader.cancel as () => Promise<void>)().catch(() => {});
+            }
+            throw new Error("cloudflared download cancelled");
+          }
           const { done, value } = await reader.read();
           if (done) break;
           if (!value) continue;
@@ -242,6 +254,9 @@ export async function installManagedCloudflared(
     const version = await probeCloudflaredVersion(tempFinal, opts.execImpl);
     if (!version) {
       throw new Error("Downloaded cloudflared binary failed --version verification");
+    }
+    if (opts.signal?.aborted) {
+      throw new Error("cloudflared download cancelled");
     }
 
     await fs.promises.rename(tempFinal, destPath);

@@ -214,4 +214,74 @@ describe("ManagedShareController", () => {
     expect(controller.getState().status).toBe("stopped");
     expect(controller.getState().publicOrigin).toBeNull();
   });
+
+  it("aborts start() immediately without running verification when stop() is called during provider.start()", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cancel-start-"));
+    let verifyCalled = false;
+    let providerStopped = false;
+    const gate: { entered: (() => void) | null; finishStart: (() => void) | null } = {
+      entered: null,
+      finishStart: null,
+    };
+    const enteredStart = new Promise<void>((r) => {
+      gate.entered = r;
+    });
+
+    const slowProvider: ManagedShareProvider = {
+      kind: "relay",
+      async start() {
+        await new Promise<void>((r) => {
+          gate.finishStart = r;
+          gate.entered?.();
+        });
+        return { publicOrigin: "https://share.example.com" };
+      },
+      async stop() {
+        providerStopped = true;
+        gate.finishStart?.();
+      },
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => slowProvider,
+      verifyOrigin: async () => {
+        verifyCalled = true;
+        return {
+          ok: true,
+          verification: { guestPage: "ok", redeemPath: "ok", liveSocket: "ok" },
+        };
+      },
+      livenessIntervalMs: 0,
+    });
+
+    await controller.configureRelay({
+      url: "https://share.example.com",
+      routingMode: "single-host",
+      token: "ompui_rly_test",
+    });
+
+    const startPromise = controller.start({ provider: "relay", disclosureAccepted: true });
+    await enteredStart;
+    const stopped = await controller.stop();
+    await startPromise;
+
+    expect(providerStopped).toBe(true);
+    expect(verifyCalled).toBe(false);
+    expect(stopped.status).toBe("stopped");
+    expect(controller.getState().status).toBe("stopped");
+  });
 });
