@@ -181,6 +181,8 @@ export interface DocAtom {
   deleted: boolean;
   author: string;
   groupId: string | null;
+  /** Author key that last deleted this atom, if known. */
+  deletedBy?: string;
   /** Set on a resurrected tombstone so a redo never revives the same atom twice. */
   resurrected?: boolean;
 }
@@ -435,13 +437,20 @@ export function applyReplacement(
   for (let i = start; i < end; i += 1) {
     const atom = atoms[i]!;
     if (atom.deleted) {
-      if (restoreDeleted && atom.resurrected !== true) {
+      if (restoreDeleted && atom.groupId === opts.restoreGroupId && atom.resurrected !== true) {
         atoms[i] = { ...atom, deleted: false, resurrected: true };
         resurrectedIds.push(atom.id);
       }
       continue;
     }
-    atoms[i] = { ch: atom.ch, deleted: true, id: atom.id, author: atom.author, groupId: atom.groupId };
+    atoms[i] = {
+      ch: atom.ch,
+      deleted: true,
+      id: atom.id,
+      author: atom.author,
+      groupId: atom.groupId,
+      deletedBy: site.author.key,
+    };
     deletedIds.push(atom.id);
   }
 
@@ -592,7 +601,14 @@ export function applyUndoEntry(
       if (deletedSet.has(key) && atom.deleted && atom.resurrected !== true) return "restore";
     } else {
       if (deletedSet.has(key) && !atom.deleted && atom.resurrected === true) return "remove";
-      if (insertedSet.has(key) && atom.deleted && atom.resurrected !== true) return "restore";
+      if (
+        insertedSet.has(key) &&
+        atom.deleted &&
+        atom.resurrected !== true &&
+        (atom.deletedBy === undefined || atom.deletedBy === entry.authorKey)
+      ) {
+        return "restore";
+      }
     }
     return "keep";
   };
@@ -609,7 +625,14 @@ export function applyUndoEntry(
   for (const [index, kind] of targets) {
     const atom = atoms[index]!;
     if (kind === "remove") {
-      atoms[index] = { ch: atom.ch, deleted: true, id: atom.id, author: atom.author, groupId: atom.groupId };
+      atoms[index] = {
+        ch: atom.ch,
+        deleted: true,
+        id: atom.id,
+        author: atom.author,
+        groupId: atom.groupId,
+        deletedBy: entry.authorKey,
+      };
       deletedIds.push(atom.id);
     } else {
       atoms[index] = { ...atom, deleted: false, resurrected: true };

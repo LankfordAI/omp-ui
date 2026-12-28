@@ -4034,6 +4034,9 @@ export class NativeShareManager {
       }
       if (!changed) continue;
       const affected = new Set(guests);
+      if (principalId === null) {
+        for (const guest of this.#guests.values()) affected.add(guest.guestId);
+      }
       for (const [key] of Object.entries(doc.grants)) {
         const id = key.slice(key.indexOf(":") + 1);
         if (this.#guests.get(id)) affected.add(id);

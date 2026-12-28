@@ -281,6 +281,7 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
         }
         const grants = await backend.sharedDocList(tabId);
         const current = get();
+        const prevGrants = current.docsGrantsByTab[tabId] ?? [];
         set({ docsGrantsByTab: { ...current.docsGrantsByTab, [tabId]: grants } });
         if (!current.state?.guestSession) {
           void get().refreshSharedDocOwnerGrants(tabId);
@@ -288,8 +289,17 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
         const fetched = await Promise.all(
           grants.map((g) => backend.sharedDocOpen(tabId, g.docId)),
         );
+        const allowedIds = new Set(grants.map((g) => g.docId));
         const docsByDoc = { ...get().docsByDoc };
         const docsLocalByDoc = { ...get().docsLocalByDoc };
+        const docsPresenceByDoc = { ...get().docsPresenceByDoc };
+        for (const prev of prevGrants) {
+          if (!allowedIds.has(prev.docId)) {
+            delete docsByDoc[prev.docId];
+            delete docsLocalByDoc[prev.docId];
+            delete docsPresenceByDoc[prev.docId];
+          }
+        }
         for (const rev of fetched) {
           if (!rev) continue;
           docsByDoc[rev.docId] = rev;
@@ -301,7 +311,7 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
               : atomsFromRevision(rev.epoch, rev.text),
           };
         }
-        set({ docsByDoc, docsLocalByDoc });
+        set({ docsByDoc, docsLocalByDoc, docsPresenceByDoc });
         return docId ? docsByDoc[docId] ?? null : null;
       } catch {
         return null;
@@ -495,11 +505,20 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       if (!tabId) return;
       const grants = await backend.sharedDocList(tabId).catch(() => null);
       if (grants === null) return;
+      const allowedIds = new Set(grants.map((g) => g.docId));
       const current = get();
+      const prevGrants = current.docsGrantsByTab[tabId] ?? [];
       set({ docsGrantsByTab: { ...current.docsGrantsByTab, [tabId]: grants } });
       const byDoc = { ...get().docsByDoc };
       const locals = { ...get().docsLocalByDoc };
       const presence = { ...get().docsPresenceByDoc };
+      for (const prev of prevGrants) {
+        if (!allowedIds.has(prev.docId)) {
+          delete byDoc[prev.docId];
+          delete locals[prev.docId];
+          delete presence[prev.docId];
+        }
+      }
       for (const grant of grants) {
         const existing = byDoc[grant.docId];
         const local = localFor(get(), grant.docId);
