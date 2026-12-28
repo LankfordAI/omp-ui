@@ -335,6 +335,7 @@ export function createSharedArtifactsSlice(set: SetState, get: GetState): Shared
       if (Boolean(s.sharedArtifactPaneOpenByTab[tabId]) === open) return;
       set({
         sharedArtifactPaneOpenByTab: { ...s.sharedArtifactPaneOpenByTab, [tabId]: open },
+        ...(open ? { sharedSketchOpenByTab: { ...s.sharedSketchOpenByTab, [tabId]: undefined } } : {}),
       });
     },
 

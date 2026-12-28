@@ -44,6 +44,7 @@ import { createCollabSlice } from "./store/slices/collab";
 import { createNativeShareSlice } from "./store/slices/native-share";
 import { createSharedDocsSlice } from "./store/slices/native-share-docs";
 import { createSharedArtifactsSlice } from "./store/slices/native-share-artifacts";
+import { createSharedSketchesSlice } from "./store/slices/shared-sketches";
 import { createCommitRequestSlice, installCommitRequestRunner } from "./store/slices/commit-request";
 import { createFrameReductionSlice } from "./store/slices/frame-reduction";
 import { createStatsSlice } from "./store/slices/stats";
@@ -651,6 +652,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...createNativeShareSlice(set, get),
     ...createSharedDocsSlice(set, get),
     ...createSharedArtifactsSlice(set, get),
+    ...createSharedSketchesSlice(set, get),
     ...sideQuestions,
     ...migrate,
     ...handoff,
@@ -858,7 +860,6 @@ export const useStore = create<UiStore>()((set, get, api) => {
         sharedDocRefreshTimers.set(docId, setTimeout(() => {
           sharedDocRefreshTimers.delete(docId);
           const current = get();
-          const activeTab = current.state?.guestSession?.tabId ?? tabId;
           const guestId = current.state?.guestSession?.guestId;
           const ownKey = !guestId
             ? "host"
@@ -866,7 +867,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
               ? `person:${guestId.slice("mbr:".length).split(":")[0]}`
               : `guest:${guestId}`;
           const hasDoc = Boolean(current.docsByDoc[docId]);
-          void current.refreshSharedDoc(activeTab, hasDoc ? docId : "").then((next) => {
+          void current.refreshSharedDoc(tabId, hasDoc ? docId : "").then((next) => {
             if (!next || next.updatedBy.key === ownKey) return;
             const latest = get();
             const unread = latest.docsUnreadByDoc[docId] ?? 0;
@@ -880,7 +881,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onSharedDocGrants?.((tabId) => {
         void get().refreshSharedDoc(tabId, "");
       });
-      backend.onSharedDocRevoked?.((_tabId, docId, reason) => {
+      backend.onSharedDocRevoked?.((tabId, docId) => {
         const current = get();
         const docsByDoc = { ...current.docsByDoc };
         const docsLocalByDoc = { ...current.docsLocalByDoc };
@@ -888,17 +889,14 @@ export const useStore = create<UiStore>()((set, get, api) => {
         delete docsByDoc[docId];
         delete docsLocalByDoc[docId];
         delete docsPresenceByDoc[docId];
-        const grants = { ...current.docsGrantsByTab };
-        const activeTab = current.state?.guestSession?.tabId;
-        if (activeTab) {
-          grants[activeTab] = (grants[activeTab] ?? []).filter((g) => g.docId !== docId);
-        }
         set({
           docsByDoc,
           docsLocalByDoc,
           docsPresenceByDoc,
-          docsGrantsByTab: grants,
-          ...(reason !== "grant-revoked" ? { guestRevokedReason: reason } : {}),
+          docsGrantsByTab: {
+            ...current.docsGrantsByTab,
+            [tabId]: (current.docsGrantsByTab[tabId] ?? []).filter((g) => g.docId !== docId),
+          },
         });
       });
       const sharedArtifactSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -909,11 +907,10 @@ export const useStore = create<UiStore>()((set, get, api) => {
           setTimeout(() => {
             sharedArtifactSyncTimers.delete(shareArtifactId);
             const current = get();
-            const activeTab = current.state?.guestSession?.tabId ?? tabId;
             if (current.sharedArtifactById[shareArtifactId]) {
-              void current.syncSharedArtifact(activeTab, shareArtifactId).catch(() => {});
+              void current.syncSharedArtifact(tabId, shareArtifactId).catch(() => {});
             } else {
-              void current.refreshSharedArtifactList(activeTab).catch(() => {});
+              void current.refreshSharedArtifactList(tabId).catch(() => {});
             }
           }, 90),
         );
@@ -929,6 +926,11 @@ export const useStore = create<UiStore>()((set, get, api) => {
         sharedArtifactSyncTimers.delete(shareArtifactId);
         get().handleSharedArtifactRevoked(tabId, shareArtifactId, reason);
       });
+      backend.onSharedSketchEdited?.((_tabId, sketchId, event) => get().receiveSharedSketchEdit(sketchId, event));
+      backend.onSharedSketchList?.((tabId) => void get().refreshSharedSketches(tabId));
+      backend.onSharedSketchPointer?.((_tabId, sketchId, author, live) =>
+        get().receiveSharedSketchPointer(sketchId, author, live),
+      );
       if (IS_ELECTRON) {
         void backend.managedShareGetState?.()
           .then((ms) => get().replaceManagedShareState(ms))
@@ -1079,6 +1081,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       applyAuthoritativeState(state, true);
       void get().resyncSharedDocsAfterReconnect();
       void get().resyncSharedArtifactsAfterReconnect();
+      void get().resyncSharedSketches();
       if (state.artifactLibraryEnabled === true) void get().refreshArtifactSummary();
       for (const tab of get().tabs) {
         if (tab.hidden) continue;

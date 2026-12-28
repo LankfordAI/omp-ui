@@ -3,6 +3,7 @@ import type { ReviewSelection } from "@omp-ui/core/native-share-review";
 import type { SharedDocSendSelection } from "@omp-ui/core/native-share-docs";
 import type { SharedDocsSlice } from "./slices/native-share-docs";
 import type { SharedArtifactsSlice } from "./slices/native-share-artifacts";
+import type { SharedSketchesSlice } from "./slices/shared-sketches";
 import type { NativeReviewSlice } from "./slices/native-share-review";
 import type { LiveRetryState } from "@omp-ui/core/request-telemetry";
 import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
@@ -1459,7 +1460,7 @@ export interface PromptAttachments {
   guestAttachmentIds?: string[];
 }
 
-export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, AgentParticipationSlice, SwarmSlice, CustomizationsSlice, NativeReviewSlice, SharedDocsSlice, SharedArtifactsSlice {
+export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, AgentParticipationSlice, SwarmSlice, CustomizationsSlice, NativeReviewSlice, SharedDocsSlice, SharedArtifactsSlice, SharedSketchesSlice {
   /** Resolves a saved session and adds its reference chip to the target composer. */
   referenceSession(targetTabId: string, sourceTabId: string): Promise<void>;
   state: BackendState | null;

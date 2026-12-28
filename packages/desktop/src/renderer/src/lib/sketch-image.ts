@@ -1,4 +1,5 @@
-import type { SketchDoc } from "@omp-ui/core/sketch";
+import { SHARED_SKETCH_BASE_MAX_BYTES } from "@omp-ui/core/native-share-sketches";
+import { fitSketchSize, type SketchDoc } from "@omp-ui/core/sketch";
 import type { ImageAttachment } from "@omp-ui/core/types";
 import { bytesToBase64, MAX_IMAGE_BYTES } from "./clipboard-image";
 import { paintSketch, sketchFont } from "./sketch-paint";
@@ -50,6 +51,7 @@ export async function loadSketchBase(image: ImageAttachment): Promise<HTMLImageE
 export async function exportSketch(
   source: SketchSource,
   base: HTMLImageElement | null,
+  maxBytes = MAX_IMAGE_BYTES,
 ): Promise<ImageAttachment> {
   const { doc } = source;
   await loadTextFonts(doc);
@@ -65,17 +67,42 @@ export async function exportSketch(
     blob = await encode(canvas, "image/jpeg");
   } else {
     blob = await encode(canvas, "image/png");
-    if (blob.size > MAX_IMAGE_BYTES) blob = await encode(canvas, "image/jpeg");
+    if (blob.size > maxBytes) blob = await encode(canvas, "image/jpeg");
   }
-  if (blob.size > MAX_IMAGE_BYTES) throw new Error("The marked-up image is over the 20 MB limit.");
-
-  const image: ImageAttachment = {
-    type: "image",
-    data: bytesToBase64(new Uint8Array(await blob.arrayBuffer())),
-    mimeType: blob.type,
-  };
+  if (blob.size > maxBytes) {
+    throw new Error(`The marked-up image is over the ${maxBytes / 1024 / 1024} MB limit.`);
+  }
+  const image = await attachmentOf(blob);
   sources.set(image, source);
   return image;
+}
+
+async function attachmentOf(blob: Blob): Promise<ImageAttachment> {
+  return { type: "image", data: bytesToBase64(new Uint8Array(await blob.arrayBuffer())), mimeType: blob.type };
+}
+
+/** The picture and size for a new shared sheet. Re-encodes, and then shrinks, what the host would refuse. */
+export async function sharedSketchBase(
+  image: ImageAttachment,
+): Promise<{ size: Pick<SketchDoc, "width" | "height">; base: ImageAttachment }> {
+  const element = await loadSketchBase(image);
+  let size = fitSketchSize(element.naturalWidth, element.naturalHeight);
+  const fits = size.width === element.naturalWidth && size.height === element.naturalHeight;
+  const small = (image.data.length * 3) / 4 <= SHARED_SKETCH_BASE_MAX_BYTES;
+  if (fits && small && ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(image.mimeType)) {
+    return { size, base: image };
+  }
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) throw new Error(SAVE_FAILED);
+  for (;;) {
+    canvas.width = size.width;
+    canvas.height = size.height;
+    paintSketch(ctx, { ...size, items: [] }, element);
+    const blob = await encode(canvas, "image/jpeg");
+    if (blob.size <= SHARED_SKETCH_BASE_MAX_BYTES) return { size, base: await attachmentOf(blob) };
+    size = fitSketchSize(size.width / 2, size.height / 2);
+  }
 }
 
 /** Canvas text paints in a fallback font until the webfont is loaded; it does not wait by itself. */

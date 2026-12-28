@@ -40,7 +40,7 @@ export interface SketchGesture {
 export function sketchPointAt(
   event: Pick<PointerEvent, "clientX" | "clientY">,
   rect: DOMRect,
-  doc: SketchDoc,
+  doc: Pick<SketchDoc, "width" | "height">,
 ): SketchPoint {
   const x = ((event.clientX - rect.left) / rect.width) * doc.width;
   const y = ((event.clientY - rect.top) / rect.height) * doc.height;

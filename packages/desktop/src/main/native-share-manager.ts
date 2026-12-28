@@ -16,6 +16,7 @@ import {
   type ReviewRange, type ReviewResolution, type ReviewSelection, type ReviewSnapshot,
 } from "@omp-ui/core/native-share-review";
 import { NativeReviewCollection, STALE_REVIEW } from "./native-review-collection";
+import type { SharedSketchAction } from "./shared-sketches";
 import {
   MEMBER_INVITE_DEFAULT_TTL_MS,
   MEMBER_INVITE_MAX_TTL_MS,
@@ -3762,10 +3763,7 @@ export class NativeShareManager {
     tabId: string,
     action: "read" | "edit" | "send",
   ): { current: NativeShareGuestAuth; principalKey: string } | null {
-    if (auth?.kind !== "guest") {
-      if (action !== "read") throw new Error("Forbidden");
-      return null;
-    }
+    if (auth?.kind !== "guest") return null;
     let current: NativeShareGuestAuth;
     let principalKey: string;
     if (auth.scopeKind === "member") {
@@ -3797,6 +3795,23 @@ export class NativeShareManager {
     if (!caps.includes("view")) throw new Error("Forbidden");
     if (action !== "read" && !caps.includes("edit_shared_content")) throw new Error("Forbidden");
     return { current, principalKey };
+  }
+
+  /** Checks one shared-sketch call and names its author. Throws "Forbidden". */
+  authorizeSharedSketch(auth: RemoteAuthContext | null, tabId: string, action: SharedSketchAction): DocAuthor {
+    const guest = auth?.kind === "guest";
+    // The host keeps its sheets while Remote access is off, or the session sleeps.
+    if (!guest && (!this.deps.enabled() || this.deps.sessionStatus(tabId) === "ineligible")) throw new Error("Forbidden");
+    if (guest && (action === "host" || (action === "edit" && this.deps.needsWriteApprovalPin(tabId)))) {
+      throw new Error("Forbidden");
+    }
+    const verified = this.authorizeSharedDocGuest(auth, tabId, action === "edit" ? "edit" : "read");
+    if (verified === null) return { key: "host", name: "Host", kind: "host" };
+    return {
+      key: verified.principalKey,
+      name: verified.current.displayName || "Participant",
+      kind: verified.current.principalKind === "member" ? "member" : "guest",
+    };
   }
 
   /** Grants visible to one guest (or member device) on `tabId`, opaque ids only. */
@@ -4165,67 +4180,28 @@ export class NativeShareManager {
 
   /** Emits a unicast revocation to affected guests and clears their presence. */
   revokeSharedDocAccess(principalId: string | null, tabId: string | null, reason: string, principal: "guest" | "person" = "guest"): void {
-    const guests = principalId === null
-      ? new Set<string>()
-      : new Set(this.#guestIdsForPrincipal(principal, principalId));
-    let generationBumped = false;
+    const tabIds = new Set<string>();
     for (const doc of this.#sharedDocs.values()) {
       if (tabId !== null && doc.tabId !== tabId) continue;
-      let changed = false;
-      if (principalId === null) {
-        for (const key of Object.keys(doc.grants)) {
-          if (key.startsWith("guest:") || key.startsWith("person:")) {
-            delete doc.grants[key];
-            changed = true;
-          }
-        }
-      } else {
-        for (const key of [`guest:${principalId}`, `person:${principalId}`]) {
-          if (key in doc.grants) {
-            delete doc.grants[key];
-            changed = true;
-          }
-        }
-      }
-      if (!changed) continue;
-      const affected = new Set(guests);
-      if (principalId === null) {
-        for (const guest of this.#guests.values()) affected.add(guest.guestId);
-      }
-      for (const [key] of Object.entries(doc.grants)) {
-        const id = key.slice(key.indexOf(":") + 1);
-        if (this.#guests.get(id)) affected.add(id);
-      }
-      for (const guestId of affected) {
-        const auth = this.#guestAuthById(guestId);
-        const stillGranted = auth !== null && doc.grants[this.#principalKeyOf(auth)] !== undefined;
-        if (auth && !stillGranted) {
+      const removed = Object.keys(doc.grants).filter(
+        (key) => principalId === null || key === `${principal}:${principalId}`,
+      );
+      if (removed.length === 0) continue;
+      const cursors = this.#sharedDocPresence.get(doc.docId);
+      let cursorsChanged = false;
+      for (const key of removed) {
+        delete doc.grants[key];
+        if (cursors?.delete(key)) cursorsChanged = true;
+        const kind = key.startsWith("person:") ? "person" : "guest";
+        for (const guestId of this.#guestIdsForPrincipal(kind, key.slice(key.indexOf(":") + 1))) {
           this.deps.sendToGuest?.(guestId, "shared-doc:revoked", [doc.tabId, doc.docId, reason]);
         }
-        if (stillGranted) continue;
-        const byAuthor = this.#sharedDocPresence.get(doc.docId);
-        let presenceChanged = false;
-        if (byAuthor) {
-          const memberPersonId = guestId.startsWith("mbr:") ? guestId.slice("mbr:".length).split(":")[0] : null;
-          for (const key of [...byAuthor.keys()]) {
-            if (
-              key === `guest:${guestId}` ||
-              (principalId !== null && key === `person:${principalId}`) ||
-              (memberPersonId !== null && key === `person:${memberPersonId}`)
-            ) {
-              byAuthor.delete(key);
-              presenceChanged = true;
-            }
-          }
-        }
-        if (presenceChanged) {
-          this.deps.onSharedDocPresence?.(doc.tabId, doc.docId, this.#visiblePresence(doc.docId));
-        }
       }
+      if (cursorsChanged) this.deps.onSharedDocPresence?.(doc.tabId, doc.docId, this.#visiblePresence(doc.docId));
       this.#sharedDocStore?.save(doc);
-      generationBumped = true;
+      tabIds.add(doc.tabId);
     }
-    if (generationBumped && tabId !== null) this.#bumpSharedDocGrants(tabId);
+    for (const id of tabIds) this.#bumpSharedDocGrants(id);
   }
 
   #firstEligibleTabId(): string {
@@ -4254,14 +4230,6 @@ export class NativeShareManager {
     return byAuthor ? [...byAuthor.values()] : [];
   }
 
-  #guestIdsForPrincipal(principal: "guest" | "person", principalId: string): string[] {
-    if (principal === "guest") return this.#guests.has(principalId) ? [principalId] : [];
-    const person = this.#people.get(principalId);
-    if (!person) return [];
-    return person.devices.map((d) => memberGuestId(person.personId, d.deviceId))
-      .filter((id) => this.#guests.has(id));
-  }
-
   #clearSharedDocPresenceForGuest(guestId: string): void {
     const key = guestId.startsWith("mbr:")
       ? `person:${guestId.slice("mbr:".length).split(":")[0]}`
@@ -4283,11 +4251,6 @@ export class NativeShareManager {
       if (key === revokedKey || guestIds.some((id) => key === `guest:${id}`)) byAuthor.delete(key);
     }
     this.deps.onSharedDocPresence?.(doc.tabId, doc.docId, this.#visiblePresence(doc.docId));
-  }
-
-  #guestAuthById(guestId: string): NativeShareGuestAuth | null {
-    const guest = this.#guests.get(guestId);
-    return guest ? this.#guestAuth(guest) : null;
   }
 
   #principalKeyOf(auth: NativeShareGuestAuth): string {
@@ -4836,7 +4799,7 @@ export class NativeShareManager {
         const key = `${edit.principal}:${edit.principalId}`;
         delete binding.grants[key];
         binding.updatedAtMs = this.now();
-        for (const guestId of this.#artifactGuestIdsForPrincipal(edit.principal, edit.principalId)) {
+        for (const guestId of this.#guestIdsForPrincipal(edit.principal, edit.principalId)) {
           this.deps.sendToGuest?.(guestId, "shared-artifact:revoked", [
             binding.tabId,
             binding.shareArtifactId,
@@ -5402,7 +5365,7 @@ export class NativeShareManager {
         }
       }
       if (!removed) continue;
-      for (const guestId of this.#artifactGuestIdsForPrincipal(principal, principalId)) {
+      for (const guestId of this.#guestIdsForPrincipal(principal, principalId)) {
         this.deps.sendToGuest?.(guestId, "shared-artifact:revoked", [
           binding.tabId,
           binding.shareArtifactId,
@@ -5472,7 +5435,7 @@ export class NativeShareManager {
       const caps = effectiveTabCapabilities(probeAuth, binding.tabId, this.isEligibleSession);
       if (!caps.includes("view")) {
         delete binding.grants[key];
-        for (const guestId of this.#artifactGuestIdsForPrincipal("person", personId)) {
+        for (const guestId of this.#guestIdsForPrincipal("person", personId)) {
           this.deps.sendToGuest?.(guestId, "shared-artifact:revoked", [
             binding.tabId,
             binding.shareArtifactId,
@@ -5501,7 +5464,7 @@ export class NativeShareManager {
     for (const t of affectedTabs) this.#bumpSharedArtifactGrants(t);
   }
 
-  #artifactGuestIdsForPrincipal(principal: "guest" | "person", principalId: string): string[] {
+  #guestIdsForPrincipal(principal: "guest" | "person", principalId: string): string[] {
     if (principal === "guest") return [principalId];
     const out = new Set<string>();
     const person = this.#people.get(principalId);
@@ -5521,7 +5484,7 @@ export class NativeShareManager {
       if (sep < 0) continue;
       const principal = key.slice(0, sep) === "person" ? "person" : "guest";
       const id = key.slice(sep + 1);
-      for (const gId of this.#artifactGuestIdsForPrincipal(principal, id)) {
+      for (const gId of this.#guestIdsForPrincipal(principal, id)) {
         guestIds.add(gId);
       }
     }

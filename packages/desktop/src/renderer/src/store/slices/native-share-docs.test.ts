@@ -139,6 +139,15 @@ describe("shared docs renderer slice", () => {
     expect(h.useStore.getState().docsByDoc[DOC_ID]?.revision).toBe(2);
   });
 
+  it("resyncs every opened session for a guest whose access names no single tab", async () => {
+    seedGuest();
+    const { state } = h.useStore.getState();
+    h.useStore.setState({ state: { ...state!, guestSession: { ...state!.guestSession!, tabId: "" } } });
+    h.mockBackend.sharedDocSync.mockReset().mockResolvedValue({ revision: revision("Newer", 2), cursors: [] });
+    await h.useStore.getState().resyncSharedDocsAfterReconnect();
+    expect(h.useStore.getState().docsByDoc[DOC_ID]?.text).toBe("Newer");
+  });
+
   it("renders presence only when hidePresence is off and clears on disconnect event", () => {
     seedGuest();
     const cursors = [{

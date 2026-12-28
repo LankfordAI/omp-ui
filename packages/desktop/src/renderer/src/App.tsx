@@ -13,6 +13,7 @@ import { ManagedShareChip } from "./components/ManagedShareChip";
 import { BackdropLayer } from "./components/BackdropLayer";
 import { SharedDocPane } from "./components/SharedDocPane";
 import { SharedArtifactPane } from "./components/SharedArtifactPane";
+import { SharedSketchPane } from "./components/SharedSketchPane";
 import { AppUpdateCard } from "./components/AppUpdateCard";
 import { CommandPalette } from "./components/CommandPalette";
 import { CornerTools } from "./components/CornerTools";
@@ -35,6 +36,7 @@ import { effectiveChord, type KeybindingActionId } from "@omp-ui/core/keybinding
 import { IS_ELECTRON } from "./lib/platform";
 import { OVERLAY_INSET, TRAFFIC_LIGHT_INSET } from "./lib/window-controls";
 import { resetTranscriptScale, stepTranscriptScale } from "./lib/text-scale";
+import { nativeShareEligibility } from "./lib/native-share-eligibility";
 import { isRemoteSurface, useAppViewport, useCompactShell, useDockedSidebar, useRemoteSurface } from "./lib/responsive";
 import { RemoteShell } from "./components/remote/RemoteShell";
 import { tabTitle } from "./lib/tab-title";
@@ -394,6 +396,8 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const sharedArtifactGrantsByTab = useStore((s) => s.sharedArtifactGrantsByTab);
   const sharedArtifactPaneOpenByTab = useStore((s) => s.sharedArtifactPaneOpenByTab);
   const setSharedArtifactPaneOpen = useStore((s) => s.setSharedArtifactPaneOpen);
+  const refreshSharedSketches = useStore((s) => s.refreshSharedSketches);
+  const showSharedSketch = useStore((s) => s.showSharedSketch);
 
   const sharedProjects = useMemo(() => {
     if (isMemberScope && guestSession.memberAccess) {
@@ -585,6 +589,12 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   }, [activeTabId, guestSession.shareId, guestSession.guestId, isProjectScope]);
 
   const showLiveControls = guestRevokedReason === null && activeTabId !== null && !isHibernated;
+  const sketches = useStore((s) => (activeTabId ? s.sharedSketchesByTab[activeTabId] : undefined));
+  const sketchOpen = useStore((s) => activeTabId !== null && s.sharedSketchOpenByTab[activeTabId] !== undefined);
+  // A sleeping session answers no reads and sends no events, so ask again when it wakes.
+  useEffect(() => {
+    if (showLiveControls && activeTabId !== null) void refreshSharedSketches(activeTabId);
+  }, [showLiveControls, activeTabId, refreshSharedSketches]);
 
   return (
     <div className="relative flex h-[var(--app-viewport-height,100dvh)] flex-col overflow-hidden backdrop-wash font-sans text-ink">
@@ -660,6 +670,17 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                 </span>
               )}
             </Button>
+            {sketches !== undefined && sketches.length > 0 && (
+              <Button
+                size="xs"
+                variant="ghost"
+                selected={sketchOpen}
+                onClick={() => showSharedSketch(activeTabId, sketchOpen ? null : sketches.at(-1)!.sketchId)}
+                title="Shared sketches"
+              >
+                Sketches
+              </Button>
+            )}
             <Button
               size="xs"
               variant="ghost"
@@ -801,7 +822,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
             </div>
           </aside>
         )}
-        <div className="relative min-h-0 flex-1" data-tab-id={activeTabId ?? ""}>
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-tab-id={activeTabId ?? ""}>
           {guestRevokedReason !== null ? (
             <div className="flex h-full items-center justify-center p-6">
               <div
@@ -953,7 +974,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                   Waiting on {activeProject?.hostLabel ?? guestSession.hostLabel} to approve a tool action.
                 </p>
               )}
-              <div className="flex min-h-0 flex-1 overflow-hidden">
+              <div className="relative flex min-h-0 flex-1 overflow-hidden">
                 <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
                   <AndroidBackTab.Provider value={activeTabId}>
                     <Deferred><RpcTab tabId={activeTabId} active /></Deferred>
@@ -975,6 +996,9 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                     onClose={() => setSharedArtifactPaneOpen(activeTabId, false)}
                   />
                 )}
+                <AndroidBackTab.Provider value={activeTabId}>
+                  <SharedSketchPane tabId={activeTabId} canDraw={effectiveRole === "participant" && !unpinnedWriteTab} />
+                </AndroidBackTab.Provider>
               </div>
             </>
           )}
@@ -987,19 +1011,21 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   );
 }
 
-function DesktopRpcWithSharedArtifacts({ tabId, active }: { tabId: string; active: boolean }) {
-  const paneOpen = useStore((s) => Boolean(s.sharedArtifactPaneOpenByTab[tabId]));
-  const grantCount = useStore((s) => s.sharedArtifactGrantsByTab[tabId]?.length ?? 0);
-  const setPaneOpen = useStore((s) => s.setSharedArtifactPaneOpen);
-  if (!paneOpen || grantCount === 0) {
-    return <RpcTab tabId={tabId} active={active} />;
-  }
+/** The conversation keeps its place in the tree, so opening a pane never remounts it and loses typed text. */
+function DesktopRpcWithPanes({ tabId, active }: { tabId: string; active: boolean }) {
+  const artifactsOpen = useStore(
+    (s) => Boolean(s.sharedArtifactPaneOpenByTab[tabId]) && (s.sharedArtifactGrantsByTab[tabId]?.length ?? 0) > 0,
+  );
+  const setArtifactsOpen = useStore((s) => s.setSharedArtifactPaneOpen);
+  // Turning Multiplayer off deletes every sheet.
+  const sharing = useStore((s) => s.state?.nativeSharingEnabled === true);
   return (
-    <div className="flex h-full min-h-0 overflow-hidden">
+    <div className="relative flex h-full min-h-0 overflow-hidden">
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
         <RpcTab tabId={tabId} active={active} />
       </div>
-      <SharedArtifactPane tabId={tabId} onClose={() => setPaneOpen(tabId, false)} />
+      {artifactsOpen && <SharedArtifactPane tabId={tabId} onClose={() => setArtifactsOpen(tabId, false)} />}
+      {sharing && <SharedSketchPane tabId={tabId} canDraw />}
     </div>
   );
 }
@@ -1008,9 +1034,15 @@ function DesktopRpcWithSharedArtifacts({ tabId, active }: { tabId: string; activ
 function PromptImageViewer() {
   const tabId = useStore((s) => (s.activeTabId !== null && s.rpc[s.activeTabId] ? s.activeTabId : null));
   const queueComposerAttachment = useStore((s) => s.queueComposerAttachment);
+  const shareable = useStore((s) => tabId !== null && nativeShareEligibility(s, tabId).kind === "ready");
+  const createSharedSketch = useStore((s) => s.createSharedSketch);
+  const reportError = useStore((s) => s.reportError);
   return (
     <ImageViewerHost
       onAddToPrompt={tabId === null ? undefined : (image) => queueComposerAttachment(tabId, image, "")}
+      onShare={
+        tabId === null || !shareable ? undefined : (image) => void createSharedSketch(tabId, image).catch(reportError)
+      }
     />
   );
 }
@@ -1432,7 +1464,7 @@ function OwnerShell() {
               >
                 <AndroidBackTab.Provider value={t.tabId}>
                   <Deferred>
-                    <DesktopRpcWithSharedArtifacts tabId={t.tabId} active={shown} />
+                    <DesktopRpcWithPanes tabId={t.tabId} active={shown} />
                   </Deferred>
                 </AndroidBackTab.Provider>
               </div>
@@ -1536,7 +1568,7 @@ function OwnerShell() {
                   <AndroidBackTab.Provider value={t.tabId}>
                   <Deferred>
                   {t.mode === "rpc-ui" ? (
-                    <DesktopRpcWithSharedArtifacts tabId={t.tabId} active={shown} />
+                    <DesktopRpcWithPanes tabId={t.tabId} active={shown} />
                   ) : (
                     <TerminalTab tabId={t.tabId} active={shown} />
                   )}

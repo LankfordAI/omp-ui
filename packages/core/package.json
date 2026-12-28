@@ -122,6 +122,7 @@
     "./native-share-review": "./src/native-share-review.ts",
     "./native-share-docs": "./src/native-share-docs.ts",
     "./sketch": "./src/sketch.ts",
+    "./native-share-sketches": "./src/native-share-sketches.ts",
     "./native-share-artifacts": "./src/native-share-artifacts.ts",
     "./native-share-queue": "./src/native-share-queue.ts",
     "./share-people": "./src/share-people.ts",

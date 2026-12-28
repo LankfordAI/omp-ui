@@ -402,7 +402,7 @@ describe("share-people: capability normalization & effective access", () => {
         ? { live: true, owned: true, local: true, projectKey: pKey, needsWriteApprovalPin: true, private: false, chat: false, mode: "rpc" }
         : null;
 
-    expect(effectiveTabCapabilities(auth, "t1", resolver)).toEqual(["view", "participate"]);
+    expect(effectiveTabCapabilities(auth, "t1", resolver)).toEqual(["view", "participate", "edit_shared_content"]);
     expect(guestCanParticipateTab(auth, "t1", resolver)).toBe(false);
     expect(toGuestView(auth).principalKind).toBe("member");
   });

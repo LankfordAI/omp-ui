@@ -117,7 +117,7 @@ function updateLocal(
   set({ docsLocalByDoc: { ...current.docsLocalByDoc, [docId]: { ...localFor(current, docId), ...patch } } });
 }
 
-function authorFor(get: GetState): DocAuthor {
+export function authorFor(get: GetState): DocAuthor {
   const guest = get().state?.guestSession;
   if (guest) {
     return {
@@ -244,6 +244,114 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       sendingDocs.delete(docId);
     }
     if (hasMore) void sendPending(tabId, docId);
+  }
+
+  async function resyncTab(tabId: string): Promise<void> {
+    const grants = await backend.sharedDocList(tabId).catch(() => null);
+    if (grants === null) return;
+    const allowedIds = new Set(grants.map((g) => g.docId));
+    const current = get();
+    const prevGrants = current.docsGrantsByTab[tabId] ?? [];
+    set({ docsGrantsByTab: { ...current.docsGrantsByTab, [tabId]: grants } });
+    const byDoc = { ...get().docsByDoc };
+    const locals = { ...get().docsLocalByDoc };
+    const presence = { ...get().docsPresenceByDoc };
+    for (const prev of prevGrants) {
+      if (!allowedIds.has(prev.docId)) {
+        delete byDoc[prev.docId];
+        delete locals[prev.docId];
+        delete presence[prev.docId];
+      }
+    }
+    for (const grant of grants) {
+      const existing = byDoc[grant.docId];
+      const local = localFor(get(), grant.docId);
+      let epochChanged = false;
+      try {
+        const result = await backend.sharedDocSync(tabId, grant.docId, {
+          sinceRevision: existing?.revision ?? 0,
+        });
+        if (result.revision) {
+          byDoc[grant.docId] = result.revision;
+          epochChanged = existing !== undefined && existing.epoch !== result.revision.epoch;
+          if (!existing || epochChanged) {
+            locals[grant.docId] = {
+              pending: [],
+              atoms: atomsFromRevision(result.revision.epoch, result.revision.text),
+              undoStack: [],
+              redoStack: [],
+              conflict: null,
+            };
+          }
+        }
+        presence[grant.docId] = result.cursors;
+      } catch {
+        delete byDoc[grant.docId];
+        delete locals[grant.docId];
+        delete presence[grant.docId];
+        continue;
+      }
+      const reconnectedLocal = localFor(get(), grant.docId);
+      if (epochChanged && local.pending.length > 0 && !local.conflict) {
+        const rev = byDoc[grant.docId];
+        locals[grant.docId] = {
+          ...reconnectedLocal,
+          pending: [...local.pending],
+          undoStack: [...local.undoStack],
+          redoStack: [...local.redoStack],
+          atoms: local.atoms,
+          conflict: { reason: "diverged", message: "Shared document changed while you were offline. Reload to continue editing." },
+          savedDraft: atomsToText(local.atoms ?? emptyAtoms(rev?.epoch ?? "")),
+        };
+      }
+      const transientReject = local.conflict?.reason === "rejected";
+      if (local.pending.length > 0 && (!local.conflict || transientReject) && !epochChanged) {
+        const rev = byDoc[grant.docId];
+        if (rev) {
+          let runningText = rev.text;
+          const rebased = local.pending.map((op) => {
+            const group = op.undoGroup;
+            let found: { from: number; to: number } | null = null;
+            if (group) {
+              const winStart = (op as SharedDocOp & { windowStart?: number }).windowStart ?? 0;
+              const start = winStart + findCommonPrefix(group.before, group.after);
+              const end = winStart + findCommonSuffix(group.before, group.after, start - winStart);
+              const prefix = group.before.slice(0, Math.min(8, start - winStart));
+              const at = prefix.length > 0 ? runningText.indexOf(prefix, Math.max(0, winStart - 32)) : winStart;
+              if (at !== -1) {
+                const shift = at - winStart;
+                const from = start + shift;
+                const to = end + shift;
+                if (to <= runningText.length) found = { from, to };
+              }
+            } else {
+              found = rebaseOp(runningText, op);
+            }
+            if (!found) return null;
+            const nextOp = {
+              ...op,
+              baseRevision: rev.revision,
+              from: found.from,
+              to: found.to,
+              context: makeOpContext(runningText, found.from, found.to),
+            };
+            runningText = runningText.slice(0, found.from) + op.insert + runningText.slice(found.to);
+            return nextOp;
+          });
+          if (rebased.some((op) => op === null)) {
+            locals[grant.docId] = {
+              ...local,
+              conflict: { reason: "diverged", message: "Your pending edit could not be rebased after reconnect." },
+              savedDraft: atomsToText(local.atoms ?? emptyAtoms(rev.epoch)),
+            };
+          } else {
+            locals[grant.docId] = { ...local, pending: rebased as SharedDocOp[], conflict: null };
+          }
+        }
+      }
+    }
+    set({ docsByDoc: byDoc, docsLocalByDoc: locals, docsPresenceByDoc: presence });
+    for (const grant of grants) void sendPending(tabId, grant.docId);
   }
 
   return {
@@ -509,113 +617,11 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
     },
 
     async resyncSharedDocsAfterReconnect() {
-      const tabId = get().state?.guestSession?.tabId;
-      if (!tabId) return;
-      const grants = await backend.sharedDocList(tabId).catch(() => null);
-      if (grants === null) return;
-      const allowedIds = new Set(grants.map((g) => g.docId));
-      const current = get();
-      const prevGrants = current.docsGrantsByTab[tabId] ?? [];
-      set({ docsGrantsByTab: { ...current.docsGrantsByTab, [tabId]: grants } });
-      const byDoc = { ...get().docsByDoc };
-      const locals = { ...get().docsLocalByDoc };
-      const presence = { ...get().docsPresenceByDoc };
-      for (const prev of prevGrants) {
-        if (!allowedIds.has(prev.docId)) {
-          delete byDoc[prev.docId];
-          delete locals[prev.docId];
-          delete presence[prev.docId];
-        }
-      }
-      for (const grant of grants) {
-        const existing = byDoc[grant.docId];
-        const local = localFor(get(), grant.docId);
-        let epochChanged = false;
-        try {
-          const result = await backend.sharedDocSync(tabId, grant.docId, {
-            sinceRevision: existing?.revision ?? 0,
-          });
-          if (result.revision) {
-            byDoc[grant.docId] = result.revision;
-            epochChanged = existing !== undefined && existing.epoch !== result.revision.epoch;
-            if (!existing || epochChanged) {
-              locals[grant.docId] = {
-                pending: [],
-                atoms: atomsFromRevision(result.revision.epoch, result.revision.text),
-                undoStack: [],
-                redoStack: [],
-                conflict: null,
-              };
-            }
-          }
-          presence[grant.docId] = result.cursors;
-        } catch {
-          delete byDoc[grant.docId];
-          delete locals[grant.docId];
-          delete presence[grant.docId];
-          continue;
-        }
-        const reconnectedLocal = localFor(get(), grant.docId);
-        if (epochChanged && local.pending.length > 0 && !local.conflict) {
-          const rev = byDoc[grant.docId];
-          locals[grant.docId] = {
-            ...reconnectedLocal,
-            pending: [...local.pending],
-            undoStack: [...local.undoStack],
-            redoStack: [...local.redoStack],
-            atoms: local.atoms,
-            conflict: { reason: "diverged", message: "Shared document changed while you were offline. Reload to continue editing." },
-            savedDraft: atomsToText(local.atoms ?? emptyAtoms(rev?.epoch ?? "")),
-          };
-        }
-        const transientReject = local.conflict?.reason === "rejected";
-        if (local.pending.length > 0 && (!local.conflict || transientReject) && !epochChanged) {
-          const rev = byDoc[grant.docId];
-          if (rev) {
-            let runningText = rev.text;
-            const rebased = local.pending.map((op) => {
-              const group = op.undoGroup;
-              let found: { from: number; to: number } | null = null;
-              if (group) {
-                const winStart = (op as SharedDocOp & { windowStart?: number }).windowStart ?? 0;
-                const start = winStart + findCommonPrefix(group.before, group.after);
-                const end = winStart + findCommonSuffix(group.before, group.after, start - winStart);
-                const prefix = group.before.slice(0, Math.min(8, start - winStart));
-                const at = prefix.length > 0 ? runningText.indexOf(prefix, Math.max(0, winStart - 32)) : winStart;
-                if (at !== -1) {
-                  const shift = at - winStart;
-                  const from = start + shift;
-                  const to = end + shift;
-                  if (to <= runningText.length) found = { from, to };
-                }
-              } else {
-                found = rebaseOp(runningText, op);
-              }
-              if (!found) return null;
-              const nextOp = {
-                ...op,
-                baseRevision: rev.revision,
-                from: found.from,
-                to: found.to,
-                context: makeOpContext(runningText, found.from, found.to),
-              };
-              runningText = runningText.slice(0, found.from) + op.insert + runningText.slice(found.to);
-              return nextOp;
-            });
-            if (rebased.some((op) => op === null)) {
-              locals[grant.docId] = {
-                ...local,
-                conflict: { reason: "diverged", message: "Your pending edit could not be rebased after reconnect." },
-                savedDraft: atomsToText(local.atoms ?? emptyAtoms(rev.epoch)),
-              };
-            } else {
-              locals[grant.docId] = { ...local, pending: rebased as SharedDocOp[], conflict: null };
-            }
-          }
-        }
-      }
-      set({ docsByDoc: byDoc, docsLocalByDoc: locals, docsPresenceByDoc: presence });
-      for (const grant of grants) void sendPending(tabId, grant.docId);
+      // A project or member session names no tab of its own, so every tab that was read counts.
+      const tabIds = new Set(Object.keys(get().docsGrantsByTab));
+      const ownTabId = get().state?.guestSession?.tabId;
+      if (ownTabId) tabIds.add(ownTabId);
+      for (const tabId of tabIds) await resyncTab(tabId);
     },
 
     async sendSharedDocSelectionToAgent(tabId, selection) {

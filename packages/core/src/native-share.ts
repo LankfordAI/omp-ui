@@ -452,6 +452,9 @@ export const GUEST_READ_CHANNELS: ReadonlySet<string> = new Set([
   "shared-artifact:open",
   "shared-artifact:sync",
   "shared-artifact:subscribe",
+  "shared-sketch:list",
+  "shared-sketch:open",
+  "shared-sketch:base",
 ]);
 
 /** Request channels for mutating a shared artifact (requires edit_shared_content + interact grant). */
@@ -468,6 +471,7 @@ export const GUEST_PARTICIPANT_REQUEST_CHANNELS: ReadonlySet<string> = new Set([
   "shared-doc:apply",
   "shared-doc:undo",
   "shared-doc:sendToAgent",
+  "shared-sketch:edit",
 ]);
 
 /** Request channels for collaborator session start/resume (gated by start_session / resume_session). */
@@ -482,6 +486,7 @@ export const GUEST_CONTROL_NOTIFIES: ReadonlySet<string> = new Set([
   "browser-pane:subscribe",
   "shared-doc:presence",
   "shared-doc:clearPresence",
+  "shared-sketch:pointer",
 ]);
 
 /** Server→client events a guest may receive (verified against CH). */
@@ -505,6 +510,9 @@ export const GUEST_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "shared-artifact:changed",
   "shared-artifact:grantsChanged",
   "shared-artifact:revoked",
+  "shared-sketch:edited",
+  "shared-sketch:listChanged",
+  "shared-sketch:pointerMoved",
 ]);
 
 export const REVIEW_PROSE = "Please address the selected review feedback.";
@@ -1352,11 +1360,13 @@ export function effectiveTabCapabilities(
   if (scopeKind === "member") {
     const scope = guest.memberScope;
     if (!scope) return [];
-    if (Object.prototype.hasOwnProperty.call(scope.sessionOverrides, tabId)) {
-      return scope.sessionOverrides[tabId]!.capabilities;
-    }
-    if (!session.projectKey) return [];
-    return scope.projects[session.projectKey]?.capabilities ?? [];
+    const override = Object.hasOwn(scope.sessionOverrides, tabId) ? scope.sessionOverrides[tabId] : undefined;
+    const caps =
+      override?.capabilities ?? (session.projectKey ? scope.projects[session.projectKey]?.capabilities : undefined) ?? [];
+    // Collaborate includes shared content for members too, as it does for link guests.
+    return caps.includes("participate") && !caps.includes("edit_shared_content")
+      ? [...caps, "edit_shared_content"]
+      : caps;
   }
 
   if (scopeKind === "tab") {

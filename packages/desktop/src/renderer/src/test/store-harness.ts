@@ -3,6 +3,7 @@
 // store module evaluates, and the dynamic import below preserves that
 // ordering. Every store test file imports the single `h` namespace and
 // nothing else from here — no test file may import ../store directly.
+import type { SharedSketchSummary } from "@omp-ui/core/native-share-sketches";
 import type { WebhookSecretReveal, WebhooksState } from "@omp-ui/core/webhook";
 import type { SharedDocGrant, SharedDocRevision } from "@omp-ui/core/native-share-docs";
 import type {
@@ -225,6 +226,16 @@ const mockBackend = {
   sharedDocOwnerEdit: vi.fn(),
   sharedDocOwnerGrants: vi.fn(async () => []),
   sharedDocSendToAgent: vi.fn(),
+  onSharedSketchEdited: vi.fn(),
+  onSharedSketchList: vi.fn(),
+  onSharedSketchPointer: vi.fn(),
+  sharedSketchList: vi.fn(async (): Promise<SharedSketchSummary[]> => []),
+  sharedSketchOpen: vi.fn(),
+  sharedSketchBase: vi.fn(async () => null),
+  sharedSketchEdit: vi.fn(),
+  sharedSketchCreate: vi.fn(),
+  sharedSketchRemove: vi.fn(async () => {}),
+  sharedSketchPointer: vi.fn(),
   onSharedArtifactChanged: vi.fn(),
   onSharedArtifactGrants: vi.fn(),
   onSharedArtifactRevoked: vi.fn(),
