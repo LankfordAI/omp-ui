@@ -4024,9 +4024,11 @@ export class NativeShareManager {
       }
       for (const guestId of affected) {
         const auth = this.#guestAuthById(guestId);
-        if (auth && doc.grants[this.#principalKeyOf(auth)] === undefined) {
+        const stillGranted = auth !== null && doc.grants[this.#principalKeyOf(auth)] !== undefined;
+        if (auth && !stillGranted) {
           this.deps.sendToGuest?.(guestId, "shared-doc:revoked", [doc.tabId, doc.docId, reason]);
         }
+        if (stillGranted) continue;
         const byAuthor = this.#sharedDocPresence.get(doc.docId);
         if (byAuthor) {
           for (const key of [...byAuthor.keys()]) {
