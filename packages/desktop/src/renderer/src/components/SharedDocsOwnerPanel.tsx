@@ -87,27 +87,40 @@ export function SharedDocsOwnerPanel({ tabId, guests }: {
             </div>
             {guests.length > 0 && (
               <div className="flex flex-wrap gap-2 pl-1">
-                {guests.map((guest) => (
-                  <label key={guest.guestId} className="flex items-center gap-1 text-ink-mid">
-                    <input
-                      type="checkbox"
-                      checked={ownerGrants.some((g) =>
-                        g.docId === doc.docId && g.principal === "guest" &&
-                        g.principalId === guest.guestId && g.access === "edit",
-                      )}
-                      disabled={busy}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          const access: SharedDocAccess = "edit";
-                          void run({ kind: "grant", docId: doc.docId, principal: "guest", principalId: guest.guestId, access });
-                        } else {
-                          void run({ kind: "revoke", docId: doc.docId, principal: "guest", principalId: guest.guestId });
-                        }
-                      }}
-                    />
-                    <span>Can edit — {guest.displayName}</span>
-                  </label>
-                ))}
+                {guests.map((guest) => {
+                  const isMember = guest.guestId.startsWith("mbr:");
+                  const principal: "guest" | "person" = isMember ? "person" : "guest";
+                  const principalId = isMember
+                    ? guest.guestId.slice("mbr:".length).split(":")[0] ?? guest.guestId
+                    : guest.guestId;
+                  const currentAccess =
+                    ownerGrants.find(
+                      (g) => g.docId === doc.docId && g.principal === principal && g.principalId === principalId,
+                    )?.access ?? "none";
+                  return (
+                    <label key={guest.guestId} className="flex items-center gap-1 text-ink-mid">
+                      <span>{guest.displayName}</span>
+                      <select
+                        className="rounded border border-edge bg-surface px-1 py-0.5 text-[11px] text-ink"
+                        value={currentAccess}
+                        disabled={busy}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          if (next === "read" || next === "edit") {
+                            const access: SharedDocAccess = next;
+                            void run({ kind: "grant", docId: doc.docId, principal, principalId, access });
+                          } else {
+                            void run({ kind: "revoke", docId: doc.docId, principal, principalId });
+                          }
+                        }}
+                      >
+                        <option value="none">No access</option>
+                        <option value="read">Read only</option>
+                        <option value="edit">Can edit</option>
+                      </select>
+                    </label>
+                  );
+                })}
               </div>
             )}
           </li>

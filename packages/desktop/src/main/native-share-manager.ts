@@ -3951,12 +3951,12 @@ export class NativeShareManager {
   }
 
   setSharedDocPresence(
-    auth: NativeShareGuestAuth | null,
+    auth: RemoteAuthContext | null,
     tabId: string,
     docId: SharedDocId,
     cursor: SharedDocCursor | null,
   ): void {
-    if (!auth || cursor === null || cursor.hidePresence) return;
+    if (cursor === null || cursor.hidePresence) return;
     let verified: ReturnType<typeof this.authorizeSharedDoc>;
     try {
       verified = this.authorizeSharedDoc(auth, tabId, docId, "read");
@@ -3975,8 +3975,7 @@ export class NativeShareManager {
   }
 
   /** Removes only the authenticated principal's cursor from `docId`. */
-  clearSharedDocPresence(auth: NativeShareGuestAuth | null, tabId: string, docId: SharedDocId): void {
-    if (!auth) return;
+  clearSharedDocPresence(auth: RemoteAuthContext | null, tabId: string, docId: SharedDocId): void {
     let verified: ReturnType<typeof this.authorizeSharedDoc>;
     try {
       verified = this.authorizeSharedDoc(auth, tabId, docId, "read");
@@ -4051,8 +4050,13 @@ export class NativeShareManager {
         const byAuthor = this.#sharedDocPresence.get(doc.docId);
         let presenceChanged = false;
         if (byAuthor) {
+          const memberPersonId = guestId.startsWith("mbr:") ? guestId.slice("mbr:".length).split(":")[0] : null;
           for (const key of [...byAuthor.keys()]) {
-            if (key === `guest:${guestId}` || key === `person:${principalId}`) {
+            if (
+              key === `guest:${guestId}` ||
+              (principalId !== null && key === `person:${principalId}`) ||
+              (memberPersonId !== null && key === `person:${memberPersonId}`)
+            ) {
               byAuthor.delete(key);
               presenceChanged = true;
             }
