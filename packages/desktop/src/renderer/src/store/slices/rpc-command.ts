@@ -647,7 +647,11 @@ export function disposeTabRuntime(
   reason: string,
   deps: Watchers,
   m: StoreMachinery,
+  clearReview: ((id: string) => void) | null,
 ): void {
+  // Runtime rebuilds also run on reconnect; only permanent disposal owns
+  // the review lifetime. Reconnect reauthorizes frozen text by epoch.
+  clearReview?.(tabId);
   // A relaunch must never prefill a prompt staged for the old lifetime
   // (issue #680).
   clearRewindPrefill(tabId);
@@ -895,7 +899,8 @@ export function createRpcCommandSlice(
         retirePlanProcess(tabId, prior?.plan?.processKey);
         retirePlanProcess(tabId, planOwners.get(tabId)?.current ?? undefined);
       }
-      disposeTabRuntime(tabId, "the session was relaunched", deps, m);
+      disposeTabRuntime(tabId, "the session was relaunched", deps, m, null);
+      if (opts?.fromReady) get().invalidateReview(tabId);
       // Ready can beat the spawn IPC response. The renderer-only owner must
       // exist synchronously before any command can produce another frame.
       m.createTabRuntime(tabId);

@@ -1,6 +1,6 @@
 import { splitChatDigestContext, splitGuestPromptPrefix } from "@omp-ui/core/native-share";
 import { compareVersions } from "@omp-ui/core/semver";
-import { annotationQuotePreview } from "./annotations";
+import { annotationQuotePreview } from "@omp-ui/core/annotations";
 import { stripTrailingAttachmentRoutingContext } from "./attachment-routing";
 import { splitDocumentContext } from "./document-context";
 import { splitResolvedMentionContext } from "./mentions";

@@ -9,6 +9,12 @@
  */
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { RemoteAuthContext } from "@omp-ui/server";
+import {
+  reviewBody, reviewHash, type ReviewAck, type ReviewBinding, type ReviewEdit,
+  type ReviewRange, type ReviewResolution, type ReviewSelection, type ReviewSnapshot,
+} from "@omp-ui/core/native-share-review";
+import { NativeReviewCollection, STALE_REVIEW } from "./native-review-collection";
 import {
   MEMBER_INVITE_DEFAULT_TTL_MS,
   MEMBER_INVITE_MAX_TTL_MS,
@@ -25,6 +31,7 @@ import {
   NATIVE_SHARE_MIN_TTL_MS,
   NATIVE_SHARE_PATH_PREFIX,
   NATIVE_SHARE_TOKEN_PREFIX,
+  effectiveTabCapabilities,
   formatChatDigest,
   parseGuestDisplayName,
   parseShareLabel,
@@ -255,6 +262,9 @@ export interface NativeShareManagerDeps {
   publishProjectsState?: (projects: NativeShareProjectSummary[]) => void;
   publishPresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
   publishChat?: (tabId: string, message: NativeShareChatMessage) => void;
+  resolveReviewSources?: (tabId: string, ranges: ReviewRange[]) => Promise<ReviewResolution>;
+  reviewBindingCurrent?: (tabId: string, binding: ReviewBinding) => boolean;
+  onReviewChanged?: (tabId: string, epoch: string, version: number) => void;
   publishChatDelivered?: (tabId: string, messageIds: string[]) => void;
   publishQueueOwners?: (tabId: string, owners: NativeShareQueueOwners) => void;
   /** Optional path to `native-shares.json` for atomic 0600 persistence. */
@@ -319,6 +329,14 @@ export class NativeShareManager {
   readonly #liveSecrets = new Map<string, string>();
   /** Bounded in-memory human chat messages per tab (never persisted to session .jsonl). */
   readonly #chatByTab = new Map<string, NativeShareChatMessage[]>();
+  readonly #reviews = new Map<string, NativeReviewCollection>();
+  readonly #reviewReads = new Map<string, {
+    collection?: NativeReviewCollection;
+    version: number;
+    order: number[];
+    readers: number;
+    promise: Promise<ReviewResolution>;
+  }>();
   /** In-flight `<chat>` digests awaiting omp RPC response ack, keyed by tabId -> cmdId -> { messageIds, expiresAtMs }. */
   readonly #pendingDigestsByTab = new Map<string, Map<string, { messageIds: string[]; expiresAtMs: number }>>();
   /** Per-tab session-scoped guest uploads. */
@@ -1215,12 +1233,205 @@ export class NativeShareManager {
   }
 
   #clearTabEphemeral(tabId: string): void {
+    this.#reconcileReview(tabId);
     this.#chatByTab.delete(tabId);
     this.#pendingDigestsByTab.delete(tabId);
     this.#uploadsByTab.delete(tabId);
     this.#uploadBytesByTab.delete(tabId);
     this.queueLedger.clearTab(tabId);
     clearTabGuestUploads(tabId);
+  }
+
+  #freshMemberScope(person: PersistedSharePerson, now: number) {
+    return resolvePersonEffectiveAccess(
+      person, Array.from(this.#groups.values()), this.#catalog(), now, (k) => this.projectHandleForKey(k),
+    ).snapshot;
+  }
+
+  #reviewCovered(tabId: string): boolean {
+    if (!this.deps.enabled() || this.deps.sessionStatus(tabId) === "ineligible") return false;
+    const session = this.deps.sessionEligibility(tabId);
+    if (!session || !session.owned || !session.local || session.private || session.chat || session.mode !== "rpc") return false;
+    const now = this.now();
+    const covers = (record: LinkRecord | GuestRecord) => record.expiresAtMs > now && (
+      record.scopeKind === "tab" ? record.tabId === tabId :
+        record.projectCwd !== undefined && session.projectKey === makeProjectKey(record.instanceId ?? null, record.projectCwd) &&
+        this.#isProjectEligible(record.projectCwd, record.instanceId) !== null
+    );
+    for (const link of this.#links.values()) {
+      if ((link.maxUses === null || link.usesCount < link.maxUses) && covers(link)) return true;
+    }
+    for (const guest of this.#guests.values()) if (covers(guest)) return true;
+    for (const person of this.#people.values()) {
+      if (person.status !== "active" || (person.expiresAtMs !== null && person.expiresAtMs <= now)) continue;
+      const scope = this.#freshMemberScope(person, now);
+      const entry = Object.hasOwn(scope.sessionOverrides, tabId)
+        ? scope.sessionOverrides[tabId] : session.projectKey && scope.projects[session.projectKey];
+      if (entry && entry.capabilities.includes("view")) return true;
+    }
+    return false;
+  }
+
+  #dropReview(tabId: string): void {
+    this.#reviewReads.delete(tabId);
+    if (this.#reviews.delete(tabId)) this.deps.onReviewChanged?.(tabId, randomUUID(), 0);
+  }
+
+  #reconcileReview(tabId: string): void {
+    const collection = this.#reviews.get(tabId);
+    if (!collection && !this.#reviewReads.has(tabId)) return;
+    if (!this.#reviewCovered(tabId) ||
+        (collection && collection.owner !== (this.deps.sessionEligibility(tabId)?.remoteInstanceId ?? null))) {
+      this.#dropReview(tabId);
+    } else if (this.deps.sessionStatus(tabId) === "dormant-eligible") {
+      this.#reviewReads.delete(tabId);
+      if (collection) collection.dormant = true;
+    } else if (collection && !collection.dormant && this.deps.reviewBindingCurrent?.(tabId, collection.binding) === false) {
+      this.#dropReview(tabId);
+    }
+  }
+
+  #reconcileReviews(): void {
+    for (const tabId of this.#reviews.keys()) this.#reconcileReview(tabId);
+    for (const tabId of this.#reviewReads.keys()) if (!this.#reviews.has(tabId)) this.#reconcileReview(tabId);
+  }
+
+  /** Rebuild authority at the point of use; neither role nor cached scopes are proof. */
+  authorizeReview(auth: RemoteAuthContext | null, tabId: string, action: "read" | "edit" | "send"): NativeShareGuestAuth | null {
+    if (!this.isEligibleSession(tabId)?.live) throw new Error("Review access denied.");
+    if (auth?.kind !== "guest") {
+      if (!this.#reviewCovered(tabId)) throw new Error("Review access denied.");
+      return null;
+    }
+    let current: NativeShareGuestAuth;
+    if (auth.scopeKind === "member") {
+      const now = this.now();
+      const person = auth.personId ? this.#people.get(auth.personId) : undefined;
+      const device = person?.devices.find((d) => d.deviceId === auth.deviceId);
+      if (!person || !device || person.status !== "active" ||
+          (person.expiresAtMs !== null && person.expiresAtMs <= now) ||
+          device.status !== "active" || device.credentialEpoch !== person.credentialEpoch ||
+          auth.guestId !== memberGuestId(person.personId, device.deviceId) ||
+          !safeEqualHex(auth.credentialDigest, device.sessionTokenHashHex)) throw new Error("Review access denied.");
+      current = { ...auth, displayName: person.displayName, principalKind: "member",
+        memberScope: this.#freshMemberScope(person, now) };
+    } else {
+      const guest = this.#guests.get(auth.guestId);
+      if (!guest || guest.expiresAtMs <= this.now() ||
+          !safeEqualHex(auth.credentialDigest, guest.tokenHash.toString("hex")) ||
+          (guest.scopeKind === "project" && !this.#isProjectEligible(guest.projectCwd, guest.instanceId))) throw new Error("Review access denied.");
+      current = this.#guestAuth(guest);
+    }
+    const caps = effectiveTabCapabilities(current, tabId, this.isEligibleSession);
+    const participant = caps.includes("participate");
+    if (!caps.includes("view") || (action !== "read" && (!participant || this.deps.needsWriteApprovalPin(tabId)))) throw new Error("Review access denied.");
+    return { ...current, role: participant ? "participant" : "viewer" };
+  }
+
+  async #resolveReview(tabId: string, ranges: ReviewRange[]): Promise<ReviewResolution> {
+    const result = await this.deps.resolveReviewSources?.(tabId, ranges).catch(() => null);
+    if (!result || result.results.length !== ranges.length) throw new Error("Review source unavailable.");
+    return result;
+  }
+
+  #acceptBinding(tabId: string, collection: NativeReviewCollection, binding: ReviewBinding): void {
+    if (this.#reviews.get(tabId) !== collection) throw new Error(STALE_REVIEW);
+    const previous = collection.binding;
+    if (this.deps.reviewBindingCurrent?.(tabId, binding) === false ||
+        collection.owner !== (this.deps.sessionEligibility(tabId)?.remoteInstanceId ?? null) ||
+        previous.sessionId !== binding.sessionId || previous.root !== binding.root) {
+      this.#dropReview(tabId);
+      throw new Error(STALE_REVIEW);
+    }
+    // A hibernated session can resume on a fresh runtime, with the same logical identity.
+    collection.binding = binding;
+    collection.dormant = false;
+  }
+
+  async getReview(auth: RemoteAuthContext | null, tabId: string): Promise<ReviewSnapshot | null> {
+    this.#reconcileReview(tabId);
+    if (auth?.kind !== "guest" && !this.#reviewCovered(tabId)) return null;
+    this.authorizeReview(auth, tabId, "read");
+    const collection = this.#reviews.get(tabId);
+    const version = collection?.version ?? 0;
+    let read = this.#reviewReads.get(tabId);
+    if (!read || read.collection !== collection || read.version !== version) {
+      const { ranges, order } = collection?.batch() ?? { ranges: [], order: [] };
+      read = { collection, version, order, readers: 0, promise: this.#resolveReview(tabId, ranges) };
+      this.#reviewReads.set(tabId, read);
+    }
+    read.readers++;
+    try {
+      const { binding, results } = await read.promise;
+      this.authorizeReview(auth, tabId, "read");
+      if (!collection && this.#reviewReads.get(tabId) !== read) throw new Error(STALE_REVIEW);
+      let current = this.#reviews.get(tabId);
+      if (!current) {
+        if (collection) throw new Error(STALE_REVIEW);
+        current = new NativeReviewCollection(binding, this.deps.sessionEligibility(tabId)?.remoteInstanceId ?? null);
+        this.#reviews.set(tabId, current);
+      }
+      if ((collection && collection !== current) || current.version !== version) throw new Error(STALE_REVIEW);
+      this.#acceptBinding(tabId, current, binding);
+      return current.snapshot(results, read.order);
+    } finally {
+      if (--read.readers === 0 && this.#reviewReads.get(tabId) === read) this.#reviewReads.delete(tabId);
+    }
+  }
+
+  checkReviewResponse(auth: RemoteAuthContext | null, tabId: string, epoch: string, version: number): boolean {
+    try {
+      this.#reconcileReview(tabId);
+      this.authorizeReview(auth, tabId, "read");
+      const current = this.#reviews.get(tabId);
+      return current?.epoch === epoch && current.version === version && !current.dormant;
+    } catch {
+      return false;
+    }
+  }
+
+  async editReview(auth: RemoteAuthContext | null, tabId: string, edit: ReviewEdit): Promise<ReviewAck> {
+    this.#reconcileReview(tabId);
+    const principal = this.authorizeReview(auth, tabId, "edit");
+    const collection = this.#reviews.get(tabId);
+    if (!collection || collection.epoch !== edit.epoch) throw new Error(STALE_REVIEW);
+    const op = collection.operation(collection.author(principal), edit);
+    const retry = collection.receipt(op);
+    const { binding, results } = await this.#resolveReview(tabId, retry ? [] : [collection.target(edit)]);
+    const actor = collection.author(this.authorizeReview(auth, tabId, "edit"));
+    this.#acceptBinding(tabId, collection, binding);
+    const committed = collection.receipt(op);
+    if (committed) return committed;
+    let availableBytes = 32 * 1024 * 1024;
+    let count = 0;
+    for (const other of this.#reviews.values()) {
+      if (!other.bytes || other === collection) continue;
+      availableBytes -= other.bytes;
+      count++;
+    }
+    if (count >= 64) throw new Error("Host review collection limit reached.");
+    const ack = collection.commit(edit, actor, op, results[0]!, this.now(), availableBytes);
+    this.deps.onReviewChanged?.(tabId, collection.epoch, ack.version);
+    return ack;
+  }
+
+  async prepareReview(auth: RemoteAuthContext | null, tabId: string, selection: ReviewSelection) {
+    this.#reconcileReview(tabId);
+    this.authorizeReview(auth, tabId, "send");
+    const collection = this.#reviews.get(tabId);
+    if (!collection || collection.epoch !== selection.epoch) throw new Error(STALE_REVIEW);
+    // A polling read might predate Send. Require a fresh owner proof after the click.
+    const version = collection.version;
+    const { ranges, order } = collection.batch();
+    const { binding, results } = await this.#resolveReview(tabId, ranges);
+    const principal = this.authorizeReview(auth, tabId, "send");
+    this.#acceptBinding(tabId, collection, binding);
+    if (collection.version !== version) throw new Error(STALE_REVIEW);
+    const snapshot = collection.snapshot(results, order);
+    const body = reviewBody(snapshot, selection.messageIds);
+    if (reviewHash(body) !== selection.previewHash) throw new Error(STALE_REVIEW);
+    return { body, actor: collection.author(principal), binding: collection.binding,
+      epoch: snapshot.epoch, version: snapshot.version };
   }
 
   /** True when `tabId` has any active links, guests, chat messages, or uploads. */
@@ -1510,6 +1721,8 @@ export class NativeShareManager {
 
   /** Called only when the user disables Native session sharing in Settings → Experimental. */
   clearAll(): void {
+    this.#reviewReads.clear();
+    for (const tabId of this.#reviews.keys()) this.#dropReview(tabId);
     this.#globalGeneration += 1;
     this.#clearExpiryTimer();
     const hadAny =
@@ -1535,6 +1748,7 @@ export class NativeShareManager {
 
   /** Re-evaluates all tabs and projects against live/dormant/ineligible status and approval posture. */
   revokeIneligible(): void {
+    this.#reconcileReviews();
     const tabIds = new Set<string>();
     const projectScopes = new Map<string, { projectCwd: string; instanceId: string | null }>();
     for (const l of this.#links.values()) {
@@ -1653,6 +1867,7 @@ export class NativeShareManager {
       changed = true;
     }
     this.#scheduleExpiryTimer();
+    this.#reconcileReviews();
     if (!changed) return;
     this.#persist();
     for (const guestId of expiredGuests) {
@@ -1677,8 +1892,12 @@ export class NativeShareManager {
     for (const guest of this.#guests.values()) {
       if (guest.expiresAtMs < soonest) soonest = guest.expiresAtMs;
     }
+    const now = this.now();
+    for (const person of this.#people.values()) {
+      if (person.expiresAtMs !== null && person.expiresAtMs > now) soonest = Math.min(soonest, person.expiresAtMs);
+    }
     if (!Number.isFinite(soonest)) return;
-    const delay = Math.max(0, soonest - this.now());
+    const delay = Math.min(2_147_483_647, Math.max(0, soonest - now));
     this.#expiryTimer = setTimeout(() => {
       this.#expiryTimer = null;
       this.#pruneExpired();
@@ -1895,13 +2114,7 @@ export class NativeShareManager {
     ) {
       return { ok: false, code: "revoked", message: "Your access has been revoked or expired." };
     }
-    const { snapshot } = resolvePersonEffectiveAccess(
-      person,
-      Array.from(this.#groups.values()),
-      this.#catalog(),
-      now,
-      (k) => this.projectHandleForKey(k),
-    );
+    const snapshot = this.#freshMemberScope(person, now);
     const hasOverride = Object.prototype.hasOwnProperty.call(snapshot.sessionOverrides, tabId);
     const projectEntry = snapshot.projects[session.projectKey];
     const effectiveCaps = hasOverride
@@ -2069,6 +2282,7 @@ export class NativeShareManager {
   }
 
   publishAll(): void {
+    this.#reconcileReviews();
     const tabs = this.#buildTabSummaries();
     this.deps.publishState(tabs);
     this.deps.publishProjectsState?.(this.#buildProjectSummaries());
@@ -2168,13 +2382,7 @@ export class NativeShareManager {
     ) {
       return cached.snapshot;
     }
-    const { snapshot } = resolvePersonEffectiveAccess(
-      person,
-      Array.from(this.#groups.values()),
-      this.#catalog(),
-      now,
-      (k) => this.projectHandleForKey(k),
-    );
+    const snapshot = this.#freshMemberScope(person, now);
     this.#memberSnapshotCache.set(person.personId, {
       authVersion: this.#memberAuthVersion,
       cachedAtMs: now,
@@ -2344,6 +2552,8 @@ export class NativeShareManager {
   }
 
   publishPeopleState(): void {
+    this.#reconcileReviews();
+    this.#scheduleExpiryTimer();
     this.deps.publishPeopleState?.(this.getPeopleState());
   }
 

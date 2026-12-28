@@ -10,6 +10,15 @@ import {
 } from "./remote-instances";
 import { BACKEND_CHANNELS } from "./backend-channels";
 
+it("proxies review source checks without routing discussions away from the sharing host", () => {
+  expect(REMOTE_PROXY_CHANNELS.has("session:resolveReviewSources")).toBe(true);
+  for (const channel of ["native-share:getReview", "native-share:editReview"]) {
+    expect(REMOTE_PROXY_CHANNELS.has(channel)).toBe(false);
+    expect(TAB_ROUTED_REQUESTS.has(channel)).toBe(false);
+  }
+  expect(REMOTE_TAB_EVENTS.has("native-share:reviewChanged")).toBe(false);
+});
+
 it("keeps agent consent, machine work and invalidations off the operator proxy", () => {
   expect([...REMOTE_PROXY_CHANNELS].filter((ch) => ch.startsWith("agents:"))).toEqual([
     "agents:get", "agents:command",

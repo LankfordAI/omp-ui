@@ -20,7 +20,7 @@ vi.mock(import("../lib/highlight"), async (importOriginal) => {
   };
 });
 
-import type { DiffRow } from "../lib/omp-diff";
+import type { DiffRow } from "@omp-ui/core/diff-rows";
 import { useStore } from "../store";
 import { ChangesViewerHost, openChangesViewer, type ChangesViewerCard } from "./ChangesViewer";
 

@@ -10,13 +10,14 @@ import type {
   NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
 import type { UiStore } from "../types";
+import { createNativeReviewSlice, type NativeReviewSlice } from "./native-share-review";
 import type { GetState, SetState } from "./shared";
 import { backend } from "../../backend";
 import { mimeForDocumentPath } from "../../lib/clipboard-image";
 import { noticeItem, type HumanChatItem } from "../../lib/transcript";
 import { splitQueuedWireText } from "../../lib/queue-restore";
 
-export type NativeShareSlice = Pick<
+export type NativeShareSlice = NativeReviewSlice & Pick<
   UiStore,
   | "nativeShares"
   | "nativeProjectShares"
@@ -88,6 +89,7 @@ function toHumanChatItem(msg: NativeShareChatMessage): HumanChatItem {
 
 export function createNativeShareSlice(set: SetState, get: GetState): NativeShareSlice {
   return {
+    ...createNativeReviewSlice(set, get),
     nativeShares: [],
     nativeProjectShares: [],
     sharePeopleState: {
@@ -198,10 +200,12 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
 
     replaceNativeProjectShares(projects) {
       set({ nativeProjectShares: projects });
+      get().invalidateReviews();
     },
 
     replaceSharePeopleState(state) {
       set({ sharePeopleState: state });
+      get().invalidateReviews();
     },
 
     async setSharePeopleApprovalDefault(requireApproval) {
@@ -398,6 +402,7 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
 
     replaceNativeShares(tabs: NativeShareTabSummary[]) {
       set({ nativeShares: tabs });
+      get().invalidateReviews();
     },
 
     replaceNativeSharePresence(tabId: string, guests: NativeSharePresenceEntry[]) {
@@ -480,6 +485,7 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
     },
 
     bumpGuestDiffRevision(tabId: string) {
+      get().invalidateReview(tabId);
       set((s) => ({
         guestDiffRevision: {
           ...s.guestDiffRevision,
@@ -490,8 +496,9 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
 
     applyRestoredDrafts(tabId: string, drafts: NativeShareRestoredDrafts) {
       for (const entry of [...drafts.steering, ...drafts.followUp]) {
-        const { text, documents } = splitQueuedWireText(entry.text);
+        const { text, documents, annotations } = splitQueuedWireText(entry.text);
         if (text !== "") get().queueComposerText(tabId, text);
+        get().queueComposerAnnotations(tabId, annotations);
         for (const image of entry.images) {
           get().queueComposerAttachment(tabId, image, "");
         }
@@ -540,6 +547,7 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
     },
 
     markGuestRevoked(reason: string) {
+      get().disconnectReviews(true);
       set({ guestRevokedReason: reason });
     },
   };

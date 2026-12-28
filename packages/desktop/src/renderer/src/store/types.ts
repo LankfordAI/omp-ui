@@ -1,4 +1,6 @@
 import type { KeybindingOverrides } from "@omp-ui/core/keybindings";
+import type { ReviewSelection } from "@omp-ui/core/native-share-review";
+import type { NativeReviewSlice } from "./slices/native-share-review";
 import type { LiveRetryState } from "@omp-ui/core/request-telemetry";
 import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
 import type { HostToolGroup, HostToolPreference } from "@omp-ui/core/host-tool-preferences";
@@ -122,7 +124,7 @@ import type {
   SwarmRoleModels,
 } from "@omp-ui/core/types";
 import type { SwarmSlice } from "./slices/swarm";
-import type { Annotation } from "../lib/annotations";
+import type { Annotation } from "@omp-ui/core/annotations";
 import type { DraftSessionReference } from "../lib/session-references";
 import type { ArtifactReference, ArtifactRefreshEntry, DraftArtifactReference } from "@omp-ui/core/artifacts";
 import type { ArtifactReferencesSlice } from "./slices/artifact-references";
@@ -1438,6 +1440,7 @@ export interface SettleUndoEntry {
  * artifact refresh requests. Sent as one object so a caller names what it has.
  */
 export interface PromptAttachments {
+  reviewSelection?: ReviewSelection;
   annotations?: Annotation[];
   references?: SessionReference[];
   artifactReferences?: ArtifactReference[];
@@ -1446,7 +1449,7 @@ export interface PromptAttachments {
   guestAttachmentIds?: string[];
 }
 
-export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, AgentParticipationSlice, SwarmSlice, CustomizationsSlice {
+export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, AgentParticipationSlice, SwarmSlice, CustomizationsSlice, NativeReviewSlice {
   /** Resolves a saved session and adds its reference chip to the target composer. */
   referenceSession(targetTabId: string, sourceTabId: string): Promise<void>;
   state: BackendState | null;

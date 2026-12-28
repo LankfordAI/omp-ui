@@ -128,7 +128,7 @@ import {
 } from "./SelectionComment";
 import { AnnotationChips } from "./AnnotationChips";
 import { SessionReferenceChips } from "./SessionReferenceChips";
-import { normalizeAnnotationQuote } from "../lib/annotations";
+import { normalizeAnnotationQuote } from "@omp-ui/core/annotations";
 import { HeldPromptCard } from "./HeldPromptCard";
 import { ScheduledPromptCard } from "./ScheduledPromptCard";
 import {

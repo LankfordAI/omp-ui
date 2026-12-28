@@ -15,7 +15,7 @@ import { thinkingDisplayLabel, thinkingLevelTitle } from "../lib/thinking-labels
 import { useAndroidBack } from "../lib/android-back";
 import { copyFallback } from "../lib/clipboard";
 import { markdownForSelection } from "../lib/selection-markdown";
-import { normalizeAnnotationQuote } from "../lib/annotations";
+import { normalizeAnnotationQuote } from "@omp-ui/core/annotations";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { DocumentRef } from "../lib/document-context";
 import { keywordColors } from "../lib/keyword-colors";

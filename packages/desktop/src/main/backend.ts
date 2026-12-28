@@ -321,6 +321,9 @@ import { hasSecretPayload } from "@omp-ui/core/agents/store-studio";
 import type { ThemePreference } from "@omp-ui/core/theme";
 import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
+import { splitAnnotationContext } from "@omp-ui/core/annotations";
+import type { ReviewEdit, ReviewRange, ReviewResolution } from "@omp-ui/core/native-share-review";
+import { resolveReviewSources } from "./native-review-source";
 import {
   NativeShareManager,
   classifyNativeShareSessionStatus,
@@ -331,6 +334,8 @@ import {
 import {
   guestCanAccessTab,
   guestCanParticipateTab,
+  GUEST_MAX_MESSAGE_CHARS,
+  isReviewSelection,
   parsePublicShareOrigin,
   sanitizeGuestRpcCommand,
   splitChatDigestContext,
@@ -1214,6 +1219,35 @@ export class MainBackend {
       },
     };
     this.nativeShare = new NativeShareManager({
+      onReviewChanged: (tabId, epoch, version) =>
+        this.send(CH.onNativeShareReviewChanged, tabId, epoch, version),
+      reviewBindingCurrent: (tabId, binding) => {
+        const session = this.resolveShareSession(tabId);
+        if (!session || session.status === "ineligible") return false;
+        if (session.ownerInstanceId === null && session.status === "live-eligible") {
+          return this.sessions.reviewBindingCurrent(tabId, binding);
+        }
+        const record = session.ownerInstanceId === null
+          ? this.registry.findSession(tabId)
+          : this.findRemoteSessionSummary(tabId);
+        return session.cwd === binding.root && !!record &&
+          (!record.sessionId || record.sessionId === binding.sessionId);
+      },
+      resolveReviewSources: async (tabId, ranges) => {
+        const owner = this.resolveShareSession(tabId);
+        if (owner?.status !== "live-eligible") throw new Error("Review unavailable");
+        try {
+          const result = owner.ownerInstanceId === null
+            ? await resolveReviewSources(tabId, ranges, this.sessions, this.registry.findSession(tabId))
+            : await this.remoteInstances.request(owner.ownerInstanceId, CH.resolveReviewSources, [tabId, ranges]) as ReviewResolution;
+          if (this.resolveShareSession(tabId)?.ownerInstanceId !== owner.ownerInstanceId) {
+            throw new Error("Review owner changed");
+          }
+          return result;
+        } catch {
+          throw new Error("Review unavailable");
+        }
+      },
       enabled: () => this.registry.getSetting("nativeSharingEnabled"),
       remoteState: () => this.remote.state,
       resolveShareOrigin: (remoteState) =>
@@ -2904,6 +2938,8 @@ export class MainBackend {
         [CH.showPathInFolder]: (absPath: string) => {
           shell.showItemInFolder(this.allowedRevealPath(absPath));
         },
+        [CH.resolveReviewSources]: (tabId: string, ranges: ReviewRange[]) =>
+          resolveReviewSources(tabId, ranges, this.sessions, this.registry.findSession(tabId)),
         [CH.getBranchDiff]: (projectCwd: string, base?: string | null) => {
           this.registeredProjectOrWorktreePath(projectCwd);
           return readBranchDiff(projectCwd, base ?? null);
@@ -3791,6 +3827,10 @@ export class MainBackend {
           );
         },
         [CH.nativeShareGetChat]: (tabId: string) => this.nativeShare.getChatMessages(tabId),
+        [CH.nativeShareGetReview]: (tabId: string) =>
+          this.nativeShare.getReview(currentRemoteAuth(), tabId),
+        [CH.nativeShareEditReview]: (tabId: string, edit: ReviewEdit) =>
+          this.nativeShare.editReview(currentRemoteAuth(), tabId, edit),
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
         [CH.nativeShareStartSession]: async (
           projectHandle: string,
@@ -4571,7 +4611,8 @@ export class MainBackend {
           const auth = currentRemoteAuth();
           if (auth?.kind !== "guest") {
             const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
-            if (ownerInstanceId !== null && !this.nativeShare.hasTabActivity(tabId)) {
+            if (ownerInstanceId !== null && !("reviewSelection" in cmd) && !("reviewGuard" in cmd) &&
+                !this.nativeShare.hasTabActivity(tabId)) {
               this.remoteInstances.notify(ownerInstanceId, CH.rpcSend, [tabId, cmd]);
               return;
             }
@@ -4614,7 +4655,8 @@ export class MainBackend {
           const auth = currentRemoteAuth();
           if (auth?.kind !== "guest") {
             const ownerInstanceId = this.remoteInstances.ownerOf(tabId);
-            if (ownerInstanceId !== null && !this.nativeShare.hasTabActivity(tabId)) {
+            if (ownerInstanceId !== null && !("reviewSelection" in cmd) && !("reviewGuard" in cmd) &&
+                !this.nativeShare.hasTabActivity(tabId)) {
               this.remoteInstances.notify(ownerInstanceId, CH.rpcSend, [tabId, cmd]);
               return;
             }
@@ -7035,9 +7077,35 @@ export class MainBackend {
     auth: ReturnType<typeof currentRemoteAuth>,
   ): Promise<void> {
     let finalCmd: Record<string, unknown> = { ...(cmd as Record<string, unknown>) };
-
-    if (auth?.kind === "guest") {
-      const sanitized = sanitizeGuestRpcCommand(cmd, auth.role, auth.displayName);
+    const ownerBefore = this.remoteInstances.ownerOf(tabId);
+    if ("reviewGuard" in finalCmd &&
+        (!auth || auth.kind === "guest" || ownerBefore !== null || "reviewSelection" in finalCmd)) {
+      throw new Error("Invalid review handoff");
+    }
+    if ("reviewSelection" in finalCmd) {
+      // Accept a selector, never caller-supplied annotations or routing flags.
+      const request = sanitizeGuestRpcCommand(cmd, "participant");
+      if (!request || !isReviewSelection(request.reviewSelection)) {
+        throw new Error("Invalid review selection");
+      }
+      const prepared = await this.nativeShare.prepareReview(auth, tabId, request.reviewSelection);
+      const guest = this.nativeShare.authorizeReview(auth, tabId, "send");
+      if (this.remoteInstances.ownerOf(tabId) !== ownerBefore ||
+          !this.nativeShare.checkReviewResponse(auth, tabId, prepared.epoch, prepared.version)) {
+        throw new Error("Review changed. Preview again.");
+      }
+      const prefix = guest
+        ? `[${guest.principalKind === "member" ? "Member" : "From"} ${prepared.actor.name}]\n`
+        : "";
+      const message = prefix + prepared.body;
+      if (message.length > GUEST_MAX_MESSAGE_CHARS) throw new Error("Review exceeds the prompt limit");
+      finalCmd = {
+        type: "prompt", id: request.id, message,
+        streamingBehavior: "followUp",
+        reviewGuard: { binding: prepared.binding, requireApproval: guest !== null },
+      };
+    } else if (auth?.kind === "guest") {
+      const sanitized = sanitizeGuestRpcCommand(cmd, auth.role, auth.displayName, auth.principalKind);
       if (sanitized === null) return;
       finalCmd = sanitized;
 
@@ -7146,7 +7214,7 @@ export class MainBackend {
         if (isTurnBusyNow && message.includes("@")) {
           try {
             const { cwd, ownerInstanceId } = this.sharedTabDiffContext(tabId);
-            const { text: rawBody } = splitGuestPromptPrefix(message);
+            const { text: rawBody } = splitAnnotationContext(splitGuestPromptPrefix(message).text);
             const resolved = (
               ownerInstanceId !== null
                 ? await this.remoteInstances.request(ownerInstanceId, CH.resolveFileMentions, [
@@ -7183,7 +7251,7 @@ export class MainBackend {
       finalCmd.type === "abort_and_prompt";
 
     let pendingDigest: { digest: string; messageIds: string[] } | null = null;
-    if (isPromptCommand && typeof finalCmd.message === "string") {
+    if (!("reviewGuard" in finalCmd) && isPromptCommand && typeof finalCmd.message === "string") {
       const peeked = this.nativeShare.peekUnreadChatDigest(tabId);
       if (peeked !== null) {
         pendingDigest = peeked;
@@ -7211,7 +7279,7 @@ export class MainBackend {
         finalCmd as RpcFrame,
       ]);
       if (!dispatched) {
-        if (auth?.kind === "guest") {
+        if (auth?.kind === "guest" || "reviewGuard" in finalCmd) {
           throw new Error("Remote host connection dropped before sending the command.");
         }
         return;
@@ -7229,7 +7297,7 @@ export class MainBackend {
       }
     }
 
-    if (this.nativeShare.hasTabActivity(tabId) && typeof finalCmd.message === "string") {
+    if (("reviewSelection" in cmd || this.nativeShare.hasTabActivity(tabId)) && typeof finalCmd.message === "string") {
       if (finalCmd.type === "promote_queued_message") {
         this.nativeShare.queueLedger.recordPromote(
           tabId,

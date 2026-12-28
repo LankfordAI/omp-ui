@@ -83,6 +83,7 @@ import { useActionHotkeys, useKeybinding } from "../lib/keybindings";
 import { StashPalette, type StashPaletteHandle } from "./StashPalette";
 import { PredictionPickList, type PredictionPickListHandle } from "./PredictionPickList";
 import { AnnotationChips } from "./AnnotationChips";
+import { ReviewPreview } from "./ReviewPreview";
 import { SessionReferenceChips } from "./SessionReferenceChips";
 import { ArtifactReferenceChips } from "./ArtifactReferenceChips";
 import { ArtifactRefreshChips } from "./ArtifactRefreshChips";
@@ -667,6 +668,21 @@ export const Composer = memo(function Composer({
   // turns this box into the card.
   const pendingMethod = strField(pendingFrame, "method");
   const pendingAsk = pendingMethod === "ask" || pendingMethod === "form";
+  // The Changes pane cannot infer local recipient and workspace transitions.
+  // Publish readiness only while this tab actually owns a mounted composer.
+  const reviewReady = active && !suspended && !recipient && !unavailable && !converting &&
+    moving === null && modelHold === null && !pendingFrame;
+  useLayoutEffect(() => {
+    if (!reviewReady) return;
+    useStore.setState(s => ({ reviewComposerReady: { ...s.reviewComposerReady, [tabId]: true as const } }));
+    return () => {
+      useStore.setState(s => {
+        const reviewComposerReady = { ...s.reviewComposerReady };
+        delete reviewComposerReady[tabId];
+        return { reviewComposerReady };
+      });
+    };
+  }, [tabId, reviewReady]);
   /**
    * The Skip & send state (issue #1234): a plain non-empty draft with a
    * multi-question ask waiting above the composer — exactly upstream's
@@ -1065,10 +1081,10 @@ export const Composer = memo(function Composer({
       let payload = images;
       let docRefs: DocumentRef[] = [];
       if (inPeopleMode && !opts?.forceAgent && route !== "interrupt") {
-        if (message === "" && payload.length === 0 && documents.length === 0) return;
+        if (message === "" && payload.length === 0 && documents.length === 0 && annotations.length === 0) return;
         if (hasAgentMention(message)) {
           message = stripLeadingAgentMention(message);
-        } else if (payload.length > 0 || documents.length > 0) {
+        } else if (payload.length > 0 || documents.length > 0 || annotations.length > 0) {
           setPasteError("Attachments are only sent to the agent — switch to Agent mode or press Mod+Enter.");
           return;
         } else {
@@ -1084,7 +1100,7 @@ export const Composer = memo(function Composer({
       // An image, PDF, or annotation with no words is a legitimate prompt
       // ("what is this?"), so emptiness is judged on the whole draft.
       if (isGuest) {
-        if (message === "" && payload.length === 0 && documents.length === 0) return;
+        if (message === "" && payload.length === 0 && documents.length === 0 && annotations.length === 0) return;
         if (effectiveGuestViewRole(guestSession, tabId) !== "participant") {
           setPasteError("Your access is View-only.");
           return;
@@ -1162,7 +1178,12 @@ export const Composer = memo(function Composer({
             }
             guestAttachmentIds.push(uploadId);
           }
-          const guestAttachments = guestAttachmentIds.length > 0 ? { guestAttachmentIds } : undefined;
+          const guestAttachments = guestAttachmentIds.length || annotations.length
+            ? {
+                ...(guestAttachmentIds.length && { guestAttachmentIds }),
+                ...(annotations.length && { annotations }),
+              }
+            : undefined;
           const ok =
             route === "interrupt"
               ? await abortAndPrompt(tabId, message, undefined, undefined, guestAttachments)
@@ -1178,12 +1199,14 @@ export const Composer = memo(function Composer({
             setText((current) => (current === "" ? message : current));
             if (savedImages.length > 0) addImages(savedImages);
             if (savedDocuments.length > 0) addDocuments(savedDocuments);
+            addAnnotations(annotations);
             setPasteError("Could not send message. Your access may have changed.");
           }
         } catch (err) {
           setText((current) => (current === "" ? message : current));
           if (savedImages.length > 0) addImages(savedImages);
           if (savedDocuments.length > 0) addDocuments(savedDocuments);
+          addAnnotations(annotations);
           setPasteError(displayMessage(err));
         }
         return;
@@ -1519,6 +1542,10 @@ export const Composer = memo(function Composer({
     },
     [
       text,
+      inPeopleMode,
+      sendNativeShareChat,
+      guestSession,
+      isGuest,
       sideQuestionDraft,
       submitSideQuestionDraft,
       askSideQuestion,
@@ -2252,6 +2279,7 @@ export const Composer = memo(function Composer({
               match at every step and every text scale. The float plane behind
               still spans the full pane. */}
       <div className={columnClass}>
+        <ReviewPreview tabId={tabId} onPrompt={onPrompt} />
         <div className="w-full">
         {prediction.listOpen && (
           <PredictionPickList

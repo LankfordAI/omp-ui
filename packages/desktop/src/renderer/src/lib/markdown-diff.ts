@@ -1,4 +1,5 @@
-import { diffCounts, pairWordRanges, type DiffRow } from "./omp-diff";
+import { diffCounts, type DiffRow } from "@omp-ui/core/diff-rows";
+import { pairWordRanges } from "./omp-diff";
 
 /**
  * Parses ```diff / ```patch fenced blocks into per-file sections (porting

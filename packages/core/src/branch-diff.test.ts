@@ -47,6 +47,17 @@ async function trackOriginMain(dir: string): Promise<void> {
 }
 
 describe("readBranchDiff", () => {
+  it("confines strict untracked reads to regular files under the project", async () => {
+    const repo = await tmpRepo();
+    const root = path.join(repo, "sub");
+    fs.mkdirSync(root);
+    fs.writeFileSync(path.join(repo, "sibling"), "outside");
+    fs.writeFileSync(path.join(root, "note"), "inside");
+    if (process.platform !== "win32") fs.symlinkSync("../sibling", path.join(root, "escape"));
+    const diff = await readBranchDiff(root, null, { strictRoot: true });
+    expect(diff.untracked).toEqual([{ path: "sub/note", text: "inside", binary: false }]);
+  });
+
   it("reads the branch, tracked changes vs HEAD, and untracked files", async () => {
     const dir = await tmpRepo();
     fs.writeFileSync(path.join(dir, "app.ts"), "export const a = 1;\n");

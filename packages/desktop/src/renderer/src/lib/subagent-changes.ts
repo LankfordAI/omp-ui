@@ -111,9 +111,7 @@ function entriesForChild(agentId: string, items: readonly RenderItem[]): Exchang
   const out: ExchangeChangeEntry[] = [];
   for (const item of items) {
     if (item.kind !== "tool") continue;
-    for (const entry of entryFromTool(item)) {
-      out.push(entry.spawnId === undefined ? { ...entry, spawnId: agentId } : entry);
-    }
+    for (const entry of entryFromTool(item, agentId)) out.push(entry);
   }
   return out;
 }

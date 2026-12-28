@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { obsidianOpenUri } from "@omp-ui/core/vault-shared";
-import { parseOmpDiff } from "../lib/omp-diff";
+import { parseOmpDiff } from "@omp-ui/core/diff-rows";
 import type { ToolItem } from "../lib/transcript";
 import { backendState, remoteOwnedState } from "../test/fixtures";
 

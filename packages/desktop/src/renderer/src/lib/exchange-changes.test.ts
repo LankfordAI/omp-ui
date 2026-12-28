@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DiffRow } from "./omp-diff";
+import type { DiffRow } from "@omp-ui/core/diff-rows";
 import {
   exchangeTotals,
   groupExchangeFiles,
@@ -209,6 +209,9 @@ describe("summarizeExchanges", () => {
     const map = summarizeExchanges(items);
     const changes = map.get("a1")!;
     expect(changes.entries.map((e) => e.itemId)).toEqual(["t1#0", "t1#1", "t1#2"]);
+    expect(changes.entries.map((e) => [e.toolCallId, e.fileIndex])).toEqual([
+      ["t1-call", 0], ["t1-call", 1], ["t1-call", 2],
+    ]);
     expect(changes.entries.map((e) => e.path)).toEqual(["src/a.ts", "src/b.ts", "src/c.ts"]);
     expect(changes.files).toBe(3);
     expect(exchangeTotals(changes)).toEqual({ added: 2, removed: 2 });

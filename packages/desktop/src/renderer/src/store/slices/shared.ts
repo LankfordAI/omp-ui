@@ -15,7 +15,7 @@ import {
 } from "@omp-ui/core/session-command";
 import type { LiveTurn } from "@omp-ui/core/live-voice";
 import type { LivePeer } from "../../lib/live-peer";
-import type { Annotation } from "../../lib/annotations";
+import type { Annotation } from "@omp-ui/core/annotations";
 import type { SessionReference } from "@omp-ui/core/types";
 import type { SttCaptureHandle } from "../../lib/stt-capture";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";

@@ -186,6 +186,7 @@ export function createBranchesSlice(set: SetState, get: GetState): BranchesSlice
   };
 
   const refreshBranchDiff = (projectCwd: string, instanceId: string | null = null): void => {
+    get().invalidateReviews(projectCwd, instanceId);
     const key = projectKey(instanceId, projectCwd);
     set((s) => ({
       branchDiffRevision: {

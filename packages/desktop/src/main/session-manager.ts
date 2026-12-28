@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { ReviewBinding } from "@omp-ui/core/native-share-review";
+import { reviewRoot } from "./native-review-source";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -1498,6 +1500,14 @@ export class SessionManager {
   /** Epoch ms the tab's current live process started; null when dormant. */
   liveStartedAt(tabId: string): number | null {
     return this.live.get(tabId)?.startedAtMs ?? null;
+  }
+
+  reviewBindingCurrent(tabId: string, binding: ReviewBinding): boolean {
+    const entry = this.live.get(tabId);
+    return entry?.kind === "rpc-ui" && entry.rpc !== null && !entry.rpc.dead &&
+      !!entry.observedSessionId && entry.observedSessionId === binding.sessionId &&
+      entry.launchedCwd === binding.root &&
+      reviewRoot(this.deps.registry.findSession(tabId)) === binding.root;
   }
 
   artifactRuntimeKey(tabId: string): string | null {
@@ -3248,7 +3258,10 @@ export class SessionManager {
         if (prWakeId !== null) this.deps.planReviews?.()?.onWakeDelivered(record.tabId, prWakeId);
         if (this.live.get(record.tabId) === entry) {
           const observedSessionId = observedFrameSessionId(frame);
-          if (observedSessionId !== null) this.adoptObservedSessionId(record.tabId, observedSessionId);
+          if (observedSessionId !== null) {
+            entry.observedSessionId = observedSessionId;
+            this.adoptObservedSessionId(record.tabId, observedSessionId);
+          }
         }
         // Track verified branch leaf ID and end/settle participation ONLY when Persistent Agents is enabled.
         if (this.deps.registry.getSetting("persistentAgentsEnabled") === true) {
@@ -4369,7 +4382,7 @@ export class SessionManager {
    * response frame so renderers do not see internal maintenance replies.
    */
   internalRpcRequest(tabId: string, cmd: RpcFrame, timeoutMs = 4000): Promise<RpcFrame | null> {
-    const id = `int_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const id = `omp-ui-internal-${randomUUID()}`;
     const withId: RpcFrame = { ...cmd, id };
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -4425,11 +4438,12 @@ export class SessionManager {
     if (
       frame.type === "response" &&
       typeof frame.id === "string" &&
-      this.internalRpcWaiters.has(frame.id)
+      frame.id.startsWith("omp-ui-internal-")
     ) {
-      const waiter = this.internalRpcWaiters.get(frame.id)!;
+      // Even a late reply after the waiter timed out is private to main.
+      const waiter = this.internalRpcWaiters.get(frame.id);
       this.internalRpcWaiters.delete(frame.id);
-      waiter(frame);
+      waiter?.(frame);
       return;
     }
     const before = this.pendingAnswer(tabId);
@@ -5890,6 +5904,29 @@ export class SessionManager {
    * Trusted main-process subsystems (SwarmManager, PlanReviewManager, FleetWake) call `rpcSend` directly.
    */
   clientRpcSend(tabId: string, cmd: RpcFrame): boolean {
+    if (cmd.reviewSelection !== undefined) {
+      this.refuseArtifactPrompt(tabId, cmd, new Error("Review unavailable"));
+      return false;
+    }
+    if (cmd.reviewGuard !== undefined) {
+      const entry = this.live.get(tabId);
+      const guard = cmd.reviewGuard;
+      const binding = isObject(guard) ? guard.binding : null;
+      const record = this.deps.registry.findSession(tabId);
+      if (cmd.type !== "prompt" || !isObject(guard) || typeof guard.requireApproval !== "boolean" ||
+          !isObject(binding) || typeof binding.runtimeKey !== "string" ||
+          typeof binding.sessionId !== "string" || typeof binding.root !== "string" ||
+          entry?.kind !== "rpc-ui" || !entry.commandRailStarted || entry.runtimeKey !== binding.runtimeKey ||
+          !this.reviewBindingCurrent(tabId, {
+            runtimeKey: binding.runtimeKey, sessionId: binding.sessionId, root: binding.root,
+          }) ||
+          (guard.requireApproval && (!record?.approvalMode || record.approvalMode === "yolo"))) {
+        this.refuseArtifactPrompt(tabId, cmd, new Error("Review unavailable"));
+        return false;
+      }
+      cmd = { ...cmd };
+      delete cmd.reviewGuard;
+    }
     if (typeof cmd.message === "string") {
       const trimmed = cmd.message.trimStart();
       if (

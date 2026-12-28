@@ -3,7 +3,8 @@ import { cn } from "../lib/cn";
 import type { MdBlock, MdDirectiveName, MdList, MdListItem, MdSpan } from "../lib/markdown";
 import { parseDiffFenceSections } from "../lib/markdown-diff";
 import { resolveInlineFileRef, type FileLinkTarget } from "../lib/file-links";
-import { rowSegments, type DiffRow } from "../lib/omp-diff";
+import { type DiffRow } from "@omp-ui/core/diff-rows";
+import { rowSegments } from "../lib/omp-diff";
 import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
 import { CopyButton, Disclosure } from "./ui";
 

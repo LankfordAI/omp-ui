@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hunkStarts, pairWordRanges, parseBranchDiff, parseOmpDiff, parseUnifiedDiff, rowSegments, type DiffRow } from "./omp-diff";
+import { hunkStarts, parseBranchDiff, parseOmpDiff, parseUnifiedDiff, type DiffRow } from "@omp-ui/core/diff-rows";
+import { pairWordRanges, rowSegments } from "./omp-diff";
 
 describe("parseOmpDiff", () => {
   it("parses add/del/ctx numbered rows", () => {
@@ -121,6 +122,7 @@ describe("parseBranchDiff", () => {
     expect(files).toEqual([
       {
         path: "notes.txt",
+        untrackedText: "a\nb\n",
         op: "create",
         rows: [
           { kind: "add", lineNum: 1, text: "a" },
@@ -132,7 +134,7 @@ describe("parseBranchDiff", () => {
 
   it("gives empty and binary untracked files no rows", () => {
     expect(parseBranchDiff("", [{ path: "e.txt", text: "", binary: false }])).toEqual([
-      { path: "e.txt", op: "create", rows: [] },
+      { path: "e.txt", op: "create", rows: [], untrackedText: "" },
     ]);
     expect(parseBranchDiff("", [{ path: "blob.bin", text: "", binary: true }])).toEqual([
       { path: "blob.bin", op: "create", rows: [], binary: true },

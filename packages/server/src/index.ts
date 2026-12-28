@@ -188,6 +188,8 @@ export interface NativeShareAuth {
   isEligibleSession?: GuestSessionResolver;
   /** Re-verifies share expiry, guest revocation, and session eligibility on active sockets. */
   isGuestActive?(auth: NativeShareGuestAuth): boolean;
+  /** Final synchronous authorization and snapshot freshness check before sending review data. */
+  checkReviewResponse?(auth: NativeShareGuestAuth, tabId: string, epoch: string, version: number): boolean;
   /** True when the guest may maintain a WS connection (active OR paused/hibernated). */
   isGuestSocketAllowed?(auth: NativeShareGuestAuth): boolean;
   /** True when accepting another WS connection for `guestId` stays within the per-tab guest cap. */
@@ -2206,19 +2208,21 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       replayInFlight: false,
     };
     pairs.set(key, pair);
+    const liveGuest = (): NativeShareGuestAuth | null => {
+      const live = wsAuthContext.get(ws);
+      if (authContext?.kind !== "guest" || live?.kind !== "guest" ||
+          live.guestId !== authContext.guestId || live.credentialDigest !== authContext.credentialDigest) return null;
+      return ws.readyState === WebSocket.OPEN && guestSockets.get(live.guestId)?.has(ws) === true
+        ? live
+        : null;
+    };
     // Guest-scoped channel table built once per connection; re-verifies guest
     // liveness, share expiry, and session eligibility on every request/notify.
     const guestDispatchTable: ChannelTable | null =
       authContext?.kind === "guest"
         ? authorizeGuestChannelTable(
             table,
-            () => {
-              const live = wsAuthContext.get(ws);
-              if (live?.kind !== "guest") return null;
-              return ws.readyState === WebSocket.OPEN && guestSockets.get(live.guestId)?.has(ws) === true
-                ? live
-                : null;
-            },
+            liveGuest,
             (tabId) => nativeShare?.isEligibleSession?.(tabId) ?? null,
             (auth) => isGuestSocketActive(auth),
           )
@@ -2304,10 +2308,8 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     ws.on("message", (raw: Buffer, isBinary: boolean) => {
       if (isBinary) return; // clients never send binary — nothing upstream takes bytes.
       if (ws.readyState !== WebSocket.OPEN) return;
-      if (authContext?.kind === "guest") {
-        if (raw.length > GUEST_MAX_FRAME_BYTES) return;
-        if (guestSockets.get(authContext.guestId)?.has(ws) !== true) return;
-      }
+      const caller = authContext?.kind === "guest" ? liveGuest() : authContext;
+      if (authContext?.kind === "guest" && (raw.length > GUEST_MAX_FRAME_BYTES || caller === null)) return;
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw.toString("utf8"));
@@ -2321,7 +2323,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         if (frame.t === "notify") {
           if (machineSockets.has(ws)) return;
           if (authContext?.kind === "guest") {
-            if (!isGuestSocketActive(authContext)) return;
+            if (caller?.kind !== "guest" || !isGuestSocketActive(caller)) return;
             if (frame.ch === "rpc:send") {
               const rpcCmd = frame.args[1];
               if (
@@ -2362,10 +2364,25 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
           return;
         }
         // Guest request dispatch fails closed to the single bound tab and its role.
+        const guestReviewRead = authContext?.kind === "guest" && frame.ch === CH.nativeShareGetReview;
         void dispatchRequest(activeTable, frame.ch, frame.args)
           .then((value) => {
-            const projected = authContext?.kind === "guest" && frame.ch === "state:get"
-              ? projectStateForGuest(value as GuestStateProjector, authContext)
+            if (guestReviewRead) {
+              // Reads can outlive a grant, a session or a newer snapshot. Do not
+              // yield between these checks and serializing the response.
+              const live = liveGuest();
+              const tabId = frame.args[0];
+              const snapshot = value as { epoch?: unknown; version?: unknown } | null;
+              if (!live || !isGuestSocketActive(live) || typeof tabId !== "string" ||
+                  !guestCanAccessEventTab(live, tabId) || typeof snapshot?.epoch !== "string" ||
+                  typeof snapshot.version !== "number" ||
+                  nativeShare?.checkReviewResponse?.(live, tabId, snapshot.epoch, snapshot.version) !== true) {
+                reply(ws, makeServerResponseErr(id, "Review changed. Refresh and try again."));
+                return;
+              }
+            }
+            const projected = caller?.kind === "guest" && frame.ch === "state:get"
+              ? projectStateForGuest(value as GuestStateProjector, caller)
               : value;
             reply(ws, makeServerResponseOk(id, projected));
           })
@@ -2373,8 +2390,8 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             reply(ws, makeServerResponseErr(id, err instanceof Error ? err.message : String(err)));
           });
       };
-      if (authContext !== null) {
-        remoteAuthStore.run(authContext, run);
+      if (caller !== null) {
+        remoteAuthStore.run(caller, run);
       } else {
         run();
       }

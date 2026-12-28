@@ -753,6 +753,12 @@ const VALID_ARGS = {
   sharePeopleSetGroupGrants: ["grp_1", { projectGrants: [], sessionGrants: [], sessionRestrictions: [] }],
   nativeShareSendChat: ["tab", "hello"],
   nativeShareGetChat: ["tab"],
+  nativeShareGetReview: ["tab"],
+  nativeShareEditReview: ["tab", {
+    kind: "reply", epoch: "01234567-89ab-4cde-8123-456789abcdef", opId: "11234567-89ab-4cde-8123-456789abcdef",
+    threadId: "21234567-89ab-4cde-8123-456789abcdef", text: "Use the old value",
+  }],
+  resolveReviewSources: ["tab", []],
   nativeShareGetQueueOwners: ["tab"],
   nativeShareAbort: ["tab"],
   nativeShareStartSession: ["proj_handle"],
@@ -930,6 +936,33 @@ describe("makeBackendClient", () => {
         expect(records.at(-1)).toEqual({ channel: descriptor.channel, args });
       }
     }
+  });
+});
+
+describe("review request contracts", () => {
+  it("rejects forged identities, anchors, unsafe ordinals and oversized batches before lookup", async () => {
+    const { table, calls } = recordingTable();
+    const reply = VALID_ARGS.nativeShareEditReview[1];
+    const source = { kind: "turn", toolCallId: "edit", spawnId: null, fileIndex: 0 };
+    const range = {
+      source, revision: "a".repeat(64), side: "old", firstRow: 0, lastRow: 2,
+      startLine: 1, endLine: 2, quoteHash: "b".repeat(64),
+    };
+    const post = { kind: "post", epoch: reply.epoch, opId: reply.opId, range, text: "Why?" };
+    for (const edit of [
+      { ...reply, author: "Host" }, { ...reply, epoch: "bad" }, { ...reply, text: "x".repeat(4097) },
+      { ...post, range: { ...range, quote: "injected" } }, { ...post, range: { ...range, revision: "A".repeat(64) } },
+      { ...post, range: { ...range, source: { ...source, fileIndex: Number.MAX_SAFE_INTEGER + 1 } } },
+      { ...post, range: { ...range, source: { ...source, spawnId: "bad\nid" } } },
+      { ...post, range: { ...range, source: { kind: "branch", path: "a", fileIndex: 0 } } },
+      { ...reply, kind: "resolve", expectedVersion: 1 },
+    ]) {
+      await expect(dispatchRequest(table, CH.nativeShareEditReview, ["tab", edit])).rejects.toThrow();
+    }
+    await expect(dispatchRequest(table, CH.resolveReviewSources, ["tab", Array(101).fill(range)])).rejects.toThrow();
+    expect(calls).toEqual([]);
+    await dispatchRequest(table, CH.nativeShareEditReview, ["tab", post]);
+    await dispatchRequest(table, CH.resolveReviewSources, ["tab", [range]]);
   });
 });
 

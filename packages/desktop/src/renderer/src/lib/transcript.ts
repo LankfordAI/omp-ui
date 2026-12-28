@@ -1,13 +1,13 @@
 import { formatDuration } from "./duration";
 import { stripAttachmentRoutingContext } from "./attachment-routing";
-import { type Annotation } from "./annotations";
+import { type Annotation } from "@omp-ui/core/annotations";
 import { splitWireBlockStack } from "./wire-blocks";
 import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artifacts";
 import { assertArtifactUuid } from "@omp-ui/core/artifacts";
 import { boolField, field, isObj, numField, str, strArrayField, strField } from "./fields";
 import { splitResolvedMentionContext } from "./mentions";
 import { splitDocumentContext, type DocumentRef } from "./document-context";
-import { parseOmpDiff, type DiffRow } from "./omp-diff";
+import { turnDiffFields, type DiffRow } from "@omp-ui/core/diff-rows";
 import { parseVaultDetails, type VaultToolDetails } from "@omp-ui/core/vault-shared";
 import type { SessionReference } from "@omp-ui/core/types";
 import { splitChatDigestContext, splitGuestPromptPrefix } from "@omp-ui/core/native-share";
@@ -1399,13 +1399,10 @@ export function cwdText(obj: unknown): string | undefined {
 /** Per-tool `result.details`: edit/write carry `path`/`op` (a failed edit `errorKind`), read hides it under meta.source. */
 function detailFacts(
   details: unknown,
-): Pick<ToolItem, "path" | "op" | "wallTimeMs" | "errorKind"> & { cwd?: string } {
+): Pick<ToolItem, "wallTimeMs" | "errorKind"> & { cwd?: string } {
   const cwd = cwdText(details);
   return {
-    path:
-      strField(details, "path") ??
-      strField(field(field(details, "meta"), "source"), "value"),
-    op: strField(details, "op"),
+
     wallTimeMs: numField(details, "wallTimeMs"),
     errorKind: strField(details, "errorKind"),
     ...(cwd !== undefined ? { cwd } : {}),
@@ -1532,28 +1529,7 @@ function taskSpawnsField(
   };
 }
 
-/** edit details.perFileResults: one {path, op, rows} per touched file; undefined
- *  when the result has no usable per-file entry (details.path covers the
- *  single-file case). */
-function perFileDiffsField(details: unknown): ToolItem["perFileDiffs"] {
-  const list = field(details, "perFileResults");
-  if (!Array.isArray(list)) return undefined;
-  const perFile: NonNullable<ToolItem["perFileDiffs"]> = [];
-  for (const entry of list) {
-    if (!isObj(entry)) continue;
-    const p = strField(entry, "path");
-    const diffText = strField(entry, "diff");
-    // strField returns "" for empty strings — both must be nonempty to be
-    // usable (an empty path renders a blank basename; an empty diff has no rows).
-    if (!p || !diffText) continue;
-    perFile.push({
-      path: p,
-      op: strField(entry, "op"),
-      rows: parseOmpDiff(diffText),
-    });
-  }
-  return perFile.length > 0 ? perFile : undefined;
-}
+
 
 function repliesField(details: unknown): Pick<ToolItem, "replies"> {
   const replies = toolResultReplies(details);
@@ -2585,7 +2561,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       const toolCallId = str(event.toolCallId);
       const result = isObj(event.result) ? event.result : null;
       const details = result && isObj(result.details) ? result.details : null;
-      const diffText = details && typeof details.diff === "string" ? details.diff : undefined;
+
       const notes = result ? notesFromDetails(result.details) : [];
       const idx = toolCallId
         ? items.findIndex((i) => i.kind === "tool" && i.toolCallId === toolCallId)
@@ -2598,8 +2574,7 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         // merge with what a live card already holds so neither event clears
         // the other's value (issue #1274).
         ...toolNestingFields(event, item ?? undefined),
-        diff: diffText ? parseOmpDiff(diffText) : undefined,
-        perFileDiffs: perFileDiffsField(details),
+        ...turnDiffFields(details),
         notes: notes.length > 0 ? notes : undefined,
         vault: parseVaultDetails(details) ?? undefined,
         ...(event.isError === true ? {} : parseArtifactToolDetails(details)),
@@ -2931,7 +2906,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
       const item = items[idx]!;
       if (item.kind !== "tool") continue;
       const details = isObj(raw.details) ? raw.details : null;
-      const diffText = details && typeof details.diff === "string" ? details.diff : undefined;
+
       const notes = notesFromDetails(raw.details);
       items[idx] = {
         ...item,
@@ -2940,8 +2915,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         // A persisted nested call keeps its parent/label fields where the
         // session file carries them (result row or toolCall block).
         ...toolNestingFields(raw, item),
-        diff: diffText ? parseOmpDiff(diffText) : undefined,
-        perFileDiffs: perFileDiffsField(details),
+        ...turnDiffFields(details),
         notes: notes.length > 0 ? notes : undefined,
         vault: parseVaultDetails(details) ?? undefined,
         ...(raw.isError === true ? {} : parseArtifactToolDetails(details)),

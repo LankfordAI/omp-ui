@@ -154,7 +154,7 @@ describe("ensureSpawnChanges", () => {
       h.TAB,
     );
     expect(map.get("t1-call")).toEqual([
-      expect.objectContaining({ spawnId: "A", path: "src/child.ts" }),
+      expect.objectContaining({ spawnId: "A", toolCallId: "e1", fileIndex: 0, path: "src/child.ts" }),
     ]);
 
     // A repeat find: no second read, and the card keeps its ids (fresh array).

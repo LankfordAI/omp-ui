@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from "react";
-import { diffCounts, type DiffRow } from "../lib/omp-diff";
+import { diffCounts, type DiffRow } from "@omp-ui/core/diff-rows";
 import { useStore } from "../store";
 import { DiffViewer } from "./DiffViewer";
 import { Button, Modal } from "./ui";

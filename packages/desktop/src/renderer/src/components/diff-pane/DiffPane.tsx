@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  branchReviewRevision, reviewRange, reviewRevision, sameReviewRange, sameReviewSource,
+  type ReviewSource, type ReviewThread,
+} from "@omp-ui/core/native-share-review";
+import { canEditReview } from "../../store/slices/native-share-review";
+import { PreviewSelection, ReviewDiscussion, ReviewDrafts, type InlineReview } from "./ReviewDiscussion";
+import { ReviewViewport } from "./ReviewViewport";
 import { useShallow } from "zustand/react/shallow";
 import { backendFor } from "../../backend";
 import { cn } from "../../lib/cn";
@@ -10,14 +17,8 @@ import {
 } from "../../lib/exchange-changes";
 import { shortBase } from "../../lib/format";
 import { collectSpawnChanges } from "../../lib/subagent-changes";
-import {
-  diffCounts,
-  formatDiffCommentAnnotation,
-  parseBranchDiff,
-  type DiffFile,
-  type DiffLineComment,
-  type DiffRow,
-} from "../../lib/omp-diff";
+import { diffCounts, parseBranchDiff, type DiffFile, type DiffRow } from "@omp-ui/core/diff-rows";
+import { formatDiffCommentAnnotation, type DiffLineComment } from "../../lib/omp-diff";
 import { projectKey } from "../../lib/project-key";
 import { useBranchDiffStat } from "../../lib/use-branch-diff-stat";
 import { findOwner, finishWorktreeTabId, sessionCwd, useStore } from "../../store";
@@ -64,7 +65,26 @@ interface ReviewFile {
     rows: DiffRow[];
     op?: string;
     patch?: string;
+    source?: ReviewSource;
+    revision?: string;
   }>;
+}
+
+function turnSource(entry: ExchangeChangeEntry): ReviewSource | undefined {
+  if (!entry.toolCallId || entry.fileIndex === undefined) return undefined;
+  return { kind: "turn", toolCallId: entry.toolCallId, spawnId: entry.spawnId ?? null, fileIndex: entry.fileIndex };
+}
+
+
+function matches(entry: ReviewFile["entries"][number], thread: ReviewThread): boolean {
+  const { anchor } = thread;
+  if (!entry.source || !entry.revision || entry.revision !== anchor.revision || anchor.status !== "current") return false;
+  try {
+    const { range } = reviewRange(entry.rows, entry.source, entry.revision, anchor.side, anchor.firstRow, anchor.lastRow);
+    return sameReviewRange(range, anchor);
+  } catch {
+    return false;
+  }
 }
 
 const NO_ITEMS: never[] = [];
@@ -200,7 +220,28 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
   const isRepo = useStore((s) => projKey !== undefined && s.branches[projKey]?.repoRoot != null);
   const branchDiffRevision = useStore((s) => (projKey ? (s.branchDiffRevision[projKey] ?? 0) : 0));
   const refreshBranchDiff = useStore((s) => s.refreshBranchDiff);
-  const stat = useBranchDiffStat(tabId, useTabPainting());
+  const painting = useTabPainting();
+  const stat = useBranchDiffStat(tabId, painting);
+  const snapshot = useStore((s) => s.reviewsByTab[tabId]);
+  const reviewUnavailable = useStore((s) => s.reviewUnavailable[tabId]);
+  const editable = useStore((s) => canEditReview(s, tabId));
+  const shared = !!snapshot;
+  const hasDrafts = useStore((s) => {
+    const drafts = s.reviewLocalByTab[tabId]?.drafts;
+    return !!drafts && Object.keys(drafts).length > 0;
+  });
+  const watchReview = useStore((s) => s.watchReview);
+  const [listOpen, setListOpen] = useState(() => !!useStore.getState().reviewLocalByTab[tabId]?.messageIds.length);
+  const [jumpId, setJumpId] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState("");
+  const refreshReview = useCallback(() => {
+    setReviewError("");
+    void useStore.getState().refreshReview(tabId).catch(() => setReviewError("Could not refresh review. Try again."));
+  }, [tabId]);
+  useEffect(() => {
+    if (!painting || chat) return;
+    return watchReview(tabId);
+  }, [painting, chat, watchReview, tabId]);
 
   const scope = chat ? "turn" : (diffPane?.scope ?? "branch");
   const anchorId = diffPane?.anchorId ?? null;
@@ -258,9 +299,11 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
         key: entry.itemId,
         rows: entry.rows,
         op: entry.op,
+        source: turnSource(entry),
+        revision: shared && entry.toolCallId ? reviewRevision(entry.rows, entry.op, null) : undefined,
       })),
     }));
-  }, [activeExchange]);
+  }, [activeExchange, shared]);
 
   // Branch scope data: git working-tree diff.
   const isGuest = useStore((s) => s.state?.guestSession != null);
@@ -310,10 +353,86 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
         binary: f.binary,
         added: counts.added,
         removed: counts.removed,
-        entries: [{ key: f.path, rows: f.rows, op: f.op, patch: f.patch }],
+        entries: [{
+          key: f.path, rows: f.rows, op: f.op, patch: f.patch,
+          source: { kind: "branch" as const, path: f.path },
+          revision: shared ? branchReviewRevision(f, {
+            branch: branchLoad.branch ?? null,
+            mergeBase: branchLoad.mergeBase ?? null,
+            baseRef: branchLoad.baseRef ?? null,
+          }) : undefined,
+        }],
       };
     });
-  }, [branchLoad.files]);
+  }, [branchLoad, shared]);
+
+  const review = useMemo(() => {
+    if (!snapshot) return null;
+    const byEntry = new Map<ReviewFile["entries"][number], InlineReview>();
+    const locations = new Map<string, { key: string; anchorId?: string }>();
+    const mismatches: string[] = [];
+    for (const files of [branchFiles, turnFiles]) {
+      for (const file of files) {
+        for (const entry of file.entries) {
+          const { source, revision } = entry;
+          if (!source || !revision) continue;
+          const threads: ReviewThread[] = [];
+          byEntry.set(entry, { tabId, epoch: snapshot.epoch, editable, source, revision, threads });
+          for (const thread of snapshot.threads) {
+            const { anchor } = thread;
+            // A child can occur under more than one host task card. One
+            // discussion still has only one inline home in this exchange.
+            if (locations.has(thread.id) || !sameReviewSource(source, anchor.source)) continue;
+            if (matches(entry, thread)) {
+              threads.push(thread);
+              locations.set(thread.id, { key: file.key, anchorId: source.kind === "turn" ? activeExchange?.anchorId : undefined });
+            } else if (anchor.status === "current" || (anchor.status === "outdated" && revision === anchor.revision)) {
+              mismatches.push(`${source.kind}:${thread.id}:${anchor.status}`);
+            }
+          }
+        }
+      }
+    }
+    if (branchLoad.status === "loaded") {
+      for (const { id, anchor } of snapshot.threads) {
+        const { source } = anchor;
+        if (anchor.status === "current" && source.kind === "branch" && !branchFiles.some((file) => file.key === source.path)) {
+          mismatches.push(`branch:${id}:current`);
+        }
+      }
+    }
+    // Historical turns need not be the currently displayed exchange.
+    for (const thread of snapshot.threads) {
+      const { anchor } = thread;
+      if (anchor.status !== "current" || anchor.source.kind !== "turn" || locations.has(thread.id)) continue;
+      for (const exchange of exchangesList) {
+        if (exchange === activeExchange) continue;
+        const entry = exchange.entries.find((candidate) => {
+          const source = turnSource(candidate);
+          return source && sameReviewSource(source, anchor.source);
+        });
+        if (entry && matches({
+          key: entry.itemId, rows: entry.rows, source: turnSource(entry),
+          revision: reviewRevision(entry.rows, entry.op, null),
+        }, thread)) {
+          locations.set(thread.id, { key: entry.path ?? "diff", anchorId: exchange.anchorId });
+          break;
+        }
+      }
+    }
+    return { byEntry, locations, mismatches };
+  }, [snapshot, branchLoad.status, branchFiles, turnFiles, tabId, editable, activeExchange, exchangesList]);
+
+  const lastMismatch = useRef(new Set<string>());
+  useEffect(() => {
+    if (!painting) return;
+    const mismatches = review?.mismatches ?? [];
+    const fresh = mismatches.filter((key) => !lastMismatch.current.has(key));
+    lastMismatch.current = new Set(mismatches);
+    if (fresh.some((key) => key.startsWith("branch:"))) void refreshBranch();
+    // Re-read the authoritative historical source; never replace transcript items.
+    if (fresh.some((key) => key.startsWith("turn:"))) refreshReview();
+  }, [painting, review, refreshBranch, refreshReview]);
 
   const files = scope === "turn" ? turnFiles : branchFiles;
   // Auto-hide the file sidebar for single-file diffs or narrow panes so the
@@ -351,6 +470,13 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
   // Scroll to selected file whenever focusNonce advances.
   const canvasRef = useRef<HTMLDivElement>(null);
   const lastHandledNonce = useRef(0);
+  useEffect(() => {
+    if (!jumpId) return;
+    const row = Array.from(canvasRef.current?.querySelectorAll<HTMLElement>("[data-review-thread]") ?? [])
+      .find((node) => node.dataset.reviewThread === jumpId);
+    row?.scrollIntoView?.({ block: "center" });
+    setJumpId(null);
+  }, [jumpId]);
   useEffect(() => {
     if (selectedPath === null || focusNonce === lastHandledNonce.current) return;
     lastHandledNonce.current = focusNonce;
@@ -468,6 +594,23 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
           )}
         </div>
 
+        {reviewUnavailable && (
+          <span role="alert" className="flex items-center gap-1 text-xs text-ink-dim">
+            Review unavailable
+            <IconButton label="Retry review" onClick={refreshReview}><IconRefresh /></IconButton>
+          </span>
+        )}
+        {snapshot && <>
+          <button type="button" className="rounded px-2 py-1 text-xs font-medium text-ink hover:bg-hover aria-expanded:bg-iris-wash"
+            aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}>
+            Review ({snapshot.threads.filter((thread) => !thread.resolved).length})
+          </button>
+          {hasDrafts && !listOpen && (
+            <Button size="xs" variant="ghost" onClick={() => setListOpen(true)}>Private drafts</Button>
+          )}
+          {editable && <PreviewSelection tabId={tabId} split={posture === "split"} />}
+        </>}
+
         {/* Turn pager when multiple exchanges edited files */}
         {scope === "turn" && exchangesList.length > 1 && (
           <div className="flex items-center gap-0.5 text-xs tabular-nums text-ink-dim">
@@ -509,6 +652,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
             <IconButton
               label="Refresh branch diff"
               onClick={() => {
+                if (shared) refreshReview();
                 if (isGuest) void refreshBranch();
                 else if (cwd !== undefined) refreshBranchDiff(cwd, instanceId);
               }}
@@ -580,6 +724,33 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
           <IconClose />
         </IconButton>
       </div>
+
+      {snapshot && listOpen && (
+        <section aria-label="Review discussions" className="max-h-[45%] shrink-0 overflow-y-auto border-b border-line bg-surface text-xs [container-type:inline-size]">
+          <div className="flex items-center justify-between gap-2 px-3 py-1 text-ink-dim">
+            <span>{snapshot.threads.length ? "All discussions" : "No discussions yet."}</span>
+            <IconButton label="Refresh review" onClick={refreshReview}><IconRefresh /></IconButton>
+          </div>
+          {reviewError && <p className="px-3 text-rose" role="alert">{reviewError}</p>}
+          <ReviewDrafts tabId={tabId} />
+          {snapshot.threads.map((thread) => {
+            const target = review?.locations.get(thread.id);
+            return <ReviewDiscussion key={thread.id} tabId={tabId} editable={editable} thread={thread}
+              jump={target && (() => {
+                setFilter("");
+                setDiffPaneScope(tabId, thread.anchor.source.kind, target.anchorId);
+                setCollapsedKeys((prev) => {
+                  const next = new Set(prev);
+                  next.delete(target.key);
+                  return next;
+                });
+                setListOpen(false);
+                setJumpId(thread.id);
+              })}
+            />;
+          })}
+        </section>
+      )}
 
       {/* The checkout itself, in either scope: its branch, and Commit. Aligned
           to the top so an open branch menu grows down without moving Commit.
@@ -710,7 +881,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
         )}
 
         {/* Diff canvas */}
-        <div ref={canvasRef} className="min-h-0 flex-1 overflow-y-auto p-3">
+        <ReviewViewport canvas={canvasRef} snapshot={snapshot}>
           {scope === "branch" && (branchLoad.status === "idle" || branchLoad.status === "loading") ? (
             <Empty title="Reading branch…" hint="Gathering the working-tree diff." />
           ) : scope === "branch" && branchLoad.status === "error" ? (
@@ -799,6 +970,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                         openFileLabel={isGuest ? "View" : undefined}
                         onLoadContext={onLoadContext}
                         onAddComment={isGuest ? undefined : handleAddComment}
+                        review={review?.byEntry.get(entry)}
                         headerVariant="review"
                         stickyHeader
                       />
@@ -846,6 +1018,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
                         onOpenChange={setFileOpen}
                         onLoadContext={onLoadContext}
                         onAddComment={isGuest ? undefined : handleAddComment}
+                        review={review?.byEntry.get(entry)}
                         headerVariant="review"
                       />
                     ))}
@@ -854,7 +1027,7 @@ export function DiffPane({ tabId, posture }: { tabId: string; posture: DiffPaneP
               })}
             </div>
           )}
-        </div>
+        </ReviewViewport>
       </div>
     </div>
   );
