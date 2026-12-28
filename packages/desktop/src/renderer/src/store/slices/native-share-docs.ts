@@ -256,11 +256,14 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       if (!revision || !writableGrant(get, tabId, docId)) return;
       const local = localFor(get(), docId);
       if (local.conflict) return;
+      // Serialize edits while an ack is in flight: CodeMirror offsets are
+      // against the local buffer, so building a second op against the older
+      // accepted revision would target the wrong range.
+      if (local.pending.length > 0) return;
       const atoms = local.atoms ?? emptyAtoms(revision.epoch);
-      const currentText = atomsToText(atoms);
-      const baseForOp = currentText === revision.text ? currentText : revision.text;
-      const clampedFrom = Math.min(from, baseForOp.length);
-      const clampedTo = Math.min(to, baseForOp.length);
+      const baseForOp = atomsToText(atoms);
+      const clampedFrom = Math.min(Math.max(from, 0), baseForOp.length);
+      const clampedTo = Math.min(Math.max(to, clampedFrom), baseForOp.length);
       const context = makeOpContext(baseForOp, clampedFrom, clampedTo);
       const groupId = randomUuid();
       const op: SharedDocOp = {
@@ -273,10 +276,10 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
         insert,
         undoGroup: { groupId, before: baseForOp, after: baseForOp.slice(0, clampedFrom) + insert + baseForOp.slice(clampedTo) },
       };
-      const optimistic = currentText === revision.text ? applySharedDocOp(atoms, op, {
+      const optimistic = applySharedDocOp(atoms, op, {
         siteId: authorFor(get).key,
         author: authorFor(get),
-      }, groupId) : { ok: true as const, state: atoms, insertedIds: [], deletedIds: [] };
+      }, groupId);
       if (!optimistic.ok) {
         updateLocal(set, docId, get(), { conflict: { reason: optimistic.reason ?? "rejected", message: optimistic.message ?? "Invalid edit" } });
         return;

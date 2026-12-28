@@ -3539,12 +3539,12 @@ export class NativeShareManager {
     const restored = store.loadAll();
     for (const doc of restored) {
       const status = this.deps.sessionStatus(doc.tabId);
-      if (status !== "live-eligible") {
-        store.delete(doc.docId);
-        continue;
-      }
+      // During boot the owning session may not be registered yet; keep saved
+      // revisions until a later authoritative prune, never delete on uncertainty.
+      if (status === "ineligible") continue;
       eligible.add(doc.tabId);
-      if (this.deps.sessionBindingCurrent?.(doc.tabId, doc.epoch) === false) {
+      if (status === "live-eligible" &&
+          this.deps.sessionBindingCurrent?.(doc.tabId, doc.epoch) === false) {
         doc.epoch = mintDocEpoch();
         doc.hash = sharedDocHash(doc.epoch, doc.revision, doc.text);
         doc.atoms = { ...doc.atoms, epoch: doc.epoch };
@@ -3918,17 +3918,22 @@ export class NativeShareManager {
     cursor: SharedDocCursor | null,
   ): void {
     if (!auth || cursor === null || cursor.hidePresence) return;
+    let verified: ReturnType<typeof this.authorizeSharedDoc>;
     try {
-      this.authorizeSharedDoc(auth, tabId, docId, "read");
+      verified = this.authorizeSharedDoc(auth, tabId, docId, "read");
     } catch {
       return;
     }
-    const key = cursor.author.key;
+    const key = verified.principalKey;
+    const attributed: SharedDocCursor = {
+      ...cursor,
+      author: { key, name: verified.author.name, kind: verified.author.kind },
+    };
     const byAuthor = this.#sharedDocPresence.get(docId) ?? new Map<string, SharedDocCursor>();
     if (cursor.anchor === cursor.head && cursor.anchor === 0) {
       byAuthor.delete(key);
     } else {
-      byAuthor.set(key, cursor);
+      byAuthor.set(key, attributed);
     }
     this.#sharedDocPresence.set(docId, byAuthor);
     this.deps.onSharedDocPresence?.(tabId, docId, this.#visiblePresence(docId));

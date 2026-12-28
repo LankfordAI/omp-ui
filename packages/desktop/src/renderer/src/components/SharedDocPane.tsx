@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   DOC_PROSE,
+  atomsToText,
   sharedDocSubstringHash,
   type SharedDocId,
   type SharedDocSendSelection,
@@ -55,7 +56,7 @@ export function SharedDocPane({ tabId, authorKey, displayName, onClose }: Props)
   const grant = grants.find((g) => g.docId === activeId);
   const revision = activeId ? docsByDoc[activeId] : undefined;
   const local = activeId ? locals[activeId] : undefined;
-  const text = revision?.text ?? "";
+  const text = activeId && local?.atoms ? atomsToText(local.atoms) : revision?.text ?? "";
   const canEdit = !!grant && grant.access === "edit" && !revokedReason;
   const cursors = useMemo(
     () => (activeId ? presence[activeId] ?? [] : []).filter((c) => c.author.key !== authorKey),

@@ -511,7 +511,7 @@ export function emptyUndoState(): UndoState {
 }
 
 function atomKey(id: AtomId): string {
-  return `${id[0]}\0${id[1]}`;
+  return `${id[0]}\0${id[1]}\0${id[2]}`;
 }
 
 /**
