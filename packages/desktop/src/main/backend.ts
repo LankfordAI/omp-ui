@@ -3864,6 +3864,17 @@ export class MainBackend {
             };
           }
           this.#inflightStartCountByProject.set(projectKey, inflight + 1);
+          let slotReleased = false;
+          const releaseInflightSlot = (): void => {
+            if (slotReleased) return;
+            slotReleased = true;
+            const cur = this.#inflightStartCountByProject.get(projectKey) ?? 1;
+            if (cur <= 1) {
+              this.#inflightStartCountByProject.delete(projectKey);
+            } else {
+              this.#inflightStartCountByProject.set(projectKey, cur - 1);
+            }
+          };
 
           try {
             const pinnedApprovalMode: Exclude<ApprovalMode, "yolo"> = "write";
@@ -3926,10 +3937,15 @@ export class MainBackend {
                 ? await this.sessions.spawn(req)
                 : ((await this.remoteInstances.request(instanceId, CH.spawnSession, [req])) as SpawnAnswer);
             const tabId = answer.tabId;
+            if (instanceId === null) {
+              // Local session is already live and counted in liveCollaboratorStarted.
+              releaseInflightSlot();
+            }
 
             // Post-flight revocation check.
             const postCheck = this.nativeShare.verifyCollaboratorStartAuth(auth, projectHandle);
             if (!postCheck.ok) {
+              releaseInflightSlot();
               try {
                 if (instanceId === null) {
                   await this.sessions.deleteSession(tabId, true);
@@ -3960,12 +3976,7 @@ export class MainBackend {
               message,
             };
           } finally {
-            const cur = this.#inflightStartCountByProject.get(projectKey) ?? 1;
-            if (cur <= 1) {
-              this.#inflightStartCountByProject.delete(projectKey);
-            } else {
-              this.#inflightStartCountByProject.set(projectKey, cur - 1);
-            }
+            releaseInflightSlot();
           }
         },
         [CH.nativeShareResumeSession]: async (
