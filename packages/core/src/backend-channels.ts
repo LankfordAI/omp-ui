@@ -191,6 +191,20 @@ import type {
   SharedDocSyncResult,
 } from "./native-share-docs";
 import type {
+  SharedArtifactEpoch,
+  SharedArtifactGrant,
+  SharedArtifactId,
+  SharedArtifactOwnerEdit,
+  SharedArtifactOwnerGrantEntry,
+  SharedArtifactPatchAck,
+  SharedArtifactPatchOp,
+  SharedArtifactPublishPreview,
+  SharedArtifactRevisionStatus,
+  SharedArtifactSnapshot,
+  SharedArtifactSyncCursor,
+  SharedArtifactSyncResult,
+} from "./native-share-artifacts";
+import type {
   ShareGrantsPatch,
   ShareGroupCreateInput,
   ShareGroupSummary,
@@ -469,6 +483,11 @@ import {
   sharedDocEditCodec,
   sharedDocSyncCursorCodec,
   sharedDocSendSelectionCodec,
+  sharedArtifactIdCodec,
+  sharedArtifactUuidCodec,
+  sharedArtifactSyncCursorCodec,
+  sharedArtifactPatchOpCodec,
+  sharedArtifactOwnerEditCodec,
   shareGrantsPatchCodec,
   shareGroupCreateInputCodec,
   shareGroupUpdateInputCodec,
@@ -2981,6 +3000,78 @@ export const BACKEND_CHANNELS = {
   onSharedDocRevoked: {
     channel: "shared-doc:revoked",
     ...event<[tabId: string, docId: SharedDocId, reason: string]>(),
+  },
+  // ── Explicitly shared, session-scoped Kept artifacts (#1936) ────────────
+  sharedArtifactList: {
+    channel: "shared-artifact:list",
+    ...request<[tabId: string], SharedArtifactGrant[]>([str()]),
+  },
+  sharedArtifactOpen: {
+    channel: "shared-artifact:open",
+    ...request<[tabId: string, shareArtifactId: SharedArtifactId], SharedArtifactSnapshot | null>([
+      str(),
+      sharedArtifactIdCodec,
+    ]),
+  },
+  sharedArtifactSync: {
+    channel: "shared-artifact:sync",
+    ...request<
+      [tabId: string, shareArtifactId: SharedArtifactId, cursor: SharedArtifactSyncCursor],
+      SharedArtifactSyncResult
+    >([str(), sharedArtifactIdCodec, sharedArtifactSyncCursorCodec]),
+  },
+  sharedArtifactSubscribe: {
+    channel: "shared-artifact:subscribe",
+    ...request<[tabId: string, shareArtifactId: SharedArtifactId, subscribed: boolean], { ok: true }>([
+      str(),
+      sharedArtifactIdCodec,
+      bool(),
+    ]),
+  },
+  sharedArtifactPatchState: {
+    channel: "shared-artifact:patchState",
+    ...request<
+      [tabId: string, shareArtifactId: SharedArtifactId, op: SharedArtifactPatchOp],
+      SharedArtifactPatchAck
+    >([str(), sharedArtifactIdCodec, sharedArtifactPatchOpCodec]),
+  },
+  sharedArtifactPreviewPublish: {
+    channel: "shared-artifact:previewPublish",
+    ...request<[tabId: string, artifactId: string], SharedArtifactPublishPreview>([
+      str(),
+      sharedArtifactUuidCodec,
+    ]),
+  },
+  sharedArtifactOwnerEdit: {
+    channel: "shared-artifact:ownerEdit",
+    ...request<[edit: SharedArtifactOwnerEdit], SharedArtifactGrant | null>([
+      sharedArtifactOwnerEditCodec,
+    ]),
+  },
+  sharedArtifactOwnerGrants: {
+    channel: "shared-artifact:ownerGrants",
+    ...request<[tabId: string], SharedArtifactOwnerGrantEntry[]>([str()]),
+  },
+  onSharedArtifactChanged: {
+    channel: "shared-artifact:changed",
+    ...event<
+      [
+        tabId: string,
+        shareArtifactId: SharedArtifactId,
+        epoch: SharedArtifactEpoch,
+        stateRevision: number,
+        dataSnapshotId: string,
+        revisionStatus: SharedArtifactRevisionStatus,
+      ]
+    >(),
+  },
+  onSharedArtifactGrants: {
+    channel: "shared-artifact:grantsChanged",
+    ...event<[tabId: string, generation: number]>(),
+  },
+  onSharedArtifactRevoked: {
+    channel: "shared-artifact:revoked",
+    ...event<[tabId: string, shareArtifactId: SharedArtifactId, reason: string]>(),
   },
   // ── Named Membership & Groups (desktop owner only) ──────────────────────
   sharePeopleGetState: {

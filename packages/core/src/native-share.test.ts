@@ -726,4 +726,179 @@ describe("M3 origin parsing, reachability, and strict rel paths", () => {
     expect(optInTable.request["native-share:resumeSession"]!("dormant-tab")).toEqual({ ok: true, tabId: "dormant-tab" });
     expect("launchPolicy" in toGuestView(optInGuest)).toBe(false);
   });
+
+  it("enforces shared-artifact fail-closed grants, edit_shared_content ceiling, and owner-only library channels", () => {
+    const shareArtifactId = "art_" + "1".repeat(32);
+    const otherArtifactId = "art_" + "2".repeat(32);
+    const viewGrant = {
+      shareArtifactId,
+      tabId: "tab-1",
+      title: "Sprint Board",
+      format: "openui" as const,
+      managed: true,
+      interactiveSupported: true,
+      access: "view" as const,
+      revisionNumber: 1,
+      stateRevision: 0,
+      revisionStatus: "current" as const,
+    };
+    const interactGrant = { ...viewGrant, access: "interact" as const };
+    const htmlGrant = {
+      ...viewGrant,
+      format: "html" as const,
+      interactiveSupported: false,
+      access: "interact" as const,
+    };
+    const resolver = (tabId: string) =>
+      tabId === "tab-1"
+        ? {
+            live: true,
+            owned: true,
+            local: true,
+            needsWriteApprovalPin: true,
+            private: false,
+            chat: false,
+            mode: "rpc",
+          }
+        : null;
+    const participant: NativeShareGuestAuth = {
+      kind: "guest",
+      guestId: "g-1",
+      shareId: "s-1",
+      tabId: "tab-1",
+      role: "participant",
+      displayName: "Alex",
+      hostLabel: "Host",
+      credentialDigest: "d",
+    };
+    const viewer: NativeShareGuestAuth = { ...participant, role: "viewer" };
+    const memberEditOnly: NativeShareGuestAuth = {
+      ...participant,
+      scopeKind: "member",
+      principalKind: "member",
+      personId: "p-1",
+      memberScope: {
+        projects: {},
+        sessionOverrides: {
+          "tab-1": { capabilities: ["view", "edit_shared_content"], restricted: false },
+        },
+      },
+    };
+    const memberViewOnly: NativeShareGuestAuth = {
+      ...participant,
+      scopeKind: "member",
+      principalKind: "member",
+      personId: "p-2",
+      memberScope: {
+        projects: {},
+        sessionOverrides: {
+          "tab-1": { capabilities: ["view"], restricted: false },
+        },
+      },
+    };
+
+    const ok = (...args: unknown[]) => {
+      void args;
+      return { ok: true };
+    };
+    const table = {
+      request: {
+        "shared-artifact:list": ok,
+        "shared-artifact:open": ok,
+        "shared-artifact:sync": ok,
+        "shared-artifact:subscribe": ok,
+        "shared-artifact:patchState": ok,
+        "shared-artifact:previewPublish": ok,
+        "shared-artifact:ownerEdit": ok,
+        "shared-artifact:ownerGrants": ok,
+        "artifacts:list": ok,
+        "artifacts:read": ok,
+        "artifacts:patchUserState": ok,
+      },
+      notify: {},
+    };
+
+    // Owner-only channels always Forbidden for guests
+    const participantViewTable = authorizeGuestChannelTable(
+      table,
+      () => participant,
+      resolver,
+      undefined,
+      undefined,
+      () => [viewGrant],
+    );
+    expect(() => participantViewTable.request["artifacts:list"]!()).toThrow("Forbidden");
+    expect(() => participantViewTable.request["artifacts:read"]!()).toThrow("Forbidden");
+    expect(() => participantViewTable.request["artifacts:patchUserState"]!()).toThrow("Forbidden");
+    expect(() => participantViewTable.request["shared-artifact:previewPublish"]!("tab-1", "uuid")).toThrow("Forbidden");
+    expect(() => participantViewTable.request["shared-artifact:ownerEdit"]!({})).toThrow("Forbidden");
+    expect(() => participantViewTable.request["shared-artifact:ownerGrants"]!("tab-1")).toThrow("Forbidden");
+
+    // View grant permits read/open/sync/subscribe but rejects patchState and unknown handle
+    expect(participantViewTable.request["shared-artifact:list"]!("tab-1")).toEqual({ ok: true });
+    expect(participantViewTable.request["shared-artifact:open"]!("tab-1", shareArtifactId)).toEqual({ ok: true });
+    expect(participantViewTable.request["shared-artifact:sync"]!("tab-1", shareArtifactId, {})).toEqual({ ok: true });
+    expect(participantViewTable.request["shared-artifact:subscribe"]!("tab-1", shareArtifactId, true)).toEqual({ ok: true });
+    expect(() => participantViewTable.request["shared-artifact:open"]!("tab-1", otherArtifactId)).toThrow("Forbidden");
+    expect(() => participantViewTable.request["shared-artifact:patchState"]!("tab-1", shareArtifactId, {})).toThrow("Forbidden");
+    // Unsubscribe cleanup is allowed on tab even for ungranted handle
+    expect(participantViewTable.request["shared-artifact:subscribe"]!("tab-1", otherArtifactId, false)).toEqual({ ok: true });
+
+    // Interact grant permits patchState even when needsWriteApprovalPin=true and without participate cap
+    const memberEditTable = authorizeGuestChannelTable(
+      table,
+      () => memberEditOnly,
+      resolver,
+      undefined,
+      undefined,
+      () => [interactGrant],
+    );
+    expect(memberEditTable.request["shared-artifact:patchState"]!("tab-1", shareArtifactId, {})).toEqual({ ok: true });
+
+    // Missing edit_shared_content capability blocks patchState even with interact grant
+    const memberViewTable = authorizeGuestChannelTable(
+      table,
+      () => memberViewOnly,
+      resolver,
+      undefined,
+      undefined,
+      () => [interactGrant],
+    );
+    expect(() => memberViewTable.request["shared-artifact:patchState"]!("tab-1", shareArtifactId, {})).toThrow("Forbidden");
+
+    // Viewer guest role lacks edit_shared_content -> blocks patchState
+    const viewerTable = authorizeGuestChannelTable(
+      table,
+      () => viewer,
+      resolver,
+      undefined,
+      undefined,
+      () => [interactGrant],
+    );
+    expect(() => viewerTable.request["shared-artifact:patchState"]!("tab-1", shareArtifactId, {})).toThrow("Forbidden");
+
+    // HTML / non-interactive artifact blocks patchState even with interact grant
+    const htmlTable = authorizeGuestChannelTable(
+      table,
+      () => participant,
+      resolver,
+      undefined,
+      undefined,
+      () => [htmlGrant],
+    );
+    expect(() => htmlTable.request["shared-artifact:patchState"]!("tab-1", shareArtifactId, {})).toThrow("Forbidden");
+
+    // projectStateForGuest includes caller's sharedArtifactGrants while keeping library & scripts off
+    const projected = projectStateForGuest(
+      { projects: [], remoteInstances: [] } as unknown as BackendState,
+      participant,
+      undefined,
+      () => [interactGrant],
+    );
+    expect(projected.artifactLibraryEnabled).toBe(false);
+    expect(projected.htmlArtifactScripts).toBe(false);
+    expect(
+      (projected as BackendState & { sharedArtifactGrants?: unknown[] }).sharedArtifactGrants,
+    ).toEqual([interactGrant]);
+  });
 });

@@ -107,6 +107,7 @@ import {
   type NativeShareRole,
   type NativeShareScopeKind,
 } from "@omp-ui/core/native-share";
+import type { SharedArtifactGrant } from "@omp-ui/core/native-share-artifacts";
 
 /** What the transport needs from MainBackend — nothing about sessions, Electron, or the registry. */
 export interface RemoteHost {
@@ -208,6 +209,10 @@ export interface NativeShareAuth {
   checkSharedDocResponse?(auth: RemoteAuthContext | null, tabId: string, docId: string, epoch: string, revision: number): boolean;
   /** Live per-document grants for one guest, opaque ids only (no document bytes). */
   resolveSharedDocGrants?(auth: NativeShareGuestAuth, tabId: string): readonly { docId: string; tabId: string; title: string; access: "read" | "edit" }[];
+  /** Live per-artifact grants for one guest, opaque ids only (no code, state, or library IDs). */
+  resolveSharedArtifactGrants?(auth: NativeShareGuestAuth, tabId: string): readonly SharedArtifactGrant[];
+  /** Final synchronous grant and epoch check before sending shared-artifact payloads. */
+  checkSharedArtifactResponse?(auth: RemoteAuthContext | null, tabId: string, shareArtifactId: string, expectedEpoch: string): boolean;
   /** True when the guest may maintain a WS connection (active OR paused/hibernated). */
   isGuestSocketAllowed?(auth: NativeShareGuestAuth): boolean;
   /** True when accepting another WS connection for `guestId` stays within the per-tab guest cap. */
@@ -2061,6 +2066,9 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
   /** Memoized per-tick state projection, keyed by guestId; zero work when no guests are connected. */
   const guestStateCache = new Map<string, string>();
   let guestStateTick: unknown = null;
+  /** Per-socket live shared-artifact subscriptions (`${tabId}\0${shareArtifactId}`), bounded at 32 per socket. */
+  const wsSharedArtifactSubs = new WeakMap<WebSocket, Set<string>>();
+  const SHARED_ARTIFACT_MAX_SUBS_PER_SOCKET = 32;
   const isGuestSocketActive = (auth: NativeShareGuestAuth): boolean => {
     if (nativeShare === null || !nativeShare.enabled()) return false;
     if (nativeShare.isGuestSocketAllowed !== undefined) return nativeShare.isGuestSocketAllowed(auth);
@@ -2079,14 +2087,43 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
     const grants = nativeShare?.resolveSharedDocGrants?.(auth, tabId as string) ?? [];
     return grants.some((g) => g.docId === docId);
   };
-  const guestEventAllowed = (channel: string, args: unknown[], auth: NativeShareGuestAuth): boolean => {
+  const guestCanReceiveSharedArtifactEvent = (
+    auth: NativeShareGuestAuth,
+    tabId: unknown,
+    shareArtifactId: unknown,
+  ): boolean => {
+    if (
+      typeof shareArtifactId !== "string" ||
+      shareArtifactId.length === 0 ||
+      !guestCanAccessEventTab(auth, tabId)
+    ) {
+      return false;
+    }
+    const grants = nativeShare?.resolveSharedArtifactGrants?.(auth, tabId as string) ?? [];
+    return grants.some((g) => g.shareArtifactId === shareArtifactId);
+  };
+  const guestEventAllowed = (
+    channel: string,
+    args: unknown[],
+    auth: NativeShareGuestAuth,
+    ws: WebSocket,
+  ): boolean => {
     if (!GUEST_ALLOWED_EVENTS.has(channel)) return false;
     if (!isGuestSocketActive(auth)) return false;
     if (channel === "state:changed") return true;
     if (channel === CH.onSharedDocRevoked) return false; // unicast only through sendToGuest
+    if (channel === CH.onSharedArtifactRevoked) return false; // unicast only through sendToGuest
     if (channel === CH.onSharedDocGrants) return guestCanAccessEventTab(auth, args[0]);
+    if (channel === CH.onSharedArtifactGrants) return guestCanAccessEventTab(auth, args[0]);
     if (channel === CH.onSharedDocChanged || channel === CH.onSharedDocPresence) {
       return guestCanReceiveSharedDocEvent(auth, args[0], args[1]);
+    }
+    if (channel === CH.onSharedArtifactChanged) {
+      const subKey = `${String(args[0])}\u0000${String(args[1])}`;
+      return (
+        guestCanReceiveSharedArtifactEvent(auth, args[0], args[1]) &&
+        (wsSharedArtifactSubs.get(ws)?.has(subKey) ?? false)
+      );
     }
     return guestCanAccessEventTab(auth, args[0]);
   };
@@ -2370,6 +2407,7 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
             (tabId) => nativeShare?.isEligibleSession?.(tabId) ?? null,
             (auth) => isGuestSocketActive(auth),
             (auth, tabId) => nativeShare?.resolveSharedDocGrants?.(auth, tabId) ?? [],
+            (auth, tabId) => nativeShare?.resolveSharedArtifactGrants?.(auth, tabId) ?? [],
           )
         : null;
     // Let the shared notify decoder validate the tuple before recording it, then call the
@@ -2520,8 +2558,83 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
           frame.ch === CH.sharedDocApply || frame.ch === CH.sharedDocUndo ||
           frame.ch === CH.sharedDocSendToAgent
         );
+        const guestSharedArtifactCall = authContext?.kind === "guest" && (
+          frame.ch === CH.sharedArtifactOpen ||
+          frame.ch === CH.sharedArtifactSync ||
+          frame.ch === CH.sharedArtifactSubscribe ||
+          frame.ch === CH.sharedArtifactPatchState
+        );
         void dispatchRequest(activeTable, frame.ch, frame.args)
           .then((value) => {
+            if (guestSharedArtifactCall) {
+              const live = liveGuest();
+              const tabId = frame.args[0];
+              const shareArtifactId = frame.args[1];
+              if (frame.ch === CH.sharedArtifactSubscribe && frame.args[2] === false) {
+                if (typeof tabId === "string" && typeof shareArtifactId === "string") {
+                  wsSharedArtifactSubs.get(ws)?.delete(`${tabId}\u0000${shareArtifactId}`);
+                }
+              } else {
+                const payload = value as Record<string, unknown> | null;
+                let responseEpoch: unknown;
+                if (frame.ch === CH.sharedArtifactOpen) {
+                  responseEpoch = payload?.epoch;
+                } else if (frame.ch === CH.sharedArtifactSync) {
+                  const snap = payload?.snapshot as Record<string, unknown> | null | undefined;
+                  responseEpoch =
+                    snap && typeof snap === "object"
+                      ? snap.epoch
+                      : (frame.args[2] as { epoch?: unknown } | undefined)?.epoch;
+                } else if (frame.ch === CH.sharedArtifactPatchState) {
+                  if (payload?.status === "accepted") {
+                    responseEpoch = payload.epoch;
+                  } else if (payload?.status === "conflict") {
+                    const snap = payload.snapshot as Record<string, unknown> | undefined;
+                    responseEpoch = snap?.epoch;
+                  } else if (payload?.status === "incompatible_revision") {
+                    responseEpoch = payload.currentEpoch;
+                  }
+                }
+                if (
+                  !live ||
+                  !isGuestSocketActive(live) ||
+                  typeof tabId !== "string" ||
+                  typeof shareArtifactId !== "string" ||
+                  !guestCanReceiveSharedArtifactEvent(live, tabId, shareArtifactId) ||
+                  (typeof responseEpoch === "string" &&
+                    nativeShare?.checkSharedArtifactResponse?.(
+                      caller,
+                      tabId,
+                      shareArtifactId,
+                      responseEpoch,
+                    ) === false)
+                ) {
+                  reply(ws, makeServerResponseErr(id, "Access to this shared artifact has ended."));
+                  return;
+                }
+                if (frame.ch === CH.sharedArtifactSubscribe && frame.args[2] === true) {
+                  let subs = wsSharedArtifactSubs.get(ws);
+                  if (subs === undefined) {
+                    subs = new Set<string>();
+                    wsSharedArtifactSubs.set(ws, subs);
+                  }
+                  const subKey = `${tabId}\u0000${shareArtifactId}`;
+                  if (!subs.has(subKey)) {
+                    if (subs.size >= SHARED_ARTIFACT_MAX_SUBS_PER_SOCKET) {
+                      reply(
+                        ws,
+                        makeServerResponseErr(
+                          id,
+                          `Too many active shared artifact subscriptions (max ${SHARED_ARTIFACT_MAX_SUBS_PER_SOCKET}). Close another shared artifact first.`,
+                        ),
+                      );
+                      return;
+                    }
+                    subs.add(subKey);
+                  }
+                }
+              }
+            }
             if (guestSharedDocRead) {
               const live = liveGuest();
               const tabId = frame.args[0];
@@ -2558,8 +2671,12 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
               }
             }
             const projected = caller?.kind === "guest" && frame.ch === "state:get"
-              ? projectStateForGuest(value as GuestStateProjector, caller,
-                  (guest) => nativeShare?.resolveSharedDocGrants?.(guest, guest.tabId) ?? [])
+              ? projectStateForGuest(
+                  value as GuestStateProjector,
+                  caller,
+                  (guest) => nativeShare?.resolveSharedDocGrants?.(guest, guest.tabId) ?? [],
+                  (guest) => nativeShare?.resolveSharedArtifactGrants?.(guest, guest.tabId) ?? [],
+                )
               : value;
             reply(ws, makeServerResponseOk(id, projected));
           })
@@ -2622,7 +2739,7 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
       const auth = wsAuthContext.get(client) ?? null;
       if (auth?.kind === "guest") {
         if (channel === CH.onNativeShareRestoredDrafts) continue;
-        if (!guestEventAllowed(channel, args, auth)) continue;
+        if (!guestEventAllowed(channel, args, auth, client)) continue;
         if (channel === "state:changed") {
           if (state === undefined || state === null || typeof state !== "object") continue;
           if (guestStateTick !== state) {
@@ -2630,11 +2747,12 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
             guestStateCache.clear();
           }
           const grants = nativeShare?.resolveSharedDocGrants?.(auth, auth.tabId) ?? [];
-          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}\u0000${auth.allowStartSession ? 1 : 0}\u0000${auth.allowResumeSession ? 1 : 0}\u0000${auth.projectHostStatus ?? ""}\u0000${auth.authVersion ?? 0}\u0000${grants.map((g) => `${g.docId}:${g.access}:${g.title}`).join(",")}`;
+          const artifactGrants = nativeShare?.resolveSharedArtifactGrants?.(auth, auth.tabId) ?? [];
+          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}\u0000${auth.allowStartSession ? 1 : 0}\u0000${auth.allowResumeSession ? 1 : 0}\u0000${auth.projectHostStatus ?? ""}\u0000${auth.authVersion ?? 0}\u0000${grants.map((g) => `${g.docId}:${g.access}:${g.title}`).join(",")}\u0000${artifactGrants.map((g) => `${g.shareArtifactId}:${g.access}:${g.revisionNumber}:${g.stateRevision}:${g.revisionStatus}:${g.title}`).join(",")}`;
           let projected = guestStateCache.get(cacheKey);
           if (projected === undefined) {
             projected = JSON.stringify(makeServerEventFrame(channel, [
-              projectStateForGuest(state, auth, () => grants),
+              projectStateForGuest(state, auth, () => grants, () => artifactGrants),
             ]));
             guestStateCache.set(cacheKey, projected);
           }
@@ -2681,8 +2799,12 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
         if (ws.readyState !== WebSocket.OPEN) continue;
         const projected = JSON.stringify(
           makeServerEventFrame("state:changed", [
-            projectStateForGuest(latest, auth,
-              (guest) => nativeShare?.resolveSharedDocGrants?.(guest, guest.tabId) ?? []),
+            projectStateForGuest(
+              latest,
+              auth,
+              (guest) => nativeShare?.resolveSharedDocGrants?.(guest, guest.tabId) ?? [],
+              (guest) => nativeShare?.resolveSharedArtifactGrants?.(guest, guest.tabId) ?? [],
+            ),
           ]),
         );
         ws.send(projected);
@@ -2815,6 +2937,12 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
         sendToGuest: (guestId: string, channel: string, args: unknown[]) => {
           const sockets = guestSockets.get(guestId);
           if (sockets === undefined || sockets.size === 0) return;
+          if (channel === CH.onSharedArtifactRevoked && typeof args[0] === "string" && typeof args[1] === "string") {
+            const subKey = `${args[0]}\u0000${args[1]}`;
+            for (const ws of sockets) {
+              wsSharedArtifactSubs.get(ws)?.delete(subKey);
+            }
+          }
           const serialized = JSON.stringify(makeServerEventFrame(channel, args));
           for (const ws of sockets) {
             if (ws.readyState !== WebSocket.OPEN) continue;

@@ -19,6 +19,7 @@ import { useStore } from "../store";
 import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
 import { ManagedSharePanel } from "./ManagedSharePanel";
 import { SharedDocsOwnerPanel } from "./SharedDocsOwnerPanel";
+import { SharedArtifactsOwnerPanel } from "./SharedArtifactsOwnerPanel";
 import { PairingQr } from "./PairingQr";
 import { Button, Chip, ChoiceCapsule, CopyButton, Dot, Label, Modal } from "./ui";
 
@@ -744,7 +745,10 @@ export function NativeShareDialog(
             </div>
 
             {!isProject && (
-              <SharedDocsOwnerPanel tabId={tabId} guests={guests} />
+              <>
+                <SharedDocsOwnerPanel tabId={tabId} guests={guests} />
+                <SharedArtifactsOwnerPanel tabId={tabId} guests={guests} />
+              </>
             )}
 
             <div className="flex justify-end gap-2">
