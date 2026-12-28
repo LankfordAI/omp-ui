@@ -10,7 +10,8 @@
     "./agent-peer": "./src/agent-peer.ts",
     "./agent-intake": "./src/agent-intake.ts",
     "./host-connection": "./src/host-connection.ts",
-    "./transport-core": "./src/transport-core.ts"
+    "./transport-core": "./src/transport-core.ts",
+    "./webauthn": "./src/webauthn.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",

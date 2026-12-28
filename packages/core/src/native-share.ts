@@ -9,9 +9,18 @@
  */
 
 import type { BackendState, ProjectGroup, ProjectRecord, RemoteState, SessionSummary } from "./types";
+import {
+  makeShareProjectKey,
+  type MemberEffectiveAccessView,
+  type MemberEffectiveProjectView,
+  type MemberEffectiveSessionView,
+  type MemberServerGrantSnapshot,
+  type ShareCapability,
+  type SharePrincipalKind,
+} from "./share-people";
 
 export type NativeShareRole = "viewer" | "participant";
-export type NativeShareScopeKind = "tab" | "project";
+export type NativeShareScopeKind = "tab" | "project" | "member";
 
 export type ShareOriginReachability =
   | "public-https"
@@ -191,8 +200,21 @@ export function validateStrictGuestRelPath(filePath: string): string {
 
 export const NATIVE_SHARE_COOKIE = "omp_ui_guest";
 export const NATIVE_SHARE_TOKEN_PREFIX = "ompui_gst_";
+export const NATIVE_SHARE_MEMBER_COOKIE = "omp_ui_member";
+export const NATIVE_SHARE_MEMBER_TOKEN_PREFIX = "ompui_mbr_";
 export const NATIVE_SHARE_PATH_PREFIX = "/share/";
 export const NATIVE_SHARE_REDEEM_PATH = "/share/redeem";
+export const NATIVE_SHARE_INVITE_PATH_PREFIX = "/share/invite/";
+export const NATIVE_SHARE_INVITE_PREVIEW_PATH = "/share/invite/preview";
+export const NATIVE_SHARE_INVITE_BEGIN_PATH = "/share/invite/begin";
+export const NATIVE_SHARE_INVITE_REDEEM_PATH = "/share/invite/redeem";
+export const NATIVE_SHARE_INVITE_APPROVAL_PATH = "/share/invite/approval-status";
+export const NATIVE_SHARE_SIGNIN_PATH = "/share/signin";
+export const NATIVE_SHARE_SIGNIN_BEGIN_PATH = "/share/signin/begin";
+export const NATIVE_SHARE_SIGNIN_FINISH_PATH = "/share/signin/finish";
+export const MEMBER_INVITE_DEFAULT_TTL_MS = 15 * 60 * 1000;
+export const MEMBER_INVITE_MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const MEMBER_SESSION_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 export const NATIVE_SHARE_DEFAULT_TTL_MS = 4 * 60 * 60 * 1000;
 export const NATIVE_SHARE_MAX_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const NATIVE_SHARE_MAX_LINKS_PER_TAB = 16;
@@ -214,26 +236,48 @@ export const NATIVE_SHARE_TTL_CHOICES = [
   { label: "30d", ms: 30 * 24 * 60 * 60 * 1000 },
 ] as const;
 
+export const MEMBER_INVITE_TTL_CHOICES = [
+  { label: "15m", ms: 15 * 60 * 1000 },
+  { label: "1h", ms: 60 * 60 * 1000 },
+  { label: "4h", ms: 4 * 60 * 60 * 1000 },
+  { label: "24h", ms: 24 * 60 * 60 * 1000 },
+] as const;
+
+export const MEMBER_ACCESS_TTL_CHOICES = [
+  { label: "Never", ms: null },
+  { label: "7d", ms: 7 * 24 * 60 * 60 * 1000 },
+  { label: "30d", ms: 30 * 24 * 60 * 60 * 1000 },
+  { label: "90d", ms: 90 * 24 * 60 * 60 * 1000 },
+] as const;
+
 export interface NativeShareCreateOptions {
   label?: string;
   /** null or omitted = unlimited uses; integer 1..1000 caps redemptions. */
   maxUses?: number | null;
 }
 
-/** Identity a guest browser receives in `state:get` (never includes a token or secret). */
+/** Identity a guest or member browser receives in `state:get` (never includes a token or secret). */
 export interface NativeShareGuestView {
   guestId: string;
-  /** Originating link id; may be null if that link was revoked with keep-guests. */
+  /** Originating link id; may be null if that link was revoked with keep-guests or for members. */
   shareId: string | null;
-  /** Defaults to "tab" for single-session shares; "project" for project-scoped invites. */
+  /** Defaults to "tab" for single-session shares; "project" for project-scoped invites; "member" for named members. */
   scopeKind?: NativeShareScopeKind;
-  /** Bound tabId for tab scope; "" (or initial live tabId) for project scope. */
+  /** Distinguishes authenticated named members from temporary guest links. */
+  principalKind?: SharePrincipalKind;
+  /** Stable personId for named members. */
+  personId?: string;
+  /** Stable deviceId for named members. */
+  deviceId?: string;
+  /** Bound tabId for tab scope; "" (or initial live tabId) for project/member scope. */
   tabId: string;
   /** Safe display name of the shared project (NEVER a filesystem path). */
   projectName?: string;
   role: NativeShareRole;
   displayName: string;
   hostLabel: string;
+  /** Per-project and per-session effective access for `scopeKind === "member"`, aligned 1:1 with `BackendState.projects[]`. */
+  memberAccess?: MemberEffectiveAccessView;
 }
 
 export interface NativeShareGuestSummary {
@@ -287,14 +331,20 @@ export interface NativeSharePresenceEntry {
   guestId: string;
   displayName: string;
   role: NativeShareRole;
+  principalKind?: SharePrincipalKind;
+  personId?: string;
 }
 
-/** Guest identity resolved from the HttpOnly cookie on each WS upgrade. */
+/** Guest or member identity resolved from the HttpOnly cookie on each WS upgrade. */
 export interface NativeShareGuestAuth extends NativeShareGuestView {
   kind: "guest";
   credentialDigest: string;
   /** Server-only opaque scope key (`${instanceId ?? "local"}\0${projectCwd}`); stripped by toGuestView(). */
   projectKey?: string;
+  /** Server-only O(1) member grant snapshot; stripped by toGuestView(). */
+  memberScope?: MemberServerGrantSnapshot;
+  /** Monotonic auth revision for cache invalidation on live permission changes. */
+  authVersion?: number;
 }
 
 /** Auth object handed to `authorizeGuestChannelTable` by @omp-ui/server. */
@@ -431,6 +481,7 @@ export interface NativeShareChatMessage {
   id: string;
   tabId: string;
   senderKind: "host" | "guest";
+  senderPrincipalKind?: SharePrincipalKind;
   senderId: string;
   senderName: string;
   text: string;
@@ -440,6 +491,7 @@ export interface NativeShareChatMessage {
 
 export interface QueueEntryOwner {
   senderKind: "host" | "guest";
+  senderPrincipalKind?: SharePrincipalKind;
   senderId: string;
   senderName: string;
 }
@@ -494,17 +546,21 @@ export interface GuestUploadHandle {
 
 const GUEST_RPC_ID_MAX = 128;
 
-/** Strips `credentialDigest`, `kind`, and `projectKey` before returning guest identity to a browser. */
+/** Strips `credentialDigest`, `kind`, `projectKey`, `memberScope`, and `authVersion` before returning guest identity to a browser. */
 export function toGuestView(auth: NativeShareGuestAuth): NativeShareGuestView {
   return {
     guestId: auth.guestId,
     shareId: auth.shareId,
     scopeKind: auth.scopeKind ?? "tab",
+    ...(auth.principalKind !== undefined ? { principalKind: auth.principalKind } : {}),
+    ...(auth.personId !== undefined ? { personId: auth.personId } : {}),
+    ...(auth.deviceId !== undefined ? { deviceId: auth.deviceId } : {}),
     tabId: auth.tabId,
     ...(auth.projectName !== undefined ? { projectName: auth.projectName } : {}),
     role: auth.role,
     displayName: auth.displayName,
     hostLabel: auth.hostLabel,
+    ...(auth.memberAccess !== undefined ? { memberAccess: auth.memberAccess } : {}),
   };
 }
 
@@ -542,22 +598,36 @@ export function parseShareMaxUses(value: unknown): number | null | "invalid" {
 }
 
 /**
- * Peels a leading `[From <displayName>]\n` guest attribution prefix injected by
- * `sanitizeGuestRpcCommand`. Returns `{ sender: null, text }` when the text does
- * not begin with a canonical guest attribution line followed by non-empty body text.
+ * Peels a leading `[From <displayName>]\n` (guest) or `[Member <displayName>]\n` (member)
+ * attribution prefix injected by `sanitizeGuestRpcCommand`. Returns `{ sender: null, text }`
+ * when the text does not begin with a canonical attribution line followed by non-empty body text.
  */
-export function splitGuestPromptPrefix(text: string): { sender: string | null; text: string } {
-  if (!text.startsWith("[From ")) return { sender: null, text };
+export function splitGuestPromptPrefix(text: string): {
+  sender: string | null;
+  principalKind?: SharePrincipalKind;
+  text: string;
+} {
+  let prefixLen: number;
+  let principalKind: SharePrincipalKind;
+  if (text.startsWith("[From ")) {
+    prefixLen = 6;
+    principalKind = "guest";
+  } else if (text.startsWith("[Member ")) {
+    prefixLen = 8;
+    principalKind = "member";
+  } else {
+    return { sender: null, text };
+  }
   const nl = text.indexOf("\n");
   if (nl === -1 || text.charCodeAt(nl - 1) !== 0x5d) {
     return { sender: null, text };
   }
-  const rawName = text.slice(6, nl - 1);
+  const rawName = text.slice(prefixLen, nl - 1);
   const parsed = parseGuestDisplayName(rawName);
   if (parsed === null || parsed !== rawName) return { sender: null, text };
   const body = text.slice(nl + 1);
   if (body.trim().length === 0) return { sender: null, text };
-  return { sender: parsed, text: body };
+  return { sender: parsed, principalKind, text: body };
 }
 
 /** Internal omp-ui extension bridge slash commands — owner-only, never valid guest prompts. */
@@ -573,6 +643,7 @@ export function sanitizeGuestRpcCommand(
   cmd: unknown,
   role: NativeShareRole,
   displayName?: string,
+  principalKind?: SharePrincipalKind,
 ): Record<string, unknown> | null {
   if (typeof cmd !== "object" || cmd === null || Array.isArray(cmd)) return null;
   const raw = cmd as Record<string, unknown>;
@@ -661,7 +732,8 @@ export function sanitizeGuestRpcCommand(
     if (hasText && GUEST_FORBIDDEN_BRIDGE_COMMAND_RE.test(raw.message.trimStart())) {
       return null;
     }
-    const prefix = displayName ? `[From ${displayName}]\n` : "";
+    const prefixTag = principalKind === "member" ? "Member" : "From";
+    const prefix = displayName ? `[${prefixTag} ${displayName}]\n` : "";
     const message =
       prefix !== "" && !raw.message.startsWith(prefix)
         ? `${prefix}${raw.message}`
@@ -1026,8 +1098,52 @@ export function withGuestCommandMessage(cmd: unknown, message: string): unknown 
 }
 
 /**
- * Returns true when `guest` is authorized to access `tabId` under its scope
- * (`"tab"` or `"project"`) and the session is eligible.
+ * Resolves the effective capabilities `guest` holds on `tabId`.
+ * Always returns `[]` when the session is missing, ineligible, private, chat, or dormant (unless `allowDormant`).
+ */
+export function effectiveTabCapabilities(
+  guest: NativeShareGuestAuth,
+  tabId: string,
+  resolveSession: GuestSessionResolver,
+  opts?: { allowDormant?: boolean },
+): readonly ShareCapability[] {
+  if (typeof tabId !== "string" || tabId.length === 0) return [];
+  const session = resolveSession(tabId);
+  if (session === null) return [];
+  if (!opts?.allowDormant && !session.live) return [];
+  if (
+    !session.owned ||
+    !session.local ||
+    session.private ||
+    session.chat ||
+    session.mode !== "rpc"
+  ) {
+    return [];
+  }
+
+  const scopeKind = guest.scopeKind ?? "tab";
+  if (scopeKind === "member") {
+    const scope = guest.memberScope;
+    if (!scope) return [];
+    if (Object.prototype.hasOwnProperty.call(scope.sessionOverrides, tabId)) {
+      return scope.sessionOverrides[tabId]!.capabilities;
+    }
+    if (!session.projectKey) return [];
+    return scope.projects[session.projectKey]?.capabilities ?? [];
+  }
+
+  if (scopeKind === "tab") {
+    if (tabId !== guest.tabId) return [];
+  } else {
+    if (!guest.projectKey || session.projectKey !== guest.projectKey) return [];
+  }
+
+  return guest.role === "participant" ? ["view", "participate"] : ["view"];
+}
+
+/**
+ * Returns true when `guest` is authorized to access (view) `tabId` under its scope
+ * (`"tab"`, `"project"`, or `"member"`) and the session is eligible.
  */
 export function guestCanAccessTab(
   guest: NativeShareGuestAuth,
@@ -1035,24 +1151,41 @@ export function guestCanAccessTab(
   resolveSession: GuestSessionResolver,
   opts?: { allowDormant?: boolean },
 ): boolean {
-  if (typeof tabId !== "string" || tabId.length === 0) return false;
-  const scopeKind = guest.scopeKind ?? "tab";
-  if (scopeKind === "tab") {
-    if (tabId !== guest.tabId) return false;
-  } else {
-    if (!guest.projectKey) return false;
+  return effectiveTabCapabilities(guest, tabId, resolveSession, opts).includes("view");
+}
+
+/**
+ * Returns true when `guest` is authorized to participate in `tabId` (and the
+ * session does not require ADR-0038 write-approval pinning).
+ */
+export function guestCanParticipateTab(
+  guest: NativeShareGuestAuth,
+  tabId: string,
+  resolveSession: GuestSessionResolver,
+  opts?: { allowDormant?: boolean },
+): boolean {
+  const caps = effectiveTabCapabilities(guest, tabId, resolveSession, opts);
+  if (!caps.includes("participate")) return false;
+  if (resolveSession(tabId)?.needsWriteApprovalPin === true) return false;
+  return true;
+}
+
+/**
+ * Browser-safe helper for UI components to read the effective `"viewer" | "participant"`
+ * role for any active tab from `guestSession`.
+ */
+export function effectiveGuestViewRole(
+  guestView: NativeShareGuestView | null | undefined,
+  tabId: string | null | undefined,
+): NativeShareRole {
+  if (!guestView) return "viewer";
+  if (guestView.scopeKind !== "member" || !guestView.memberAccess) {
+    return guestView.role;
   }
-  const session = resolveSession(tabId);
-  if (session === null) return false;
-  if (scopeKind === "project" && session.projectKey !== guest.projectKey) return false;
-  if (!opts?.allowDormant && !session.live) return false;
-  return (
-    session.owned &&
-    session.local &&
-    !session.private &&
-    !session.chat &&
-    session.mode === "rpc"
-  );
+  if (!tabId) return "viewer";
+  const sessionView = guestView.memberAccess.sessions[tabId];
+  if (!sessionView) return "viewer";
+  return sessionView.capabilities.includes("participate") ? "participant" : "viewer";
 }
 
 /**
@@ -1133,9 +1266,8 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
         const tabId = args[0];
         if (
           auth === null ||
-          auth.role !== "participant" ||
           typeof tabId !== "string" ||
-          !guestCanAccessTab(auth, tabId, resolveSession)
+          !effectiveTabCapabilities(auth, tabId, resolveSession).includes("participate")
         ) {
           throw new Error("Forbidden");
         }
@@ -1159,14 +1291,16 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
       notify[channel] = (...args) => {
         const auth = connectedGuest();
         const tabId = args[0];
-        if (
-          auth === null ||
-          typeof tabId !== "string" ||
-          !guestCanAccessTab(auth, tabId, resolveSession)
-        ) {
-          return;
-        }
-        const sanitized = sanitizeGuestRpcCommand(args[1], auth.role, auth.displayName);
+        if (auth === null || typeof tabId !== "string") return;
+        const caps = effectiveTabCapabilities(auth, tabId, resolveSession);
+        if (!caps.includes("view")) return;
+        const tabRole: NativeShareRole = caps.includes("participate") ? "participant" : "viewer";
+        const sanitized = sanitizeGuestRpcCommand(
+          args[1],
+          tabRole,
+          auth.displayName,
+          auth.principalKind,
+        );
         if (sanitized === null) return;
         if (
           GUEST_PARTICIPANT_RPC_TYPES.has(String(sanitized.type)) &&
@@ -1284,11 +1418,90 @@ function findGuestProjectGroup(
   return null;
 }
 
+function projectMemberProjects(
+  state: BackendState,
+  guest: NativeShareGuestAuth,
+): {
+  projects: ProjectGroup[];
+  memberAccess: MemberEffectiveAccessView;
+} {
+  const scope = guest.memberScope;
+  if (!scope) {
+    return { projects: [], memberAccess: { projects: [], sessions: {} } };
+  }
+
+  const allGroups: Array<{ group: ProjectGroup; instanceId: string | null }> = [];
+  for (const g of state.projects) {
+    allGroups.push({ group: g, instanceId: null });
+  }
+  for (const inst of state.remoteInstances) {
+    if (inst.status !== "joined") continue;
+    for (const g of inst.projects) {
+      allGroups.push({ group: g, instanceId: inst.id });
+    }
+  }
+
+  const projects: ProjectGroup[] = [];
+  const accessProjects: MemberEffectiveProjectView[] = [];
+  const accessSessions: Record<string, MemberEffectiveSessionView> = {};
+
+  for (const { group, instanceId } of allGroups) {
+    const projectKey = makeShareProjectKey(group.project.path, instanceId);
+    const projectGrant = scope.projects[projectKey];
+    const projectCaps: ShareCapability[] = projectGrant?.capabilities ?? [];
+
+    const visibleSessions: SessionSummary[] = [];
+    for (const session of group.sessions) {
+      if (!isProjectScopeEligibleSession(session)) continue;
+      const hasOverride = Object.prototype.hasOwnProperty.call(
+        scope.sessionOverrides,
+        session.tabId,
+      );
+      const override = hasOverride ? scope.sessionOverrides[session.tabId]! : null;
+      const effectiveCaps = override ? override.capabilities : projectCaps;
+      if (!effectiveCaps.includes("view")) continue;
+
+      visibleSessions.push(projectGuestSession(session));
+      accessSessions[session.tabId] = {
+        tabId: session.tabId,
+        capabilities: [...effectiveCaps],
+        restricted: override?.restricted ?? false,
+      };
+    }
+
+    const hasProjectView = projectCaps.includes("view");
+    if (!hasProjectView && visibleSessions.length === 0) continue;
+
+    projects.push({
+      project: projectGuestProject(group.project),
+      sessions: visibleSessions,
+    });
+    accessProjects.push({
+      projectName: group.project.name,
+      capabilities: [...projectCaps],
+    });
+  }
+
+  return {
+    projects,
+    memberAccess: {
+      projects: accessProjects,
+      sessions: accessSessions,
+    },
+  };
+}
+
 export function projectStateForGuest(
   state: BackendState,
   guest: NativeShareGuestAuth,
 ): BackendState {
-  const matched = findGuestProjectGroup(state, guest);
+  const isMember = (guest.scopeKind ?? "tab") === "member";
+  const memberProjection = isMember ? projectMemberProjects(state, guest) : null;
+  const matched = isMember ? null : findGuestProjectGroup(state, guest);
+  const guestView = toGuestView(guest);
+  if (memberProjection) {
+    guestView.memberAccess = memberProjection.memberAccess;
+  }
   // Strictly typed browser-safe BackendState: every required field is checked
   // at compile time without importing registry.ts's node:fs parsers, and every
   // script-executing or native-capability gate fails closed for guest browsers.
@@ -1379,11 +1592,13 @@ export function projectStateForGuest(
     fleetProjectRoots: [],
     fleetMachineTags: [],
     remoteVsCodeEnabled: false,
-    guestSession: toGuestView(guest),
+    guestSession: guestView,
     projects:
-      matched !== null
-        ? [{ project: projectGuestProject(matched.group.project), sessions: matched.sessions }]
-        : [],
+      memberProjection !== null
+        ? memberProjection.projects
+        : matched !== null
+          ? [{ project: projectGuestProject(matched.group.project), sessions: matched.sessions }]
+          : [],
     chats: [],
     ephemeralSessions: [],
     spawnGate: { model: null, advisorModel: null },

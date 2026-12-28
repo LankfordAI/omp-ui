@@ -98,6 +98,21 @@ import {
 import type { RpcFrame } from "./rpc/codec";
 import type { BrowserPaneInputEvent, BrowserPaneNavigate } from "./browser-pane";
 import {
+  isShareCapability,
+  type ShareCapability,
+  type ShareGrantsPatch,
+  type ShareGroupCreateInput,
+  type ShareGroupUpdateInput,
+  type SharePersonCreateInput,
+  type SharePersonIssueInviteOptions,
+  type SharePersonUpdateInput,
+  type ShareProjectGrant,
+  type ShareRolePreset,
+  type ShareSessionGrant,
+  type ShareSessionRestriction,
+  type ShareSessionRestrictionEntry,
+} from "./share-people";
+import {
   DEVICE_AVD_PATTERN,
   DEVICE_BINDING_ID_PATTERN,
   DEVICE_BUTTONS,
@@ -2298,6 +2313,290 @@ export const nativeShareCreateOptionsCodec: ArgCodec<NativeShareCreateOptions> =
         return fail(`${path}.maxUses`, "null or an integer between 1 and 1000");
       }
       out.maxUses = parsedMaxUses;
+    }
+    return out;
+  },
+};
+
+function decodeCapabilities(value: unknown, path: string): ShareCapability[] {
+  if (!Array.isArray(value)) return fail(path, "an array of ShareCapability");
+  const out: ShareCapability[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const item = value[i];
+    if (!isShareCapability(item)) return fail(`${path}[${i}]`, "a valid ShareCapability");
+    out.push(item);
+  }
+  return out;
+}
+
+function decodeProjectGrants(value: unknown, path: string): ShareProjectGrant[] {
+  if (!Array.isArray(value)) return fail(path, "an array of ShareProjectGrant");
+  return value.map((item, i) => {
+    const p = `${path}[${i}]`;
+    if (!isObject(item)) return fail(p, "a ShareProjectGrant object");
+    exactKeys(item, ["grantId", "projectCwd", "instanceId", "projectName", "capabilities"], p);
+    if (typeof item.grantId !== "string") return fail(`${p}.grantId`, "a string");
+    if (typeof item.projectCwd !== "string" || item.projectCwd.length === 0) {
+      return fail(`${p}.projectCwd`, "a non-empty string");
+    }
+    if (item.instanceId !== null && typeof item.instanceId !== "string") {
+      return fail(`${p}.instanceId`, "string or null");
+    }
+    if (item.projectName !== undefined && typeof item.projectName !== "string") {
+      return fail(`${p}.projectName`, "a string");
+    }
+    return {
+      grantId: item.grantId,
+      projectCwd: item.projectCwd,
+      instanceId: item.instanceId,
+      ...(item.projectName !== undefined ? { projectName: item.projectName } : {}),
+      capabilities: decodeCapabilities(item.capabilities, `${p}.capabilities`),
+    };
+  });
+}
+
+function decodeSessionGrants(value: unknown, path: string): ShareSessionGrant[] {
+  if (!Array.isArray(value)) return fail(path, "an array of ShareSessionGrant");
+  return value.map((item, i) => {
+    const p = `${path}[${i}]`;
+    if (!isObject(item)) return fail(p, "a ShareSessionGrant object");
+    exactKeys(item, ["grantId", "tabId", "capabilities"], p);
+    if (typeof item.grantId !== "string") return fail(`${p}.grantId`, "a string");
+    if (typeof item.tabId !== "string" || item.tabId.length === 0) {
+      return fail(`${p}.tabId`, "a non-empty string");
+    }
+    return {
+      grantId: item.grantId,
+      tabId: item.tabId,
+      capabilities: decodeCapabilities(item.capabilities, `${p}.capabilities`),
+    };
+  });
+}
+
+function decodeSessionRestrictions(value: unknown, path: string): ShareSessionRestrictionEntry[] {
+  if (!Array.isArray(value)) return fail(path, "an array of ShareSessionRestrictionEntry");
+  return value.map((item, i) => {
+    const p = `${path}[${i}]`;
+    if (!isObject(item)) return fail(p, "a ShareSessionRestrictionEntry object");
+    exactKeys(item, ["restrictionId", "tabId", "restriction"], p);
+    if (typeof item.restrictionId !== "string") return fail(`${p}.restrictionId`, "a string");
+    if (typeof item.tabId !== "string" || item.tabId.length === 0) {
+      return fail(`${p}.tabId`, "a non-empty string");
+    }
+    if (!isObject(item.restriction)) return fail(`${p}.restriction`, "a ShareSessionRestriction");
+    let restriction: ShareSessionRestriction;
+    if (item.restriction.kind === "deny") {
+      exactKeys(item.restriction, ["kind"], `${p}.restriction`);
+      restriction = { kind: "deny" };
+    } else if (item.restriction.kind === "cap") {
+      exactKeys(item.restriction, ["kind", "maxCapabilities"], `${p}.restriction`);
+      restriction = {
+        kind: "cap",
+        maxCapabilities: decodeCapabilities(
+          item.restriction.maxCapabilities,
+          `${p}.restriction.maxCapabilities`,
+        ),
+      };
+    } else {
+      return fail(`${p}.restriction.kind`, '"deny" | "cap"');
+    }
+    return {
+      restrictionId: item.restrictionId,
+      tabId: item.tabId,
+      restriction,
+    };
+  });
+}
+
+function decodeRolePreset(value: unknown, path: string): ShareRolePreset {
+  if (value === "viewer" || value === "collaborator" || value === "custom") return value;
+  return fail(path, '"viewer" | "collaborator" | "custom"');
+}
+
+export const shareGrantsPatchCodec: ArgCodec<ShareGrantsPatch> = {
+  expected: "a ShareGrantsPatch object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a ShareGrantsPatch object");
+    exactKeys(value, ["projectGrants", "sessionGrants", "sessionRestrictions"], path);
+    return {
+      projectGrants: decodeProjectGrants(value.projectGrants, `${path}.projectGrants`),
+      sessionGrants: decodeSessionGrants(value.sessionGrants, `${path}.sessionGrants`),
+      sessionRestrictions: decodeSessionRestrictions(
+        value.sessionRestrictions,
+        `${path}.sessionRestrictions`,
+      ),
+    };
+  },
+};
+
+export const sharePersonCreateInputCodec: ArgCodec<SharePersonCreateInput> = {
+  expected: "a SharePersonCreateInput object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a SharePersonCreateInput object");
+    exactKeys(
+      value,
+      [
+        "displayName",
+        "note",
+        "defaultPreset",
+        "expiresAtMs",
+        "groupIds",
+        "projectGrants",
+        "sessionGrants",
+        "sessionRestrictions",
+      ],
+      path,
+    );
+    if (typeof value.displayName !== "string" || value.displayName.trim().length === 0) {
+      return fail(`${path}.displayName`, "a non-empty string");
+    }
+    const out: SharePersonCreateInput = { displayName: value.displayName };
+    if (value.note !== undefined) {
+      if (typeof value.note !== "string") return fail(`${path}.note`, "a string");
+      out.note = value.note;
+    }
+    if (value.defaultPreset !== undefined) {
+      out.defaultPreset = decodeRolePreset(value.defaultPreset, `${path}.defaultPreset`);
+    }
+    if (value.expiresAtMs !== undefined) {
+      if (
+        value.expiresAtMs !== null &&
+        (typeof value.expiresAtMs !== "number" || !Number.isFinite(value.expiresAtMs) || value.expiresAtMs <= 0)
+      ) {
+        return fail(`${path}.expiresAtMs`, "positive number or null");
+      }
+      out.expiresAtMs = value.expiresAtMs;
+    }
+    if (value.groupIds !== undefined) {
+      if (!Array.isArray(value.groupIds) || !value.groupIds.every((g) => typeof g === "string")) {
+        return fail(`${path}.groupIds`, "string[]");
+      }
+      out.groupIds = value.groupIds;
+    }
+    if (value.projectGrants !== undefined) {
+      out.projectGrants = decodeProjectGrants(value.projectGrants, `${path}.projectGrants`);
+    }
+    if (value.sessionGrants !== undefined) {
+      out.sessionGrants = decodeSessionGrants(value.sessionGrants, `${path}.sessionGrants`);
+    }
+    if (value.sessionRestrictions !== undefined) {
+      out.sessionRestrictions = decodeSessionRestrictions(
+        value.sessionRestrictions,
+        `${path}.sessionRestrictions`,
+      );
+    }
+    return out;
+  },
+};
+
+export const sharePersonUpdateInputCodec: ArgCodec<SharePersonUpdateInput> = {
+  expected: "a SharePersonUpdateInput object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a SharePersonUpdateInput object");
+    exactKeys(value, ["displayName", "note", "defaultPreset", "expiresAtMs"], path);
+    const out: SharePersonUpdateInput = {};
+    if (value.displayName !== undefined) {
+      if (typeof value.displayName !== "string" || value.displayName.trim().length === 0) {
+        return fail(`${path}.displayName`, "a non-empty string");
+      }
+      out.displayName = value.displayName;
+    }
+    if (value.note !== undefined) {
+      if (typeof value.note !== "string") return fail(`${path}.note`, "a string");
+      out.note = value.note;
+    }
+    if (value.defaultPreset !== undefined) {
+      out.defaultPreset = decodeRolePreset(value.defaultPreset, `${path}.defaultPreset`);
+    }
+    if (value.expiresAtMs !== undefined) {
+      if (
+        value.expiresAtMs !== null &&
+        (typeof value.expiresAtMs !== "number" || !Number.isFinite(value.expiresAtMs) || value.expiresAtMs <= 0)
+      ) {
+        return fail(`${path}.expiresAtMs`, "positive number or null");
+      }
+      out.expiresAtMs = value.expiresAtMs;
+    }
+    return out;
+  },
+};
+
+export const sharePersonIssueInviteOptionsCodec: ArgCodec<SharePersonIssueInviteOptions> = {
+  expected: "a SharePersonIssueInviteOptions object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a SharePersonIssueInviteOptions object");
+    exactKeys(value, ["ttlMs", "requireApproval"], path);
+    const out: SharePersonIssueInviteOptions = {};
+    if (value.ttlMs !== undefined) {
+      if (typeof value.ttlMs !== "number" || !Number.isFinite(value.ttlMs) || value.ttlMs <= 0) {
+        return fail(`${path}.ttlMs`, "a positive number");
+      }
+      out.ttlMs = value.ttlMs;
+    }
+    if (value.requireApproval !== undefined) {
+      if (typeof value.requireApproval !== "boolean") {
+        return fail(`${path}.requireApproval`, "a boolean");
+      }
+      out.requireApproval = value.requireApproval;
+    }
+    return out;
+  },
+};
+
+export const shareGroupCreateInputCodec: ArgCodec<ShareGroupCreateInput> = {
+  expected: "a ShareGroupCreateInput object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a ShareGroupCreateInput object");
+    exactKeys(
+      value,
+      ["name", "description", "memberPersonIds", "projectGrants", "sessionGrants", "sessionRestrictions"],
+      path,
+    );
+    if (typeof value.name !== "string" || value.name.trim().length === 0) {
+      return fail(`${path}.name`, "a non-empty string");
+    }
+    const out: ShareGroupCreateInput = { name: value.name };
+    if (value.description !== undefined) {
+      if (typeof value.description !== "string") return fail(`${path}.description`, "a string");
+      out.description = value.description;
+    }
+    if (value.memberPersonIds !== undefined) {
+      if (!Array.isArray(value.memberPersonIds) || !value.memberPersonIds.every((id) => typeof id === "string")) {
+        return fail(`${path}.memberPersonIds`, "string[]");
+      }
+      out.memberPersonIds = value.memberPersonIds;
+    }
+    if (value.projectGrants !== undefined) {
+      out.projectGrants = decodeProjectGrants(value.projectGrants, `${path}.projectGrants`);
+    }
+    if (value.sessionGrants !== undefined) {
+      out.sessionGrants = decodeSessionGrants(value.sessionGrants, `${path}.sessionGrants`);
+    }
+    if (value.sessionRestrictions !== undefined) {
+      out.sessionRestrictions = decodeSessionRestrictions(
+        value.sessionRestrictions,
+        `${path}.sessionRestrictions`,
+      );
+    }
+    return out;
+  },
+};
+
+export const shareGroupUpdateInputCodec: ArgCodec<ShareGroupUpdateInput> = {
+  expected: "a ShareGroupUpdateInput object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a ShareGroupUpdateInput object");
+    exactKeys(value, ["name", "description"], path);
+    const out: ShareGroupUpdateInput = {};
+    if (value.name !== undefined) {
+      if (typeof value.name !== "string" || value.name.trim().length === 0) {
+        return fail(`${path}.name`, "a non-empty string");
+      }
+      out.name = value.name;
+    }
+    if (value.description !== undefined) {
+      if (typeof value.description !== "string") return fail(`${path}.description`, "a string");
+      out.description = value.description;
     }
     return out;
   },

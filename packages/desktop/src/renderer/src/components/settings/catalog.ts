@@ -11,6 +11,7 @@ export type SettingsDomainId =
   | "memory"
   | "features"
   | "network"
+  | "people"
   | "system";
 
 export type SettingsDomainGroup = "Core" | "Agent" | "Capabilities" | "System";
@@ -167,6 +168,19 @@ export const SETTINGS_DOMAINS: readonly SettingsDomainSpec[] = [
     projectSubTabs: [],
   },
   {
+    id: "people",
+    group: "System",
+    label: "People",
+    defaultGlobalSubTab: "members",
+    globalSubTabs: [
+      { id: "members", label: "People" },
+      { id: "groups", label: "Groups" },
+      { id: "temporary-links", label: "Temporary links" },
+    ],
+    defaultProjectSubTab: "access",
+    projectSubTabs: [{ id: "access", label: "People & access" }],
+  },
+  {
     id: "system",
     group: "System",
     label: "System & Privacy",
@@ -245,6 +259,8 @@ export function resolveGlobalSettingsRoute(page?: SettingsOpenInput): ResolvedGl
       return { domain: "network", subTab: "remote-instances", legacyPage: "remote-instances" };
     case "webhooks":
       return { domain: "network", subTab: "webhooks", legacyPage: "webhooks" };
+    case "people":
+      return { domain: "people", subTab: "members", legacyPage: "people" };
     case "updates":
     case "system":
       return { domain: "system", subTab: "updates", legacyPage: "updates" };
@@ -282,6 +298,8 @@ export function legacyPageForTarget(target: SettingsTarget): SettingsPage {
       if (target.subTab === "remote-instances") return "remote-instances";
       if (target.subTab === "webhooks") return "webhooks";
       return "remote";
+    case "people":
+      return "people";
     case "system":
       if (target.subTab === "advanced") return "advanced";
       if (target.focusKey === "about") return "about";

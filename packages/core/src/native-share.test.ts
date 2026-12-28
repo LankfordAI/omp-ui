@@ -95,10 +95,12 @@ describe("splitGuestPromptPrefix", () => {
   it("peels canonical [From <displayName>]\\n prefixes including brackets and multi-line bodies", () => {
     expect(splitGuestPromptPrefix("[From Test]\nCan you tell me a story?")).toEqual({
       sender: "Test",
+      principalKind: "guest",
       text: "Can you tell me a story?",
     });
     expect(splitGuestPromptPrefix("[From Alex [dev]]\nLine 1\nLine 2")).toEqual({
       sender: "Alex [dev]",
+      principalKind: "guest",
       text: "Line 1\nLine 2",
     });
   });

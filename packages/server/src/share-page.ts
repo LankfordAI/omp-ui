@@ -1,5 +1,13 @@
 import { escapeHtml } from "@omp-ui/core/html";
-import { NATIVE_SHARE_REDEEM_PATH } from "@omp-ui/core/native-share";
+import {
+  NATIVE_SHARE_INVITE_APPROVAL_PATH,
+  NATIVE_SHARE_INVITE_BEGIN_PATH,
+  NATIVE_SHARE_INVITE_PREVIEW_PATH,
+  NATIVE_SHARE_INVITE_REDEEM_PATH,
+  NATIVE_SHARE_REDEEM_PATH,
+  NATIVE_SHARE_SIGNIN_BEGIN_PATH,
+  NATIVE_SHARE_SIGNIN_FINISH_PATH,
+} from "@omp-ui/core/native-share";
 
 /** Serializes JSON safely for embedding inside an HTML `<script>` element. */
 function safeScriptJson(value: unknown): string {
@@ -199,6 +207,337 @@ export function sharePage(
     }).catch(function (e) {
       err.textContent = e && e.message ? e.message : "Could not join this session.";
       submit.disabled = false;
+    });
+  });
+})();
+</script>
+</body>
+</html>`;
+}
+
+/**
+ * Scanner-safe enrollment page for a named member invite.
+ * GET is read-only and never embeds the person's display name in HTML;
+ * the page reads `#secret` from the fragment, strips it from the URL,
+ * previews via `POST /share/invite/preview`, and enrolls a passkey (or
+ * falls back to a durable HttpOnly device token).
+ */
+export function memberEnrollmentPage(
+  info: {
+    inviteId: string;
+    hostLabel: string;
+    alreadySignedInAsHost?: boolean;
+  },
+  nonce: string,
+): string {
+  const host = escapeHtml(info.hostLabel);
+  const inviteId = safeScriptJson(info.inviteId);
+  const previewPath = safeScriptJson(NATIVE_SHARE_INVITE_PREVIEW_PATH);
+  const beginPath = safeScriptJson(NATIVE_SHARE_INVITE_BEGIN_PATH);
+  const redeemPath = safeScriptJson(NATIVE_SHARE_INVITE_REDEEM_PATH);
+  const approvalPath = safeScriptJson(NATIVE_SHARE_INVITE_APPROVAL_PATH);
+  const hostWarn = info.alreadySignedInAsHost
+    ? `<p class="warn">You are already signed in as the host on this browser. Enrolling here will use your member session on this browser.</p>`
+    : "";
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join ${host} — omp-ui</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { display:flex; align-items:center; justify-content:center; min-height:100dvh;
+         background:#0a0b0d; color:#c8d0da; font:14px/1.5 system-ui,sans-serif; padding:24px; }
+  .card { width:100%; max-width:25rem; }
+  h1 { font-size:18px; font-weight:600; color:#e6ebf2; margin-bottom:6px; }
+  p { font-size:13px; color:#8b95a3; margin-bottom:12px; }
+  .badge { display:inline-block; border:1px solid #2a3038; border-radius:999px;
+    padding:1px 8px; font-size:11px; color:#9cc2ff; margin-bottom:10px; }
+  .warn { color:#e0a458; font-size:12px; }
+  .err { color:#f06c6c; font-size:12px; min-height:18px; margin-top:8px; }
+  label { display:block; font-size:12px; color:#8b95a3; margin-bottom:4px; }
+  input { width:100%; background:#12151a; color:#e6ebf2; border:1px solid #2a3038;
+    border-radius:6px; padding:8px 10px; font-size:13px; margin-bottom:12px; }
+  button { width:100%; background:#23406e; color:#e6ebf2; border:1px solid #3862a3;
+    border-radius:6px; padding:9px 12px; font-size:13px; font-weight:500; cursor:pointer; }
+  button:disabled { opacity:0.5; cursor:default; }
+  .code { font:600 28px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace; letter-spacing:0.18em;
+    color:#e6ebf2; background:#12151a; border:1px solid #2a3038; border-radius:8px;
+    padding:14px; text-align:center; margin:12px 0; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="card">
+  <span class="badge">Member invite</span>
+  <h1 id="heading">Checking invite…</h1>
+  <p id="subtitle">Host: ${host}</p>
+  ${hostWarn}
+  <form id="enroll-form" class="hidden">
+    <label for="device-label">Device name</label>
+    <input id="device-label" type="text" maxlength="64" placeholder="e.g. Work laptop" autocomplete="off">
+    <button id="submit-btn" type="submit">Enroll this device</button>
+  </form>
+  <div id="pending-box" class="hidden" role="status">
+    <p>Waiting for the host to approve this device. Confirm this code with the host:</p>
+    <div id="verify-code" class="code"></div>
+    <p id="pending-status">Waiting for approval…</p>
+  </div>
+  <p id="err" class="err" role="alert"></p>
+</div>
+<script nonce="${escapeHtml(nonce)}">
+(function () {
+  var inviteId = ${inviteId};
+  var secret = window.location.hash ? window.location.hash.slice(1) : "";
+  if (window.location.hash && window.history && window.history.replaceState) {
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+  var heading = document.getElementById("heading");
+  var subtitle = document.getElementById("subtitle");
+  var form = document.getElementById("enroll-form");
+  var deviceInput = document.getElementById("device-label");
+  var submitBtn = document.getElementById("submit-btn");
+  var pendingBox = document.getElementById("pending-box");
+  var verifyCodeEl = document.getElementById("verify-code");
+  var pendingStatusEl = document.getElementById("pending-status");
+  var errEl = document.getElementById("err");
+
+  function b64uToBuf(str) {
+    var pad = "=".repeat((4 - (str.length % 4)) % 4);
+    var b64 = (str + pad).replace(/-/g, "+").replace(/_/g, "/");
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function bufToB64u(buf) {
+    var bytes = new Uint8Array(buf);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+  }
+
+  var previewData = null;
+  if (!secret) {
+    heading.textContent = "Invite link incomplete";
+    errEl.textContent = "This invite link is missing its secret fragment. Ask the host for the full link.";
+    return;
+  }
+
+  fetch(${previewPath}, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ inviteId: inviteId, secret: secret })
+  }).then(function (res) {
+    return res.json().then(function (body) {
+      if (!res.ok) throw new Error(body.error || "Invite unavailable.");
+      previewData = body;
+      heading.textContent = "Join as " + body.displayName;
+      subtitle.textContent = "Host: " + body.hostLabel + (body.passkeySupported ? " · Passkey supported" : " · Browser device token");
+      deviceInput.value = navigator.platform ? navigator.platform + " browser" : "Browser";
+      form.classList.remove("hidden");
+    });
+  }).catch(function (e) {
+    heading.textContent = "Invite unavailable";
+    errEl.textContent = e && e.message ? e.message : "Could not load invite.";
+  });
+
+  function pollApproval(requestId, pollSecret) {
+    var timer = setInterval(function () {
+      fetch(${approvalPath}, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId: requestId, pollSecret: pollSecret })
+      }).then(function (res) { return res.json(); })
+        .then(function (body) {
+          if (body.status === "approved") {
+            clearInterval(timer);
+            window.location.replace("/");
+          } else if (body.status === "denied" || body.status === "expired") {
+            clearInterval(timer);
+            pendingStatusEl.textContent = body.status === "denied" ? "Approval denied by host." : "Approval request expired.";
+          }
+        }).catch(function () {});
+    }, 2000);
+  }
+
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    errEl.textContent = "";
+    submitBtn.disabled = true;
+    var deviceLabel = (deviceInput.value || "").trim() || "Browser";
+
+    var enrollPromise = Promise.resolve(null);
+    if (previewData && previewData.passkeySupported && window.PublicKeyCredential && navigator.credentials) {
+      enrollPromise = fetch(${beginPath}, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteId: inviteId, secret: secret })
+      }).then(function (res) {
+        return res.json().then(function (opts) {
+          if (!res.ok) throw new Error(opts.error || "Could not start passkey enrollment.");
+          return navigator.credentials.create({
+            publicKey: {
+              challenge: b64uToBuf(opts.challenge),
+              rp: { name: opts.rpName, id: opts.rpId },
+              user: {
+                id: b64uToBuf(opts.userId),
+                name: opts.userName,
+                displayName: opts.userDisplayName
+              },
+              pubKeyCredParams: opts.pubKeyCredParams,
+              authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+              timeout: 60000,
+              attestation: "none"
+            }
+          }).then(function (cred) {
+            if (!cred || !cred.response) return null;
+            return {
+              challenge: opts.challenge,
+              clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+              attestationObject: bufToB64u(cred.response.attestationObject)
+            };
+          });
+        });
+      }).catch(function () {
+        // Fallback to durable device token if user cancels or platform authenticator unavailable
+        return null;
+      });
+    }
+
+    enrollPromise.then(function (webauthn) {
+      return fetch(${redeemPath}, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          inviteId: inviteId,
+          secret: secret,
+          deviceLabel: deviceLabel,
+          webauthn: webauthn
+        })
+      });
+    }).then(function (res) {
+      return res.json().then(function (body) {
+        if (res.status === 202 && body.status === "pending_approval") {
+          form.classList.add("hidden");
+          verifyCodeEl.textContent = body.verificationCode || "";
+          pendingBox.classList.remove("hidden");
+          pollApproval(body.requestId, body.pollSecret);
+          return;
+        }
+        if (!res.ok) throw new Error(body.error || "Could not complete enrollment.");
+        window.location.replace("/");
+      });
+    }).catch(function (e) {
+      errEl.textContent = e && e.message ? e.message : "Enrollment failed.";
+      submitBtn.disabled = false;
+    });
+  });
+})();
+</script>
+</body>
+</html>`;
+}
+
+/**
+ * Returning member passkey sign-in page (`GET /share/signin`).
+ */
+export function memberSignInPage(info: { hostLabel: string }, nonce: string): string {
+  const host = escapeHtml(info.hostLabel);
+  const beginPath = safeScriptJson(NATIVE_SHARE_SIGNIN_BEGIN_PATH);
+  const finishPath = safeScriptJson(NATIVE_SHARE_SIGNIN_FINISH_PATH);
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in — ${host}</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { display:flex; align-items:center; justify-content:center; min-height:100dvh;
+         background:#0a0b0d; color:#c8d0da; font:14px/1.5 system-ui,sans-serif; padding:24px; }
+  .card { width:100%; max-width:24rem; }
+  h1 { font-size:18px; font-weight:600; color:#e6ebf2; margin-bottom:8px; }
+  p { font-size:13px; color:#8b95a3; margin-bottom:14px; }
+  button { width:100%; background:#23406e; color:#e6ebf2; border:1px solid #3862a3;
+    border-radius:6px; padding:9px 12px; font-size:13px; font-weight:500; cursor:pointer; }
+  button:disabled { opacity:0.5; cursor:default; }
+  .err { color:#f06c6c; font-size:12px; min-height:18px; margin-top:8px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Sign in to ${host}</h1>
+  <p>Use your enrolled passkey to resume your member session.</p>
+  <button id="signin-btn" type="button">Sign in with passkey</button>
+  <p id="err" class="err" role="alert"></p>
+</div>
+<script nonce="${escapeHtml(nonce)}">
+(function () {
+  var btn = document.getElementById("signin-btn");
+  var errEl = document.getElementById("err");
+  function b64uToBuf(str) {
+    var pad = "=".repeat((4 - (str.length % 4)) % 4);
+    var b64 = (str + pad).replace(/-/g, "+").replace(/_/g, "/");
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function bufToB64u(buf) {
+    var bytes = new Uint8Array(buf);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+  }
+  btn.addEventListener("click", function () {
+    errEl.textContent = "";
+    btn.disabled = true;
+    fetch(${beginPath}, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    }).then(function (res) {
+      return res.json().then(function (opts) {
+        if (!res.ok) throw new Error(opts.error || "Passkey sign-in unavailable.");
+        return navigator.credentials.get({
+          publicKey: {
+            challenge: b64uToBuf(opts.challenge),
+            rpId: opts.rpId,
+            userVerification: "preferred",
+            timeout: 60000
+          }
+        }).then(function (cred) {
+          if (!cred || !cred.response) throw new Error("No passkey selected.");
+          return fetch(${finishPath}, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              challenge: opts.challenge,
+              credentialId: bufToB64u(cred.rawId),
+              clientDataJSON: bufToB64u(cred.response.clientDataJSON),
+              authenticatorData: bufToB64u(cred.response.authenticatorData),
+              signature: bufToB64u(cred.response.signature)
+            })
+          });
+        });
+      });
+    }).then(function (res) {
+      return res.json().then(function (body) {
+        if (!res.ok) throw new Error(body.error || "Sign-in failed.");
+        window.location.replace("/");
+      });
+    }).catch(function (e) {
+      errEl.textContent = e && e.message ? e.message : "Sign-in failed.";
+      btn.disabled = false;
     });
   });
 })();

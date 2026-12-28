@@ -1,7 +1,7 @@
-import { createElement, lazy, Suspense, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
-import type { NativeSharePresenceEntry } from "@omp-ui/core/native-share";
-import type { SessionSummary } from "@omp-ui/core/types";
+import { effectiveGuestViewRole, type NativeSharePresenceEntry } from "@omp-ui/core/native-share";
+import type { ProjectGroup } from "@omp-ui/core/types";
 import { backend } from "./backend";
 import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
@@ -47,7 +47,7 @@ const HINTS: [action: KeybindingActionId, what: string][] = [
 /** Stable fallback so the selector never hands App a fresh array before state lands. */
 const EMPTY_FLEET_TERMINALS: FleetTerminalRecord[] = [];
 const EMPTY_PRESENCE: NativeSharePresenceEntry[] = [];
-const EMPTY_SESSIONS: SessionSummary[] = [];
+const EMPTY_PROJECTS: ProjectGroup[] = [];
 
 /**
  * React.lazy that stops suspending once its chunk has loaded. A plain lazy
@@ -359,8 +359,13 @@ function guestRevokedMessage(reason: string): string {
 /** Chrome-minimal shell for a browser guest viewing one shared native session or project. */
 function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.getState>["state"]>["guestSession"] }) {
   const guestSession = guest!;
-  const isProjectScope = guestSession.scopeKind === "project";
-  const projectSessions = useStore((s) => s.state?.projects[0]?.sessions ?? EMPTY_SESSIONS);
+  const isMemberScope = guestSession.scopeKind === "member";
+  const isProjectScope = guestSession.scopeKind === "project" || isMemberScope;
+  const allProjects = useStore((s) => s.state?.projects ?? EMPTY_PROJECTS);
+  const projectSessions = useMemo(
+    () => allProjects.flatMap((g) => g.sessions),
+    [allProjects],
+  );
   const [selectedTabId, setSelectedTabId] = useState<string | null>(() => {
     if (!isProjectScope) return guestSession.tabId;
     const firstLive = projectSessions.find((s) => s.live === "live");
@@ -379,12 +384,13 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   }, [isProjectScope, guestSession.tabId, projectSessions, selectedTabId]);
 
   const activeTabId = isProjectScope ? selectedTabId : guestSession.tabId;
+  const effectiveRole = effectiveGuestViewRole(guestSession, activeTabId);
   const activeSession = useStore((s) =>
     activeTabId ? (s.state?.projects.flatMap((g) => g.sessions).find((row) => row.tabId === activeTabId) ?? null) : null,
   );
   const isHibernated = activeSession !== null && activeSession.live !== "live";
   const unpinnedWriteTab =
-    guestSession.role === "participant" &&
+    effectiveRole === "participant" &&
     activeSession !== null &&
     activeSession.live === "live" &&
     (activeSession.approvalMode === null || activeSession.approvalMode === "yolo");
@@ -396,15 +402,15 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
     activeTabId ? (s.rpc[activeTabId]?.approvalPrompt !== null && s.rpc[activeTabId]?.approvalPrompt !== undefined) : false,
   );
   const guestRevokedReason = useStore((s) => s.guestRevokedReason);
-  const prevRoleRef = useRef(guestSession.role);
+  const prevRoleRef = useRef(effectiveRole);
   const prevLiveRef = useRef<string | null>(activeSession?.live ?? null);
   const [roleNotice, setRoleNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (prevRoleRef.current !== guestSession.role) {
-      prevRoleRef.current = guestSession.role;
+    if (prevRoleRef.current !== effectiveRole) {
+      prevRoleRef.current = effectiveRole;
       setRoleNotice(
-        guestSession.role === "viewer"
+        effectiveRole === "viewer"
           ? "Your access changed to View-only."
           : "You can now collaborate in this session.",
       );
@@ -412,7 +418,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
       return () => window.clearTimeout(timer);
     }
     return undefined;
-  }, [guestSession.role]);
+  }, [effectiveRole]);
 
   // Automatically re-hydrate transcript when a hibernated session wakes up.
   useEffect(() => {
@@ -473,9 +479,14 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
         </span>
         <span className="text-xs text-ink-mid">{guestSession.hostLabel}</span>
         {guestRevokedReason === null && (
-          <Chip tone={guestSession.role === "viewer" ? "copper" : "signal"}>
-            {guestSession.role === "viewer" ? "View-only" : `Collaborating as ${guestSession.displayName}`}
-          </Chip>
+          <>
+            <Chip tone={guestSession.principalKind === "member" ? "signal" : "copper"}>
+              {guestSession.principalKind === "member" ? "Member" : "Guest"}
+            </Chip>
+            <Chip tone={effectiveRole === "viewer" ? "copper" : "signal"}>
+              {effectiveRole === "viewer" ? "View-only" : `Collaborating as ${guestSession.displayName}`}
+            </Chip>
+          </>
         )}
         {showLiveControls && (
           <div className="flex items-center gap-1.5">
@@ -615,7 +626,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                   View-only on this session — write-approval pinning is off on the host.
                 </p>
               )}
-              {guestSession.role === "participant" && pendingApproval && (
+              {effectiveRole === "participant" && pendingApproval && (
                 <p role="status" className="absolute top-10 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink-mid">
                   Waiting on the host to approve a tool action.
                 </p>

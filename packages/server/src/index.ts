@@ -61,17 +61,28 @@ import {
   type FleetPairRedeemResponse,
 } from "@omp-ui/core/fleet-peers";
 import { computeSpkiFingerprint } from "./tls";
-import { sharePage, shareStatusPage } from "./share-page";
+import { memberEnrollmentPage, memberSignInPage, sharePage, shareStatusPage } from "./share-page";
 import {
   authorizeGuestChannelTable,
   GUEST_ALLOWED_EVENTS,
   GUEST_CONTROL_NOTIFIES,
   GUEST_MAX_FRAME_BYTES,
   guestCanAccessTab,
+  MEMBER_SESSION_COOKIE_MAX_AGE_MS,
   NATIVE_SHARE_COOKIE,
+  NATIVE_SHARE_INVITE_APPROVAL_PATH,
+  NATIVE_SHARE_INVITE_BEGIN_PATH,
+  NATIVE_SHARE_INVITE_PATH_PREFIX,
+  NATIVE_SHARE_INVITE_PREVIEW_PATH,
+  NATIVE_SHARE_INVITE_REDEEM_PATH,
   NATIVE_SHARE_MAX_SOCKETS_PER_GUEST,
+  NATIVE_SHARE_MEMBER_COOKIE,
+  NATIVE_SHARE_MEMBER_TOKEN_PREFIX,
   NATIVE_SHARE_PATH_PREFIX,
   NATIVE_SHARE_REDEEM_PATH,
+  NATIVE_SHARE_SIGNIN_BEGIN_PATH,
+  NATIVE_SHARE_SIGNIN_FINISH_PATH,
+  NATIVE_SHARE_SIGNIN_PATH,
   NATIVE_SHARE_TOKEN_PREFIX,
   parseGuestDisplayName,
   projectGuestRpcFrame,
@@ -183,6 +194,86 @@ export interface NativeShareAuth {
   canConnectGuest?(guestId: string): boolean;
   onGuestConnected?(guestId: string): void;
   onGuestDisconnected?(guestId: string): void;
+  hostLabel?(): string;
+  lookupMemberInvite?(inviteId: string): { hostLabel: string } | null;
+  previewMemberInvite?(req: {
+    inviteId: string;
+    secret: string;
+    origin: string;
+  }):
+    | {
+        displayName: string;
+        hostLabel: string;
+        requireApproval: boolean;
+        passkeySupported: boolean;
+        accessSummary: string;
+      }
+    | { status: 400 | 401 | 403 | 404 | 410; error: string };
+  beginMemberWebAuthnEnroll?(req: {
+    inviteId: string;
+    secret: string;
+    origin: string;
+  }):
+    | {
+        challenge: string;
+        rpId: string;
+        rpName: string;
+        userId: string;
+        userName: string;
+        userDisplayName: string;
+        pubKeyCredParams: Array<{ type: "public-key"; alg: number }>;
+      }
+    | { status: 400 | 401 | 403 | 404 | 410; error: string };
+  redeemMemberInvite?(req: {
+    inviteId: string;
+    secret: string;
+    deviceLabel: string;
+    origin: string;
+    userAgent: string;
+    remoteAddress: string;
+    webauthn?: {
+      challenge: string;
+      clientDataJSON: string;
+      attestationObject: string;
+    } | null;
+  }):
+    | {
+        status: "active";
+        token: string;
+        maxAgeSeconds: number;
+        auth: NativeShareGuestAuth;
+      }
+    | {
+        status: "pending_approval";
+        requestId: string;
+        verificationCode: string;
+        pollSecret: string;
+      }
+    | { status: 400 | 401 | 403 | 404 | 409 | 410 | 429; error: string };
+  claimApprovedMemberDevice?(req: {
+    requestId: string;
+    pollSecret: string;
+  }):
+    | { status: "pending" }
+    | { status: "denied" }
+    | { status: "expired" }
+    | { status: "approved"; token: string; maxAgeSeconds: number; auth: NativeShareGuestAuth };
+  beginMemberPasskeySignIn?(req: { origin: string }):
+    | { challenge: string; rpId: string }
+    | { status: 400 | 403 | 404; error: string };
+  authenticateMemberPasskey?(req: {
+    challenge: string;
+    credentialId: string;
+    clientDataJSON: string;
+    authenticatorData: string;
+    signature: string;
+    origin: string;
+    userAgent: string;
+    remoteAddress: string;
+  }):
+    | { token: string; maxAgeSeconds: number; auth: NativeShareGuestAuth }
+    | { status: 400 | 401 | 403 | 404 | 410; error: string };
+  resolveMemberToken?(token: string): NativeShareGuestAuth | null;
 }
 
 /** Descriptor the server passes to `projectStateForGuest` (matches BackendState's used fields). */
@@ -258,6 +349,13 @@ export interface RemoteServerHandle {
   disconnectShare(shareId: string, reason?: string): void;
   /** Closes every guest WS (4001 unless `reason === "going-away"`). */
   disconnectAllGuests(reason?: string): void;
+  /** Closes every WS belonging to `personId` across all devices (4001 unless `reason === "going-away"`). */
+  disconnectMember(personId: string, reason?: string): void;
+  /** Recomputes live WS auth for every socket of `personId`, disconnecting revoked devices and pushing fresh state. */
+  refreshMemberAuth(
+    personId: string,
+    resolveForDevice: (deviceId: string) => NativeShareGuestAuth | null,
+  ): void;
   /** Updates live WS auth context for `guestId` and pushes a newly projected state frame. */
   refreshGuestRole(guestId: string, role: NativeShareRole): void;
   /** Clears `shareId` on live WS auth contexts for `guestId` and pushes a newly projected state frame. */
@@ -327,6 +425,12 @@ function guestCookieToken(header: string | undefined, nativeShare: NativeShareAu
   if (nativeShare === null || !nativeShare.enabled()) return null;
   const guest = namedCookie(header, NATIVE_SHARE_COOKIE);
   return guest !== null && guest.startsWith(NATIVE_SHARE_TOKEN_PREFIX) ? guest : null;
+}
+
+function memberCookieToken(header: string | undefined, nativeShare: NativeShareAuth | null): string | null {
+  if (nativeShare === null || !nativeShare.enabled()) return null;
+  const member = namedCookie(header, NATIVE_SHARE_MEMBER_COOKIE);
+  return member !== null && member.startsWith(NATIVE_SHARE_MEMBER_TOKEN_PREFIX) ? member : null;
 }
 
 function namedCookie(header: string | undefined, name: string): string | null {
@@ -455,6 +559,27 @@ function clearGuestCookieAttributes(
   return `${NATIVE_SHARE_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
 }
 
+function memberCookieAttributes(
+  token: string,
+  maxAgeSeconds: number,
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
+  const clamped = Math.max(60, Math.min(Math.floor(MEMBER_SESSION_COOKIE_MAX_AGE_MS / 1000), Math.floor(maxAgeSeconds)));
+  return `${NATIVE_SHARE_MEMBER_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${clamped}; HttpOnly; SameSite=Lax${secure}`;
+}
+
+function clearMemberCookieAttributes(
+  req: IncomingMessage,
+  tlsEnabled: boolean,
+  configuredPublicOrigin?: string | null,
+): string {
+  const secure = isHttpsRequest(req, tlsEnabled, configuredPublicOrigin) ? "; Secure" : "";
+  return `${NATIVE_SHARE_MEMBER_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
+}
+
 /** Non-HttpOnly guest probe cookie; matches TLS Secure posture. */
 function guestProbeCookieAttributes(
   active: boolean,
@@ -544,6 +669,8 @@ function presentedToken(
   }
   const cookie = cookieToken(req.headers.cookie);
   if (cookie !== null) return { value: cookie, from: "cookie" };
+  const member = memberCookieToken(req.headers.cookie, nativeShare);
+  if (member !== null) return { value: member, from: "cookie" };
   const guest = guestCookieToken(req.headers.cookie, nativeShare);
   if (guest !== null) return { value: guest, from: "cookie" };
   return { value: null, from: null };
@@ -665,6 +792,15 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     }
     const shared = acceptedCredentialDigest(value);
     if (shared !== null) return { kind: "shared", credentialDigest: shared };
+    if (
+      nativeShare !== null &&
+      nativeShare.enabled() &&
+      value !== null &&
+      value.startsWith(NATIVE_SHARE_MEMBER_TOKEN_PREFIX) &&
+      nativeShare.resolveMemberToken !== undefined
+    ) {
+      return nativeShare.resolveMemberToken(value);
+    }
     if (nativeShare !== null && nativeShare.enabled() && value !== null && value.startsWith(NATIVE_SHARE_TOKEN_PREFIX)) {
       if (nativeShare.resolveGuestTokenStatus !== undefined) {
         return nativeShare.resolveGuestTokenStatus(value)?.auth ?? null;
@@ -1233,10 +1369,364 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       handleFleetPairRedeem(req, res);
       return;
     }
+    const requestOrigin = (): string => {
+      const originHeader = singleHeader(req, "origin");
+      if (originHeader) return originHeader;
+      const scheme = isHttpsRequest(req, tlsEnabled, opts.publicOrigin?.() ?? null) ? "https" : "http";
+      const host = singleHeader(req, "host") ?? "127.0.0.1";
+      return `${scheme}://${host}`;
+    };
+
+    const handleMemberJsonPost = (
+      handler: (
+        body: Record<string, unknown>,
+        meta: { origin: string; userAgent: string; remoteAddress: string },
+        json: (status: number, payload: Record<string, unknown>, extraHeaders?: Record<string, string>) => void,
+      ) => void,
+    ): void => {
+      const json = (
+        status: number,
+        payload: Record<string, unknown>,
+        extraHeaders?: Record<string, string>,
+      ): void => {
+        const body = JSON.stringify(payload);
+        res.writeHead(status, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Content-Length": Buffer.byteLength(body),
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer",
+          "X-Content-Type-Options": "nosniff",
+          ...extraHeaders,
+        });
+        res.end(body);
+      };
+      if (req.method !== "POST") {
+        json(405, { error: "method not allowed" }, { Allow: "POST" });
+        return;
+      }
+      if (!nativeShare?.enabled()) {
+        json(404, { error: "Sharing is disabled" });
+        return;
+      }
+      if (req.headers.origin !== undefined || req.headers.referer !== undefined) {
+        if (!isSameOriginRequest(req, tlsEnabled, opts.publicOrigin?.() ?? null)) {
+          json(403, { error: "forbidden origin" });
+          return;
+        }
+      } else if (req.headers["sec-fetch-site"] === "cross-site") {
+        json(403, { error: "forbidden origin" });
+        return;
+      }
+      const contentType = singleHeader(req, "content-type") ?? "";
+      if (!contentType.toLowerCase().startsWith("application/json")) {
+        json(415, { error: "content-type must be application/json" });
+        return;
+      }
+      const ip = req.socket.remoteAddress ?? "?";
+      const retryAfter = shareRedeemThrottle.retryAfter(ip);
+      if (retryAfter > 0) {
+        json(429, { error: `Too many attempts. Try again in ${retryAfter}s.` }, { "Retry-After": String(retryAfter) });
+        return;
+      }
+      const declared = Number(req.headers["content-length"] ?? "0");
+      if (Number.isFinite(declared) && declared > MAX_LOGIN_BODY) {
+        res.once("finish", () => req.destroy());
+        json(413, { error: `body exceeds ${MAX_LOGIN_BODY} bytes` }, { Connection: "close" });
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let aborted = false;
+      req.on("data", (chunk: Buffer) => {
+        if (aborted) return;
+        size += chunk.length;
+        if (size > MAX_LOGIN_BODY) {
+          aborted = true;
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on("end", () => {
+        if (aborted) return;
+        let rawBody: unknown;
+        try {
+          rawBody = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        } catch {
+          json(400, { error: "invalid JSON body" });
+          return;
+        }
+        if (typeof rawBody !== "object" || rawBody === null || Array.isArray(rawBody)) {
+          json(400, { error: "invalid JSON body" });
+          return;
+        }
+        if (!checkRedeemBurst(ip)) {
+          json(429, { error: "Too many requests. Try again shortly." }, { "Retry-After": "60" });
+          return;
+        }
+        handler(
+          rawBody as Record<string, unknown>,
+          {
+            origin: requestOrigin(),
+            userAgent: singleHeader(req, "user-agent") ?? "",
+            remoteAddress: ip,
+          },
+          json,
+        );
+      });
+    };
+
     // Scanner-safe share surfaces (mounted before the owner auth check).
     if (nativeShare !== null && url.pathname.startsWith(NATIVE_SHARE_PATH_PREFIX)) {
       if (url.pathname === NATIVE_SHARE_REDEEM_PATH) {
         handleShareRedeem(req, res);
+        return;
+      }
+      if (url.pathname === NATIVE_SHARE_INVITE_PREVIEW_PATH) {
+        handleMemberJsonPost((body, meta, json) => {
+          if (!nativeShare.previewMemberInvite) {
+            json(404, { error: "Member invites unavailable" });
+            return;
+          }
+          const inviteId = typeof body.inviteId === "string" ? body.inviteId : "";
+          const secret = typeof body.secret === "string" ? body.secret : "";
+          if (!inviteId || !secret) {
+            json(400, { error: "invalid invite request" });
+            return;
+          }
+          const out = nativeShare.previewMemberInvite({ inviteId, secret, origin: meta.origin });
+          if ("status" in out) {
+            if (out.status === 401 || out.status === 403) shareRedeemThrottle.recordFailure(meta.remoteAddress);
+            json(out.status, { error: out.error });
+            return;
+          }
+          json(200, out);
+        });
+        return;
+      }
+      if (url.pathname === NATIVE_SHARE_INVITE_BEGIN_PATH) {
+        handleMemberJsonPost((body, meta, json) => {
+          if (!nativeShare.beginMemberWebAuthnEnroll) {
+            json(404, { error: "Passkey enrollment unavailable" });
+            return;
+          }
+          const inviteId = typeof body.inviteId === "string" ? body.inviteId : "";
+          const secret = typeof body.secret === "string" ? body.secret : "";
+          if (!inviteId || !secret) {
+            json(400, { error: "invalid invite request" });
+            return;
+          }
+          const out = nativeShare.beginMemberWebAuthnEnroll({ inviteId, secret, origin: meta.origin });
+          if ("status" in out) {
+            if (out.status === 401 || out.status === 403) shareRedeemThrottle.recordFailure(meta.remoteAddress);
+            json(out.status, { error: out.error });
+            return;
+          }
+          json(200, out);
+        });
+        return;
+      }
+      if (url.pathname === NATIVE_SHARE_INVITE_REDEEM_PATH) {
+        handleMemberJsonPost((body, meta, json) => {
+          if (!nativeShare.redeemMemberInvite) {
+            json(404, { error: "Member invites unavailable" });
+            return;
+          }
+          const inviteId = typeof body.inviteId === "string" ? body.inviteId : "";
+          const secret = typeof body.secret === "string" ? body.secret : "";
+          const deviceLabel = typeof body.deviceLabel === "string" ? body.deviceLabel.trim().slice(0, 64) : "Browser";
+          if (!inviteId || !secret) {
+            json(400, { error: "invalid invite request" });
+            return;
+          }
+          let webauthn: { challenge: string; clientDataJSON: string; attestationObject: string } | null = null;
+          if (body.webauthn && typeof body.webauthn === "object" && !Array.isArray(body.webauthn)) {
+            const w = body.webauthn as Record<string, unknown>;
+            if (
+              typeof w.challenge === "string" &&
+              typeof w.clientDataJSON === "string" &&
+              typeof w.attestationObject === "string"
+            ) {
+              webauthn = {
+                challenge: w.challenge,
+                clientDataJSON: w.clientDataJSON,
+                attestationObject: w.attestationObject,
+              };
+            }
+          }
+          const out = nativeShare.redeemMemberInvite({
+            inviteId,
+            secret,
+            deviceLabel: deviceLabel || "Browser",
+            origin: meta.origin,
+            userAgent: meta.userAgent,
+            remoteAddress: meta.remoteAddress,
+            webauthn,
+          });
+          if (out.status === "active") {
+            shareRedeemThrottle.clear(meta.remoteAddress);
+            res.setHeader(
+              "Set-Cookie",
+              memberCookieAttributes(out.token, out.maxAgeSeconds, req, tlsEnabled, opts.publicOrigin?.() ?? null),
+            );
+            json(200, { status: "active", guest: toGuestView(out.auth) });
+            return;
+          }
+          if (out.status === "pending_approval") {
+            shareRedeemThrottle.clear(meta.remoteAddress);
+            json(202, {
+              status: "pending_approval",
+              requestId: out.requestId,
+              verificationCode: out.verificationCode,
+              pollSecret: out.pollSecret,
+            });
+            return;
+          }
+          if (out.status === 401 || out.status === 403 || out.status === 429) {
+            shareRedeemThrottle.recordFailure(meta.remoteAddress);
+          }
+          json(out.status, { error: out.error });
+        });
+        return;
+      }
+      if (url.pathname === NATIVE_SHARE_INVITE_APPROVAL_PATH) {
+        handleMemberJsonPost((body, _meta, json) => {
+          if (!nativeShare.claimApprovedMemberDevice) {
+            json(404, { error: "Approval status unavailable" });
+            return;
+          }
+          const requestId = typeof body.requestId === "string" ? body.requestId : "";
+          const pollSecret = typeof body.pollSecret === "string" ? body.pollSecret : "";
+          if (!requestId || !pollSecret) {
+            json(400, { error: "invalid approval request" });
+            return;
+          }
+          const out = nativeShare.claimApprovedMemberDevice({ requestId, pollSecret });
+          if (out.status === "approved") {
+            res.setHeader(
+              "Set-Cookie",
+              memberCookieAttributes(out.token, out.maxAgeSeconds, req, tlsEnabled, opts.publicOrigin?.() ?? null),
+            );
+            json(200, { status: "approved", guest: toGuestView(out.auth) });
+            return;
+          }
+          json(200, { status: out.status });
+        });
+        return;
+      }
+      if (url.pathname === NATIVE_SHARE_SIGNIN_BEGIN_PATH) {
+        handleMemberJsonPost((_body, meta, json) => {
+          if (!nativeShare.beginMemberPasskeySignIn) {
+            json(404, { error: "Passkey sign-in unavailable" });
+            return;
+          }
+          const out = nativeShare.beginMemberPasskeySignIn({ origin: meta.origin });
+          if ("status" in out) {
+            json(out.status, { error: out.error });
+            return;
+          }
+          json(200, out);
+        });
+        return;
+      }
+      if (url.pathname === NATIVE_SHARE_SIGNIN_FINISH_PATH) {
+        handleMemberJsonPost((body, meta, json) => {
+          if (!nativeShare.authenticateMemberPasskey) {
+            json(404, { error: "Passkey sign-in unavailable" });
+            return;
+          }
+          const challenge = typeof body.challenge === "string" ? body.challenge : "";
+          const credentialId = typeof body.credentialId === "string" ? body.credentialId : "";
+          const clientDataJSON = typeof body.clientDataJSON === "string" ? body.clientDataJSON : "";
+          const authenticatorData = typeof body.authenticatorData === "string" ? body.authenticatorData : "";
+          const signature = typeof body.signature === "string" ? body.signature : "";
+          if (!challenge || !credentialId || !clientDataJSON || !authenticatorData || !signature) {
+            json(400, { error: "invalid passkey assertion" });
+            return;
+          }
+          const out = nativeShare.authenticateMemberPasskey({
+            challenge,
+            credentialId,
+            clientDataJSON,
+            authenticatorData,
+            signature,
+            origin: meta.origin,
+            userAgent: meta.userAgent,
+            remoteAddress: meta.remoteAddress,
+          });
+          if ("status" in out) {
+            if (out.status === 401 || out.status === 403) shareRedeemThrottle.recordFailure(meta.remoteAddress);
+            json(out.status, { error: out.error });
+            return;
+          }
+          shareRedeemThrottle.clear(meta.remoteAddress);
+          res.setHeader(
+            "Set-Cookie",
+            memberCookieAttributes(out.token, out.maxAgeSeconds, req, tlsEnabled, opts.publicOrigin?.() ?? null),
+          );
+          json(200, { guest: toGuestView(out.auth) });
+        });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === NATIVE_SHARE_SIGNIN_PATH) {
+        if (!nativeShare.enabled()) {
+          const html = shareStatusPage("unavailable");
+          res.writeHead(404, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Length": Buffer.byteLength(html),
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+          });
+          res.end(html);
+          return;
+        }
+        const nonce = randomBytes(16).toString("base64");
+        const html = memberSignInPage({ hostLabel: nativeShare.hostLabel?.() ?? "omp-ui" }, nonce);
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Length": Buffer.byteLength(html),
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
+        });
+        res.end(html);
+        return;
+      }
+      if (req.method === "GET" && url.pathname.startsWith(NATIVE_SHARE_INVITE_PATH_PREFIX)) {
+        const inviteId = url.pathname.slice(NATIVE_SHARE_INVITE_PATH_PREFIX.length);
+        const info =
+          nativeShare.enabled() && inviteId.length > 0 && !inviteId.includes("/")
+            ? (nativeShare.lookupMemberInvite?.(inviteId) ?? null)
+            : null;
+        if (!info) {
+          const html = shareStatusPage("unavailable");
+          res.writeHead(404, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Length": Buffer.byteLength(html),
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+          });
+          res.end(html);
+          return;
+        }
+        const nonce = randomBytes(16).toString("base64");
+        const ownerCookie = cookieToken(req.headers.cookie);
+        const alreadySignedInAsHost = ownerCookie !== null && credentialMatches(ownerCookie);
+        const html = memberEnrollmentPage({ inviteId, hostLabel: info.hostLabel, alreadySignedInAsHost }, nonce);
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Content-Length": Buffer.byteLength(html),
+          "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'`,
+        });
+        res.end(html);
         return;
       }
       if (req.method === "GET") {
@@ -1312,13 +1802,20 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       void serveStatic(res, url.pathname);
       return;
     }
-    const guestToken = guestCookieToken(req.headers.cookie, nativeShare);
-    const guestTokenValid =
-      guestToken !== null &&
+    const memberToken = memberCookieToken(req.headers.cookie, nativeShare);
+    const memberTokenValid =
+      memberToken !== null &&
       nativeShare !== null &&
-      (nativeShare.resolveGuestTokenStatus !== undefined
-        ? nativeShare.resolveGuestTokenStatus(guestToken) !== null
-        : nativeShare.resolveGuestToken(guestToken) !== null);
+      nativeShare.resolveMemberToken !== undefined &&
+      nativeShare.resolveMemberToken(memberToken) !== null;
+    const guestToken = memberTokenValid ? null : guestCookieToken(req.headers.cookie, nativeShare);
+    const guestTokenValid =
+      memberTokenValid ||
+      (guestToken !== null &&
+        nativeShare !== null &&
+        (nativeShare.resolveGuestTokenStatus !== undefined
+          ? nativeShare.resolveGuestTokenStatus(guestToken) !== null
+          : nativeShare.resolveGuestToken(guestToken) !== null));
     // A valid guest cookie (active or paused/hibernated) loads only the static
     // web bundle; it never satisfies credentialMatches, and every WS request is
     // still gated by resolveWsAuth + authorizeGuestChannelTable.
@@ -1353,6 +1850,12 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
       const cookies: string[] = [];
       if (url.pathname === "/healthz") {
         cookies.push(guestProbeCookieAttributes(false, req, tlsEnabled, pubOrigin));
+      }
+      if (
+        namedCookie(req.headers.cookie, NATIVE_SHARE_MEMBER_COOKIE) !== null &&
+        (url.pathname === "/healthz" || url.pathname === "/")
+      ) {
+        cookies.push(clearMemberCookieAttributes(req, tlsEnabled, pubOrigin));
       }
       if (
         namedCookie(req.headers.cookie, NATIVE_SHARE_COOKIE) !== null &&
@@ -1585,16 +2088,27 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
     // requires a valid pair key below.
     let { value, from } = presentedToken(req, url, true, nativeShare);
     if (resolveWsAuth(value, false) === null) {
-      const guest = guestCookieToken(req.headers.cookie, nativeShare);
-      const guestAllowed =
-        guest !== null &&
+      const member = memberCookieToken(req.headers.cookie, nativeShare);
+      if (
+        member !== null &&
         nativeShare !== null &&
-        (nativeShare.resolveGuestTokenStatus !== undefined
-          ? nativeShare.resolveGuestTokenStatus(guest) !== null
-          : nativeShare.resolveGuestToken(guest) !== null);
-      if (guestAllowed) {
-        value = guest;
+        nativeShare.resolveMemberToken !== undefined &&
+        nativeShare.resolveMemberToken(member) !== null
+      ) {
+        value = member;
         from = "cookie";
+      } else {
+        const guest = guestCookieToken(req.headers.cookie, nativeShare);
+        const guestAllowed =
+          guest !== null &&
+          nativeShare !== null &&
+          (nativeShare.resolveGuestTokenStatus !== undefined
+            ? nativeShare.resolveGuestTokenStatus(guest) !== null
+            : nativeShare.resolveGuestToken(guest) !== null);
+        if (guestAllowed) {
+          value = guest;
+          from = "cookie";
+        }
       }
     }
     const machine = !!opts.tls && from === "header" && req.headers["x-omp-agent-peer"] === "1";
@@ -1921,7 +2435,7 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
             guestStateTick = state;
             guestStateCache.clear();
           }
-          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}`;
+          const cacheKey = `${auth.guestId}\u0000${auth.shareId}\u0000${auth.tabId}\u0000${auth.displayName}\u0000${auth.role}\u0000${auth.hostLabel}\u0000${auth.authVersion ?? 0}`;
           let projected = guestStateCache.get(cacheKey);
           if (projected === undefined) {
             projected = JSON.stringify(makeServerEventFrame(channel, [projectStateForGuest(state, auth)]));
@@ -2024,6 +2538,70 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
         },
         disconnectAllGuests: (reason = "share-stopped") => {
           disconnectGuests(() => true, reason);
+        },
+        disconnectMember: (personId: string, reason = "member-revoked") => {
+          disconnectGuests((auth) => auth.personId === personId, reason);
+        },
+        refreshMemberAuth: (
+          personId: string,
+          resolveForDevice: (deviceId: string) => NativeShareGuestAuth | null,
+        ) => {
+          const updated: Array<{ ws: WebSocket; auth: NativeShareGuestAuth }> = [];
+          const toDisconnect: WebSocket[] = [];
+          for (const ws of wss.clients) {
+            const current = wsAuthContext.get(ws);
+            if (current?.kind !== "guest" || current.personId !== personId) continue;
+            const next = current.deviceId ? resolveForDevice(current.deviceId) : null;
+            if (next === null) {
+              toDisconnect.push(ws);
+              continue;
+            }
+            wsAuthContext.set(ws, next);
+            updated.push({ ws, auth: next });
+            // Tear down any pane subscriptions owned by this socket for tabs this member can no longer access.
+            if (nativeShare?.isEligibleSession) {
+              for (const pair of pairs.values()) {
+                if (pair.reliable !== ws) continue;
+                for (const [subKey, viewers] of [...pair.subscriptions.entries()]) {
+                  const pane = PANE_FRAME_CHANNELS.find((row) => subKey.startsWith(`${row.frame}\u0000`));
+                  if (!pane) continue;
+                  const tabId = subKey.slice(pane.frame.length + 1);
+                  if (!guestCanAccessTab(next, tabId, nativeShare.isEligibleSession)) {
+                    for (const clientId of viewers) {
+                      releaseUpstream(pane.subscribe, tabId, clientId);
+                    }
+                    pair.subscriptions.delete(subKey);
+                    pair.pending.delete(subKey);
+                    if (pair.inFlight?.key === subKey) pair.replayInFlight = false;
+                  }
+                }
+              }
+            }
+          }
+          for (const ws of toDisconnect) {
+            if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+              ws.close(REMOTE_CLOSE_REVOKED, "member-revoked");
+            }
+          }
+          guestStateCache.clear();
+          if (updated.length === 0) return;
+          const pushState = (latest: GuestStateProjector | null | undefined): void => {
+            if (!latest || typeof latest !== "object") return;
+            for (const { ws, auth } of updated) {
+              if (ws.readyState !== WebSocket.OPEN) continue;
+              const projected = JSON.stringify(
+                makeServerEventFrame("state:changed", [projectStateForGuest(latest, auth)]),
+              );
+              ws.send(projected);
+            }
+          };
+          if (guestStateTick !== null) {
+            pushState(guestStateTick as GuestStateProjector);
+          } else {
+            void Promise.resolve(table.request["state:get"]?.())
+              .then((s) => pushState(s as GuestStateProjector | null | undefined))
+              .catch(() => {});
+          }
         },
         refreshGuestRole: (guestId: string, role: NativeShareRole) => {
           updateGuestSocketAuth(guestId, { role });
