@@ -3627,6 +3627,11 @@ describe("lineage leaf identity adoption (#1806)", () => {
     await expect(request).resolves.toBeNull();
     rpc.frame({ type: "response", command: "get_messages", id, success: true, data: { messages: ["secret"] } });
     expect(sent.some(({ args }) => (args[1] as Core.RpcFrame)?.id === id)).toBe(false);
+
+    // Client-chosen IDs with the internal prefix are not swallowed.
+    const clientId = "omp-ui-internal-client-chosen";
+    rpc.frame({ type: "response", command: "prompt", id: clientId, success: true });
+    expect(sent.some(({ args }) => (args[1] as Core.RpcFrame)?.id === clientId)).toBe(true);
   });
 
   it("admits guarded feedback only to the observed session and strips owner provenance", async () => {

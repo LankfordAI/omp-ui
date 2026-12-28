@@ -4371,6 +4371,7 @@ export class SessionManager {
   /** Optional outbound frame transformer/observer registered by MainBackend (e.g. Native Multiplayer). */
   private outboundRpcTransform: ((tabId: string, frame: RpcFrame) => RpcFrame) | null = null;
   private readonly internalRpcWaiters = new Map<string, (frame: RpcFrame) => void>();
+  private readonly timedOutInternalRpcIds = new Set<string>();
 
   setOutboundRpcTransform(fn: ((tabId: string, frame: RpcFrame) => RpcFrame) | null): void {
     this.outboundRpcTransform = fn;
@@ -4387,6 +4388,11 @@ export class SessionManager {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.internalRpcWaiters.delete(id);
+        if (this.timedOutInternalRpcIds.size >= 256) {
+          const oldest = this.timedOutInternalRpcIds.values().next().value;
+          if (oldest !== undefined) this.timedOutInternalRpcIds.delete(oldest);
+        }
+        this.timedOutInternalRpcIds.add(id);
         resolve(null);
       }, timeoutMs);
       this.internalRpcWaiters.set(id, (reply) => {
@@ -4435,16 +4441,17 @@ export class SessionManager {
         void this.deps.broadcast();
       }
     }
-    if (
-      frame.type === "response" &&
-      typeof frame.id === "string" &&
-      frame.id.startsWith("omp-ui-internal-")
-    ) {
-      // Even a late reply after the waiter timed out is private to main.
+    if (frame.type === "response" && typeof frame.id === "string") {
       const waiter = this.internalRpcWaiters.get(frame.id);
-      this.internalRpcWaiters.delete(frame.id);
-      waiter?.(frame);
-      return;
+      if (waiter !== undefined) {
+        this.internalRpcWaiters.delete(frame.id);
+        waiter(frame);
+        return;
+      }
+      if (this.timedOutInternalRpcIds.delete(frame.id)) {
+        // Even a late reply after the waiter timed out is private to main.
+        return;
+      }
     }
     const before = this.pendingAnswer(tabId);
     const gateBefore = this.planGates.pending(tabId);
