@@ -267,6 +267,7 @@ export function contextOffset(text: string, context: SharedDocOpContext): number
     while (searchFrom <= text.length - prefix.length) {
       const found = text.indexOf(prefix, searchFrom);
       if (found === -1) break;
+      if (Math.abs(found - (context.offset - before.length)) > SHARED_DOC_CONTEXT_MAX) return null;
       matches += 1;
       if (matches > 1) return null;
       searchFrom = found + 1;

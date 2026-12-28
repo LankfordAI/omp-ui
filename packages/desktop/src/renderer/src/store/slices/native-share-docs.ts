@@ -385,7 +385,11 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       const entry = local.undoStack[local.undoStack.length - 1];
       if (!entry || !writableGrant(get, tabId, docId)) return;
       try {
-        await backend.sharedDocUndo(tabId, docId, entry.groupId, "undo");
+        const ack = await backend.sharedDocUndo(tabId, docId, entry.groupId, "undo");
+        if (ack.conflict) {
+          updateLocal(set, docId, get(), { conflict: { reason: ack.conflict.reason, message: ack.conflict.message } });
+          return;
+        }
         const current = get();
         const nextLocal = localFor(current, docId);
         updateLocal(set, docId, current, {
@@ -393,8 +397,8 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           redoStack: [...nextLocal.redoStack, entry],
         });
         await get().refreshSharedDoc(tabId, docId);
-      } catch {
-        // Revision changed on host; the next sync reconciles.
+      } catch (error) {
+        updateLocal(set, docId, get(), { conflict: { reason: "rejected", message: error instanceof Error ? error.message : String(error) } });
       }
     },
 
@@ -403,7 +407,11 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
       const entry = local.redoStack[local.redoStack.length - 1];
       if (!entry || !writableGrant(get, tabId, docId)) return;
       try {
-        await backend.sharedDocUndo(tabId, docId, entry.groupId, "redo");
+        const ack = await backend.sharedDocUndo(tabId, docId, entry.groupId, "redo");
+        if (ack.conflict) {
+          updateLocal(set, docId, get(), { conflict: { reason: ack.conflict.reason, message: ack.conflict.message } });
+          return;
+        }
         const current = get();
         const nextLocal = localFor(current, docId);
         updateLocal(set, docId, current, {
@@ -411,8 +419,8 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           undoStack: [...nextLocal.undoStack, entry],
         });
         await get().refreshSharedDoc(tabId, docId);
-      } catch {
-        // Revision changed on host; the next sync reconciles.
+      } catch (error) {
+        updateLocal(set, docId, get(), { conflict: { reason: "rejected", message: error instanceof Error ? error.message : String(error) } });
       }
     },
 

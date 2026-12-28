@@ -2393,7 +2393,10 @@ export function startRemoteServer(opts: RemoteServerOptions): Promise<RemoteServ
               const docId = frame.ch === CH.sharedDocSendToAgent
                 ? (frame.args[1] as { docId?: unknown } | undefined)?.docId
                 : frame.args[1];
-              const revision = value as { epoch?: unknown; revision?: unknown } | null;
+              const payload = value as { epoch?: unknown; revision?: unknown } | null;
+              const revision = payload !== null && typeof payload === "object" && frame.ch === CH.sharedDocSync
+                ? payload.revision as { epoch?: unknown; revision?: unknown } | null
+                : payload;
               if (!live || !isGuestSocketActive(live) || typeof tabId !== "string" ||
                   typeof docId !== "string" ||
                   !guestCanReceiveSharedDocEvent(live, tabId, docId) ||
