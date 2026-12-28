@@ -8,7 +8,7 @@ import { Button, Chip, ChoiceCapsule, CopyButton, Label, Modal } from "./ui";
 import { PairingQr } from "./PairingQr";
 
 /**
- * The Share-live dialog (issue #686): omp hosts the room from inside the
+ * The Multiplayer dialog (issue #686): omp hosts the room from inside the
  * tab's TUI; this surface reads the registry mirror and carries the two
  * generation-bound links (control and view-only). omp-ui never holds a room
  * key — the link's fragment is the key, so a link is secret material: this
@@ -82,13 +82,13 @@ function PTYShareLiveDialog({ tabId, titleId }: { tabId: string; titleId: string
     <Modal onClose={close} labelledBy={titleId} width="w-[34rem]">
       <div className="border-b border-line px-5 pb-4 pt-5">
         <h2 id={titleId} className="font-display text-xl font-semibold tracking-tight text-ink">
-          Share live
+          Multiplayer
         </h2>
         <p className="mt-0.5 text-xs text-ink-dim">
           {native
-            ? "Live sharing needs a terminal tab — omp's /collab lives in the TUI, and native sessions do not expose it."
+            ? "Multiplayer needs a terminal tab — omp's /collab lives in the TUI, and native sessions do not expose it."
             : sharing === null
-              ? "omp hosts a live room from this terminal; guests watch and steer as it runs."
+              ? "omp hosts a live Collab room from this terminal; guests watch and steer as it runs."
               : "This session is hosting a live Collab room."}
         </p>
       </div>

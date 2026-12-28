@@ -296,7 +296,7 @@ export function ProjectQuickOpen() {
       action("newExperiment", "New experiment…", () => openExperimentDialog(p, i));
     }
     if (state?.nativeSharingEnabled === true) {
-      action("shareProject", "Share project live…", () =>
+      action("shareProject", "Multiplayer — project…", () =>
         useStore.getState().openNativeProjectShareDialog(p, i),
       );
     }

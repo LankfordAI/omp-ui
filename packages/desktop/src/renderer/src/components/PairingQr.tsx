@@ -7,7 +7,7 @@ import { Label, Panel } from "./ui";
  * `browser` field remaps its entry and stubs `fs`, so `toString(..., {
  * type: "svg" })` is the one route that needs no polyfill in either the
  * renderer or the web bundle (extracted from the remote settings page for
- * the live-share dialog, issue #686).
+ * the Multiplayer dialog, issue #686).
  */
 export function PairingQr({ url, title, caption }: { url: string; title: string; caption: string }) {
   const [svg, setSvg] = useState("");

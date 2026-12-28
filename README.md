@@ -16,7 +16,7 @@ omp-ui runs on Linux and macOS, with a Windows preview. It can also serve itself
 - **Artifacts library.** Keep HTML documents and interactive OpenUI cards in a local library with a visual **Gallery**, cached preview thumbnails, a **Full-Canvas Viewer**, structured datasets, revision history, and on-demand or routine-driven refresh.
 - **Routines.** Schedule unattended background sessions per host (including headless `omp-ui-lite` members) with compiled per-tool allow/deny/ask policies, pre/post shell hooks, spend caps, wall-clock timeouts, per-project concurrency lanes, Artifact refresh bindings, and OS notifications.
 - **Worktree sessions & Session card.** Run isolated git worktrees per session with merge-back and PR-merge reclamation. Each native tab's session card shows the machine's load, the branch, changes, and live subagents, asks the agent to commit, and holds Todos, background jobs, Plans, `/btw` side questions, and Session details.
-- **Terminal tabs & live sharing.** Run omp's own TUI in an embedded WebGL terminal tab (switching between native and terminal mode resumes the same session), or share a running terminal tab live via Collab rooms.
+- **Terminal tabs & Multiplayer.** Run omp's own TUI in an embedded WebGL terminal tab (switching between native and terminal mode resumes the same session), or start Multiplayer on a running terminal tab via Collab rooms.
 - **Remote access, fleet, and headless Host Lite.** Turn on [remote access](docs/remote-access.md) to use the app from a browser or the Android client. Join other omp-ui desktops or [headless `omp-ui-lite` members](docs/remote-access.md#join-a-headless-member) as [remote instances](docs/remote-instances.md), dispatch sessions across machines, and expose scoped MCP or webhook endpoints.
 - **Themes & unified Settings.** Thirteen built-in themes (including **Charcoal** and **Graphite**), a unified searchable Settings modal with Global and Project scopes, a theme editor, VS Code theme import, GitHub theme repositories, and static image, animated SVG scene, or looping MP4/WebM video backdrops across desktop, web, and phone.
 - **Managed omp & ephemeral secrets.** In-app installation and updates for both omp-ui and its managed `omp` binary, OS-keychain provider credentials, and opt-in card-gated ephemeral session secrets (RAM-only until settle, never entering model context or transcripts).
@@ -56,7 +56,7 @@ The [user guide](docs/user-guide.md) covers the rest, including the shared brows
   </tr>
   <tr>
     <td><strong>Settings &amp; Appearance.</strong> Unified searchable Settings with Global/Project scopes and live theme samples for built-in and custom backdrop themes.</td>
-    <td><strong>Terminal tab.</strong> omp's own TUI in an embedded WebGL terminal with live sharing and session handoff back to native mode.</td>
+    <td><strong>Terminal tab.</strong> omp's own TUI in an embedded WebGL terminal with Multiplayer and session handoff back to native mode.</td>
   </tr>
 </table>
 

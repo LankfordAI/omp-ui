@@ -3096,7 +3096,7 @@ export const BACKEND_CHANNELS = {
     channel: "remote:setAdvertiseLan",
     ...request<[on: boolean], void>([bool()]),
   },
-  /** Sets or clears the optional Public share URL for Live Share links. Local only. */
+  /** Sets or clears the optional Public share URL for Multiplayer links. Local only. */
   setRemotePublicOrigin: {
     channel: "remote:setPublicOrigin",
     ...request<[origin: string], void>([str()]),

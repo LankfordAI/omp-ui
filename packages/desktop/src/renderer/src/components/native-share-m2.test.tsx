@@ -16,7 +16,7 @@ import { MentionPalette } from "./MentionPalette";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe("Native Live Share M2 renderer behaviors", () => {
+describe("Native Multiplayer M2 renderer behaviors", () => {
   const originalMatchMedia = window.matchMedia;
   let container: HTMLDivElement | null = null;
   let root: Root | null = null;

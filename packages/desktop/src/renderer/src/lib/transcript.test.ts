@@ -4116,7 +4116,7 @@ describe("reduceEventsBatch", () => {
     expect(reduceEvent(before, { type: "loop_updated", loop: null })).toBe(before);
   });
 
-  it("peels live-share guest [From <name>] prefix onto UserItem.guestSender in live and history paths", () => {
+  it("peels Multiplayer guest [From <name>] prefix onto UserItem.guestSender in live and history paths", () => {
     const live = reduceEvent([], {
       type: "message_start",
       message: {

@@ -541,20 +541,20 @@ function CommandPaletteModal({
           : `this omp has no anonymize — update omp to ${ANONYMIZE_MIN_OMP} or later`,
         run: () => void anonymizeSession(tab.tabId),
       });
-      // Live sharing (issue #686) is omp's /collab in the TUI; with the
+      // Multiplayer (issue #686) is omp's /collab in the TUI; with the
       // experimental flag on, native sessions share over @omp-ui/server instead.
       const nativeGate = nativeShareEligibility(useStore.getState(), tab.tabId);
       out.push({
         id: "session:share-live",
         group: "Session",
-        name: "Share live",
+        name: "Multiplayer",
         desc: tab.mode === "pty"
           ? `${title} — a live Collab room from this terminal`
           : nativeGate.kind === "ready"
             ? `${title} — share this native session in a browser`
             : nativeGate.kind !== "flag-off"
               ? `${title} — ${nativeShareUnavailableReason(nativeGate)}`
-              : `${title} — live sharing needs a terminal tab`,
+              : `${title} — Multiplayer needs a terminal tab`,
         run: () => openShareLive(tab.tabId),
       });
       // The session-pinned viewer (#379's door): live roster, session-local

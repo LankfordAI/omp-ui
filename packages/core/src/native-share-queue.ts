@@ -1,5 +1,5 @@
 /**
- * Pure, browser-safe per-tab queue ownership ledger for Native Live Share (#1919).
+ * Pure, browser-safe per-tab queue ownership ledger for Native Multiplayer (#1919).
  *
  * Tracks FIFO ownership of omp's `steering` and `followUp` queued wire strings so
  * participant guests can only edit/cancel/promote their own queued messages and

@@ -858,7 +858,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       // cue. The channel reaches this window only — remote web clients
       // never receive it.
       backend.onNotificationCue((cue) => playNotificationCue(cue));
-      // Live-share state (issue #686): the snapshot of every PTY tab as main
+      // Multiplayer state (issue #686): the snapshot of every PTY tab as main
       // last saw omp's registry. The channel is local-only — a remote web
       // renderer's bridge rejects it, and the silence is the truth there:
       // hosting lives on the host's machine.

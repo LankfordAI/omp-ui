@@ -375,7 +375,7 @@ export function CornerTools() {
                     pick(() => useStore.getState().openNativeProjectShareDialog(p, i))
                   }
                 >
-                  Share project live…
+                  Multiplayer — project…
                 </MenuItem>
               )}
               <MenuItem glyph={<IconTune className="size-3" />} onSelect={() => pick(() => openProjectSettings(p, i))}>

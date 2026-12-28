@@ -78,7 +78,7 @@ export const TerminalTab = memo(function TerminalTab({ tabId, active }: { tabId:
   const font = useFontFamily();
   const exitCode = useStore((s) => s.exited[tabId]);
   const resumeDead = useStore((s) => s.resumeDead);
-  // Live-share entry (issue #686): the corner shows the share button until a
+  // Multiplayer entry (issue #686): the corner shows the share button until a
   // room hosts, then CollabChip takes over the same slot.
   const shareLive = useStore((s) => s.openShareLive);
   const sharing = useStore((s) => s.collab[tabId]?.kind === "sharing");
@@ -409,10 +409,10 @@ export const TerminalTab = memo(function TerminalTab({ tabId, active }: { tabId:
               variant="outline"
               tone="neutral"
               className="bg-surface/90 backdrop-glass max-[899px]:h-11 max-[899px]:px-3"
-              title="Host a live Collab room from this terminal session"
+              title="Start Multiplayer from this terminal session"
               onClick={() => shareLive(tabId)}
             >
-              Share live
+              Multiplayer
             </Button>
           )
         )}

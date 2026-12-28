@@ -205,9 +205,10 @@ describe("ShareLiveDialog native share routing", () => {
       nativeShareDialogTab: TAB,
     });
     await render();
-    expect(text()).toContain("Share live session");
+    expect(text()).toContain("Multiplayer");
     expect(text()).toContain("View-only");
-    expect(text()).not.toContain("Live sharing needs a terminal tab");
+    expect(text()).not.toContain("Multiplayer needs a terminal tab");
+    expect(text()).not.toContain("needs a terminal tab");
   });
 
   it("explains the Remote access prerequisite when the flag is on but the server is stopped", async () => {
@@ -217,7 +218,7 @@ describe("ShareLiveDialog native share routing", () => {
       nativeShares: [],
     });
     await render();
-    expect(text()).toContain("Share live session");
+    expect(text()).toContain("Multiplayer");
     expect(text()).toContain("Remote access is off");
     expect(text()).toContain("Open Remote access settings");
     const closeButton = [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Close")!;
@@ -242,8 +243,9 @@ describe("ShareLiveDialog native share routing", () => {
       nativeShares: [],
     });
     await render();
-    expect(text()).toContain("Share live session");
-    expect(text()).not.toContain("Live sharing needs a terminal tab");
+    expect(text()).toContain("Multiplayer");
+    expect(text()).not.toContain("Multiplayer needs a terminal tab");
+    expect(text()).not.toContain("needs a terminal tab");
     expect(text()).toContain("non-private");
   });
 

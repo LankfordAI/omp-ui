@@ -1537,13 +1537,13 @@ function TitleMenu({
                     <MenuItem
                       title={
                         nativeShareEligibilityKind === "flag-off"
-                          ? "Open the live Collab room dialog — hosting needs a terminal tab; native sessions do not expose omp's /collab"
+                          ? "Open Multiplayer — hosting needs a terminal tab; native sessions do not expose omp's /collab"
                           : nativeShareUnavailableReason({ kind: nativeShareEligibilityKind }) ??
                             "Share this native session with coworkers in any browser over Remote access"
                       }
                       onSelect={act(() => openShareLive(tabId))}
                     >
-                      Share live
+                      Multiplayer
                     </MenuItem>
                     {/* The needs-omp reason also renders as a second line, so it
                         reads without hovering (#834). */}

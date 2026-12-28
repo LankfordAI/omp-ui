@@ -85,7 +85,7 @@ export interface UserItem {
   kind: "user";
   id: string;
   text: string;
-  /** Display name of the live-share guest who sent this prompt (`[From <name>]\n` wire prefix). */
+  /** Display name of the Multiplayer guest who sent this prompt (`[From <name>]\n` wire prefix). */
   guestSender?: string;
   /** Present when an unread `<chat>` digest was prepended to this prompt. */
   chatDigest?: { count: number; body: string };
