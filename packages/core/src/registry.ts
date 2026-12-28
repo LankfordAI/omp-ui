@@ -10,6 +10,8 @@ import { parseSessionMoveRef } from "./session-handoff";
 import { parseVaultRegistry } from "./vault-registry";
 import { isKnowledgeHome } from "./vault-shared";
 import { isHeldPrompt } from "./held-prompt";
+import { MAX_SHARE_LAUNCH_COST_USD } from "./share-people";
+import type { SharedLaunchActor, SharedLaunchRecord } from "./types";
 import { isScheduledPrompt } from "./scheduled-prompt";
 import {
   ROUTINE_COST_MAX_USD,
@@ -1244,6 +1246,52 @@ export function booleanMapEquals(
   return mapEquals(a, b);
 }
 
+function parseSharedLaunchActor(raw: unknown): SharedLaunchActor | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.name !== "string" || r.name.trim().length === 0 || r.name.length > 64) return null;
+  if (r.principalKind !== "guest" && r.principalKind !== "member") return null;
+  if (typeof r.principalId !== "string" || r.principalId.length === 0 || r.principalId.length > 128) {
+    return null;
+  }
+  if (typeof r.at !== "string" || Number.isNaN(Date.parse(r.at))) return null;
+  return {
+    name: r.name.trim(),
+    principalKind: r.principalKind,
+    principalId: r.principalId,
+    at: r.at,
+  };
+}
+
+function parseSharedLaunchRecord(raw: unknown): SharedLaunchRecord | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const startedBy = r.startedBy === null || r.startedBy === undefined ? null : parseSharedLaunchActor(r.startedBy);
+  const lastResumedBy =
+    r.lastResumedBy === null || r.lastResumedBy === undefined ? null : parseSharedLaunchActor(r.lastResumedBy);
+  if (startedBy === null && lastResumedBy === null) return null;
+  const maxCostUsd =
+    typeof r.maxCostUsd === "number" &&
+    Number.isFinite(r.maxCostUsd) &&
+    r.maxCostUsd > 0 &&
+    r.maxCostUsd <= MAX_SHARE_LAUNCH_COST_USD
+      ? r.maxCostUsd
+      : null;
+  const warnCostUsd =
+    typeof r.warnCostUsd === "number" &&
+    Number.isFinite(r.warnCostUsd) &&
+    r.warnCostUsd > 0 &&
+    r.warnCostUsd <= MAX_SHARE_LAUNCH_COST_USD
+      ? r.warnCostUsd
+      : null;
+  return {
+    startedBy,
+    lastResumedBy,
+    maxCostUsd,
+    warnCostUsd,
+  };
+}
+
 function parseRegistryData(raw: unknown): RegistryData | null {
   if (raw === null || typeof raw !== "object") return null;
   if (!("schemaVersion" in raw) || raw.schemaVersion !== 1) return null;
@@ -1330,6 +1378,7 @@ function parseRegistryData(raw: unknown): RegistryData | null {
         // to null so the record survives.
         movedTo: parseSessionMoveRef(s.movedTo),
         movedFrom: parseSessionMoveRef(s.movedFrom),
+        sharedLaunch: parseSharedLaunchRecord(s.sharedLaunch),
         // Never a validity gate (the councilRoster rule): a malformed held prompt
         // (issue #986) normalizes to null so the session always survives.
         heldPrompt: isHeldPrompt(s.heldPrompt) ? s.heldPrompt : null,

@@ -497,3 +497,97 @@ describe("parseFleetInteractiveSpawnRequest", () => {
     expect(() => parseFleetInteractiveSpawnRequest({ ...base, extraField: 1 })).toThrow(/unknown field extraField/);
   });
 });
+
+describe("parseSpawnRequest sharedLaunch and sharedResume (#1932)", () => {
+  const actor = {
+    name: "Alex",
+    principalKind: "member" as const,
+    principalId: "per_alex",
+    at: "2026-12-27T00:00:00.000Z",
+  };
+
+  it("accepts valid sharedLaunch on rpc-ui and rejects yolo/private/pty", () => {
+    const ok = parseSpawnRequest({
+      origin: "new",
+      projectCwd: "/repo/a",
+      mode: "rpc-ui",
+      advisor: false,
+      cols: 80,
+      rows: 24,
+      worktree: null,
+      sharedLaunch: {
+        startedBy: actor,
+        approvalMode: "write",
+        maxCostUsd: 5,
+        warnCostUsd: 4,
+      },
+    });
+    expect(ok.origin === "new" && !("chat" in ok) && ok.mode === "rpc-ui" && ok.sharedLaunch?.approvalMode).toBe("write");
+
+    expect(() =>
+      parseSpawnRequest({
+        origin: "new",
+        projectCwd: "/repo/a",
+        mode: "rpc-ui",
+        advisor: false,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+        sharedLaunch: { startedBy: actor, approvalMode: "yolo", maxCostUsd: null, warnCostUsd: null },
+      }),
+    ).toThrow(/approvalMode/);
+
+    expect(() =>
+      parseSpawnRequest({
+        origin: "new",
+        projectCwd: "/repo/a",
+        mode: "rpc-ui",
+        advisor: false,
+        cols: 80,
+        rows: 24,
+        worktree: null,
+        private: true,
+        sharedLaunch: { startedBy: actor, approvalMode: "write", maxCostUsd: null, warnCostUsd: null },
+      }),
+    ).toThrow(/private/);
+  });
+
+  it("accepts valid sharedResume on rpc-ui and rejects yolo and pty", () => {
+    const ok = parseSpawnRequest({
+      origin: "resume",
+      resumeTabId: "tab-1",
+      mode: "rpc-ui",
+      cols: 80,
+      rows: 24,
+      sharedResume: {
+        resumedBy: actor,
+        approvalFloor: "write",
+        maxCostUsd: 5,
+        warnCostUsd: 4,
+      },
+    });
+    expect(ok.origin === "resume" && ok.sharedResume?.approvalFloor).toBe("write");
+
+    expect(() =>
+      parseSpawnRequest({
+        origin: "resume",
+        resumeTabId: "tab-1",
+        mode: "rpc-ui",
+        cols: 80,
+        rows: 24,
+        sharedResume: { resumedBy: actor, approvalFloor: "yolo", maxCostUsd: null, warnCostUsd: null },
+      }),
+    ).toThrow(/approvalFloor/);
+
+    expect(() =>
+      parseSpawnRequest({
+        origin: "resume",
+        resumeTabId: "tab-1",
+        mode: "pty",
+        cols: 80,
+        rows: 24,
+        sharedResume: { resumedBy: actor, approvalFloor: "write", maxCostUsd: null, warnCostUsd: null },
+      }),
+    ).toThrow(/pty/);
+  });
+});

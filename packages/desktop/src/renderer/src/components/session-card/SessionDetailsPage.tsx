@@ -550,6 +550,7 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
   const queueChip = queueChipView(status === "running", session?.queuedMessageCount ?? 0);
   const contextUsage = session?.contextUsage ?? stats?.contextUsage ?? null;
   const extendedContext = session?.extendedContextEnabled === true;
+  const sharedLaunch = useStore((s) => findRecord(s.state, tabId)?.sharedLaunch ?? null);
   const computerActive = session?.computerActive === true;
   const compacting = useStore((s) => s.rpc[tabId]?.compacting !== undefined);
   const compactSession = useStore((s) => s.compactSession);
@@ -861,6 +862,27 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
               {computerActive && (
                 <Row label="Computer">
                   <Chip tone="signal">Active</Chip>
+                </Row>
+              )}
+              {sharedLaunch?.startedBy && (
+                <Row label="Started by">
+                  <span className="text-sm text-ink-mid">
+                    {sharedLaunch.startedBy.name}
+                    {sharedLaunch.startedBy.principalKind === "guest" ? " (guest)" : ""}
+                  </span>
+                </Row>
+              )}
+              {sharedLaunch?.lastResumedBy && (
+                <Row label="Last resumed by">
+                  <span className="text-sm text-ink-mid">
+                    {sharedLaunch.lastResumedBy.name}
+                    {sharedLaunch.lastResumedBy.principalKind === "guest" ? " (guest)" : ""}
+                  </span>
+                </Row>
+              )}
+              {sharedLaunch?.maxCostUsd != null && (
+                <Row label="Spend cap">
+                  <Num>{formatCost(sharedLaunch.maxCostUsd)}</Num>
                 </Row>
               )}
               <Row label="id">

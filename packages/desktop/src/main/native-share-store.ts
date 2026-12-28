@@ -17,11 +17,13 @@ import {
 import {
   isShareCapability,
   normalizeShareCapabilities,
+  normalizeShareLaunchPolicy,
   normalizeShareSessionRestriction,
   type MemberCredentialType,
   type ShareCapability,
   type SharePersonStatus,
   type ShareProjectGrant,
+  type ShareProjectLaunchPolicy,
   type ShareRolePreset,
   type ShareSessionGrant,
   type ShareSessionRestriction,
@@ -43,6 +45,9 @@ export interface PersistedNativeShareLink {
   usesCount: number;
   createdAtMs: number;
   expiresAtMs: number;
+  allowStartSession?: boolean;
+  allowResumeSession?: boolean;
+  launchPolicy?: ShareProjectLaunchPolicy;
 }
 
 export interface PersistedNativeShareGuest {
@@ -60,6 +65,9 @@ export interface PersistedNativeShareGuest {
   tokenHashHex: string;
   joinedAtMs: number;
   expiresAtMs: number;
+  allowStartSession?: boolean;
+  allowResumeSession?: boolean;
+  launchPolicy?: ShareProjectLaunchPolicy;
 }
 
 export interface PersistedMemberInvite {
@@ -191,6 +199,13 @@ function parsePersistedLink(raw: unknown, nowMs: number): PersistedNativeShareLi
     usesCount: r.usesCount,
     createdAtMs: r.createdAtMs,
     expiresAtMs: r.expiresAtMs,
+    ...(scopeKind === "project" && r.allowStartSession === true ? { allowStartSession: true } : {}),
+    ...(scopeKind === "project" && r.allowResumeSession === true
+      ? { allowResumeSession: true }
+      : {}),
+    ...(scopeKind === "project" && r.launchPolicy && typeof r.launchPolicy === "object"
+      ? { launchPolicy: normalizeShareLaunchPolicy(r.launchPolicy as Partial<ShareProjectLaunchPolicy>) }
+      : {}),
   };
 }
 
@@ -240,6 +255,13 @@ function parsePersistedGuest(raw: unknown, nowMs: number): PersistedNativeShareG
     tokenHashHex: r.tokenHashHex,
     joinedAtMs: r.joinedAtMs,
     expiresAtMs: r.expiresAtMs,
+    ...(scopeKind === "project" && r.allowStartSession === true ? { allowStartSession: true } : {}),
+    ...(scopeKind === "project" && r.allowResumeSession === true
+      ? { allowResumeSession: true }
+      : {}),
+    ...(scopeKind === "project" && r.launchPolicy && typeof r.launchPolicy === "object"
+      ? { launchPolicy: normalizeShareLaunchPolicy(r.launchPolicy as Partial<ShareProjectLaunchPolicy>) }
+      : {}),
   };
 }
 
@@ -278,6 +300,9 @@ function parsePersistedProjectGrants(raw: unknown): ShareProjectGrant[] {
       instanceId,
       ...(projectName !== undefined ? { projectName } : {}),
       capabilities: caps,
+      ...(r.launchPolicy && typeof r.launchPolicy === "object"
+        ? { launchPolicy: normalizeShareLaunchPolicy(r.launchPolicy as Partial<ShareProjectLaunchPolicy>) }
+        : {}),
     });
   }
   return out;

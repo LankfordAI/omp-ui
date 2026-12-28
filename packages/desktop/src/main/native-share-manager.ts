@@ -47,10 +47,13 @@ import {
   type NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
 import {
+  DEFAULT_SHARE_PROJECT_LAUNCH_POLICY,
   normalizeShareCapabilities,
+  normalizeShareLaunchPolicy,
   normalizeShareSessionRestriction,
   resolvePersonEffectiveAccess,
   type MemberCredentialType,
+  type ShareProjectLaunchPolicy,
   type MemberServerGrantSnapshot,
   type ShareAccessCatalog,
   type ShareGrantsPatch,
@@ -80,7 +83,7 @@ import {
   writeGuestUpload,
   type GuestUploadDiskEntry,
 } from "@omp-ui/core";
-import type { RemoteState } from "@omp-ui/core/types";
+import type { RemoteState, SharedLaunchActor } from "@omp-ui/core/types";
 import type {
   NativeShareGuestTokenStatus,
   NativeShareLookupInfo,
@@ -173,6 +176,9 @@ interface GuestRecord {
   connected: boolean;
   joinedAtMs: number;
   expiresAtMs: number;
+  allowStartSession?: boolean;
+  allowResumeSession?: boolean;
+  launchPolicy?: ShareProjectLaunchPolicy;
 }
 
 interface LinkRecord {
@@ -189,6 +195,9 @@ interface LinkRecord {
   usesCount: number;
   createdAtMs: number;
   expiresAtMs: number;
+  allowStartSession?: boolean;
+  allowResumeSession?: boolean;
+  launchPolicy?: ShareProjectLaunchPolicy;
 }
 
 export interface NativeShareProjectInfo {
@@ -197,7 +206,25 @@ export interface NativeShareProjectInfo {
   projectName: string;
   /** Currently live eligible tabIds in this project (for ADR-0038 write pinning). */
   liveEligibleTabIds: string[];
+  hostLabel?: string;
+  hostStatus?: "online" | "offline";
 }
+
+export type CollaboratorLaunchAuthResult =
+  | {
+      ok: true;
+      projectCwd: string;
+      instanceId: string | null;
+      projectKey: string;
+      projectName: string;
+      launchPolicy: ShareProjectLaunchPolicy;
+      actor: SharedLaunchActor;
+    }
+  | {
+      ok: false;
+      code: "revoked" | "forbidden" | "not_found" | "ineligible";
+      message: string;
+    };
 
 export interface NativeShareManagerDeps {
   enabled(): boolean;
@@ -361,6 +388,9 @@ export class NativeShareManager {
         usesCount: l.usesCount,
         createdAtMs: l.createdAtMs,
         expiresAtMs: l.expiresAtMs,
+        ...(l.allowStartSession === true ? { allowStartSession: true } : {}),
+        ...(l.allowResumeSession === true ? { allowResumeSession: true } : {}),
+        ...(l.launchPolicy !== undefined ? { launchPolicy: normalizeShareLaunchPolicy(l.launchPolicy) } : {}),
       });
     }
     for (const g of loaded.guests) {
@@ -381,6 +411,9 @@ export class NativeShareManager {
         connected: false,
         joinedAtMs: g.joinedAtMs,
         expiresAtMs: g.expiresAtMs,
+        ...(g.allowStartSession === true ? { allowStartSession: true } : {}),
+        ...(g.allowResumeSession === true ? { allowResumeSession: true } : {}),
+        ...(g.launchPolicy !== undefined ? { launchPolicy: normalizeShareLaunchPolicy(g.launchPolicy) } : {}),
       });
       this.#tokens.set(g.tokenHashHex, g.guestId);
     }
@@ -434,6 +467,13 @@ export class NativeShareManager {
         usesCount: l.usesCount,
         createdAtMs: l.createdAtMs,
         expiresAtMs: l.expiresAtMs,
+        ...(l.scopeKind === "project" && l.allowStartSession === true ? { allowStartSession: true } : {}),
+        ...(l.scopeKind === "project" && l.allowResumeSession === true
+          ? { allowResumeSession: true }
+          : {}),
+        ...(l.scopeKind === "project" && l.launchPolicy !== undefined
+          ? { launchPolicy: l.launchPolicy }
+          : {}),
       });
     }
     const guests: PersistedNativeShareGuest[] = [];
@@ -453,6 +493,13 @@ export class NativeShareManager {
         tokenHashHex: g.tokenHash.toString("hex"),
         joinedAtMs: g.joinedAtMs,
         expiresAtMs: g.expiresAtMs,
+        ...(g.scopeKind === "project" && g.allowStartSession === true ? { allowStartSession: true } : {}),
+        ...(g.scopeKind === "project" && g.allowResumeSession === true
+          ? { allowResumeSession: true }
+          : {}),
+        ...(g.scopeKind === "project" && g.launchPolicy !== undefined
+          ? { launchPolicy: g.launchPolicy }
+          : {}),
       });
     }
     const data: NativeSharesFile = {
@@ -731,6 +778,15 @@ export class NativeShareManager {
       connected: false,
       joinedAtMs: this.now(),
       expiresAtMs: link.expiresAtMs,
+      ...(link.scopeKind === "project" && link.allowStartSession === true
+        ? { allowStartSession: true }
+        : {}),
+      ...(link.scopeKind === "project" && link.allowResumeSession === true
+        ? { allowResumeSession: true }
+        : {}),
+      ...(link.scopeKind === "project" && link.launchPolicy !== undefined
+        ? { launchPolicy: link.launchPolicy }
+        : {}),
     };
     link.usesCount += 1;
     this.#guests.set(guestId, guest);
@@ -1011,6 +1067,11 @@ export class NativeShareManager {
         maxUses,
         usesCount: 0,
         createdAtMs: now,
+        ...(opts?.allowStartSession === true ? { allowStartSession: true } : {}),
+        ...(opts?.allowResumeSession === true ? { allowResumeSession: true } : {}),
+        ...(opts?.launchPolicy !== undefined
+          ? { launchPolicy: normalizeShareLaunchPolicy(opts.launchPolicy) }
+          : {}),
         expiresAtMs: now + effectiveTtl,
       };
       this.#links.set(shareId, link);
@@ -1640,7 +1701,240 @@ export class NativeShareManager {
     return `${origin.replace(/\/+$/, "")}${NATIVE_SHARE_PATH_PREFIX}${shareId}#${secret}`;
   }
 
+  readonly #projectHandleSalt = randomBytes(16);
+  readonly #handleToProjectKey = new Map<string, string>();
+  readonly #projectKeyToHandle = new Map<string, string>();
+
+  projectHandleForKey(projectKey: string): string {
+    const existing = this.#projectKeyToHandle.get(projectKey);
+    if (existing !== undefined) return existing;
+    const digestHex = createHash("sha256")
+      .update(this.#projectHandleSalt)
+      .update("\0")
+      .update(projectKey)
+      .digest("hex")
+      .slice(0, 16);
+    const handle = `proj_${digestHex}`;
+    this.#projectKeyToHandle.set(projectKey, handle);
+    this.#handleToProjectKey.set(handle, projectKey);
+    return handle;
+  }
+
+  resolveProjectHandle(
+    handle: string,
+  ): { projectCwd: string; instanceId: string | null; projectKey: string } | null {
+    const projectKey = this.#handleToProjectKey.get(handle);
+    if (!projectKey) return null;
+    const sep = projectKey.indexOf("\0");
+    if (sep < 0) return null;
+    const rawInstance = projectKey.slice(0, sep);
+    const projectCwd = projectKey.slice(sep + 1);
+    return {
+      projectKey,
+      instanceId: rawInstance === "local" ? null : rawInstance,
+      projectCwd,
+    };
+  }
+
+  verifyCollaboratorStartAuth(
+    auth: NativeShareGuestAuth,
+    projectHandle: string,
+  ): CollaboratorLaunchAuthResult {
+    if (!this.enabled()) {
+      return { ok: false, code: "revoked", message: "Multiplayer is disabled on this host." };
+    }
+    const now = this.now();
+    const resolvedHandle = this.resolveProjectHandle(projectHandle);
+    if (!resolvedHandle) {
+      return { ok: false, code: "not_found", message: "Shared project not found." };
+    }
+    const scopeKind = auth.scopeKind ?? "tab";
+    if (scopeKind === "tab") {
+      return { ok: false, code: "forbidden", message: "Single-session links cannot start new sessions." };
+    }
+    if (scopeKind === "project") {
+      const guest = this.#guests.get(auth.guestId);
+      if (!guest || guest.expiresAtMs <= now) {
+        return { ok: false, code: "revoked", message: "Your guest access has expired or been revoked." };
+      }
+      const guestKey =
+        guest.projectCwd !== undefined
+          ? makeProjectKey(guest.instanceId ?? null, guest.projectCwd)
+          : null;
+      if (guestKey !== resolvedHandle.projectKey || guest.allowStartSession !== true) {
+        return { ok: false, code: "forbidden", message: "Starting sessions is not enabled for this link." };
+      }
+      const proj = this.#isProjectEligible(resolvedHandle.projectCwd, resolvedHandle.instanceId);
+      return {
+        ok: true,
+        projectCwd: resolvedHandle.projectCwd,
+        instanceId: resolvedHandle.instanceId,
+        projectKey: resolvedHandle.projectKey,
+        projectName: proj?.projectName ?? guest.projectName ?? resolvedHandle.projectCwd,
+        launchPolicy: guest.launchPolicy ?? { ...DEFAULT_SHARE_PROJECT_LAUNCH_POLICY },
+        actor: {
+          name: guest.displayName,
+          principalKind: "guest",
+          principalId: guest.guestId,
+          at: new Date(now).toISOString(),
+        },
+      };
+    }
+
+    // Named member
+    const person = auth.personId ? this.#people.get(auth.personId) : undefined;
+    const device = person?.devices.find((d) => d.deviceId === auth.deviceId);
+    if (
+      !person ||
+      person.status !== "active" ||
+      (person.expiresAtMs !== null && person.expiresAtMs <= now) ||
+      !device ||
+      device.status !== "active" ||
+      device.credentialEpoch !== person.credentialEpoch
+    ) {
+      return { ok: false, code: "revoked", message: "Your access has been revoked or expired." };
+    }
+    const { snapshot } = resolvePersonEffectiveAccess(
+      person,
+      Array.from(this.#groups.values()),
+      this.#catalog(),
+      now,
+      (k) => this.projectHandleForKey(k),
+    );
+    const projectEntry = snapshot.projects[resolvedHandle.projectKey];
+    if (!projectEntry || !projectEntry.capabilities.includes("start_session")) {
+      return { ok: false, code: "forbidden", message: "You do not have permission to start sessions in this project." };
+    }
+    return {
+      ok: true,
+      projectCwd: resolvedHandle.projectCwd,
+      instanceId: resolvedHandle.instanceId,
+      projectKey: resolvedHandle.projectKey,
+      projectName: projectEntry.projectName,
+      launchPolicy: projectEntry.launchPolicy,
+      actor: {
+        name: person.displayName,
+        principalKind: "member",
+        principalId: person.personId,
+        at: new Date(now).toISOString(),
+      },
+    };
+  }
+
+  verifyCollaboratorResumeAuth(
+    auth: NativeShareGuestAuth,
+    tabId: string,
+  ): CollaboratorLaunchAuthResult {
+    if (!this.enabled()) {
+      return { ok: false, code: "revoked", message: "Multiplayer is disabled on this host." };
+    }
+    const now = this.now();
+    const session = this.deps.sessionEligibility(tabId);
+    if (
+      !session ||
+      !session.owned ||
+      !session.local ||
+      session.private ||
+      session.chat ||
+      session.mode !== "rpc" ||
+      !session.projectKey
+    ) {
+      return { ok: false, code: "ineligible", message: "This session cannot be resumed by collaborators." };
+    }
+    const sep = session.projectKey.indexOf("\0");
+    if (sep < 0) {
+      return { ok: false, code: "ineligible", message: "This session cannot be resumed by collaborators." };
+    }
+    const rawInstance = session.projectKey.slice(0, sep);
+    const instanceId = rawInstance === "local" ? null : rawInstance;
+    const projectCwd = session.projectKey.slice(sep + 1);
+
+    const scopeKind = auth.scopeKind ?? "tab";
+    if (scopeKind === "tab") {
+      return { ok: false, code: "forbidden", message: "Single-session links cannot resume hibernated sessions." };
+    }
+    if (scopeKind === "project") {
+      const guest = this.#guests.get(auth.guestId);
+      if (!guest || guest.expiresAtMs <= now) {
+        return { ok: false, code: "revoked", message: "Your guest access has expired or been revoked." };
+      }
+      const guestKey =
+        guest.projectCwd !== undefined
+          ? makeProjectKey(guest.instanceId ?? null, guest.projectCwd)
+          : null;
+      if (guestKey !== session.projectKey || guest.allowResumeSession !== true) {
+        return { ok: false, code: "forbidden", message: "Resuming sessions is not enabled for this link." };
+      }
+      const proj = this.#isProjectEligible(projectCwd, instanceId);
+      return {
+        ok: true,
+        projectCwd,
+        instanceId,
+        projectKey: session.projectKey,
+        projectName: proj?.projectName ?? guest.projectName ?? projectCwd,
+        launchPolicy: guest.launchPolicy ?? { ...DEFAULT_SHARE_PROJECT_LAUNCH_POLICY },
+        actor: {
+          name: guest.displayName,
+          principalKind: "guest",
+          principalId: guest.guestId,
+          at: new Date(now).toISOString(),
+        },
+      };
+    }
+
+    // Named member
+    const person = auth.personId ? this.#people.get(auth.personId) : undefined;
+    const device = person?.devices.find((d) => d.deviceId === auth.deviceId);
+    if (
+      !person ||
+      person.status !== "active" ||
+      (person.expiresAtMs !== null && person.expiresAtMs <= now) ||
+      !device ||
+      device.status !== "active" ||
+      device.credentialEpoch !== person.credentialEpoch
+    ) {
+      return { ok: false, code: "revoked", message: "Your access has been revoked or expired." };
+    }
+    const { snapshot } = resolvePersonEffectiveAccess(
+      person,
+      Array.from(this.#groups.values()),
+      this.#catalog(),
+      now,
+      (k) => this.projectHandleForKey(k),
+    );
+    const hasOverride = Object.prototype.hasOwnProperty.call(snapshot.sessionOverrides, tabId);
+    const projectEntry = snapshot.projects[session.projectKey];
+    const effectiveCaps = hasOverride
+      ? snapshot.sessionOverrides[tabId]!.capabilities
+      : (projectEntry?.capabilities ?? []);
+    if (!effectiveCaps.includes("resume_session")) {
+      return { ok: false, code: "forbidden", message: "You do not have permission to resume this session." };
+    }
+    return {
+      ok: true,
+      projectCwd,
+      instanceId,
+      projectKey: session.projectKey,
+      projectName: projectEntry?.projectName ?? projectCwd,
+      launchPolicy: projectEntry?.launchPolicy ?? { ...DEFAULT_SHARE_PROJECT_LAUNCH_POLICY },
+      actor: {
+        name: person.displayName,
+        principalKind: "member",
+        principalId: person.personId,
+        at: new Date(now).toISOString(),
+      },
+    };
+  }
+
   #guestAuth(guest: GuestRecord): NativeShareGuestAuth {
+    const projectKey =
+      guest.scopeKind === "project" && guest.projectCwd !== undefined
+        ? makeProjectKey(guest.instanceId ?? null, guest.projectCwd)
+        : undefined;
+    const projInfo =
+      guest.scopeKind === "project" && guest.projectCwd !== undefined
+        ? this.#isProjectEligible(guest.projectCwd, guest.instanceId ?? null)
+        : null;
     return {
       kind: "guest",
       guestId: guest.guestId,
@@ -1648,8 +1942,22 @@ export class NativeShareManager {
       scopeKind: guest.scopeKind,
       tabId: guest.tabId,
       ...(guest.projectName !== undefined ? { projectName: guest.projectName } : {}),
-      ...(guest.scopeKind === "project" && guest.projectCwd !== undefined
-        ? { projectKey: makeProjectKey(guest.instanceId ?? null, guest.projectCwd) }
+      ...(projectKey !== undefined
+        ? {
+            projectKey,
+            projectHandle: this.projectHandleForKey(projectKey),
+            projectHostLabel: projInfo?.hostLabel ?? guest.hostLabel,
+            projectHostStatus: projInfo?.hostStatus ?? "online",
+          }
+        : {}),
+      ...(guest.scopeKind === "project" && guest.allowStartSession === true
+        ? { allowStartSession: true }
+        : {}),
+      ...(guest.scopeKind === "project" && guest.allowResumeSession === true
+        ? { allowResumeSession: true }
+        : {}),
+      ...(guest.scopeKind === "project" && guest.launchPolicy !== undefined
+        ? { launchPolicy: guest.launchPolicy }
         : {}),
       role: guest.role,
       displayName: guest.displayName,
@@ -1669,6 +1977,15 @@ export class NativeShareManager {
       usesCount: link.usesCount,
       createdAtMs: link.createdAtMs,
       expiresAtMs: link.expiresAtMs,
+      ...(link.scopeKind === "project" && link.allowStartSession === true
+        ? { allowStartSession: true }
+        : {}),
+      ...(link.scopeKind === "project" && link.allowResumeSession === true
+        ? { allowResumeSession: true }
+        : {}),
+      ...(link.scopeKind === "project" && link.launchPolicy !== undefined
+        ? { launchPolicy: link.launchPolicy }
+        : {}),
     };
   }
 
@@ -1682,6 +1999,12 @@ export class NativeShareManager {
       connected: guest.connected,
       joinedAtMs: guest.joinedAtMs,
       expiresAtMs: guest.expiresAtMs,
+      ...(guest.scopeKind === "project" && guest.allowStartSession === true
+        ? { allowStartSession: true }
+        : {}),
+      ...(guest.scopeKind === "project" && guest.allowResumeSession === true
+        ? { allowResumeSession: true }
+        : {}),
     };
   }
 
@@ -1850,6 +2173,7 @@ export class NativeShareManager {
       Array.from(this.#groups.values()),
       this.#catalog(),
       now,
+      (k) => this.projectHandleForKey(k),
     );
     this.#memberSnapshotCache.set(person.personId, {
       authVersion: this.#memberAuthVersion,
@@ -1892,7 +2216,13 @@ export class NativeShareManager {
   #buildPersonSummary(person: PersistedSharePerson): SharePersonSummary {
     const now = this.now();
     const allGroups = Array.from(this.#groups.values());
-    const { report } = resolvePersonEffectiveAccess(person, allGroups, this.#catalog(), now);
+    const { report } = resolvePersonEffectiveAccess(
+      person,
+      allGroups,
+      this.#catalog(),
+      now,
+      (k) => this.projectHandleForKey(k),
+    );
     const groupIds = allGroups
       .filter((g) => g.memberPersonIds.includes(person.personId))
       .map((g) => g.groupId);

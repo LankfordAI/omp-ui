@@ -350,11 +350,21 @@ export function writeSessionOverlays(
     console.warn("[approval] could not write the overlay:", err);
   }
   try {
-    const overlay = writeSpendOverlay(
-      absLineageDir,
-      record.routine?.warnCostUsd ?? 0,
-      record.routine?.maxCostUsd ?? 0,
+    const positiveMin = (a: number | null | undefined, b: number | null | undefined): number => {
+      const va = typeof a === "number" && Number.isFinite(a) && a > 0 ? a : 0;
+      const vb = typeof b === "number" && Number.isFinite(b) && b > 0 ? b : 0;
+      if (va > 0 && vb > 0) return Math.min(va, vb);
+      return va > 0 ? va : vb;
+    };
+    const spendWarnUsd = positiveMin(
+      record.routine?.warnCostUsd,
+      record.sharedLaunch?.warnCostUsd,
     );
+    const spendMaxUsd = positiveMin(
+      record.routine?.maxCostUsd,
+      record.sharedLaunch?.maxCostUsd,
+    );
+    const overlay = writeSpendOverlay(absLineageDir, spendWarnUsd, spendMaxUsd);
     if (overlay !== null) overlays.push(overlay);
   } catch (err) {
     console.warn("[spend] could not write the overlay:", err);

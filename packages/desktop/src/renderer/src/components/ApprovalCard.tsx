@@ -64,7 +64,8 @@ export function ApprovalCard({
   tabId: string;
   variant?: "floating" | "inline";
 }) {
-  const held = useStore((s) => s.rpc[tabId]?.approvalPrompt ?? null);
+  const isGuest = useStore((s) => s.state?.guestSession != null);
+  const held = useStore((s) => (s.state?.guestSession != null ? null : (s.rpc[tabId]?.approvalPrompt ?? null)));
   const answerApprovalPrompt = useStore((s) => s.answerApprovalPrompt);
   // A Routine run's card answers once only (ADR-0100, #1252): granting a
   // session-wide approval would widen its compiled tool policy for the rest
@@ -104,7 +105,7 @@ export function ApprovalCard({
   }, [prompt]);
 
   useEffect(() => {
-    if (prompt === null) return;
+    if (isGuest || prompt === null) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target;
       // The composer keeps Escape while the user is typing, like the
@@ -123,9 +124,9 @@ export function ApprovalCard({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [prompt, tabId, answerApprovalPrompt]);
+  }, [isGuest, prompt, tabId, answerApprovalPrompt]);
 
-  if (prompt === null) return null;
+  if (isGuest || prompt === null) return null;
   const always = alwaysFrame === held!.frame;
   const hasGrants = prompt.grants.length > 0;
   // Frame text deliberately not i18n'd: it names omp's grant subject and

@@ -755,6 +755,7 @@ export class SessionManager {
   private readonly gate: SpawnGate;
   /** The parked warm rpc-ui child pool (perf issue #908); inert under vitest or with deps.warmRpc false. */
   private readonly warmPool: WarmRpcPool;
+  readonly #resumeInFlight = new Map<string, Promise<SpawnAnswer>>();
   /** In-flight fleet spawns keyed by dispatchId (ADR-0061): a retried dispatch joins the first instead of starting a second process. */
   readonly #fleetInFlight = new Map<string, Promise<SpawnAnswer>>();
   /** Last resume attempt per tab for a staged fleet wake: at most one per 60 s. */
@@ -1789,6 +1790,10 @@ export class SessionManager {
       return started;
     }
     const tabId = req.resumeTabId;
+    const existingResume = this.#resumeInFlight.get(tabId);
+    if (existingResume !== undefined) {
+      return existingResume;
+    }
     const pending = this.pendingOp(tabId);
     if (pending?.kind === "spawn") return { tabId };
     // Clear snooze before queueing behind an in-flight park probe so a
@@ -1803,7 +1808,7 @@ export class SessionManager {
       void this.deps.broadcast();
       return { tabId };
     }
-    return this.enqueueOp(tabId, "spawn", () => {
+    const resumePromise = this.enqueueOp(tabId, "spawn", () => {
       // A record referencing a checkout spawns into it: hold the
       // checkout-scoped mutex so a concurrent reclaim of the same checkout
       // (possibly from another sharer's tab) cannot remove it mid-spawn.
@@ -1812,7 +1817,13 @@ export class SessionManager {
       const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
       const wtPath = rec?.worktree?.path;
       return wtPath === undefined ? this.spawnInner(req) : this.withCheckoutMutex(wtPath, () => this.spawnInner(req));
+    }).finally(() => {
+      if (this.#resumeInFlight.get(tabId) === resumePromise) {
+        this.#resumeInFlight.delete(tabId);
+      }
     });
+    this.#resumeInFlight.set(tabId, resumePromise);
+    return resumePromise;
   }
 
   /**
@@ -2010,6 +2021,21 @@ export class SessionManager {
     }
   }
 
+  /**
+   * Re-hibernates a collaborator-resumed session when its sole authorized caller
+   * was revoked while the resume was in flight (issue #1932). Leaves transcript
+   * and `settledAtMs: null` intact; no-ops if a turn has already started.
+   */
+  async parkRevokedResume(tabId: string): Promise<boolean> {
+    return this.enqueueOp(tabId, "hibernate", async () => {
+      const entry = this.live.get(tabId);
+      if (!entry) return false;
+      if (this.turns.isRunning(tabId)) return false;
+      await this.hibernate(tabId, entry, "park");
+      return true;
+    });
+  }
+
   /** The fresh-spawn provider gate for one project path: an API key, a provider sign-in, a models.yml provider, or forwarded ephemeral provider env. */
   modelProviderReady(projectCwd: string, extraEnv?: Record<string, string>): boolean {
     if (extraEnv !== undefined) {
@@ -2078,6 +2104,38 @@ export class SessionManager {
         // boots in it; a non-canonical path (hand-edited registry) throws.
         if (existing.chat && !fs.existsSync(existing.projectCwd)) {
           createChatDir(this.deps.getChatsRoot(), existing.projectCwd);
+        }
+        if (req.sharedResume !== undefined) {
+          if (
+            existing.mode !== "rpc-ui" ||
+            existing.private ||
+            existing.chat ||
+            existing.movedTo != null ||
+            existing.settledAtMs != null
+          ) {
+            throw new Error("This session is not eligible for collaborator resume.");
+          }
+          const nextApprovalMode =
+            existing.approvalMode === null || existing.approvalMode === "yolo"
+              ? req.sharedResume.approvalFloor
+              : existing.approvalMode;
+          const prevShared = existing.sharedLaunch;
+          const tighterPositive = (a: number | null, b: number | null): number | null => {
+            if (a !== null && b !== null) return Math.min(a, b);
+            return a ?? b;
+          };
+          const nextSharedLaunch = {
+            startedBy: prevShared?.startedBy ?? null,
+            lastResumedBy: { ...req.sharedResume.resumedBy },
+            maxCostUsd: tighterPositive(prevShared?.maxCostUsd ?? null, req.sharedResume.maxCostUsd),
+            warnCostUsd: tighterPositive(prevShared?.warnCostUsd ?? null, req.sharedResume.warnCostUsd),
+          };
+          existing.approvalMode = nextApprovalMode;
+          existing.sharedLaunch = nextSharedLaunch;
+          this.deps.registry.updateSession(existing.tabId, {
+            approvalMode: nextApprovalMode,
+            sharedLaunch: nextSharedLaunch,
+          });
         }
         projectCwd = existing.projectCwd;
         record = await prepareResumeRecord(existing, {
@@ -2161,6 +2219,8 @@ export class SessionManager {
           req.swarm == null &&
           // A linked plan-review builder boots cold with its own host tools and shared checkout.
           req.planReview == null &&
+          // A collaborator-started session always boots cold with exact approval & spend overlays (#1932).
+          (req.mode !== "rpc-ui" || req.sharedLaunch == null) &&
           ephemeralWorkspace === null &&
           extraProviderEnv === undefined &&
           gateSelector(this.gate) === null &&
@@ -2216,9 +2276,11 @@ export class SessionManager {
             req.mode === "rpc-ui" ? this.deps.registry.getSetting("defaultCompactionMethod") : null,
           approvalMode: req.fleet?.routine
             ? "always-ask"
-            : req.swarm
-              ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.approvalMode ?? req.swarm.approvalMode ?? null)
-              : null,
+            : req.mode === "rpc-ui" && req.sharedLaunch
+              ? req.sharedLaunch.approvalMode
+              : req.swarm
+                ? (this.#pendingSwarmSpawnOpts.get(req.swarm.memberId)?.approvalMode ?? req.swarm.approvalMode ?? null)
+                : null,
           // (approvalMode set above)
           serviceTier: null,
           model: chat
@@ -2278,6 +2340,15 @@ export class SessionManager {
           settledAtMs: null,
           movedTo: null,
           movedFrom: null,
+          sharedLaunch:
+            req.mode === "rpc-ui" && req.sharedLaunch
+              ? {
+                  startedBy: { ...req.sharedLaunch.startedBy },
+                  lastResumedBy: null,
+                  maxCostUsd: req.sharedLaunch.maxCostUsd,
+                  warnCostUsd: req.sharedLaunch.warnCostUsd,
+                }
+              : null,
           heldPrompt: null,
           scheduledPrompt: null,
           pullRequests: [],

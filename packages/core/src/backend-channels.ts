@@ -157,6 +157,7 @@ import type { RpcFrame } from "./rpc/codec";
 import type {
   GuestBranchDiff,
   GuestBranchDiffStat,
+  GuestSessionLaunchResult,
   GuestUploadHandle,
   GuestUploadRequest,
   NativeShareChatMessage,
@@ -2763,6 +2764,21 @@ export const BACKEND_CHANNELS = {
   nativeShareAbort: {
     channel: "native-share:abort",
     ...request<[tabId: string], NativeShareRestoredDrafts>([str()]),
+  },
+  /** Collaborator-scoped fresh session start in a shared project (issue #1932). */
+  nativeShareStartSession: {
+    channel: "native-share:startSession",
+    ...request<[projectHandle: string], GuestSessionLaunchResult>([str()]),
+  },
+  /** Collaborator-scoped resume of a hibernated session in a shared project (issue #1932). */
+  nativeShareResumeSession: {
+    channel: "native-share:resumeSession",
+    ...request<[tabId: string], GuestSessionLaunchResult>([str()]),
+  },
+  /** Internal owner/Fleet-only rollback: parks a collaborator-resumed session if revoked mid-resume. */
+  parkRevokedResume: {
+    channel: "session:parkRevokedResume",
+    ...request<[tabId: string], boolean>([str()]),
   },
   /** Uploads a session-scoped guest attachment and returns an opaque handle. */
   nativeShareUploadAttachment: {

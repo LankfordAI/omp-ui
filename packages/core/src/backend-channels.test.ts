@@ -755,6 +755,9 @@ const VALID_ARGS = {
   nativeShareGetChat: ["tab"],
   nativeShareGetQueueOwners: ["tab"],
   nativeShareAbort: ["tab"],
+  nativeShareStartSession: ["proj_handle"],
+  nativeShareResumeSession: ["tab"],
+  parkRevokedResume: ["tab"],
   nativeShareUploadAttachment: [
     "tab",
     { kind: "file", name: "notes.txt", mimeType: "text/plain", dataBase64: "aGVsbG8=" },

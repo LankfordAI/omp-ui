@@ -3120,7 +3120,9 @@ export function TranscriptView({
   // full-list relation against that window so a parent scrolled out never
   // hides its children (issue #1274).
   const approvalPrompt = useStore((s) =>
-    tabId === undefined ? null : (s.rpc[tabId]?.approvalPrompt?.prompt ?? null),
+    tabId === undefined || s.state?.guestSession != null
+      ? null
+      : (s.rpc[tabId]?.approvalPrompt?.prompt ?? null),
   );
   const councilWaves = useMemo(() => buildCouncilWaves(items), [items]);
   const nesting = useMemo(() => resolveToolNesting(items, visible), [items, visible]);

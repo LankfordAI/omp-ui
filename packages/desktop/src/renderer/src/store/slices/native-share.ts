@@ -1,4 +1,5 @@
 import type {
+  GuestSessionLaunchResult,
   NativeShareChatMessage,
   NativeShareCreateOptions,
   NativeShareCreateResult,
@@ -32,6 +33,8 @@ export type NativeShareSlice = Pick<
   | "closeNativeShareDialog"
   | "createNativeShare"
   | "createNativeProjectShare"
+  | "startGuestSession"
+  | "resumeGuestSession"
   | "stopNativeProjectShare"
   | "revokeNativeShareLink"
   | "setNativeShareGuestRole"
@@ -112,6 +115,30 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
 
     closeNativeShareDialog() {
       set({ nativeShareDialogTab: null, nativeShareDialogProject: null });
+    },
+
+    async startGuestSession(projectHandle: string): Promise<GuestSessionLaunchResult> {
+      try {
+        return await backend.nativeShareStartSession(projectHandle);
+      } catch (err) {
+        return {
+          ok: false,
+          code: "launch_failed",
+          message: err instanceof Error ? err.message : "Failed to start session.",
+        };
+      }
+    },
+
+    async resumeGuestSession(tabId: string): Promise<GuestSessionLaunchResult> {
+      try {
+        return await backend.nativeShareResumeSession(tabId);
+      } catch (err) {
+        return {
+          ok: false,
+          code: "launch_failed",
+          message: err instanceof Error ? err.message : "Failed to resume session.",
+        };
+      }
     },
 
     async createNativeShare(

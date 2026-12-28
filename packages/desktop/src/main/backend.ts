@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -344,11 +344,15 @@ import {
   type NativeSharePresenceEntry,
   type NativeShareProjectSummary,
   type NativeShareQueueOwners,
+  type GuestSessionLaunchResult,
+  type NativeShareGuestAuth,
   type NativeShareRestoredDrafts,
   type NativeShareRestoredEntry,
   type NativeShareRole,
   type NativeShareTabSummary,
 } from "@omp-ui/core/native-share";
+import { DEFAULT_SHARE_LAUNCH_MAX_CONCURRENT } from "@omp-ui/core/share-people";
+import type { SpawnAnswer, SpawnWorktree } from "@omp-ui/core/types";
 import { readGuestUploadImage } from "@omp-ui/core";
 import { normalizeProjectIconRaster } from "./project-icon-raster";
 import { HeadWatcherHub } from "./git-head-watchers";
@@ -1247,7 +1251,14 @@ export class MainBackend {
       },
       resolveProject: (projectCwd, instanceId) => this.resolveShareProject(projectCwd, instanceId),
       listAllEligibleCatalog: () => {
-        const projects: Array<{ projectCwd: string; instanceId: string | null; projectName: string }> = [];
+        const localHostLabel = os.hostname();
+        const projects: Array<{
+          projectCwd: string;
+          instanceId: string | null;
+          projectName: string;
+          hostLabel?: string;
+          hostStatus?: "online" | "offline";
+        }> = [];
         const sessions: Array<{
           tabId: string;
           projectCwd: string;
@@ -1259,7 +1270,13 @@ export class MainBackend {
         const localNameByCwd = new Map<string, string>();
         for (const p of this.registry.projects) {
           localNameByCwd.set(p.path, p.name);
-          projects.push({ projectCwd: p.path, instanceId: null, projectName: p.name });
+          projects.push({
+            projectCwd: p.path,
+            instanceId: null,
+            projectName: p.name,
+            hostLabel: localHostLabel,
+            hostStatus: "online",
+          });
         }
         for (const s of this.registry.sessions) {
           const status = classifyNativeShareSessionStatus(s, this.sessions.liveEntry(s.tabId)?.kind);
@@ -1273,12 +1290,21 @@ export class MainBackend {
           });
         }
         for (const inst of this.remoteInstances.summaries()) {
-          if (inst.status !== "joined") continue;
+          if (
+            inst.status !== "joined" &&
+            inst.status !== "connecting" &&
+            inst.status !== "unreachable"
+          ) {
+            continue;
+          }
+          const hostStatus: "online" | "offline" = inst.status === "joined" ? "online" : "offline";
           for (const g of inst.projects) {
             projects.push({
               projectCwd: g.project.path,
               instanceId: inst.id,
               projectName: g.project.name,
+              hostLabel: inst.nickname,
+              hostStatus,
             });
             for (const s of g.sessions) {
               const status = classifyNativeShareSessionStatus(
@@ -3766,6 +3792,336 @@ export class MainBackend {
         },
         [CH.nativeShareGetChat]: (tabId: string) => this.nativeShare.getChatMessages(tabId),
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
+        [CH.nativeShareStartSession]: async (
+          projectHandle: string,
+        ): Promise<GuestSessionLaunchResult> => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest") throw new Error("Forbidden");
+          const verified = this.nativeShare.verifyCollaboratorStartAuth(auth, projectHandle);
+          if (!verified.ok) {
+            return { ok: false, code: verified.code, message: verified.message };
+          }
+          const { projectCwd, instanceId, projectKey, launchPolicy, actor } = verified;
+
+          // Verify owning host & registered project.
+          let isGitRepo: boolean;
+          let projectWorkspacePolicy: "auto" | "worktree" | "checkout" | null;
+          let checkoutOccupied = false;
+          let liveCollaboratorStarted = 0;
+
+          if (instanceId === null) {
+            const proj = this.registry.projects.find((p) => p.path === projectCwd);
+            if (!proj) {
+              return { ok: false, code: "not_found", message: "Project is no longer registered on this host." };
+            }
+            isGitRepo = fs.existsSync(path.join(projectCwd, ".git"));
+            projectWorkspacePolicy = proj.workspacePolicy ?? null;
+            for (const s of this.registry.sessions) {
+              if (s.projectCwd !== projectCwd) continue;
+              const isLive = this.sessions.liveEntry(s.tabId) !== undefined;
+              if (!isLive) continue;
+              if (s.worktree === null) checkoutOccupied = true;
+              if (s.sharedLaunch?.startedBy != null) liveCollaboratorStarted += 1;
+            }
+          } else {
+            const inst = this.remoteInstances.summaries().find((r) => r.id === instanceId);
+            if (!inst) {
+              return { ok: false, code: "not_found", message: "Owning host is no longer configured." };
+            }
+            if (inst.status !== "joined") {
+              return {
+                ok: false,
+                code: "host_offline",
+                message: `${inst.nickname} is offline. Sessions cannot be started until it reconnects.`,
+              };
+            }
+            const group = inst.projects.find((g) => g.project.path === projectCwd);
+            if (!group) {
+              return {
+                ok: false,
+                code: "not_found",
+                message: `Project is not available on ${inst.nickname}.`,
+              };
+            }
+            projectWorkspacePolicy = group.project.workspacePolicy ?? null;
+            isGitRepo = true;
+            for (const s of group.sessions) {
+              if (s.live !== "live") continue;
+              if (s.worktree === null) checkoutOccupied = true;
+              if (s.sharedLaunch?.startedBy != null) liveCollaboratorStarted += 1;
+            }
+          }
+
+          // Synchronous concurrency slot reservation.
+          const maxConcurrent =
+            launchPolicy.maxConcurrentSessions ?? DEFAULT_SHARE_LAUNCH_MAX_CONCURRENT;
+          const inflight = this.#inflightStartCountByProject.get(projectKey) ?? 0;
+          if (liveCollaboratorStarted + inflight >= maxConcurrent) {
+            return {
+              ok: false,
+              code: "limit_reached",
+              message: `Concurrent collaborator session limit (${maxConcurrent}) reached for this project.`,
+            };
+          }
+          this.#inflightStartCountByProject.set(projectKey, inflight + 1);
+
+          try {
+            const pinnedApprovalMode: Exclude<ApprovalMode, "yolo"> = "write";
+
+            const effectiveWorkspace =
+              launchPolicy.workspace === "inherit"
+                ? (projectWorkspacePolicy ?? this.registry.getSetting("workspacePolicy") ?? "auto")
+                : launchPolicy.workspace;
+            let worktree: SpawnWorktree = null;
+            if (effectiveWorkspace === "worktree") {
+              if (!isGitRepo) {
+                return {
+                  ok: false,
+                  code: "launch_failed",
+                  message:
+                    "Worktree isolation is required by the host, but this project is not a git repository.",
+                };
+              }
+              worktree = {
+                mint: {
+                  branch: `omp-ui/shared-${randomBytes(4).toString("hex")}`,
+                  baseRef: null,
+                  baseBranch: null,
+                },
+              };
+            } else if (effectiveWorkspace === "auto" && checkoutOccupied && isGitRepo) {
+              worktree = {
+                mint: {
+                  branch: `omp-ui/shared-${randomBytes(4).toString("hex")}`,
+                  baseRef: null,
+                  baseBranch: null,
+                },
+              };
+            }
+
+            const warnCostUsd =
+              launchPolicy.maxCostUsd !== null
+                ? Math.round(launchPolicy.maxCostUsd * 80) / 100
+                : null;
+
+            const req: SpawnRequest = {
+              origin: "new",
+              mode: "rpc-ui",
+              projectCwd,
+              advisor: this.registry.getSetting("defaultAdvisor"),
+              cols: 80,
+              rows: 24,
+              worktree,
+              ...(launchPolicy.model !== null ? { preferredModel: launchPolicy.model } : {}),
+              sharedLaunch: {
+                startedBy: actor,
+                approvalMode: pinnedApprovalMode,
+                maxCostUsd: launchPolicy.maxCostUsd,
+                warnCostUsd,
+              },
+            };
+
+            const answer: SpawnAnswer =
+              instanceId === null
+                ? await this.sessions.spawn(req)
+                : ((await this.remoteInstances.request(instanceId, CH.spawnSession, [req])) as SpawnAnswer);
+            const tabId = answer.tabId;
+
+            // Post-flight revocation check.
+            const postCheck = this.nativeShare.verifyCollaboratorStartAuth(auth, projectHandle);
+            if (!postCheck.ok) {
+              try {
+                if (instanceId === null) {
+                  await this.sessions.deleteSession(tabId, true);
+                } else {
+                  await this.remoteInstances.request(instanceId, CH.deleteSession, [tabId, true]);
+                }
+              } catch {
+                // Best-effort rollback on revocation.
+              }
+              return { ok: false, code: "revoked", message: postCheck.message };
+            }
+
+            this.#remoteShareSessionIndex = null;
+            this.broadcast();
+            return { ok: true, tabId };
+          } catch (err) {
+            return {
+              ok: false,
+              code: "launch_failed",
+              message: err instanceof Error ? err.message : "Failed to start session.",
+            };
+          } finally {
+            const cur = this.#inflightStartCountByProject.get(projectKey) ?? 1;
+            if (cur <= 1) {
+              this.#inflightStartCountByProject.delete(projectKey);
+            } else {
+              this.#inflightStartCountByProject.set(projectKey, cur - 1);
+            }
+          }
+        },
+        [CH.nativeShareResumeSession]: async (
+          tabId: string,
+        ): Promise<GuestSessionLaunchResult> => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest") throw new Error("Forbidden");
+          const verified = this.nativeShare.verifyCollaboratorResumeAuth(auth, tabId);
+          if (!verified.ok) {
+            return { ok: false, code: verified.code, message: verified.message };
+          }
+          const { instanceId, launchPolicy, actor } = verified;
+
+          if (instanceId !== null) {
+            const inst = this.remoteInstances.summaries().find((r) => r.id === instanceId);
+            if (!inst) {
+              return { ok: false, code: "not_found", message: "Owning host is no longer configured." };
+            }
+            if (inst.status !== "joined") {
+              return {
+                ok: false,
+                code: "host_offline",
+                message: `${inst.nickname} is offline. Sessions cannot be resumed until it reconnects.`,
+              };
+            }
+          }
+
+          // Check if already live and no resume is in flight.
+          const resolvedSession = this.resolveShareSession(tabId);
+          if (
+            resolvedSession &&
+            resolvedSession.status === "live-eligible" &&
+            !this.#inflightCollaboratorResumes.has(tabId)
+          ) {
+            return { ok: true, tabId };
+          }
+
+          // Spending limit pre-check.
+          const positiveMin = (
+            ...vals: Array<number | null | undefined>
+          ): number | null => {
+            let best: number | null = null;
+            for (const v of vals) {
+              if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+                best = best === null ? v : Math.min(best, v);
+              }
+            }
+            return best;
+          };
+          const localRec =
+            instanceId === null
+              ? this.registry.sessions.find((s) => s.tabId === tabId)
+              : undefined;
+          const remoteSummary =
+            instanceId !== null
+              ? this.remoteInstances
+                  .summaries()
+                  .find((r) => r.id === instanceId)
+                  ?.projects.flatMap((g) => g.sessions)
+                  .find((s) => s.tabId === tabId)
+              : undefined;
+          const effectiveMaxCostUsd = positiveMin(
+            launchPolicy.maxCostUsd,
+            localRec?.sharedLaunch?.maxCostUsd,
+            remoteSummary?.sharedLaunch?.maxCostUsd,
+          );
+          if (effectiveMaxCostUsd !== null) {
+            const currentCostUsd =
+              instanceId === null ? 0 : (remoteSummary?.spend?.cost ?? 0);
+            if (currentCostUsd >= effectiveMaxCostUsd) {
+              return {
+                ok: false,
+                code: "limit_reached",
+                message: `This session has reached its $${effectiveMaxCostUsd.toFixed(2)} spending cap.`,
+              };
+            }
+          }
+
+          // Single-flight concurrent resume coalescing.
+          let entry = this.#inflightCollaboratorResumes.get(tabId);
+          const waiterId = `${auth.guestId}:${randomBytes(4).toString("hex")}`;
+          if (!entry) {
+            const warnCostUsd =
+              launchPolicy.maxCostUsd !== null
+                ? Math.round(launchPolicy.maxCostUsd * 80) / 100
+                : null;
+            const req: SpawnRequest = {
+              origin: "resume",
+              resumeTabId: tabId,
+              mode: "rpc-ui",
+              cols: 80,
+              rows: 24,
+              sharedResume: {
+                resumedBy: actor,
+                approvalFloor: "write",
+                maxCostUsd: launchPolicy.maxCostUsd,
+                warnCostUsd,
+              },
+            };
+            const waiters = new Map<string, { auth: NativeShareGuestAuth }>();
+            const promise = (async (): Promise<GuestSessionLaunchResult> => {
+              try {
+                if (instanceId === null) {
+                  await this.sessions.spawn(req);
+                } else {
+                  await this.remoteInstances.request(instanceId, CH.spawnSession, [req]);
+                }
+                return { ok: true, tabId };
+              } catch (err) {
+                return {
+                  ok: false,
+                  code: "launch_failed",
+                  message: err instanceof Error ? err.message : "Failed to resume session.",
+                };
+              }
+            })();
+            entry = { promise, waiters, settled: false, remainingWaiters: 0, anyAuthorized: false };
+            this.#inflightCollaboratorResumes.set(tabId, entry);
+          }
+          entry.waiters.set(waiterId, { auth });
+          entry.remainingWaiters += 1;
+
+          const result = await entry.promise;
+          const postCheck = result.ok
+            ? this.nativeShare.verifyCollaboratorResumeAuth(auth, tabId)
+            : null;
+          if (postCheck?.ok) {
+            entry.anyAuthorized = true;
+          }
+          entry.remainingWaiters -= 1;
+
+          if (entry.remainingWaiters <= 0) {
+            if (this.#inflightCollaboratorResumes.get(tabId) === entry) {
+              this.#inflightCollaboratorResumes.delete(tabId);
+            }
+            if (result.ok && !entry.anyAuthorized) {
+              // Zero authorized callers remain: re-hibernate without settling.
+              try {
+                if (instanceId === null) {
+                  await this.sessions.parkRevokedResume(tabId);
+                } else {
+                  await this.remoteInstances.request(instanceId, CH.parkRevokedResume, [tabId]);
+                }
+              } catch {
+                // Best-effort rollback.
+              }
+            }
+          }
+
+          if (!result.ok) return result;
+          if (!postCheck?.ok) {
+            return {
+              ok: false,
+              code: "revoked",
+              message: postCheck?.message ?? "Your access was revoked while resuming.",
+            };
+          }
+          this.#remoteShareSessionIndex = null;
+          this.broadcast();
+          return { ok: true, tabId };
+        },
+        [CH.parkRevokedResume]: async (tabId: string): Promise<boolean> => {
+          return this.sessions.parkRevokedResume(tabId);
+        },
         [CH.nativeShareAbort]: async (tabId: string): Promise<NativeShareRestoredDrafts> => {
           const auth = currentRemoteAuth();
           if (
@@ -6328,6 +6684,18 @@ export class MainBackend {
     return this.#remoteShareSessionIndex.get(tabId) ?? null;
   }
 
+  readonly #inflightStartCountByProject = new Map<string, number>();
+  readonly #inflightCollaboratorResumes = new Map<
+    string,
+    {
+      promise: Promise<GuestSessionLaunchResult>;
+      waiters: Map<string, { auth: NativeShareGuestAuth }>;
+      settled: boolean;
+      remainingWaiters: number;
+      anyAuthorized: boolean;
+    }
+  >();
+
   private resolveShareProject(
     projectCwd: string,
     instanceId: string | null,
@@ -6348,24 +6716,49 @@ export class MainBackend {
         instanceId: null,
         projectName: proj.name,
         liveEligibleTabIds,
+        hostLabel: os.hostname(),
+        hostStatus: "online",
       };
     }
     const inst = this.remoteInstances.summaries().find((r) => r.id === instanceId);
-    if (!inst || inst.status !== "joined") return null;
+    if (
+      !inst ||
+      (inst.status !== "joined" && inst.status !== "connecting" && inst.status !== "unreachable")
+    ) {
+      return null;
+    }
+    const hostStatus: "online" | "offline" = inst.status === "joined" ? "online" : "offline";
     const group = inst.projects.find((g) => g.project.path === projectCwd);
-    if (!group) return null;
-    const liveEligibleTabIds = group.sessions
-      .filter(
-        (s) =>
-          classifyNativeShareSessionStatus(s, s.live === "live" ? "rpc-ui" : undefined) ===
-          "live-eligible",
-      )
-      .map((s) => s.tabId);
+    if (!group) {
+      if (hostStatus === "offline") {
+        return {
+          projectCwd,
+          instanceId,
+          projectName: path.basename(projectCwd) || projectCwd,
+          liveEligibleTabIds: [],
+          hostLabel: inst.nickname,
+          hostStatus: "offline",
+        };
+      }
+      return null;
+    }
+    const liveEligibleTabIds =
+      hostStatus === "online"
+        ? group.sessions
+            .filter(
+              (s) =>
+                classifyNativeShareSessionStatus(s, s.live === "live" ? "rpc-ui" : undefined) ===
+                "live-eligible",
+            )
+            .map((s) => s.tabId)
+        : [];
     return {
       projectCwd,
       instanceId,
       projectName: group.project.name,
       liveEligibleTabIds,
+      hostLabel: inst.nickname,
+      hostStatus,
     };
   }
 

@@ -8,7 +8,14 @@
  * owner-only setting.
  */
 
-import type { BackendState, ProjectGroup, ProjectRecord, RemoteState, SessionSummary } from "./types";
+import type {
+  BackendState,
+  ProjectGroup,
+  ProjectRecord,
+  RemoteState,
+  SessionSummary,
+  SharedLaunchRecord,
+} from "./types";
 import {
   makeShareProjectKey,
   type MemberEffectiveAccessView,
@@ -17,6 +24,7 @@ import {
   type MemberServerGrantSnapshot,
   type ShareCapability,
   type SharePrincipalKind,
+  type ShareProjectLaunchPolicy,
 } from "./share-people";
 
 export type NativeShareRole = "viewer" | "participant";
@@ -250,10 +258,29 @@ export const MEMBER_ACCESS_TTL_CHOICES = [
   { label: "90d", ms: 90 * 24 * 60 * 60 * 1000 },
 ] as const;
 
+export type GuestSessionLaunchFailureCode =
+  | "forbidden"
+  | "revoked"
+  | "host_offline"
+  | "limit_reached"
+  | "ineligible"
+  | "not_found"
+  | "launch_failed";
+
+export type GuestSessionLaunchResult =
+  | { ok: true; tabId: string }
+  | { ok: false; code: GuestSessionLaunchFailureCode; message: string };
+
 export interface NativeShareCreateOptions {
   label?: string;
   /** null or omitted = unlimited uses; integer 1..1000 caps redemptions. */
   maxUses?: number | null;
+  /** Project-scoped links only: allow collaborators to start new sessions (off by default). */
+  allowStartSession?: boolean;
+  /** Project-scoped links only: allow collaborators to resume hibernated sessions (off by default). */
+  allowResumeSession?: boolean;
+  /** Project-scoped links only: owner-approved launch limits. */
+  launchPolicy?: ShareProjectLaunchPolicy;
 }
 
 /** Identity a guest or member browser receives in `state:get` (never includes a token or secret). */
@@ -273,6 +300,16 @@ export interface NativeShareGuestView {
   tabId: string;
   /** Safe display name of the shared project (NEVER a filesystem path). */
   projectName?: string;
+  /** Server-issued opaque project handle for `scopeKind === "project"`. */
+  projectHandle?: string;
+  /** Safe display label of the owning host for `scopeKind === "project"`. */
+  projectHostLabel?: string;
+  /** Online/offline status of the owning host for `scopeKind === "project"`. */
+  projectHostStatus?: "online" | "offline";
+  /** Project-scoped links only: whether starting sessions is allowed. */
+  allowStartSession?: boolean;
+  /** Project-scoped links only: whether resuming hibernated sessions is allowed. */
+  allowResumeSession?: boolean;
   role: NativeShareRole;
   displayName: string;
   hostLabel: string;
@@ -290,6 +327,8 @@ export interface NativeShareGuestSummary {
   connected: boolean;
   joinedAtMs: number;
   expiresAtMs: number;
+  allowStartSession?: boolean;
+  allowResumeSession?: boolean;
 }
 
 export interface NativeShareLinkSummary {
@@ -303,6 +342,9 @@ export interface NativeShareLinkSummary {
   usesCount: number;
   createdAtMs: number;
   expiresAtMs: number;
+  allowStartSession?: boolean;
+  allowResumeSession?: boolean;
+  launchPolicy?: ShareProjectLaunchPolicy;
 }
 
 /** Per-tab aggregate published to the owner desktop renderer. */
@@ -343,6 +385,8 @@ export interface NativeShareGuestAuth extends NativeShareGuestView {
   projectKey?: string;
   /** Server-only O(1) member grant snapshot; stripped by toGuestView(). */
   memberScope?: MemberServerGrantSnapshot;
+  /** Server-only owner launch policy for project-scoped links; stripped by toGuestView(). */
+  launchPolicy?: ShareProjectLaunchPolicy;
   /** Monotonic auth revision for cache invalidation on live permission changes. */
   authVersion?: number;
 }
@@ -392,6 +436,12 @@ export const GUEST_PARTICIPANT_REQUEST_CHANNELS: ReadonlySet<string> = new Set([
   "native-share:sendChat",
   "native-share:uploadAttachment",
   "native-share:abort",
+]);
+
+/** Request channels for collaborator session start/resume (gated by start_session / resume_session). */
+export const GUEST_SESSION_LIFECYCLE_CHANNELS: ReadonlySet<string> = new Set([
+  "native-share:startSession",
+  "native-share:resumeSession",
 ]);
 
 /** Fire-and-forget notifies a guest may invoke on their own bound tab (verified against CH). */
@@ -546,7 +596,7 @@ export interface GuestUploadHandle {
 
 const GUEST_RPC_ID_MAX = 128;
 
-/** Strips `credentialDigest`, `kind`, `projectKey`, `memberScope`, and `authVersion` before returning guest identity to a browser. */
+/** Strips `credentialDigest`, `kind`, `projectKey`, `memberScope`, `launchPolicy`, and `authVersion` before returning guest identity to a browser. */
 export function toGuestView(auth: NativeShareGuestAuth): NativeShareGuestView {
   return {
     guestId: auth.guestId,
@@ -557,6 +607,11 @@ export function toGuestView(auth: NativeShareGuestAuth): NativeShareGuestView {
     ...(auth.deviceId !== undefined ? { deviceId: auth.deviceId } : {}),
     tabId: auth.tabId,
     ...(auth.projectName !== undefined ? { projectName: auth.projectName } : {}),
+    ...(auth.projectHandle !== undefined ? { projectHandle: auth.projectHandle } : {}),
+    ...(auth.projectHostLabel !== undefined ? { projectHostLabel: auth.projectHostLabel } : {}),
+    ...(auth.projectHostStatus !== undefined ? { projectHostStatus: auth.projectHostStatus } : {}),
+    ...(auth.allowStartSession === true ? { allowStartSession: true } : {}),
+    ...(auth.allowResumeSession === true ? { allowResumeSession: true } : {}),
     role: auth.role,
     displayName: auth.displayName,
     hostLabel: auth.hostLabel,
@@ -1134,11 +1189,69 @@ export function effectiveTabCapabilities(
 
   if (scopeKind === "tab") {
     if (tabId !== guest.tabId) return [];
-  } else {
-    if (!guest.projectKey || session.projectKey !== guest.projectKey) return [];
+    return guest.role === "participant" ? ["view", "participate"] : ["view"];
   }
 
-  return guest.role === "participant" ? ["view", "participate"] : ["view"];
+  if (!guest.projectKey || session.projectKey !== guest.projectKey) return [];
+  const caps: ShareCapability[] = ["view"];
+  if (guest.role === "participant") caps.push("participate");
+  if (guest.allowStartSession === true) caps.push("start_session");
+  if (guest.allowResumeSession === true) caps.push("resume_session");
+  return caps;
+}
+
+/**
+ * Returns true when `guest` is authorized to start a new session in the project
+ * identified by the opaque server-issued `projectHandle`.
+ */
+export function guestCanStartSessionInProject(
+  guest: NativeShareGuestAuth,
+  projectHandle: string,
+): boolean {
+  if (typeof projectHandle !== "string" || projectHandle.length === 0) return false;
+  const scopeKind = guest.scopeKind ?? "tab";
+  if (scopeKind === "tab") return false;
+  if (scopeKind === "project") {
+    return guest.allowStartSession === true && guest.projectHandle === projectHandle;
+  }
+  const scope = guest.memberScope;
+  if (!scope) return false;
+  for (const entry of Object.values(scope.projects)) {
+    if (entry.projectHandle === projectHandle) {
+      return entry.capabilities.includes("start_session");
+    }
+  }
+  return false;
+}
+
+/** Browser-safe UI helper: whether `guestView` can start a new session in `projectHandle`. */
+export function guestViewCanStartInProject(
+  guestView: NativeShareGuestView | null | undefined,
+  projectHandle: string | null | undefined,
+): boolean {
+  if (!guestView || !projectHandle) return false;
+  const scopeKind = guestView.scopeKind ?? "tab";
+  if (scopeKind === "tab") return false;
+  if (scopeKind === "project") {
+    return guestView.allowStartSession === true && guestView.projectHandle === projectHandle;
+  }
+  const proj = guestView.memberAccess?.projects.find((p) => p.projectHandle === projectHandle);
+  return proj ? proj.capabilities.includes("start_session") : false;
+}
+
+/** Browser-safe UI helper: whether `guestView` can resume a hibernated `tabId`. */
+export function guestViewCanResumeTab(
+  guestView: NativeShareGuestView | null | undefined,
+  tabId: string | null | undefined,
+): boolean {
+  if (!guestView || !tabId) return false;
+  const scopeKind = guestView.scopeKind ?? "tab";
+  if (scopeKind === "tab") return false;
+  if (scopeKind === "project") {
+    return guestView.allowResumeSession === true;
+  }
+  const sessionView = guestView.memberAccess?.sessions[tabId];
+  return sessionView ? sessionView.capabilities.includes("resume_session") : false;
 }
 
 /**
@@ -1280,6 +1393,33 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
       };
       continue;
     }
+    if (GUEST_SESSION_LIFECYCLE_CHANNELS.has(channel)) {
+      request[channel] = (...args) => {
+        const auth = connectedGuest();
+        const target = args[0];
+        if (auth === null || typeof target !== "string") {
+          throw new Error("Forbidden");
+        }
+        if (channel === "native-share:startSession") {
+          if (!guestCanStartSessionInProject(auth, target)) {
+            throw new Error("Forbidden");
+          }
+          return local(...args);
+        }
+        if (channel === "native-share:resumeSession") {
+          if (
+            !effectiveTabCapabilities(auth, target, resolveSession, { allowDormant: true }).includes(
+              "resume_session",
+            )
+          ) {
+            throw new Error("Forbidden");
+          }
+          return local(...args);
+        }
+        throw new Error("Forbidden");
+      };
+      continue;
+    }
     request[channel] = () => {
       throw new Error("Forbidden");
     };
@@ -1364,7 +1504,7 @@ function isProjectScopeEligibleSession(session: SessionSummary): boolean {
 function findGuestProjectGroup(
   state: BackendState,
   guest: NativeShareGuestAuth,
-): { group: ProjectGroup; sessions: SessionSummary[] } | null {
+): { group: ProjectGroup; sessions: SessionSummary[]; hostOffline?: boolean } | null {
   const scopeKind = guest.scopeKind ?? "tab";
   if (scopeKind === "project") {
     const key = guest.projectKey;
@@ -1374,19 +1514,42 @@ function findGuestProjectGroup(
     const instanceId = key.slice(0, sep);
     const projectCwd = key.slice(sep + 1);
     let matched: ProjectGroup | undefined;
+    let hostOffline = false;
     if (instanceId === "local") {
       matched = state.projects.find((g) => g.project.path === projectCwd);
     } else {
       const inst = state.remoteInstances.find(
-        (r) => r.id === instanceId && r.status === "joined",
+        (r) =>
+          r.id === instanceId &&
+          (r.status === "joined" || r.status === "connecting" || r.status === "unreachable"),
       );
-      matched = inst?.projects.find((g) => g.project.path === projectCwd);
+      if (inst) {
+        hostOffline = inst.status !== "joined";
+        matched = inst.projects.find((g) => g.project.path === projectCwd);
+        if (!matched && hostOffline) {
+          matched = {
+            project: projectGuestProject({
+              path: "",
+              name: guest.projectName ?? "Shared project",
+              addedAt: "",
+            } as ProjectRecord),
+            sessions: [],
+          };
+        }
+      }
     }
     if (!matched) return null;
     const eligible = matched.sessions
       .filter(isProjectScopeEligibleSession)
-      .map(projectGuestSession);
-    return { group: matched, sessions: eligible };
+      .map((s) => {
+        const projected = projectGuestSession(s);
+        if (hostOffline) {
+          projected.live = "dormant";
+          projected.turnRunning = false;
+        }
+        return projected;
+      });
+    return { group: matched, sessions: eligible, hostOffline };
   }
 
   const localProject = state.projects.find((group) =>
@@ -1430,22 +1593,41 @@ function projectMemberProjects(
     return { projects: [], memberAccess: { projects: [], sessions: {} } };
   }
 
-  const allGroups: Array<{ group: ProjectGroup; instanceId: string | null }> = [];
+  const allGroups: Array<{
+    group: ProjectGroup;
+    instanceId: string | null;
+    hostLabel: string;
+    hostStatus: "online" | "offline";
+  }> = [];
   for (const g of state.projects) {
-    allGroups.push({ group: g, instanceId: null });
+    allGroups.push({
+      group: g,
+      instanceId: null,
+      hostLabel: guest.hostLabel,
+      hostStatus: "online",
+    });
   }
   for (const inst of state.remoteInstances) {
-    if (inst.status !== "joined") continue;
+    if (inst.status !== "joined" && inst.status !== "connecting" && inst.status !== "unreachable") {
+      continue;
+    }
+    const hostStatus: "online" | "offline" = inst.status === "joined" ? "online" : "offline";
     for (const g of inst.projects) {
-      allGroups.push({ group: g, instanceId: inst.id });
+      allGroups.push({
+        group: g,
+        instanceId: inst.id,
+        hostLabel: inst.nickname,
+        hostStatus,
+      });
     }
   }
 
   const projects: ProjectGroup[] = [];
   const accessProjects: MemberEffectiveProjectView[] = [];
   const accessSessions: Record<string, MemberEffectiveSessionView> = {};
+  const seenProjectKeys = new Set<string>();
 
-  for (const { group, instanceId } of allGroups) {
+  for (const { group, instanceId, hostLabel, hostStatus } of allGroups) {
     const projectKey = makeShareProjectKey(group.project.path, instanceId);
     const projectGrant = scope.projects[projectKey];
     const projectCaps: ShareCapability[] = projectGrant?.capabilities ?? [];
@@ -1461,7 +1643,12 @@ function projectMemberProjects(
       const effectiveCaps = override ? override.capabilities : projectCaps;
       if (!effectiveCaps.includes("view")) continue;
 
-      visibleSessions.push(projectGuestSession(session));
+      const projected = projectGuestSession(session);
+      if (hostStatus === "offline") {
+        projected.live = "dormant";
+        projected.turnRunning = false;
+      }
+      visibleSessions.push(projected);
       accessSessions[session.tabId] = {
         tabId: session.tabId,
         capabilities: [...effectiveCaps],
@@ -1472,13 +1659,49 @@ function projectMemberProjects(
     const hasProjectView = projectCaps.includes("view");
     if (!hasProjectView && visibleSessions.length === 0) continue;
 
+    seenProjectKeys.add(projectKey);
     projects.push({
       project: projectGuestProject(group.project),
       sessions: visibleSessions,
     });
     accessProjects.push({
+      projectHandle: projectGrant?.projectHandle ?? "",
       projectName: group.project.name,
+      hostLabel: projectGrant?.hostLabel ?? hostLabel,
+      hostStatus,
       capabilities: [...projectCaps],
+    });
+  }
+
+  // Emit synthetic empty offline ProjectGroups for remote project grants whose host
+  // has been offline since boot (so no cached ProjectGroup exists in remoteInstances).
+  for (const [projectKey, projectGrant] of Object.entries(scope.projects)) {
+    if (seenProjectKeys.has(projectKey)) continue;
+    if (!projectGrant.capabilities.includes("view")) continue;
+    const sep = projectKey.indexOf("\0");
+    if (sep < 0) continue;
+    const instanceId = projectKey.slice(0, sep);
+    if (instanceId === "local") continue;
+    const inst = state.remoteInstances.find(
+      (r) =>
+        r.id === instanceId &&
+        (r.status === "connecting" || r.status === "unreachable"),
+    );
+    if (!inst) continue;
+    projects.push({
+      project: projectGuestProject({
+        path: "",
+        name: projectGrant.projectName,
+        addedAt: "",
+      } as ProjectRecord),
+      sessions: [],
+    });
+    accessProjects.push({
+      projectHandle: projectGrant.projectHandle,
+      projectName: projectGrant.projectName,
+      hostLabel: projectGrant.hostLabel || inst.nickname,
+      hostStatus: "offline",
+      capabilities: [...projectGrant.capabilities],
     });
   }
 
@@ -1639,6 +1862,30 @@ function projectGuestProject(project: ProjectRecord): ProjectRecord {
   };
 }
 
+function projectGuestSharedLaunch(raw: SharedLaunchRecord | null | undefined): SharedLaunchRecord | null {
+  if (!raw) return null;
+  return {
+    startedBy: raw.startedBy
+      ? {
+          name: raw.startedBy.name,
+          principalKind: raw.startedBy.principalKind,
+          principalId: "",
+          at: raw.startedBy.at,
+        }
+      : null,
+    lastResumedBy: raw.lastResumedBy
+      ? {
+          name: raw.lastResumedBy.name,
+          principalKind: raw.lastResumedBy.principalKind,
+          principalId: "",
+          at: raw.lastResumedBy.at,
+        }
+      : null,
+    maxCostUsd: null,
+    warnCostUsd: null,
+  };
+}
+
 /** Strict allowlist projection of a shared SessionSummary — strips host paths, secrets, pending owner dialogs, spend, and cross-session IDs. */
 function projectGuestSession(session: SessionSummary): SessionSummary {
   return {
@@ -1688,6 +1935,7 @@ function projectGuestSession(session: SessionSummary): SessionSummary {
     cachedModified: session.cachedModified,
     movedTo: null,
     movedFrom: null,
+    sharedLaunch: projectGuestSharedLaunch(session.sharedLaunch),
     title: session.title,
     status: session.status,
     live: session.live,

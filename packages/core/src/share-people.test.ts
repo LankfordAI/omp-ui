@@ -379,7 +379,21 @@ describe("share-people: capability normalization & effective access", () => {
       hostLabel: "devbox",
       credentialDigest: "x",
       memberScope: {
-        projects: { [pKey]: { capabilities: ["view", "participate"], projectName: "Alpha" } },
+        projects: {
+          [pKey]: {
+            capabilities: ["view", "participate"],
+            projectName: "Alpha",
+            projectHandle: "proj_alpha",
+            hostLabel: "Local",
+            hostStatus: "online",
+            launchPolicy: {
+              model: null,
+              workspace: "inherit",
+              maxCostUsd: null,
+              maxConcurrentSessions: null,
+            },
+          },
+        },
         sessionOverrides: {},
       },
     };
@@ -391,5 +405,73 @@ describe("share-people: capability normalization & effective access", () => {
     expect(effectiveTabCapabilities(auth, "t1", resolver)).toEqual(["view", "participate"]);
     expect(guestCanParticipateTab(auth, "t1", resolver)).toBe(false);
     expect(toGuestView(auth).principalKind).toBe("member");
+  });
+
+  it("merges overlapping direct and group launchPolicy deterministically (#1932)", () => {
+    const p1 = "/repo/alpha";
+    const { report, snapshot } = resolvePersonEffectiveAccess(
+      {
+        personId: "per_1",
+        status: "active",
+        expiresAtMs: null,
+        projectGrants: [
+          {
+            grantId: "g_direct",
+            projectCwd: p1,
+            instanceId: null,
+            capabilities: ["view", "start_session"],
+            launchPolicy: {
+              model: "anthropic/claude-sonnet-4",
+              workspace: "checkout",
+              maxCostUsd: 10,
+              maxConcurrentSessions: 6,
+            },
+          },
+        ],
+        sessionGrants: [],
+        sessionRestrictions: [],
+      },
+      [
+        {
+          groupId: "grp_a",
+          name: "A",
+          memberPersonIds: ["per_1"],
+          projectGrants: [
+            {
+              grantId: "g_grp",
+              projectCwd: p1,
+              instanceId: null,
+              capabilities: ["view", "resume_session"],
+              launchPolicy: {
+                model: "openai/gpt-4o",
+                workspace: "worktree",
+                maxCostUsd: 3,
+                maxConcurrentSessions: 2,
+              },
+            },
+          ],
+          sessionGrants: [],
+          sessionRestrictions: [],
+        },
+      ],
+      {
+        projects: [{ projectCwd: p1, instanceId: null, projectName: "Alpha", hostLabel: "Box", hostStatus: "online" }],
+        sessions: [],
+      },
+      1_000,
+      () => "proj_opaque_1",
+    );
+    expect(report.projects).toHaveLength(1);
+    expect(report.projects[0]!.capabilities).toEqual(["view", "start_session", "resume_session"]);
+    // Most restrictive spend & concurrency caps win; direct model & workspace win over group.
+    expect(report.projects[0]!.launchPolicy).toEqual({
+      model: "anthropic/claude-sonnet-4",
+      workspace: "checkout",
+      maxCostUsd: 3,
+      maxConcurrentSessions: 2,
+    });
+    const key = makeShareProjectKey(p1, null);
+    expect(snapshot.projects[key]!.projectHandle).toBe("proj_opaque_1");
+    expect(snapshot.projects[key]!.hostStatus).toBe("online");
   });
 });
