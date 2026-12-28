@@ -2621,8 +2621,14 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
                   const subKey = `${tabId}\u0000${shareArtifactId}`;
                   if (!subs.has(subKey)) {
                     if (subs.size >= SHARED_ARTIFACT_MAX_SUBS_PER_SOCKET) {
-                      const oldest = subs.values().next().value;
-                      if (oldest !== undefined) subs.delete(oldest);
+                      reply(
+                        ws,
+                        makeServerResponseErr(
+                          id,
+                          `Too many active shared artifact subscriptions (max ${SHARED_ARTIFACT_MAX_SUBS_PER_SOCKET}). Close another shared artifact first.`,
+                        ),
+                      );
+                      return;
                     }
                     subs.add(subKey);
                   }

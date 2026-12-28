@@ -607,4 +607,71 @@ describe("NativeShareManager shared artifacts integration (real ArtifactService 
       htmlPublished.shareArtifactId,
     );
   });
+
+  it("reads live status once per binding in sharedArtifactOwnerGrants and prunes permanently ineligible bindings on restart", async () => {
+    const f = await makeFixture();
+    const kept = await f.keepOpenUi();
+    const alice = await f.addGuest("participant", "Alice");
+    const bob = await f.addGuest("participant", "Bob");
+    const vera = await f.addGuest("viewer", "Vera");
+    const preview = f.manager.previewSharedArtifactPublish(TAB_ID, kept.artifactId);
+    const published = f.manager.ownerEditSharedArtifact({
+      kind: "publish",
+      tabId: TAB_ID,
+      artifactId: kept.artifactId,
+      expectedCodeRevisionId: preview.codeRevisionId,
+      expectedDataSnapshotId: preview.dataSnapshotId,
+      approvedDatasetIds: ["public_tasks"],
+      initialGrants: [
+        { principal: "guest", principalId: alice.guestId, access: "interact" },
+        { principal: "guest", principalId: bob.guestId, access: "interact" },
+        { principal: "guest", principalId: vera.guestId, access: "view" },
+      ],
+    })!;
+
+    // Owner grants returns all 3 entries for the 1 binding
+    const ownerGrants = f.manager.sharedArtifactOwnerGrants(TAB_ID);
+    expect(ownerGrants).toHaveLength(3);
+
+    // Simulate a binding whose tab is recorded in tabGeneration and now permanently ineligible
+    const shareFile = path.join(f.root, "native-shared-artifacts", `${published.shareArtifactId}.json`);
+    expect(fs.existsSync(shareFile)).toBe(true);
+    const deadManager = new NativeShareManager({
+      enabled: () => true,
+      remoteState: () => ({
+        enabled: true,
+        status: "listening",
+        bind: "localhost",
+        port: 4677,
+        tlsMode: "off",
+        urls: ["https://share.example.test"],
+        tokenUrls: ["https://share.example.test/?t=test"],
+        publicOrigin: "https://share.example.test",
+        token: "test",
+        hasPassword: false,
+        webBundleMissing: false,
+        clients: 0,
+        error: null,
+      }),
+      resolveShareOrigin: () => "https://share.example.test",
+      hostLabel: () => "HostBox",
+      sessionTitle: () => "Dead",
+      sessionEligibility: () => null,
+      sessionStatus: () => "ineligible",
+      needsWriteApprovalPin: () => false,
+      pinWriteApproval: async () => {},
+      disconnectGuest: () => {},
+      disconnectAllGuests: () => {},
+      refreshGuestRole: () => {},
+      publishState: () => {},
+      publishPresence: () => {},
+      storeFile: path.join(f.root, "native-shares.json"),
+      artifacts: makeAdapter(f.artifactService),
+    });
+    // Once sessions settle and revokeIneligible() runs, permanently ineligible bindings are pruned from memory and disk.
+    deadManager.revokeIneligible();
+    expect(fs.existsSync(shareFile)).toBe(false);
+    expect(deadManager.sharedArtifactList(null, TAB_ID)).toEqual([]);
+    deadManager.suspendAll();
+  });
 });

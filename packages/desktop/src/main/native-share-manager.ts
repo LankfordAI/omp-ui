@@ -1954,6 +1954,9 @@ export class NativeShareManager {
         tabIds.add(g.tabId);
       }
     }
+    for (const binding of this.#sharedArtifacts.values()) {
+      tabIds.add(binding.tabId);
+    }
 
     let persistedChanged = false;
     const disconnects: Array<{ guestId: string; reason: string }> = [];
@@ -1994,7 +1997,7 @@ export class NativeShareManager {
           }
         }
         this.#clearTabEphemeral(tabId);
-        this.revokeSharedArtifactAccess(null, tabId, "session-unavailable");
+        this.#deleteSharedArtifactsForTab(tabId, "session-unavailable");
         continue;
       }
       if (status === "dormant-eligible") {
@@ -4285,17 +4288,17 @@ export class NativeShareManager {
     const store = this.#sharedArtifactStore;
     if (store === null) return;
     const eligible = new Set<string>();
-    for (const [tabId] of this.#tabGeneration) eligible.add(tabId);
     const restored = store.loadAll();
     for (const binding of restored) {
       const status = this.deps.sessionStatus(binding.tabId);
       const unresolved = status === "ineligible" && !this.#tabGeneration.has(binding.tabId);
-      eligible.add(binding.tabId);
       if (unresolved) {
+        eligible.add(binding.tabId);
         this.#sharedArtifacts.set(binding.shareArtifactId, binding);
         continue;
       }
       if (status === "ineligible") continue;
+      eligible.add(binding.tabId);
       this.#sharedArtifacts.set(binding.shareArtifactId, binding);
     }
     store.pruneInvalid(eligible);
@@ -4471,8 +4474,17 @@ export class NativeShareManager {
     binding: StoredSharedArtifact,
     access: SharedArtifactAccess,
     includeOwnerHints: boolean,
+    precomputedLive?: {
+      revisionStatus: SharedArtifactRevisionStatus;
+      stateRevision: number;
+      dataSnapshotId: string;
+      latestRevisionNumber?: number;
+      datasetsUpdateAvailable: boolean;
+      revisionUpdateAvailable: boolean;
+      current: SharedArtifactCurrentSource | null;
+    },
   ): SharedArtifactGrant {
-    const live = this.#inspectBindingLiveStatus(binding);
+    const live = precomputedLive ?? this.#inspectBindingLiveStatus(binding);
     const interactiveSupported = isSharedArtifactInteractive(
       binding.publishedFormat,
       binding.publishedManaged,
@@ -4828,13 +4840,18 @@ export class NativeShareManager {
     const out: SharedArtifactOwnerGrantEntry[] = [];
     for (const binding of this.#sharedArtifacts.values()) {
       if (binding.tabId !== tabId) continue;
-      for (const [key, access] of Object.entries(binding.grants)) {
-        if (access !== "view" && access !== "interact") continue;
+      const grantEntries = Object.entries(binding.grants).filter(
+        (entry): entry is [string, SharedArtifactAccess] =>
+          entry[1] === "view" || entry[1] === "interact",
+      );
+      if (grantEntries.length === 0) continue;
+      const live = this.#inspectBindingLiveStatus(binding);
+      for (const [key, access] of grantEntries) {
         const sep = key.indexOf(":");
         const principal = key.slice(0, sep) === "person" ? "person" : "guest";
         const principalId = key.slice(sep + 1);
         out.push({
-          ...this.#toGrantSummary(binding, access, true),
+          ...this.#toGrantSummary(binding, access, true, live),
           principal,
           principalId,
         });
@@ -5254,6 +5271,19 @@ export class NativeShareManager {
       }
       if (dirty) this.#queueSharedArtifactSave(binding);
     }
+  }
+
+  #deleteSharedArtifactsForTab(tabId: string, reason: string): void {
+    let removed = false;
+    for (const binding of [...this.#sharedArtifacts.values()]) {
+      if (binding.tabId !== tabId) continue;
+      this.#notifyAllGrantedArtifactGuestsRevoked(binding, reason);
+      this.#sharedArtifacts.delete(binding.shareArtifactId);
+      this.#sharedArtifactDirty.delete(binding.shareArtifactId);
+      this.#sharedArtifactStore?.delete(binding.shareArtifactId);
+      removed = true;
+    }
+    if (removed) this.#bumpSharedArtifactGrants(tabId);
   }
 
   #handleDeletedLibraryArtifact(artifactId: string): void {

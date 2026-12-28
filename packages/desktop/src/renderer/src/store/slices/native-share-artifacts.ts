@@ -114,13 +114,22 @@ function shouldResetSurface(
   return false;
 }
 
+const REVOCATION_ERROR_MESSAGES: Readonly<Record<string, true>> = {
+  Forbidden: true,
+  "Access to this shared artifact has ended.": true,
+  "Shared artifact was deleted": true,
+};
+
 function isRevocationError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /\b(forbidden|revoked|ended|deleted)\b/i.test(message);
+  const raw = error instanceof Error ? error.message : String(error);
+  // Strip optional Electron IPC prefix (`Error invoking remote method '...': Error: ...`).
+  const stripped = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "").trim();
+  return REVOCATION_ERROR_MESSAGES[stripped] === true;
 }
 
 export function createSharedArtifactsSlice(set: SetState, get: GetState): SharedArtifactsSlice {
   const subscribedIds = new Map<SharedArtifactId, string>(); // shareArtifactId -> tabId
+  const openSeqById = new Map<SharedArtifactId, number>();
 
   const localFor = (shareArtifactId: SharedArtifactId): SharedArtifactLocalState => {
     const s = get();
@@ -417,15 +426,22 @@ export function createSharedArtifactsSlice(set: SetState, get: GetState): Shared
     },
 
     async openSharedArtifact(tabId, shareArtifactId) {
+      const seq = (openSeqById.get(shareArtifactId) ?? 0) + 1;
+      openSeqById.set(shareArtifactId, seq);
       try {
         const snap = await backend.sharedArtifactOpen(tabId, shareArtifactId);
-        if (!snap) return null;
+        if (!snap || openSeqById.get(shareArtifactId) !== seq) return null;
         await backend.sharedArtifactSubscribe(tabId, shareArtifactId, true).catch(() => {});
+        if (openSeqById.get(shareArtifactId) !== seq) {
+          // Closed or superseded while subscribe(true) was in flight — release server subscription.
+          await backend.sharedArtifactSubscribe(tabId, shareArtifactId, false).catch(() => {});
+          return null;
+        }
         subscribedIds.set(shareArtifactId, tabId);
         mergeIncomingSnapshot(shareArtifactId, snap);
         return snap;
       } catch (error) {
-        if (isRevocationError(error)) {
+        if (openSeqById.get(shareArtifactId) === seq && isRevocationError(error)) {
           get().handleSharedArtifactRevoked(
             tabId,
             shareArtifactId,
@@ -437,6 +453,7 @@ export function createSharedArtifactsSlice(set: SetState, get: GetState): Shared
     },
 
     async closeSharedArtifactSubscription(tabId, shareArtifactId) {
+      openSeqById.set(shareArtifactId, (openSeqById.get(shareArtifactId) ?? 0) + 1);
       subscribedIds.delete(shareArtifactId);
       await backend.sharedArtifactSubscribe(tabId, shareArtifactId, false).catch(() => {});
     },

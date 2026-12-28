@@ -1058,4 +1058,87 @@ describe("shared-artifact WebSocket subscription, mutation, and revocation gate 
     expect(clientB.events.filter((e) => e.ch === CH.onSharedArtifactChanged).length).toBe(bChangedBefore);
     expect(clientB.events.some((e) => e.ch === CH.onSharedArtifactRevoked)).toBe(true);
   });
+
+  it("rejects the 33rd shared-artifact subscription explicitly instead of silently evicting existing subscriptions", async () => {
+    const ids = Array.from({ length: 33 }, (_, i) => `art_${i.toString(16).padStart(32, "0")}`);
+    const token = `${NATIVE_SHARE_TOKEN_PREFIX}sub-limit`;
+    const authObj: NativeShareGuestAuth = { ...GUEST, guestId: "guest-sub", displayName: "Sub", credentialDigest: "dig-sub" };
+    const host: RemoteHost = {
+      handlers: () =>
+        ({
+          request: {
+            [CH.sharedArtifactSubscribe]: () => ({ ok: true }),
+          },
+          notify: {},
+        }) as unknown as ChannelTable,
+      addSink: () => () => {},
+    };
+    const nativeShare: NativeShareAuth = {
+      enabled: () => true,
+      lookupShare: () => null,
+      redeem: () => ({ status: 401, error: "unused" }),
+      resolveGuestToken: (t) => (t === token ? authObj : null),
+      isGuestActive: () => true,
+      canConnectGuest: () => true,
+      isEligibleSession: (tabId) =>
+        tabId === "tab-1"
+          ? { live: true, owned: true, local: true, private: false, chat: false, mode: "rpc" }
+          : null,
+      resolveSharedArtifactGrants: (_a, tabId) =>
+        tabId === "tab-1"
+          ? ids.map((shareArtifactId) => ({
+              shareArtifactId,
+              tabId: "tab-1",
+              title: shareArtifactId,
+              format: "openui" as const,
+              managed: true,
+              interactiveSupported: true,
+              access: "view" as const,
+              revisionNumber: 1,
+              stateRevision: 0,
+              revisionStatus: "current" as const,
+            }))
+          : [],
+    };
+    const handle = await startRemoteServer({
+      host,
+      token: TOKEN,
+      bind: "localhost",
+      port: 0,
+      webRoot: "/nonexistent",
+      nativeShare,
+    });
+    handles.push(handle);
+
+    const ws = new WebSocket(`ws://127.0.0.1:${handle.port}${REMOTE_WS_PATH}`, {
+      headers: { Cookie: `${NATIVE_SHARE_COOKIE}=${token}` },
+    });
+    sockets.push(ws);
+    const pending = new Map<number, (frame: { ok: boolean; error?: string }) => void>();
+    ws.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString()) as { t: string; id?: number; ok?: boolean; message?: string };
+      if (msg.t === "res" && typeof msg.id === "number") {
+        pending.get(msg.id)?.({ ok: Boolean(msg.ok), error: msg.message });
+        pending.delete(msg.id);
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve());
+      ws.once("error", reject);
+    });
+    let seq = 1;
+    const call = (ch: string, args: unknown[]) =>
+      new Promise<{ ok: boolean; error?: string }>((resolve) => {
+        const id = seq++;
+        pending.set(id, resolve);
+        ws.send(JSON.stringify({ t: "req", id, ch, args }));
+      });
+
+    for (let i = 0; i < 32; i++) {
+      expect((await call(CH.sharedArtifactSubscribe, ["tab-1", ids[i], true])).ok).toBe(true);
+    }
+    const overLimit = await call(CH.sharedArtifactSubscribe, ["tab-1", ids[32], true]);
+    expect(overLimit.ok).toBe(false);
+    expect(overLimit.error).toContain("Too many active shared artifact subscriptions");
+  });
 });

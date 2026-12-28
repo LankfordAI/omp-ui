@@ -212,4 +212,37 @@ describe("SharedArtifactsSlice", () => {
       "artifact-access-revoked",
     );
   });
+
+  it("does not misclassify transient errors mentioning 'ended' as revocations and cancels stale subscribe(true) on rapid close", async () => {
+    h.mockBackend.sharedArtifactOpen.mockResolvedValue(makeSnapshot());
+    h.mockBackend.sharedArtifactSubscribe.mockResolvedValue({ ok: true });
+
+    await h.useStore.getState().openSharedArtifact("tab-1", ART_ID);
+
+    // Transient error containing the word "ended" must preserve pendingOp instead of marking revoked
+    h.mockBackend.sharedArtifactPatchState.mockRejectedValueOnce(
+      new Error("Stream ended unexpectedly"),
+    );
+    await h.useStore
+      .getState()
+      .submitSharedArtifactState("tab-1", ART_ID, { item_1: "keep-me", item_2: "todo" });
+    expect(h.useStore.getState().sharedArtifactLocalById[ART_ID]!.status).not.toBe("revoked");
+    expect(h.useStore.getState().sharedArtifactLocalById[ART_ID]!.pendingOp).not.toBeNull();
+
+    // Closing while sharedArtifactOpen is still in-flight must prevent stale subscribe(true)
+    vi.clearAllMocks();
+    let resolveOpen!: (snap: SharedArtifactSnapshot | null) => void;
+    h.mockBackend.sharedArtifactOpen.mockImplementationOnce(
+      () => new Promise<SharedArtifactSnapshot | null>((resolve) => { resolveOpen = resolve; }),
+    );
+    h.mockBackend.sharedArtifactSubscribe.mockResolvedValue({ ok: true });
+
+    const openPromise = h.useStore.getState().openSharedArtifact("tab-1", ART_ID);
+    await h.useStore.getState().closeSharedArtifactSubscription("tab-1", ART_ID);
+    resolveOpen(makeSnapshot());
+    await openPromise;
+
+    expect(h.mockBackend.sharedArtifactSubscribe).toHaveBeenCalledTimes(1);
+    expect(h.mockBackend.sharedArtifactSubscribe).toHaveBeenCalledWith("tab-1", ART_ID, false);
+  });
 });
