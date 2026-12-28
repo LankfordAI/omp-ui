@@ -1,0 +1,51 @@
+# Sketches are item operations, flattened into attachments
+
+> **Status:** Accepted, 2026-12-28 ([#1946](https://github.com/LankfordAI/omp-ui/issues/1946)).
+
+A **Sketch** lets the user draw on an image, or on a blank sheet, and send the
+result with a prompt. omp accepts images on a prompt and has no field for
+drawing data. This phase has one author and one window. Later phases may add
+other people in a shared session, and the agent, as authors of the same drawing.
+
+## Decision
+
+**(a) A drawing is a list of items, changed only by operations.**
+`packages/core/src/sketch.ts` holds the model. Each mark has its own ID, a layer
+`z`, a named colour, and a named width. The only changes are `add` and `remove`.
+Applying an operation twice changes nothing. Items sort by `z`, then by ID, so
+two copies that receive the same adds in a different order show the same
+stacking. Positions are pixels of the base image, so marks do not depend on the
+window size. The drawing data holds no image bytes.
+
+**(b) Undo applies the reverse of your own edit.**
+Each commit stores the operation and its reverse. Undo applies the reverse to
+the current drawing. An undone erase puts back the full item with its old `z`,
+so it returns to its old layer.
+
+**(c) One painter draws the screen and the export.**
+`lib/sketch-paint.ts` paints the editor's canvas and the exported image, so the
+agent receives what the user saw. The sheet is white with near-black ink in
+every theme.
+
+**(d) Saving flattens the marks into an image Attachment.**
+The result is an ordinary Attachment, and nothing after the draft changes. The
+renderer keeps the original image and the marks in a `WeakMap` keyed by that
+Attachment object. A saved markup can therefore be edited again while the same
+object is in the draft, including after a refused send. A stash or a restart
+keeps the flattened picture and loses the separate marks.
+
+## Alternatives considered
+
+- **Undo by restoring a snapshot:** Rejected. With a second author, restoring
+  an old copy would erase the marks they added since.
+- **Storing the marks in the prompt:** Rejected. The agent only needs the
+  picture, and the marks would add text to every sketch prompt.
+- **A third-party whiteboard library:** Rejected. Its document format and size
+  exceed this need, and the later phases would have to translate its edits into
+  attributed operations.
+
+## Consequences
+
+- Moving a mark later means adding a `change` operation to the same union.
+- Author fields, revisions, item limits, saved drawings, and host channels are
+  absent. The phase that needs them adds them.

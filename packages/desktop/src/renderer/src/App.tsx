@@ -1004,6 +1004,17 @@ function DesktopRpcWithSharedArtifacts({ tabId, active }: { tabId: string; activ
   );
 }
 
+/** The image viewer, offering markup only while a native session's prompt can take the result. */
+function PromptImageViewer() {
+  const tabId = useStore((s) => (s.activeTabId !== null && s.rpc[s.activeTabId] ? s.activeTabId : null));
+  const queueComposerAttachment = useStore((s) => s.queueComposerAttachment);
+  return (
+    <ImageViewerHost
+      onAddToPrompt={tabId === null ? undefined : (image) => queueComposerAttachment(tabId, image, "")}
+    />
+  );
+}
+
 export default function App() {
   const init = useStore((s) => s.init);
   const hasState = useStore((s) => s.state !== null);
@@ -1446,7 +1457,7 @@ function OwnerShell() {
             }
           />
           <TooltipLayer />
-          <ImageViewerHost />
+          <PromptImageViewer />
           <div className="fixed right-[max(1rem,var(--safe-right))] bottom-[max(1rem,var(--safe-bottom))] z-40 flex w-80 max-w-[calc(100vw-var(--safe-left)-var(--safe-right)-2rem)] flex-col gap-2">
             <SettleToast />
             <BackgroundSeedToast />
@@ -1557,7 +1568,7 @@ function OwnerShell() {
       </div>
       <CommandPalette />
       <TooltipLayer />
-      <ImageViewerHost />
+      <PromptImageViewer />
       <Deferred><ChangesViewerHost /></Deferred>
       {/* Both update cards share one corner stack (issue #19): cards that
           render null leave no gap; when both show, the app card sits on top. */}

@@ -19,6 +19,7 @@ vi.mock("./clipboard-image", () => clipboardImageMock);
 
 const IMAGE_ONE = { type: "image" as const, data: "one", mimeType: "image/png" };
 const IMAGE_TWO = { type: "image" as const, data: "two", mimeType: "image/jpeg" };
+const IMAGE_MARKED = { type: "image" as const, data: "marked", mimeType: "image/png" };
 const DOC_ONE = {
   type: "document" as const,
   name: "spec.pdf",
@@ -60,6 +61,9 @@ function Probe() {
       ))}
       <button data-testid="add-files" onClick={() => draft.addFiles(DROP_FILES)}>
         add files
+      </button>
+      <button data-testid="replace-one" onClick={() => draft.replaceImage(IMAGE_ONE, IMAGE_MARKED)}>
+        replace one
       </button>
       <button data-testid="clear" onClick={draft.clearDraft}>
         clear
@@ -260,6 +264,24 @@ describe("useImageDraft edits", () => {
 
     expect(byId("count").textContent).toBe("1");
     expect(byId("drop-0").textContent).toBe("two");
+  });
+
+  it("replaceImage keeps the position, and appends once the original is gone", async () => {
+    clipboardImageMock.readImageFiles.mockResolvedValue({
+      images: [IMAGE_ONE, IMAGE_TWO],
+      rejected: [],
+    });
+    mount();
+    await pick([new File(["one"], "one.png", { type: "image/png" })], "chosen");
+
+    act(() => byId("replace-one").click());
+    expect(byId("count").textContent).toBe("2");
+    expect(byId("drop-0").textContent).toBe("marked");
+    expect(byId("drop-1").textContent).toBe("two");
+
+    act(() => byId("replace-one").click());
+    expect(byId("count").textContent).toBe("3");
+    expect(byId("drop-2").textContent).toBe("marked");
   });
 
   it("clearDraft empties images, documents, and error together; dismissError keeps them", async () => {

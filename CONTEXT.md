@@ -773,6 +773,14 @@ the prompt text as an `<annotations>` block; the user bubble shows the chips,
 not the block. omp's own `/annotate` is TUI-only.
 _Avoid_: citation, highlight, note (a note is a Knowledge vault note)
 
+**Sketch**:
+Marks drawn over an image or a blank sheet, flattened into an Attachment when
+saved (issue #1946, ADR-0116). The marks stay editable only while that
+Attachment is in the draft that made it. Open one from an image thumbnail in
+the composer, from **Draw a sketch** in the `+` menu or prompt options, or from
+**Mark up** in the image viewer.
+_Avoid_: annotation (a quoted selection), canvas, whiteboard
+
 **Session reference**:
 Another saved **Session** handed to this session's next prompt (issue #984,
 ADR-0085). Drag a sidebar row onto a native composer, or pick it under the

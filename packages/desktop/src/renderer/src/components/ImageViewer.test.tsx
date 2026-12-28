@@ -2,7 +2,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { ImageAttachment } from "@omp-ui/core/types";
 import { ImageViewerHost, openImageViewer, type ViewerImage } from "./ImageViewer";
+
+const SKETCHED: ImageAttachment = { type: "image", data: "CCCC", mimeType: "image/png" };
+
+vi.mock("./SketchEditor", () => ({
+  SketchEditor: ({ base, onDone, onClose }: {
+    base: ImageAttachment;
+    onDone: (image: ImageAttachment) => void;
+    onClose: () => void;
+  }) => (
+    <div data-sketch-base={`${base.mimeType},${base.data}`}>
+      <button aria-label="Cancel sketch" onClick={onClose} />
+      <button aria-label="Finish sketch" onClick={() => onDone(SKETCHED)} />
+    </div>
+  ),
+}));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -15,12 +31,12 @@ Object.assign(window, { ompBackend: {} });
 
 let root: Root | null = null;
 
-async function mount(): Promise<void> {
+async function mount(onAddToPrompt?: (image: ImageAttachment) => void): Promise<void> {
   const host = document.createElement("div");
   host.id = "root";
   document.body.append(host);
   root = createRoot(host);
-  act(() => root!.render(<ImageViewerHost />));
+  act(() => root!.render(<ImageViewerHost onAddToPrompt={onAddToPrompt} />));
   // Drain the rAF useOverlay uses to hand focus to the scroll canvas.
   await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 }
@@ -48,6 +64,29 @@ function button(label: string): HTMLButtonElement | undefined {
     (b) => b.getAttribute("aria-label") === label,
   );
 }
+
+function markUpButton(): HTMLButtonElement | undefined {
+  return [...document.body.querySelectorAll<HTMLButtonElement>("header button")].find(
+    (b) => b.textContent === "Mark up",
+  );
+}
+
+/** jsdom never loads a data: URI, so report the shown image as decoded. */
+function decode(): void {
+  const el = img()!;
+  Object.defineProperty(el, "naturalWidth", { configurable: true, value: 640 });
+  Object.defineProperty(el, "naturalHeight", { configurable: true, value: 480 });
+  act(() => { el.dispatchEvent(new Event("load")); });
+}
+
+function sketchBase(): string | undefined {
+  return document.body.querySelector<HTMLElement>("[data-sketch-base]")?.dataset.sketchBase;
+}
+
+const PAIR: ViewerImage[] = [
+  { src: PNG, mimeType: "image/png", label: "1" },
+  { src: JPEG, mimeType: "image/jpeg", label: "2" },
+];
 
 function fire(el: EventTarget, init: EventInit & { key?: string }): void {
   act(() => {
@@ -205,6 +244,67 @@ describe("ImageViewer", () => {
     Object.defineProperty(el, "naturalHeight", { configurable: true, value: 900 });
     act(() => el.dispatchEvent(new Event("load")));
     expect(dialog()?.querySelector("header")?.textContent).toContain("image/png · 1600 × 900 px");
+  });
+
+  it("does not offer Mark up without a prompt to add to", async () => {
+    await mount();
+    act(() => openImageViewer(PAIR, 0));
+    decode();
+    expect(markUpButton()).toBeUndefined();
+  });
+
+  it("offers Mark up only once the shown image has decoded", async () => {
+    await mount(vi.fn());
+    act(() => openImageViewer([...PAIR, PAIR[1]!], 0));
+    expect(markUpButton()).toBeUndefined();
+    decode();
+    expect(markUpButton()).toBeDefined();
+
+    act(() => button("Next image")!.click());
+    expect(markUpButton()).toBeUndefined();
+    act(() => { img()!.dispatchEvent(new Event("error")); });
+    expect(markUpButton()).toBeUndefined();
+
+    // The third image repeats the second's src, so it must load on its own.
+    const failedImage = img();
+    act(() => button("Next image")!.click());
+    expect(img()).not.toBe(failedImage);
+    expect(dialog()?.textContent).not.toContain("This image could not be decoded");
+    decode();
+    expect(markUpButton()).toBeDefined();
+  });
+
+  it("cancelling the markup editor returns to the same image", async () => {
+    const add = vi.fn();
+    await mount(add);
+    act(() => openImageViewer(PAIR, 0));
+    act(() => button("Next image")!.click());
+    decode();
+    act(() => markUpButton()!.click());
+    expect(sketchBase()).toBe("image/jpeg,BBAC");
+    expect(dialog()).toBeNull();
+
+    act(() => button("Cancel sketch")!.click());
+    expect(sketchBase()).toBeUndefined();
+    expect(img()?.getAttribute("src")).toBe(JPEG);
+    expect(dialog()?.textContent).toContain("Image 2 of 2");
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("finishing adds to the prompt that was current when Mark up was pressed", async () => {
+    const pressed = vi.fn();
+    const later = vi.fn();
+    await mount(pressed);
+    act(() => openImageViewer(PAIR, 0));
+    decode();
+    act(() => markUpButton()!.click());
+    act(() => root!.render(<ImageViewerHost onAddToPrompt={later} />));
+
+    act(() => button("Finish sketch")!.click());
+    expect(pressed).toHaveBeenCalledExactlyOnceWith(SKETCHED);
+    expect(later).not.toHaveBeenCalled();
+    expect(sketchBase()).toBeUndefined();
+    expect(dialog()).toBeNull();
   });
 
   it("the close button closes it", async () => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -39,6 +39,26 @@ const clipboardImageMock = vi.hoisted(() => ({
 }));
 
 vi.mock("../lib/clipboard-image", () => clipboardImageMock);
+
+const SKETCHED = vi.hoisted(() => ({ type: "image" as const, data: "sketched", mimeType: "image/png" }));
+const sketchFocus = vi.hoisted((): { atOpen: Element | null } => ({ atOpen: null }));
+
+// The real editor needs a canvas. Its overlay hands focus back to whatever
+// held it when the editor's effects first ran, so the stub records that.
+vi.mock("./SketchEditor", () => ({
+  SketchEditor: function SketchEditorStub({ base, doneLabel, onDone }: {
+    base: { data: string } | null;
+    doneLabel: string;
+    onDone: (image: typeof SKETCHED) => void;
+  }) {
+    useEffect(() => { sketchFocus.atOpen = document.activeElement; }, []);
+    return (
+      <div data-sketch-base={base?.data ?? "blank"}>
+        <button onClick={() => onDone(SKETCHED)}>{doneLabel}</button>
+      </div>
+    );
+  },
+}));
 
 const peerMocks = vi.hoisted(() => ({ available: false }));
 
@@ -1104,6 +1124,75 @@ describe("Composer attachment picker", () => {
     expect(sendPrompt).toHaveBeenCalledWith(TAB, "continue without it", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
   });
 
+});
+
+describe("Composer sketches (issue #1946)", () => {
+  const sketchEditor = (): HTMLElement | null => document.body.querySelector<HTMLElement>("[data-sketch-base]");
+  const buttonByText = (text: string): HTMLButtonElement =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === text)!;
+  const attach = (): void => {
+    act(() => {
+      useStore.getState().queueComposerAttachment(TAB, IMAGE_ONE, "");
+      useStore.getState().queueComposerAttachment(TAB, IMAGE_TWO, "");
+    });
+  };
+  const sentWith = (images: unknown[]): void => {
+    expect(sendPrompt).toHaveBeenCalledExactlyOnceWith(TAB, "look here", "prompt", images, [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+  };
+
+  it("saving a marked-up thumbnail replaces that image in the sent prompt", async () => {
+    seed("ready"); renderComposer();
+    attach();
+    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="Mark up attachment 1"]')!.click());
+    expect(sketchEditor()!.dataset.sketchBase).toBe("one");
+    act(() => buttonByText("Save markup").click());
+    expect(sketchEditor()).toBeNull();
+
+    typeDraft("look here");
+    await act(async () => buttonByText("Send").click());
+    sentWith([SKETCHED, IMAGE_TWO]);
+  });
+
+  it("appends a blank sketch from the + menu, opened with focus on the menu's trigger", async () => {
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    });
+    seed("ready"); renderComposer();
+    attach();
+    openPlus();
+    act(() => [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === "Draw a sketch")!.click());
+    expect(sketchEditor()!.dataset.sketchBase).toBe("blank");
+    expect(sketchFocus.atOpen).toBe(plusTrigger());
+    act(() => buttonByText("Add to prompt").click());
+
+    const input = typeDraft("look here");
+    await act(async () => { press(input, "Enter"); });
+    sentWith([IMAGE_ONE, IMAGE_TWO, SKETCHED]);
+  });
+
+  it("opens from the compact options sheet with focus back on the sheet's trigger", () => {
+    seed("ready"); renderComposer();
+    act(() => optionsTrigger().focus());
+    openOptions();
+    act(() => buttonByText("Draw a sketch").click());
+    expect(document.body.querySelector('[role="dialog"][aria-label="Prompt options"]')).toBeNull();
+    expect(sketchEditor()!.dataset.sketchBase).toBe("blank");
+    expect(sketchFocus.atOpen).toBe(optionsTrigger());
+  });
+
+  it("does not attach files dropped inside the editor", async () => {
+    seed("ready"); renderComposer();
+    attach();
+    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="Mark up attachment 1"]')!.click());
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(drop, {
+      dataTransfer: { types: ["Files"], files: [new File(["x"], "x.png", { type: "image/png" })], getData: () => "" },
+    });
+    await act(async () => { sketchEditor()!.dispatchEvent(drop); });
+    expect(clipboardImageMock.readImageFiles).not.toHaveBeenCalled();
+  });
 });
 
 describe("Composer clipboard paste", () => {

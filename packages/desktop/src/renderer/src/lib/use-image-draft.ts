@@ -46,6 +46,8 @@ export interface ImageDraft {
   addAnnotations: (annotations: Annotation[]) => void;
   /** Appends session references, skipping any session already in the draft. */
   addReferences: (references: DraftSessionReference[]) => void;
+  /** Swaps one image (by identity) in place; appends `next` if `current` has left the draft. */
+  replaceImage: (current: ImageAttachment, next: ImageAttachment) => void;
   dropImage: (index: number) => void;
   dropDocument: (index: number) => void;
   dropAnnotation: (index: number) => void;
@@ -183,6 +185,13 @@ export function useImageDraft(): ImageDraft {
     ]);
   }, []);
 
+  const replaceImage = useCallback((current: ImageAttachment, next: ImageAttachment) => {
+    setImages((prev) => {
+      const at = prev.indexOf(current);
+      return at === -1 ? [...prev, next] : prev.map((image, i) => (i === at ? next : image));
+    });
+  }, []);
+
   const dropImage = useCallback((index: number) => {
     setImages((prev) => prev.filter((_, i) => i !== index));
   }, []);
@@ -223,6 +232,7 @@ export function useImageDraft(): ImageDraft {
     addDocuments,
     addAnnotations,
     addReferences,
+    replaceImage,
     dropImage,
     dropDocument,
     dropAnnotation,

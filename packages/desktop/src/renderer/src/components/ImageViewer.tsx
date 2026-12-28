@@ -1,6 +1,9 @@
-import { useEffect, useId, useState } from "react";
+import type { ImageAttachment } from "@omp-ui/core/types";
+import { useEffect, useId, useMemo, useState } from "react";
 import { cn } from "../lib/cn";
-import { Chevron, IconClose, IconButton, Modal } from "./ui";
+import { attachmentFromDataUri } from "../lib/sketch-image";
+import { SketchEditor } from "./SketchEditor";
+import { Button, Chevron, IconClose, IconButton, Modal } from "./ui";
 
 /** The event every thumbnail dispatches; mirrors PALETTE_EVENT in CommandPalette.tsx. */
 const VIEWER_EVENT = "omp-ui:image-viewer";
@@ -35,9 +38,20 @@ export function openImageViewer(images: ViewerImage[], index: number): void {
   );
 }
 
-/** Listens once and renders the viewer. Mount exactly one, in App. */
-export function ImageViewerHost() {
+/** Listens once and renders the viewer. Mount exactly one, in App. Without
+ *  `onAddToPrompt` there is no prompt to add to, so markup is not offered. */
+export function ImageViewerHost({
+  onAddToPrompt,
+}: {
+  onAddToPrompt?: (image: ImageAttachment) => void;
+}) {
   const [open, setOpen] = useState<ViewerOpenDetail | null>(null);
+  // Holds the callback from the moment Mark up was pressed: a tab switch while
+  // drawing must not send the result to another session.
+  const [markup, setMarkup] = useState<{
+    base: ImageAttachment;
+    add: (image: ImageAttachment) => void;
+  } | null>(null);
   useEffect(() => {
     const onOpen = (e: Event): void => {
       const d = (e as CustomEvent<ViewerOpenDetail | undefined>).detail;
@@ -47,11 +61,32 @@ export function ImageViewerHost() {
     return () => window.removeEventListener(VIEWER_EVENT, onOpen);
   }, []);
   if (open === null) return null;
+  if (markup !== null) {
+    return (
+      <SketchEditor
+        base={markup.base}
+        doneLabel="Add to prompt"
+        onClose={() => setMarkup(null)}
+        onDone={(image) => {
+          markup.add(image);
+          setMarkup(null);
+          setOpen(null);
+        }}
+      />
+    );
+  }
   return (
     <ImageViewer
       images={open.images}
       start={open.index}
       onClose={() => setOpen(null)}
+      onMarkUp={
+        onAddToPrompt &&
+        ((base, index) => {
+          setOpen({ images: open.images, index });
+          setMarkup({ base, add: onAddToPrompt });
+        })
+      }
     />
   );
 }
@@ -66,10 +101,12 @@ export function ImageViewer({
   images,
   start,
   onClose,
+  onMarkUp,
 }: {
   images: ViewerImage[];
   start: number;
   onClose: () => void;
+  onMarkUp?: (base: ImageAttachment, index: number) => void;
 }) {
   const titleId = useId();
   const [index, setIndex] = useState(
@@ -82,9 +119,19 @@ export function ImageViewer({
   const [failed, setFailed] = useState(false);
   const image = images[index]!;
   const many = images.length > 1;
+  const canMarkUp = onMarkUp !== undefined && size !== null && !failed;
+  // The data URI can be 20 MB, so it is split once per image, not per render.
+  const markable = useMemo(
+    () => (canMarkUp ? attachmentFromDataUri(image.src) : null),
+    [canMarkUp, image],
+  );
 
   const step = (delta: number): void => {
-    setIndex((i) => Math.min(images.length - 1, Math.max(0, i + delta)));
+    const next = Math.min(images.length - 1, Math.max(0, index + delta));
+    if (next === index) return;
+    setIndex(next);
+    setSize(null);
+    setFailed(false);
   };
 
   return (
@@ -95,11 +142,13 @@ export function ImageViewer({
       mobile="fullscreen"
       className="flex max-h-[min(92dvh,var(--app-viewport-height,92dvh))] flex-col"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
+      {/* The compact shell's right padding clears Modal's own close button,
+          which touch input grows to 44px. */}
+      <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2 max-[899px]:pr-14">
         <h2 id={titleId} className="text-xs font-semibold text-ink">
           {`Image ${index + 1} of ${images.length}`}
         </h2>
-        <span className="min-w-0 truncate font-mono text-xs text-ink-faint">
+        <span className="min-w-0 flex-1 truncate font-mono text-xs text-ink-faint">
           {[
             failed
               ? "This image could not be decoded"
@@ -117,7 +166,11 @@ export function ImageViewer({
             {[image.model, image.quality].filter(Boolean).join(" · ")}
           </span>
         )}
-        <span className="min-w-0 flex-1" />
+        {onMarkUp !== undefined && markable !== null && (
+          <Button size="xs" onClick={() => onMarkUp(markable, index)}>
+            Mark up
+          </Button>
+        )}
         {many && (
           <>
             <IconButton
@@ -173,7 +226,10 @@ export function ImageViewer({
               : "flex min-h-full min-w-full items-center justify-center"
           }
         >
+          {/* Keyed so a step always loads afresh: two images in a group can
+              share a src, which would otherwise never fire load again. */}
           <img
+            key={index}
             src={image.src}
             alt={image.label}
             onLoad={(e) =>
