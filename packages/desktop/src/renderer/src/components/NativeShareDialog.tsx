@@ -1,6 +1,9 @@
 import { useId, useState } from "react";
 import {
   DEFAULT_SHARE_PROJECT_LAUNCH_POLICY,
+  MAX_SHARE_LAUNCH_CONCURRENT,
+  MAX_SHARE_LAUNCH_COST_USD,
+  normalizeShareLaunchPolicy,
   type ShareLaunchWorkspaceMode,
   type ShareProjectLaunchPolicy,
 } from "@omp-ui/core/share-people";
@@ -152,25 +155,40 @@ export function NativeShareDialog(
     setUsesError(null);
     setBusy(true);
     try {
-      const parsedCost = launchMaxCost.trim() ? Number.parseFloat(launchMaxCost.trim()) : null;
-      const parsedConcurrent = launchMaxConcurrent.trim()
-        ? Number.parseInt(launchMaxConcurrent.trim(), 10)
-        : null;
-      const launchPolicy: ShareProjectLaunchPolicy | undefined =
-        target.kind === "project" && (allowStartSession || allowResumeSession)
-          ? {
-              model: launchModel.trim() || null,
-              workspace: launchWorkspace,
-              maxCostUsd:
-                parsedCost !== null && Number.isFinite(parsedCost) && parsedCost > 0
-                  ? parsedCost
-                  : null,
-              maxConcurrentSessions:
-                parsedConcurrent !== null && Number.isInteger(parsedConcurrent) && parsedConcurrent >= 1
-                  ? parsedConcurrent
-                  : null,
-            }
-          : undefined;
+      let launchPolicy: ShareProjectLaunchPolicy | undefined;
+      if (target.kind === "project" && (allowStartSession || allowResumeSession)) {
+        const trimmedModel = launchModel.trim();
+        if (trimmedModel.length > 0 && !trimmedModel.includes("/")) {
+          setUsesError('Model selector must use "provider/id" format (or leave blank to inherit).');
+          return;
+        }
+        const parsedCost = launchMaxCost.trim() ? Number.parseFloat(launchMaxCost.trim()) : null;
+        if (
+          parsedCost !== null &&
+          (!Number.isFinite(parsedCost) || parsedCost <= 0 || parsedCost > MAX_SHARE_LAUNCH_COST_USD)
+        ) {
+          setUsesError(`Spend cap must be between $0.01 and $${MAX_SHARE_LAUNCH_COST_USD}.`);
+          return;
+        }
+        const parsedConcurrent = launchMaxConcurrent.trim()
+          ? Number.parseInt(launchMaxConcurrent.trim(), 10)
+          : null;
+        if (
+          parsedConcurrent !== null &&
+          (!Number.isInteger(parsedConcurrent) ||
+            parsedConcurrent < 1 ||
+            parsedConcurrent > MAX_SHARE_LAUNCH_CONCURRENT)
+        ) {
+          setUsesError(`Max concurrent sessions must be between 1 and ${MAX_SHARE_LAUNCH_CONCURRENT}.`);
+          return;
+        }
+        launchPolicy = normalizeShareLaunchPolicy({
+          model: trimmedModel || null,
+          workspace: launchWorkspace,
+          maxCostUsd: parsedCost,
+          maxConcurrentSessions: parsedConcurrent,
+        });
+      }
       const created =
         target.kind === "project"
           ? await createNativeProjectShare(target.projectCwd, target.instanceId, role, ttlEntry.ms, {

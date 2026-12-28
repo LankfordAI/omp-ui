@@ -6,6 +6,8 @@ import {
 import {
   capabilitiesToRolePreset,
   makeShareProjectKey,
+  MAX_SHARE_LAUNCH_CONCURRENT,
+  MAX_SHARE_LAUNCH_COST_USD,
   normalizeShareCapabilities,
   normalizeShareLaunchPolicy,
   SHARE_ROLE_PRESET_CAPABILITIES,
@@ -474,10 +476,16 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                                 value={policy.maxCostUsd ?? ""}
                                 onChange={(e) => {
                                   const v = e.target.value.trim() ? Number.parseFloat(e.target.value) : null;
-                                  updateGroupProjectGrant(existing?.capabilities ?? ["view"], {
-                                    ...policy,
-                                    maxCostUsd: v !== null && Number.isFinite(v) && v > 0 ? v : null,
-                                  });
+                                  updateGroupProjectGrant(
+                                    existing?.capabilities ?? ["view"],
+                                    normalizeShareLaunchPolicy({
+                                      ...policy,
+                                      maxCostUsd:
+                                        v !== null && Number.isFinite(v) && v > 0
+                                          ? Math.min(v, MAX_SHARE_LAUNCH_COST_USD)
+                                          : null,
+                                    }),
+                                  );
                                 }}
                                 className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
                               />
@@ -490,11 +498,16 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                                 value={policy.maxConcurrentSessions ?? ""}
                                 onChange={(e) => {
                                   const v = e.target.value.trim() ? Number.parseInt(e.target.value, 10) : null;
-                                  updateGroupProjectGrant(existing?.capabilities ?? ["view"], {
-                                    ...policy,
-                                    maxConcurrentSessions:
-                                      v !== null && Number.isInteger(v) && v >= 1 ? v : null,
-                                  });
+                                  updateGroupProjectGrant(
+                                    existing?.capabilities ?? ["view"],
+                                    normalizeShareLaunchPolicy({
+                                      ...policy,
+                                      maxConcurrentSessions:
+                                        v !== null && Number.isInteger(v) && v >= 1
+                                          ? Math.min(v, MAX_SHARE_LAUNCH_CONCURRENT)
+                                          : null,
+                                    }),
+                                  );
                                 }}
                                 className="w-16 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
                               />
@@ -988,10 +1001,16 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                             value={policy.maxCostUsd ?? ""}
                             onChange={(e) => {
                               const v = e.target.value.trim() ? Number.parseFloat(e.target.value) : null;
-                              updatePersonProjectGrant(existing?.capabilities ?? ["view"], {
-                                ...policy,
-                                maxCostUsd: v !== null && Number.isFinite(v) && v > 0 ? v : null,
-                              });
+                              updatePersonProjectGrant(
+                                existing?.capabilities ?? ["view"],
+                                normalizeShareLaunchPolicy({
+                                  ...policy,
+                                  maxCostUsd:
+                                    v !== null && Number.isFinite(v) && v > 0
+                                      ? Math.min(v, MAX_SHARE_LAUNCH_COST_USD)
+                                      : null,
+                                }),
+                              );
                             }}
                             className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
                           />
@@ -1004,11 +1023,16 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                             value={policy.maxConcurrentSessions ?? ""}
                             onChange={(e) => {
                               const v = e.target.value.trim() ? Number.parseInt(e.target.value, 10) : null;
-                              updatePersonProjectGrant(existing?.capabilities ?? ["view"], {
-                                ...policy,
-                                maxConcurrentSessions:
-                                  v !== null && Number.isInteger(v) && v >= 1 ? v : null,
-                              });
+                              updatePersonProjectGrant(
+                                existing?.capabilities ?? ["view"],
+                                normalizeShareLaunchPolicy({
+                                  ...policy,
+                                  maxConcurrentSessions:
+                                    v !== null && Number.isInteger(v) && v >= 1
+                                      ? Math.min(v, MAX_SHARE_LAUNCH_CONCURRENT)
+                                      : null,
+                                }),
+                              );
                             }}
                             className="w-16 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
                           />

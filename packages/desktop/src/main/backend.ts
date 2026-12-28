@@ -3936,8 +3936,11 @@ export class MainBackend {
                 } else {
                   await this.remoteInstances.request(instanceId, CH.deleteSession, [tabId, true]);
                 }
-              } catch {
-                // Best-effort rollback on revocation.
+              } catch (rollbackErr) {
+                console.warn(
+                  `[native-share] revocation rollback deleteSession failed for tab ${tabId}:`,
+                  rollbackErr,
+                );
               }
               return { ok: false, code: "revoked", message: postCheck.message };
             }
@@ -4061,8 +4064,33 @@ export class MainBackend {
             remoteSummary?.sharedLaunch?.maxCostUsd,
           );
           if (effectiveMaxCostUsd !== null) {
-            const currentCostUsd =
-              instanceId === null ? 0 : (remoteSummary?.spend?.cost ?? 0);
+            let currentCostUsd = 0;
+            if (instanceId === null) {
+              const liveSnap = this.sessions.sessionSpendSnapshot(tabId);
+              if (liveSnap?.available === true) {
+                currentCostUsd = liveSnap.total.cost;
+              } else if (localRec) {
+                try {
+                  const loc = await resolveSessionLocation(
+                    this.sessionsRoot,
+                    this.archiveRoot,
+                    localRec.lineageDir,
+                    localRec.sessionId,
+                  );
+                  if (loc.where !== "missing") {
+                    const diskSpend = await this.spendCache.read(loc);
+                    currentCostUsd = diskSpend?.cost ?? 0;
+                  }
+                } catch (spendErr) {
+                  console.warn(
+                    `[native-share] could not read local spend for tab ${tabId}:`,
+                    spendErr,
+                  );
+                }
+              }
+            } else {
+              currentCostUsd = remoteSummary?.spend?.cost ?? 0;
+            }
             if (currentCostUsd >= effectiveMaxCostUsd) {
               return {
                 ok: false,
@@ -4166,8 +4194,11 @@ export class MainBackend {
                 } else {
                   await this.remoteInstances.request(instanceId, CH.parkRevokedResume, [tabId]);
                 }
-              } catch {
-                // Best-effort rollback.
+              } catch (rollbackErr) {
+                console.warn(
+                  `[native-share] revocation rollback parkRevokedResume failed for tab ${tabId}:`,
+                  rollbackErr,
+                );
               }
             }
           }
