@@ -32,13 +32,15 @@ export function nativeShareEligibility(s: UiStore, tabId: string): NativeShareEl
   ) {
     return { kind: "ineligible" };
   }
-  if (s.remote.status !== "listening") return { kind: "remote-off" };
+  if (s.remote.status !== "listening" && s.managedShare.status !== "reachable") {
+    return { kind: "remote-off" };
+  }
   return { kind: "ready" };
 }
 
 export function nativeShareUnavailableReason(reason: NativeShareEligibility): string | null {
   if (reason.kind === "remote-off") {
-    return "Enable Remote access in Settings to share this native session with coworkers in a browser.";
+    return "Enable Managed HTTPS or Remote access in Settings to share this native session with coworkers in a browser.";
   }
   if (reason.kind === "ineligible") {
     return "Multiplayer needs a non-private, non-chat native session on this computer or a joined Fleet host.";

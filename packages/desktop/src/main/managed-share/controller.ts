@@ -1,0 +1,521 @@
+import type { KeyCipher } from "@omp-ui/core";
+import { probeCloudflaredVersion } from "@omp-ui/core/cloudflared-install";
+import {
+  INITIAL_MANAGED_SHARE_STATE,
+  scrubManagedShareLogLine,
+  type ManagedShareCloudflaredView,
+  type ManagedShareProviderKind,
+  type ManagedShareRelayConfigureInput,
+  type ManagedShareStartInput,
+  type ManagedShareState,
+} from "@omp-ui/core/managed-share";
+import { resolveCloudflaredBinary } from "@omp-ui/core";
+import type { NativeShareGuestAuth, NativeShareRole } from "@omp-ui/core/native-share";
+import {
+  startGuestShareServer,
+  type GuestShareProbeChallenge,
+  type GuestShareServerHandle,
+  type NativeShareAuth,
+  type RemoteHost,
+} from "@omp-ui/server";
+import { CloudflaredManagedShareProvider } from "./cloudflared-provider";
+import type { ManagedShareProvider } from "./provider";
+import { RelayManagedShareProvider } from "./relay-provider";
+import { ManagedShareStore } from "./store";
+import {
+  checkManagedShareLiveness,
+  mintGuestShareProbeChallenge,
+  verifyManagedSharePublicOrigin,
+  type ProbeVerifyResult,
+} from "./verifier";
+
+export interface ManagedShareControllerDeps {
+  dataDir: string;
+  cipher: KeyCipher;
+  host: RemoteHost;
+  webRoot: string;
+  nativeShare: NativeShareAuth;
+  onStateChanged: (state: ManagedShareState) => void;
+  onGuestPortChanged?: (port: number | null) => void;
+  /** Optional custom CA (tests only). */
+  ca?: string | Buffer | Array<string | Buffer>;
+  /** Optional provider factory override (tests only). */
+  createProvider?: (
+    kind: ManagedShareProviderKind,
+    input: ManagedShareStartInput,
+  ) => ManagedShareProvider;
+  /** Optional verifier override (tests only). */
+  verifyOrigin?: (
+    publicOrigin: string,
+    challenge: GuestShareProbeChallenge,
+  ) => Promise<ProbeVerifyResult>;
+  /** Optional liveness check interval in ms (default 30s; 0 disables in tests). */
+  livenessIntervalMs?: number;
+}
+
+/**
+ * Serialized state machine owning the isolated guest-only loopback ingress,
+ * active managed HTTPS provider (self-hosted relay or Cloudflare Quick Tunnel),
+ * 3-step public readiness probe, and periodic liveness monitor (#1935).
+ */
+export class ManagedShareController {
+  private readonly deps: ManagedShareControllerDeps;
+  private readonly store: ManagedShareStore;
+  private state: ManagedShareState;
+  private chain: Promise<void> = Promise.resolve();
+  private runGeneration = 0;
+  private guestServer: GuestShareServerHandle | null = null;
+  private provider: ManagedShareProvider | null = null;
+  private activeProbe: GuestShareProbeChallenge | null = null;
+  private consumedProbeTokens = new Set<string>();
+  private verifyAbort: AbortController | null = null;
+  private livenessTimer: NodeJS.Timeout | null = null;
+  private consecutiveLivenessFailures = 0;
+
+  constructor(deps: ManagedShareControllerDeps) {
+    this.deps = deps;
+    this.store = new ManagedShareStore(deps.dataDir, deps.cipher);
+    this.state = {
+      ...INITIAL_MANAGED_SHARE_STATE,
+      selectedProvider: this.store.getSelectedProvider(),
+      relayConfig: this.store.getRelayConfigView(),
+      cloudflared: this.probeCloudflaredSync(),
+    };
+  }
+
+  getState(): ManagedShareState {
+    return {
+      ...this.state,
+      relayConfig: this.store.getRelayConfigView(),
+      verification: this.state.verification ? { ...this.state.verification } : null,
+      cloudflared: { ...this.state.cloudflared },
+    };
+  }
+
+  private emit(): void {
+    this.deps.onStateChanged(this.getState());
+  }
+
+  private probeCloudflaredSync(): ManagedShareCloudflaredView {
+    const resolved = resolveCloudflaredBinary();
+    return {
+      installed: resolved !== null,
+      source: resolved?.source ?? null,
+      version: null,
+      binaryPath: resolved?.path ?? null,
+      downloadProgress: null,
+    };
+  }
+
+  async checkCloudflared(): Promise<ManagedShareCloudflaredView> {
+    const resolved = resolveCloudflaredBinary();
+    const version = resolved ? await probeCloudflaredVersion(resolved.path) : null;
+    const view: ManagedShareCloudflaredView = {
+      installed: resolved !== null,
+      source: resolved?.source ?? null,
+      version,
+      binaryPath: resolved?.path ?? null,
+      downloadProgress: this.state.cloudflared.downloadProgress,
+    };
+    this.state.cloudflared = view;
+    this.emit();
+    return { ...view };
+  }
+
+  private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.chain.then(fn, fn);
+    this.chain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  configureRelay(input: ManagedShareRelayConfigureInput): Promise<ManagedShareState> {
+    return this.enqueue(async () => {
+      const view = this.store.configureRelay(input);
+      this.state.relayConfig = view;
+      this.emit();
+      return this.getState();
+    });
+  }
+
+  start(input: ManagedShareStartInput): Promise<ManagedShareState> {
+    return this.enqueue(async () => {
+      if (input.disclosureAccepted !== true) {
+        throw new Error("Disclosure must be explicitly accepted before enabling public HTTPS");
+      }
+
+      // Stop any existing session cleanly before starting a new one.
+      await this.stopInternal();
+
+      this.store.setSelectedProvider(input.provider);
+      this.state = {
+        ...this.state,
+        status: "connecting",
+        selectedProvider: input.provider,
+        activeProvider: input.provider,
+        publicOrigin: null,
+        connectedGuests: 0,
+        verification: {
+          guestPage: "pending",
+          redeemPath: "pending",
+          liveSocket: "pending",
+        },
+        phaseDetail: "Starting isolated guest ingress…",
+        error: null,
+        recoveryHint: null,
+        startedAtMs: Date.now(),
+        lastVerifiedAtMs: null,
+        relayConfig: this.store.getRelayConfigView(),
+      };
+      this.emit();
+
+      const gen = this.runGeneration;
+      try {
+        // 1. Start isolated loopback-only guest ingress
+        const guestServer = await startGuestShareServer({
+          host: this.deps.host,
+          webRoot: this.deps.webRoot,
+          nativeShare: this.deps.nativeShare,
+          publicOrigin: () => this.state.publicOrigin,
+          activeProbe: () => this.activeProbe,
+          consumeProbeWsToken: (token) => {
+            if (!this.activeProbe) return null;
+            if (Date.now() >= this.activeProbe.expiresAtMs) return null;
+            if (this.consumedProbeTokens.has(token)) return null;
+            if (token !== this.activeProbe.wsProbeToken) return null;
+            this.consumedProbeTokens.add(token);
+            return this.activeProbe.probeId;
+          },
+          onGuestCountChanged: (count) => {
+            if (this.state.connectedGuests !== count) {
+              this.state.connectedGuests = count;
+              this.emit();
+            }
+          },
+        });
+        this.guestServer = guestServer;
+        this.deps.onGuestPortChanged?.(guestServer.port);
+        if (gen !== this.runGeneration) {
+          await this.stopInternal();
+          return this.getState();
+        }
+
+        // 2. Construct provider
+        const provider = this.buildProvider(input);
+        this.provider = provider;
+
+        // 3. Start provider tunnel
+        const { publicOrigin } = await provider.start(guestServer.port, {
+          onPhase: (detail) => {
+            if (gen !== this.runGeneration) return;
+            this.state.phaseDetail = detail;
+            this.emit();
+          },
+          onReady: (origin) => {
+            if (gen !== this.runGeneration) return;
+            this.state.publicOrigin = origin;
+            this.emit();
+          },
+          onInterrupted: (reason, recoveryHint) => {
+            if (gen !== this.runGeneration) return;
+            this.stopLivenessMonitor();
+            if (this.state.status === "stopped") return;
+            this.state.status = "interrupted";
+            this.state.error = reason;
+            this.state.recoveryHint = recoveryHint;
+            this.state.phaseDetail = null;
+            this.emit();
+          },
+          onReconnected: (origin) => {
+            void this.enqueue(() => this.handleProviderReconnected(origin, gen));
+          },
+        });
+
+        if (gen !== this.runGeneration) {
+          await this.stopInternal();
+          return this.getState();
+        }
+
+        this.state.publicOrigin = publicOrigin;
+        this.emit();
+
+        // 4. Run 3-step public HTTPS/WSS readiness probe
+        const probeResult = await this.runPublicVerification(publicOrigin, gen);
+        if (gen !== this.runGeneration) {
+          await this.stopInternal();
+          return this.getState();
+        }
+        if (!probeResult.ok) {
+          await this.stopInternal();
+          this.state = {
+            ...this.state,
+            status: "stopped",
+            activeProvider: null,
+            publicOrigin: null,
+            connectedGuests: 0,
+            verification: probeResult.verification,
+            phaseDetail: null,
+            error: probeResult.error,
+            recoveryHint: probeResult.recoveryHint,
+          };
+          this.emit();
+          return this.getState();
+        }
+
+        this.state.status = "reachable";
+        this.state.verification = probeResult.verification;
+        this.state.phaseDetail = null;
+        this.state.error = null;
+        this.state.recoveryHint = null;
+        this.state.lastVerifiedAtMs = Date.now();
+        this.emit();
+        this.startLivenessMonitor();
+        return this.getState();
+      } catch (err) {
+        if (gen !== this.runGeneration || this.state.status === "stopped") {
+          await this.stopInternal();
+          return this.getState();
+        }
+        const msg = scrubManagedShareLogLine(err instanceof Error ? err.message : String(err));
+        await this.stopInternal();
+        this.state = {
+          ...this.state,
+          status: "stopped",
+          activeProvider: null,
+          publicOrigin: null,
+          connectedGuests: 0,
+          phaseDetail: null,
+          error: msg,
+          recoveryHint:
+            input.provider === "relay"
+              ? "Verify your relay URL, host token, and that the relay server is running."
+              : "Check your internet connection or try installing cloudflared manually.",
+        };
+        this.emit();
+        return this.getState();
+      }
+    });
+  }
+
+  stop(): Promise<ManagedShareState> {
+    // Immediately invalidate any in-flight start/download/verification so stop()
+    // cancels them instead of waiting behind a download or 30s probe on this.chain.
+    this.runGeneration += 1;
+    this.verifyAbort?.abort();
+    void this.provider?.stop().catch(() => {});
+    return this.enqueue(async () => {
+      await this.stopInternal();
+      this.state = {
+        ...this.state,
+        status: "stopped",
+        activeProvider: null,
+        publicOrigin: null,
+        connectedGuests: 0,
+        verification: null,
+        phaseDetail: null,
+        error: null,
+        recoveryHint: null,
+        startedAtMs: null,
+        lastVerifiedAtMs: null,
+      };
+      this.emit();
+      return this.getState();
+    });
+  }
+
+  private async stopInternal(): Promise<void> {
+    this.runGeneration += 1;
+    this.stopLivenessMonitor();
+    this.verifyAbort?.abort();
+    this.verifyAbort = null;
+    this.activeProbe = null;
+    this.consumedProbeTokens.clear();
+
+    const provider = this.provider;
+    this.provider = null;
+    if (provider) {
+      await provider.stop().catch(() => {});
+    }
+
+    const guestServer = this.guestServer;
+    this.guestServer = null;
+    if (guestServer) {
+      guestServer.disconnectAllGuests("managed-disabled");
+      await guestServer.close().catch(() => {});
+      this.deps.onGuestPortChanged?.(null);
+    }
+  }
+
+  private buildProvider(input: ManagedShareStartInput): ManagedShareProvider {
+    if (this.deps.createProvider) {
+      return this.deps.createProvider(input.provider, input);
+    }
+    if (input.provider === "relay") {
+      const cfg = this.store.getRelayConfigView();
+      const { token, readable } = this.store.readRelayToken();
+      if (!cfg.url) {
+        throw new Error("Configure a self-hosted relay HTTPS URL before enabling public HTTPS");
+      }
+      if (!token) {
+        throw new Error(
+          readable
+            ? "Configure a relay host token before enabling public HTTPS"
+            : "Saved relay token could not be decrypted. Re-enter your relay token.",
+        );
+      }
+      return new RelayManagedShareProvider({
+        url: cfg.url,
+        routingMode: cfg.routingMode,
+        subdomain: cfg.subdomain,
+        token,
+        ca: this.deps.ca,
+      });
+    }
+    return new CloudflaredManagedShareProvider({
+      allowBinaryDownload: input.allowBinaryDownload,
+      onDownloadProgress: (progress) => {
+        this.state.cloudflared = { ...this.state.cloudflared, downloadProgress: progress };
+        this.emit();
+      },
+      onBinaryInstalled: () => {
+        this.state.cloudflared = this.probeCloudflaredSync();
+        this.emit();
+      },
+    });
+  }
+
+  private async runPublicVerification(
+    publicOrigin: string,
+    gen: number,
+  ): Promise<ProbeVerifyResult> {
+    if (gen !== this.runGeneration) {
+      return {
+        ok: false,
+        verification: { guestPage: "pending", redeemPath: "pending", liveSocket: "pending" },
+        error: "Verification cancelled",
+        recoveryHint: "Try enabling public HTTPS again when ready.",
+      };
+    }
+    const challenge = mintGuestShareProbeChallenge(60_000);
+    this.activeProbe = challenge;
+    this.consumedProbeTokens.clear();
+    const abort = new AbortController();
+    this.verifyAbort = abort;
+    try {
+      if (this.deps.verifyOrigin) {
+        return await this.deps.verifyOrigin(publicOrigin, challenge);
+      }
+      return await verifyManagedSharePublicOrigin({
+        publicOrigin,
+        challenge,
+        ca: this.deps.ca,
+        signal: abort.signal,
+        onUpdate: (verification, phaseDetail) => {
+          this.state.verification = verification;
+          this.state.phaseDetail = phaseDetail;
+          this.emit();
+        },
+      });
+    } finally {
+      this.activeProbe = null;
+      this.verifyAbort = null;
+    }
+  }
+
+  private async handleProviderReconnected(origin: string, gen: number): Promise<void> {
+    if (gen !== this.runGeneration || this.state.status === "stopped") return;
+    this.state.status = "connecting";
+    this.state.publicOrigin = origin;
+    this.state.phaseDetail = "Re-verifying public HTTPS link…";
+    this.emit();
+    const result = await this.runPublicVerification(origin, gen);
+    if (gen !== this.runGeneration || (this.state.status as string) === "stopped") return;
+    if (result.ok) {
+      this.state.status = "reachable";
+      this.state.verification = result.verification;
+      this.state.phaseDetail = null;
+      this.state.error = null;
+      this.state.recoveryHint = null;
+      this.state.lastVerifiedAtMs = Date.now();
+      this.emit();
+      this.startLivenessMonitor();
+    } else {
+      this.state.status = "interrupted";
+      this.state.verification = result.verification;
+      this.state.phaseDetail = null;
+      this.state.error = result.error;
+      this.state.recoveryHint = result.recoveryHint;
+      this.emit();
+    }
+  }
+
+  private startLivenessMonitor(): void {
+    this.stopLivenessMonitor();
+    const intervalMs = this.deps.livenessIntervalMs ?? 30_000;
+    if (intervalMs <= 0) return;
+    this.consecutiveLivenessFailures = 0;
+    const gen = this.runGeneration;
+    this.livenessTimer = setInterval(() => {
+      const origin = this.state.publicOrigin;
+      if (gen !== this.runGeneration || this.state.status !== "reachable" || !origin) return;
+      void checkManagedShareLiveness(origin, this.deps.ca).then((ok) => {
+        if (gen !== this.runGeneration || this.state.status !== "reachable") return;
+        if (ok) {
+          this.consecutiveLivenessFailures = 0;
+          this.state.lastVerifiedAtMs = Date.now();
+          return;
+        }
+        this.consecutiveLivenessFailures += 1;
+        if (this.consecutiveLivenessFailures >= 2) {
+          this.stopLivenessMonitor();
+          this.state.status = "interrupted";
+          this.state.error = "Public HTTPS health check failed twice in a row";
+          this.state.recoveryHint =
+            this.state.activeProvider === "relay"
+              ? "Check your network connection and relay server status."
+              : "Click Start new tunnel to establish a fresh Cloudflare Quick Tunnel, or Stop public access.";
+          this.emit();
+        }
+      });
+    }, intervalMs);
+  }
+
+  private stopLivenessMonitor(): void {
+    if (this.livenessTimer) {
+      clearInterval(this.livenessTimer);
+      this.livenessTimer = null;
+    }
+    this.consecutiveLivenessFailures = 0;
+  }
+
+  // --- Guest lifecycle fan-out from NativeShareManager ---
+  disconnectGuest(guestId: string, reason?: string): void {
+    this.guestServer?.disconnectGuest(guestId, reason);
+  }
+  disconnectShare(shareId: string, reason?: string): void {
+    this.guestServer?.disconnectShare(shareId, reason);
+  }
+  disconnectAllGuests(reason?: string): void {
+    this.guestServer?.disconnectAllGuests(reason);
+  }
+  disconnectMember(personId: string, reason?: string): void {
+    this.guestServer?.disconnectMember(personId, reason);
+  }
+  refreshMemberAuth(
+    personId: string,
+    resolve: (deviceId: string) => NativeShareGuestAuth | null,
+  ): void {
+    this.guestServer?.refreshMemberAuth(personId, resolve);
+  }
+  refreshGuestRole(guestId: string, role: NativeShareRole): void {
+    this.guestServer?.refreshGuestRole(guestId, role);
+  }
+  detachGuestLink(guestId: string): void {
+    this.guestServer?.detachGuestLink(guestId);
+  }
+  sendToGuest(guestId: string, channel: string, args: unknown[]): void {
+    this.guestServer?.sendToGuest(guestId, channel, args);
+  }
+}

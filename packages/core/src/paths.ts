@@ -178,6 +178,75 @@ export function ompBinaryName(platform: NodeJS.Platform = process.platform): str
   return platform === "win32" ? "omp.exe" : "omp";
 }
 
+export function cloudflaredBinaryName(platform: NodeJS.Platform = process.platform): string {
+  return platform === "win32" ? "cloudflared.exe" : "cloudflared";
+}
+
+/** The app-managed cloudflared binary path inside omp-ui's bin/ directory. */
+export function managedCloudflaredPath(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+): string {
+  const pathApi = platform === "win32" ? path.win32 : path;
+  return pathApi.join(managedOmpDir(env, platform, home), cloudflaredBinaryName(platform));
+}
+
+export interface ResolvedCloudflaredBinary {
+  path: string;
+  source: "env" | "system" | "managed";
+}
+
+/**
+ * Resolves the cloudflared binary in precedence order:
+ * 1. `OMP_UI_CLOUDFLARED_PATH` env override ("env")
+ * 2. System PATH + standard system bin dirs ("system")
+ * 3. App-managed copy in `managedCloudflaredPath()` ("managed")
+ */
+export function resolveCloudflaredBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = os.homedir(),
+  exists: (candidate: string) => boolean = fs.existsSync,
+): ResolvedCloudflaredBinary | null {
+  const pathApi = platform === "win32" ? path.win32 : path;
+  const binName = cloudflaredBinaryName(platform);
+  const envOverride = env.OMP_UI_CLOUDFLARED_PATH?.trim();
+  if (envOverride) {
+    try {
+      if (exists(envOverride)) return { path: envOverride, source: "env" };
+    } catch {
+      // keep looking
+    }
+  }
+
+  const systemCandidates: string[] = [];
+  const delimiter = platform === "win32" ? ";" : path.delimiter;
+  for (const dir of (readEnvPath(env, platform) ?? "").split(delimiter)) {
+    if (dir) systemCandidates.push(pathApi.join(dir, binName));
+  }
+  if (platform !== "win32") {
+    systemCandidates.push(path.join("/usr/local/bin", binName));
+    systemCandidates.push(path.join("/opt/homebrew/bin", binName));
+    systemCandidates.push(path.join(home, ".local", "bin", binName));
+  }
+  for (const candidate of systemCandidates) {
+    try {
+      if (exists(candidate)) return { path: candidate, source: "system" };
+    } catch {
+      // keep looking
+    }
+  }
+
+  const managed = managedCloudflaredPath(env, platform, home);
+  try {
+    if (exists(managed)) return { path: managed, source: "managed" };
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 /**
  * The directory omp-ui installs and updates its own private copy of the omp
  * binary into (overridable via `OMP_UI_INSTALL_DIR`). App-scoped under the

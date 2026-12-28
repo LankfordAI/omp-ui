@@ -5265,6 +5265,10 @@ export class SessionManager {
   setRemoteAccessPort(port: number | null): void {
     this.browserPanes.setRemoteAccessPort(port);
   }
+
+  setManagedSharePort(port: number | null): void {
+    this.browserPanes.setManagedSharePort(port);
+  }
   ptyWrite(tabId: string, data: string): void {
     const entry = this.live.get(tabId);
     if (!entry) return;

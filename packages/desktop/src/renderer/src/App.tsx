@@ -9,6 +9,7 @@ import {
 import type { ProjectGroup } from "@omp-ui/core/types";
 import { backend } from "./backend";
 import { AppFeedback } from "./components/AppFeedback";
+import { ManagedShareChip } from "./components/ManagedShareChip";
 import { BackdropLayer } from "./components/BackdropLayer";
 import { SharedDocPane } from "./components/SharedDocPane";
 import { AppUpdateCard } from "./components/AppUpdateCard";
@@ -246,6 +247,11 @@ function TitleBar() {
         activeTab?.mode === "rpc-ui" ? <SessionCardButton tabId={activeTab.tabId} /> : <CornerTools />
       )}
 
+      {IS_ELECTRON && (
+        <div className="no-drag flex items-center pr-1.5">
+          <ManagedShareChip />
+        </div>
+      )}
       {IS_ELECTRON && OVERLAY_INSET > 0 && (
         <div className="h-full shrink-0" style={{ width: OVERLAY_INSET }} />
       )}

@@ -17,6 +17,7 @@ import {
 } from "@omp-ui/core/native-share";
 import { useStore } from "../store";
 import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
+import { ManagedSharePanel } from "./ManagedSharePanel";
 import { SharedDocsOwnerPanel } from "./SharedDocsOwnerPanel";
 import { PairingQr } from "./PairingQr";
 import { Button, Chip, ChoiceCapsule, CopyButton, Dot, Label, Modal } from "./ui";
@@ -52,6 +53,11 @@ export function NativeShareDialog(
   };
 
   const remote = useStore((s) => s.remote);
+  const managedShare = useStore((s) => s.managedShare);
+  const alternateRemoteOrigin =
+    managedShare.status === "reachable" && remote.status === "listening"
+      ? (remote.publicOrigin?.trim() || remote.urls[0]?.replace(/\/+$/, "") || null)
+      : null;
   const shareOrigin = resolveShareOriginFromState(remote);
   const reachability = shareOrigin ? classifyShareOriginReachability(shareOrigin) : null;
 
@@ -107,7 +113,7 @@ export function NativeShareDialog(
   const gateKind = useStore((s) => {
     if (target.kind === "tab") return nativeShareEligibility(s, target.tabId).kind;
     if (s.state?.nativeSharingEnabled !== true) return "flag-off" as const;
-    if (s.remote.status !== "listening") return "remote-off" as const;
+    if (s.remote.status !== "listening" && s.managedShare.status !== "reachable") return "remote-off" as const;
     return "ready" as const;
   });
   const enabled = useStore((s) => s.state?.nativeSharingEnabled === true);
@@ -342,9 +348,10 @@ export function NativeShareDialog(
               {gateKind === "flag-off"
                 ? "Native session sharing is off. Turn it on in Settings → Experimental."
                 : gateKind === "remote-off"
-                  ? "Remote access is off. Turn it on in Settings → Remote access so coworkers can reach this host."
+                  ? "Remote access is off. Enable Managed public HTTPS below or turn on Remote access in Settings so coworkers can reach this host."
                   : nativeShareUnavailableReason({ kind: gateKind })}
             </p>
+            {gateKind === "remote-off" && <ManagedSharePanel compact />}
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={closeBoth}>Close</Button>
               {gateKind !== "ineligible" && (
@@ -363,6 +370,7 @@ export function NativeShareDialog(
           </>
         ) : (
           <>
+            <ManagedSharePanel compact />
             {links.length > 0 && (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
@@ -412,6 +420,21 @@ export function NativeShareDialog(
                               onFocus={(e) => e.currentTarget.select()}
                             />
                             <CopyButton text={link.url} label="Copy link" />
+                            {alternateRemoteOrigin && (() => {
+                              try {
+                                const parsed = new URL(link.url);
+                                if (parsed.origin === alternateRemoteOrigin) return null;
+                                const altUrl = `${alternateRemoteOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+                                return (
+                                  <CopyButton
+                                    text={altUrl}
+                                    label={remote.publicOrigin ? "Copy configured URL" : "Copy local link"}
+                                  />
+                                );
+                              } catch {
+                                return null;
+                              }
+                            })()}
                             <Button
                               size="xs"
                               variant="ghost"

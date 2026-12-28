@@ -16,6 +16,7 @@ COPY packages/core/package.json packages/core/package.json
 COPY packages/server/package.json packages/server/package.json
 COPY packages/desktop/package.json packages/desktop/package.json
 COPY packages/host-lite/package.json packages/host-lite/package.json
+COPY packages/relay/package.json packages/relay/package.json
 
 # Lockfile-verified install without Electron binary download, then compile
 # node-pty natively against this plain Node 22 Bookworm ABI.
