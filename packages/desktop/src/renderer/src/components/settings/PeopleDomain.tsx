@@ -355,6 +355,7 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                             value={roleValue}
                             onChange={(e) => {
                               const val = e.target.value;
+                              if (val === "custom") return;
                               const rest = group.projectGrants.filter(
                                 (g) =>
                                   !(g.projectCwd === proj.projectCwd && g.instanceId === proj.instanceId),
@@ -385,6 +386,11 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                             <option value="none">No access</option>
                             <option value="viewer">Viewer</option>
                             <option value="collaborator">Collaborator</option>
+                            {roleValue === "custom" && existing && (
+                              <option value="custom" disabled>
+                                Custom ({existing.capabilities.join(", ")})
+                              </option>
+                            )}
                           </select>
                         </div>
                       );
@@ -759,6 +765,7 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                         value={roleValue}
                         onChange={(e) => {
                           const val = e.target.value;
+                          if (val === "custom") return;
                           const rest = selectedPerson.projectGrants.filter(
                             (g) =>
                               !(g.projectCwd === proj.projectCwd && g.instanceId === proj.instanceId),
@@ -789,6 +796,11 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                         <option value="none">No direct grant</option>
                         <option value="viewer">Viewer</option>
                         <option value="collaborator">Collaborator</option>
+                        {roleValue === "custom" && existing && (
+                          <option value="custom" disabled>
+                            Custom ({existing.capabilities.join(", ")})
+                          </option>
+                        )}
                       </select>
                     </div>
                   );
