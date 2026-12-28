@@ -246,31 +246,31 @@ export function NativeShareDialog(
   };
 
   return (
-    <Modal onClose={closeBoth} labelledBy={titleId} width="w-[38rem]">
-      <div className="flex flex-col gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 id={titleId} className="text-base font-semibold text-ink">
-              {isProject
-                ? `Multiplayer — ${targetMeta.projectName ?? "project"}`
-                : "Multiplayer"}
-            </h2>
-            {targetMeta.remoteNickname !== null && (
-              <Chip tone="copper">Hosted on {targetMeta.remoteNickname}</Chip>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-ink-mid">
+    <Modal onClose={closeBoth} labelledBy={titleId} width="w-[38rem]" className="flex flex-col">
+      <header className="shrink-0 border-b border-line px-5 pb-4 pt-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id={titleId} className="font-display text-xl font-semibold tracking-tight text-ink">
             {isProject
-              ? "Coworkers can browse host-started native sessions in this project. Private sessions, Chats, and host settings are never shared."
-              : "Coworkers join in any browser over Remote access. Each link carries its own invite secret — treat it like a password."}
-            {targetMeta.remoteNickname !== null
-              ? " Guest traffic is proxied through this computer."
-              : ""}
-          </p>
+              ? `Multiplayer — ${targetMeta.projectName ?? "project"}`
+              : "Multiplayer"}
+          </h2>
+          {targetMeta.remoteNickname !== null && (
+            <Chip tone="copper">Hosted on {targetMeta.remoteNickname}</Chip>
+          )}
         </div>
+        <p className="mt-1 text-xs leading-relaxed text-ink-dim">
+          {isProject
+            ? "Coworkers can browse host-started native sessions in this project. Private sessions, Chats, and host settings are never shared."
+            : "Coworkers join in any browser over Remote access. Each link carries its own invite secret — treat it like a password."}
+          {targetMeta.remoteNickname !== null
+            ? " Guest traffic is proxied through this computer."
+            : ""}
+        </p>
+      </header>
 
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         {targetMeta.isDormant && gateKind === "ready" && (
-          <p role="status" className="rounded border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
+          <p role="status" className="rounded-md border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
             This session is hibernated. Guests opening the link will wait until you resume it.
           </p>
         )}
@@ -278,7 +278,7 @@ export function NativeShareDialog(
         {gateKind === "ready" && shareOrigin !== null && reachability === "loopback" && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded border border-copper/40 bg-raised px-3 py-2 text-xs text-ink-mid"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-copper-dim/50 bg-copper-wash px-3 py-2 text-xs text-ink-mid"
           >
             <span>
               Loopback-only link (<code className="font-mono text-ink">{shareOrigin}</code>) — only reachable on this computer. Set a Public share URL or bind to Local network in Settings → Remote access.
@@ -299,7 +299,7 @@ export function NativeShareDialog(
         {gateKind === "ready" && shareOrigin !== null && reachability === "lan" && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 rounded border border-line bg-raised px-3 py-2 text-xs text-ink-mid"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2 text-xs text-ink-mid"
           >
             <span>
               Local network / VPN link (<code className="font-mono text-ink">{shareOrigin}</code>) — coworkers outside your LAN or tailnet cannot open this. Configure a Public share URL in Settings → Remote access for off-network sharing.
@@ -320,7 +320,7 @@ export function NativeShareDialog(
         {gateKind === "ready" && shareOrigin !== null && reachability === "public-http" && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded border border-copper/40 bg-raised px-3 py-2 text-xs text-ink-mid"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-copper-dim/50 bg-copper-wash px-3 py-2 text-xs text-ink-mid"
           >
             <span>
               Unencrypted HTTP origin (<code className="font-mono text-ink">{shareOrigin}</code>) — prefer HTTPS so invite cookies stay encrypted.
@@ -346,7 +346,7 @@ export function NativeShareDialog(
 
         {gateKind !== "ready" ? (
           <>
-            <p role="alert" className="rounded border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
+            <p role="alert" className="rounded-md border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
               {gateKind === "flag-off"
                 ? "Native session sharing is off. Turn it on in Settings → Experimental."
                 : gateKind === "remote-off"
@@ -354,25 +354,10 @@ export function NativeShareDialog(
                   : nativeShareUnavailableReason({ kind: gateKind })}
             </p>
             {gateKind === "remote-off" && <ManagedSharePanel compact />}
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={closeBoth}>Close</Button>
-              {gateKind !== "ineligible" && (
-                <Button
-                  variant="solid"
-                  onClick={() => {
-                    closeBoth();
-                    if (enabled) openSettings("remote");
-                    else openSettings("experimental");
-                  }}
-                >
-                  {!enabled ? "Open Experimental settings" : "Open Remote access settings"}
-                </Button>
-              )}
-            </div>
           </>
         ) : (
           <>
-            <ManagedSharePanel compact />
+            <ManagedSharePanel compact defaultCollapsed />
             {links.length > 0 && (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
@@ -538,7 +523,7 @@ export function NativeShareDialog(
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
                     placeholder="Design review or Alex"
-                    className="rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink outline-none focus:border-line-strong"
+                    className="rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint outline-none focus:border-line-strong"
                   />
                 </div>
 
@@ -591,7 +576,7 @@ export function NativeShareDialog(
                             onChange={(e) =>
                               setLaunchWorkspace(e.target.value as ShareLaunchWorkspaceMode)
                             }
-                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink outline-none focus:border-line-strong"
                           >
                             <option value="inherit">Inherit project policy</option>
                             <option value="worktree">Isolated worktree</option>
@@ -606,7 +591,7 @@ export function NativeShareDialog(
                             placeholder="Inherit project default"
                             value={launchModel}
                             onChange={(e) => setLaunchModel(e.target.value)}
-                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink placeholder:text-ink-faint outline-none focus:border-line-strong"
                           />
                         </label>
                         <label className="flex flex-col gap-0.5 text-ink-mid">
@@ -620,7 +605,7 @@ export function NativeShareDialog(
                             placeholder="Inherit"
                             value={launchMaxCost}
                             onChange={(e) => setLaunchMaxCost(e.target.value)}
-                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink placeholder:text-ink-faint outline-none focus:border-line-strong"
                           />
                         </label>
                         <label className="flex flex-col gap-0.5 text-ink-mid">
@@ -633,7 +618,7 @@ export function NativeShareDialog(
                             placeholder="Default (4)"
                             value={launchMaxConcurrent}
                             onChange={(e) => setLaunchMaxConcurrent(e.target.value)}
-                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink placeholder:text-ink-faint outline-none focus:border-line-strong"
                           />
                         </label>
                       </div>
@@ -753,24 +738,46 @@ export function NativeShareDialog(
               </>
             )}
 
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={closeBoth}>Done</Button>
-              {hasAny && (
-                <Button
-                  tone="rose"
-                  onClick={() =>
-                    void (target.kind === "project"
-                      ? stopNativeProjectShare(target.projectCwd, target.instanceId)
-                      : stopNativeShare(tabId))
-                  }
-                >
-                  Stop all sharing
-                </Button>
-              )}
-            </div>
           </>
         )}
       </div>
+
+      <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
+        {gateKind !== "ready" ? (
+          <>
+            <Button variant="ghost" onClick={closeBoth}>Close</Button>
+            {gateKind !== "ineligible" && (
+              <Button
+                variant={enabled ? "outline" : "solid"}
+                onClick={() => {
+                  closeBoth();
+                  if (enabled) openSettings("remote");
+                  else openSettings("experimental");
+                }}
+              >
+                {!enabled ? "Open Experimental settings" : "Open Remote access settings"}
+              </Button>
+            )}
+          </>
+        ) : (
+          <>
+            <Button variant="ghost" onClick={closeBoth}>Done</Button>
+            {hasAny && (
+              <Button
+                variant="outline"
+                tone="rose"
+                onClick={() =>
+                  void (target.kind === "project"
+                    ? stopNativeProjectShare(target.projectCwd, target.instanceId)
+                    : stopNativeShare(tabId))
+                }
+              >
+                Stop all sharing
+              </Button>
+            )}
+          </>
+        )}
+      </footer>
     </Modal>
   );
 }

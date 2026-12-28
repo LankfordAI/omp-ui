@@ -7,23 +7,31 @@ import type {
 import { AlertTriangle, CheckCircle2, Globe, Loader2, Shield, Square, XCircle } from "lucide-react";
 import { useStore } from "../store";
 import { ManagedShareDisclosureModal } from "./ManagedShareDisclosureModal";
+import { Button, Chip, ChoiceCapsule, Dot } from "./ui";
 
 interface ManagedSharePanelProps {
   compact?: boolean;
+  defaultCollapsed?: boolean;
 }
+
+const INPUT_CLASS =
+  "w-full rounded-md border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-ink-faint outline-none transition-colors focus:border-line-strong";
 
 function StepBadge({ label, status }: { label: string; status: ManagedShareProbeStepStatus }) {
   return (
-    <span className="inline-flex items-center gap-1 text-[11px] text-ink-2">
-      {status === "ok" && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />}
-      {status === "failed" && <XCircle className="w-3.5 h-3.5 text-rose-500" />}
-      {status === "pending" && <Loader2 className="w-3.5 h-3.5 text-ink-3 animate-spin" />}
+    <span className="inline-flex items-center gap-1 text-xs text-ink-mid">
+      {status === "ok" && <CheckCircle2 className="size-3.5 text-signal" aria-hidden />}
+      {status === "failed" && <XCircle className="size-3.5 text-rose" aria-hidden />}
+      {status === "pending" && <Loader2 className="size-3.5 animate-spin text-ink-dim" aria-hidden />}
       <span>{label}</span>
     </span>
   );
 }
 
-export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
+export function ManagedSharePanel({
+  compact = false,
+  defaultCollapsed = false,
+}: ManagedSharePanelProps) {
   const managedShare = useStore((s) => s.managedShare);
   const configureRelay = useStore((s) => s.configureManagedShareRelay);
   const startManagedShare = useStore((s) => s.startManagedShare);
@@ -43,6 +51,7 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
   const [savingRelay, setSavingRelay] = useState(false);
   const [showDisclosure, setShowDisclosure] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [expanded, setExpanded] = useState(!defaultCollapsed);
 
   useEffect(() => {
     setRelayUrl(managedShare.relayConfig.url);
@@ -61,13 +70,18 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
   }, [provider, checkCloudflared]);
 
   const isRunning = managedShare.status !== "stopped";
+  const collapsible = compact && defaultCollapsed && !isRunning && managedShare.error === null;
+  const showBody = isRunning || managedShare.error !== null || !compact || !defaultCollapsed || expanded;
+
   const needsCloudflaredDownload = provider === "cloudflared" && !managedShare.cloudflared.installed;
   const normalizedSubDraft = routingMode === "subdomain" ? subdomain.trim().toLowerCase() : "";
   const relayDirty =
     relayUrl.trim() !== managedShare.relayConfig.url ||
     routingMode !== managedShare.relayConfig.routingMode ||
     normalizedSubDraft !== managedShare.relayConfig.subdomain ||
-    tokenInput.trim() !== "";
+    tokenInput.trim() !== "" ||
+    (!managedShare.relayConfig.credentialStoreAvailable &&
+      sessionOnlyToken !== Boolean(managedShare.relayConfig.sessionOnlyToken));
   const hasUsableToken =
     tokenInput.trim() !== "" ||
     (managedShare.relayConfig.hasToken && managedShare.relayConfig.tokenReadable);
@@ -136,47 +150,66 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
         )
       : null;
 
+  const tokenStatus = managedShare.relayConfig.sessionOnlyToken
+    ? { label: "Session only", className: "text-ink-faint" }
+    : managedShare.relayConfig.hasToken
+      ? managedShare.relayConfig.tokenReadable
+        ? { label: "Saved in OS keyring", className: "text-signal" }
+        : { label: "Re-enter required", className: "text-copper" }
+      : { label: "Not set", className: "text-ink-faint" };
+
   return (
     <div
-      className={`rounded-lg border border-hairline bg-surface-2/40 ${compact ? "p-3 space-y-2.5" : "p-4 space-y-3"}`}
+      className={`rounded-lg border border-line bg-raised ${compact ? "p-3.5 space-y-3" : "p-4 space-y-3.5"}`}
     >
       <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <Globe className="w-4 h-4 text-ink-2 shrink-0" />
+        <div className="flex min-w-0 items-center gap-2">
+          <Globe className="size-4 shrink-0 text-ink-dim" aria-hidden />
           <div className="min-w-0">
-            <div className="text-xs font-medium text-ink">Managed public HTTPS</div>
-            <div className="text-[11px] text-ink-3">
+            <div className="text-sm font-medium text-ink">Managed public HTTPS</div>
+            <div className="text-xs text-ink-dim">
               Guest-only public link without opening Remote access or port forwarding.
             </div>
           </div>
         </div>
-        {managedShare.status === "reachable" && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-500 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            Reachable
-          </span>
-        )}
-        {managedShare.status === "connecting" && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-500 shrink-0">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-            Connecting
-          </span>
-        )}
-        {managedShare.status === "interrupted" && (
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-500 shrink-0">
-            <AlertTriangle className="w-3 h-3" />
-            Interrupted
-          </span>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {managedShare.status === "reachable" && (
+            <Chip tone="signal">
+              <Dot tone="signal" />
+              Reachable
+            </Chip>
+          )}
+          {managedShare.status === "connecting" && (
+            <Chip tone="copper">
+              <Dot tone="copper" pulse />
+              Connecting
+            </Chip>
+          )}
+          {managedShare.status === "interrupted" && (
+            <Chip tone="rose">
+              <AlertTriangle className="size-3" aria-hidden />
+              Interrupted
+            </Chip>
+          )}
+          {collapsible && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? "Hide" : "Configure"}
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Status banner: Reachable */}
       {managedShare.status === "reachable" && managedShare.publicOrigin && (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="space-y-2 rounded-md border border-signal-dim/50 bg-signal-wash p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs font-mono text-ink truncate">{managedShare.publicOrigin}</div>
-              <div className="text-[11px] text-ink-3 mt-0.5">
+              <div className="truncate font-mono text-xs text-ink">{managedShare.publicOrigin}</div>
+              <div className="mt-0.5 text-xs text-ink-dim">
                 {managedShare.activeProvider === "relay"
                   ? "Self-hosted relay"
                   : "Cloudflare Quick Tunnel"}{" "}
@@ -184,43 +217,44 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
                 {managedShare.connectedGuests === 1 ? "guest" : "guests"}
               </div>
             </div>
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant="outline"
+              tone="rose"
               onClick={() => void stopManagedShare()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
             >
-              <Square className="w-3 h-3 fill-current" />
+              <Square className="size-3 fill-current" aria-hidden />
               Stop public access
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
       {/* Status banner: Connecting */}
       {managedShare.status === "connecting" && (
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+        <div className="space-y-2 rounded-md border border-copper-dim/50 bg-copper-wash p-3">
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs text-ink">
               {managedShare.phaseDetail ?? "Connecting public HTTPS link…"}
             </div>
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant="ghost"
               onClick={() => void stopManagedShare()}
-              className="px-2.5 py-1 rounded border border-hairline text-xs text-ink-2 hover:text-ink hover:bg-surface-2"
             >
               Cancel
-            </button>
+            </Button>
           </div>
           {progressPct !== null && (
-            <div className="w-full h-1.5 rounded-full bg-surface-3 overflow-hidden">
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
               <div
-                className="h-full bg-amber-500 transition-all"
+                className="h-full bg-copper transition-[width]"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
           )}
           {managedShare.verification && (
-            <div className="flex items-center gap-3 flex-wrap pt-0.5">
+            <div className="flex flex-wrap items-center gap-3 pt-0.5">
               <StepBadge label="Guest page" status={managedShare.verification.guestPage} />
               <StepBadge label="Redemption path" status={managedShare.verification.redeemPath} />
               <StepBadge label="Live connection" status={managedShare.verification.liveSocket} />
@@ -231,136 +265,103 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
 
       {/* Status banner: Interrupted */}
       {managedShare.status === "interrupted" && (
-        <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 space-y-2">
-          <div className="text-xs font-medium text-rose-400">
+        <div className="space-y-2 rounded-md border border-rose-dim/50 bg-rose-wash p-3">
+          <div className="text-xs font-medium text-rose">
             {managedShare.error ?? "Public HTTPS connection was interrupted"}
           </div>
           {managedShare.recoveryHint && (
-            <div className="text-[11px] text-ink-2">{managedShare.recoveryHint}</div>
+            <div className="text-xs text-ink-mid">{managedShare.recoveryHint}</div>
           )}
           <div className="flex items-center gap-2 pt-1">
-            <button
-              type="button"
+            <Button
+              size="xs"
+              variant="solid"
               onClick={() => setShowDisclosure(true)}
-              className="px-2.5 py-1 rounded-lg bg-accent text-xs font-medium text-white hover:opacity-90"
             >
               {managedShare.activeProvider === "cloudflared" ? "Start new tunnel" : "Reconnect"}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              tone="rose"
               onClick={() => void stopManagedShare()}
-              className="px-2.5 py-1 rounded-lg bg-rose-600 text-xs font-medium text-white hover:bg-rose-500"
             >
               Stop public access
-            </button>
+            </Button>
           </div>
         </div>
       )}
 
       {/* Stopped configuration & activation */}
-      {!isRunning && (
+      {!isRunning && showBody && (
         <>
           {managedShare.error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 space-y-1">
-              <div className="text-xs text-rose-400">{managedShare.error}</div>
+            <div className="space-y-1 rounded-md border border-rose-dim/50 bg-rose-wash px-3 py-2">
+              <div className="text-xs text-rose">{managedShare.error}</div>
               {managedShare.recoveryHint && (
-                <div className="text-[11px] text-ink-2">{managedShare.recoveryHint}</div>
+                <div className="text-xs text-ink-mid">{managedShare.recoveryHint}</div>
               )}
             </div>
           )}
 
           {/* Provider switcher */}
-          <div className="inline-flex rounded-lg border border-hairline bg-surface-1 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setProvider("relay")}
-              className={`px-2.5 py-1 rounded-md transition-colors ${
-                provider === "relay"
-                  ? "bg-surface-3 text-ink font-medium"
-                  : "text-ink-3 hover:text-ink"
-              }`}
-            >
-              Self-hosted relay
-            </button>
-            <button
-              type="button"
-              onClick={() => setProvider("cloudflared")}
-              className={`px-2.5 py-1 rounded-md transition-colors ${
-                provider === "cloudflared"
-                  ? "bg-surface-3 text-ink font-medium"
-                  : "text-ink-3 hover:text-ink"
-              }`}
-            >
-              Cloudflare Quick Tunnel
-            </button>
+          <div>
+            <ChoiceCapsule
+              label="Managed public HTTPS provider"
+              value={provider}
+              options={[
+                { value: "relay", label: "Self-hosted relay" },
+                { value: "cloudflared", label: "Cloudflare Quick Tunnel" },
+              ]}
+              onChange={setProvider}
+            />
           </div>
 
           {provider === "relay" ? (
-            <div className="space-y-2.5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-ink-2">Relay HTTPS URL</span>
+                  <span className="text-xs font-medium text-ink-mid">Relay HTTPS URL</span>
                   <input
                     type="url"
                     value={relayUrl}
                     onChange={(e) => setRelayUrl(e.target.value)}
                     placeholder={"https://share.example.com"}
-                    className="w-full rounded-md border border-hairline bg-surface-1 px-2.5 py-1.5 text-xs text-ink"
+                    className={INPUT_CLASS}
                   />
                 </label>
                 <div className="space-y-1">
-                  <span className="text-[11px] text-ink-2 block">Routing mode</span>
-                  <div className="inline-flex rounded-md border border-hairline bg-surface-1 p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setRoutingMode("single-host")}
-                      className={`px-2 py-1 rounded ${
-                        routingMode === "single-host"
-                          ? "bg-surface-3 text-ink font-medium"
-                          : "text-ink-3 hover:text-ink"
-                      }`}
-                    >
-                      Single host
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setRoutingMode("subdomain")}
-                      className={`px-2 py-1 rounded ${
-                        routingMode === "subdomain"
-                          ? "bg-surface-3 text-ink font-medium"
-                          : "text-ink-3 hover:text-ink"
-                      }`}
-                    >
-                      Subdomain
-                    </button>
-                  </div>
+                  <span className="block text-xs font-medium text-ink-mid">Routing mode</span>
+                  <ChoiceCapsule
+                    label="Relay routing mode"
+                    value={routingMode}
+                    options={[
+                      { value: "single-host", label: "Single host" },
+                      { value: "subdomain", label: "Subdomain" },
+                    ]}
+                    onChange={setRoutingMode}
+                  />
                 </div>
               </div>
 
               {routingMode === "subdomain" && (
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-ink-2">Subdomain slug</span>
+                  <span className="text-xs font-medium text-ink-mid">Subdomain slug</span>
                   <input
                     type="text"
                     value={subdomain}
                     onChange={(e) => setSubdomain(e.target.value)}
                     placeholder={"alice"}
-                    className="w-full rounded-md border border-hairline bg-surface-1 px-2.5 py-1.5 text-xs text-ink"
+                    className={INPUT_CLASS}
                   />
                 </label>
               )}
 
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-ink-2">Host token</span>
-                  <span className="text-[11px] text-ink-3">
-                    {managedShare.relayConfig.sessionOnlyToken
-                      ? "Session only"
-                      : managedShare.relayConfig.hasToken
-                        ? managedShare.relayConfig.tokenReadable
-                          ? "Saved in OS keyring"
-                          : "Re-enter required"
-                        : "Not set"}
+                  <span className="text-xs font-medium text-ink-mid">Host token</span>
+                  <span className={`text-xs ${tokenStatus.className}`}>
+                    {tokenStatus.label}
                   </span>
                 </div>
                 <input
@@ -372,12 +373,12 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
                       ? "Leave blank to keep saved token"
                       : "ompui_rly_…"
                   }
-                  className="w-full rounded-md border border-hairline bg-surface-1 px-2.5 py-1.5 text-xs text-ink"
+                  className={INPUT_CLASS}
                 />
               </div>
 
               {!managedShare.relayConfig.credentialStoreAvailable && (
-                <label className="flex items-center gap-2 text-[11px] text-ink-2">
+                <label className="flex items-center gap-2 text-xs text-ink-mid">
                   <input
                     type="checkbox"
                     checked={sessionOnlyToken}
@@ -390,45 +391,45 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
               )}
 
               <div className="flex items-center justify-between gap-2 pt-1">
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="outline"
                   onClick={() => void handleSaveRelay()}
-                  disabled={savingRelay}
-                  className="px-3 py-1.5 rounded-lg border border-hairline bg-surface-1 text-xs text-ink hover:bg-surface-2 disabled:opacity-50"
+                  disabled={savingRelay || !relayDirty}
                 >
                   {savingRelay ? "Saving…" : "Save relay settings"}
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  size="sm"
+                  variant="solid"
                   onClick={() => setShowDisclosure(true)}
                   disabled={!relayReady || starting}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
                 >
-                  <Shield className="w-3.5 h-3.5" />
+                  <Shield className="size-3.5" aria-hidden />
                   Enable public HTTPS…
-                </button>
+                </Button>
               </div>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              <div className="text-[11px] text-ink-2 leading-relaxed">
-                {"Starts an ephemeral trycloudflare.com HTTPS tunnel without a VPS. Hostnames rotate on restart."}
+            <div className="space-y-3">
+              <div className="text-xs leading-relaxed text-ink-mid">
+                Starts an ephemeral trycloudflare.com HTTPS tunnel without a VPS. Hostnames rotate on restart.
               </div>
-              <div className="text-[11px] text-ink-3">
+              <div className="text-xs text-ink-faint">
                 {managedShare.cloudflared.installed
                   ? `cloudflared ready (${managedShare.cloudflared.source}${managedShare.cloudflared.version ? `, v${managedShare.cloudflared.version}` : ""})`
                   : "cloudflared not found on PATH — omp-ui can download a verified binary after confirmation."}
               </div>
               <div className="flex justify-end">
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="solid"
                   onClick={() => setShowDisclosure(true)}
                   disabled={starting}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
                 >
-                  <Shield className="w-3.5 h-3.5" />
+                  <Shield className="size-3.5" aria-hidden />
                   Enable public HTTPS…
-                </button>
+                </Button>
               </div>
             </div>
           )}
