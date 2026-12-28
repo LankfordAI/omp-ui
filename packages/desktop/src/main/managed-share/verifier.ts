@@ -3,10 +3,19 @@ import dns from "node:dns";
 import https from "node:https";
 import { WebSocket } from "ws";
 import type {
+  ManagedShareDnsAnswer,
   ManagedShareProviderKind,
   ManagedShareVerification,
 } from "@omp-ui/core/managed-share";
 import { GUEST_SHARE_PROBE_COOKIE, type GuestShareProbeChallenge } from "@omp-ui/server";
+
+export const CLOUDFLARED_DNS_WAIT_BUDGET_MS = 30 * 60_000;
+
+export const CLOUDFLARED_DNS_RECOVERY_HINT =
+  "Cloudflare is publishing new trycloudflare.com hostnames slowly. Trying again starts a new tunnel with a new hostname, so wait a while first, or switch to Self-hosted relay or a stable Public share URL.";
+
+/** Step 1 deadline for failures that waiting on DNS cannot fix, such as HTTP 502. */
+const NON_DNS_RETRY_MS = 30_000;
 
 export interface ProbeVerifyOptions {
   publicOrigin: string;
@@ -16,7 +25,7 @@ export interface ProbeVerifyOptions {
   ca?: string | Buffer | Array<string | Buffer>;
   /** Optional initial delay before Step 1's first HTTPS request (default 0ms). */
   initialDelayMs?: number;
-  /** Total deadline for Step 1 DNS propagation retries (default 30s). */
+  /** Total deadline for Step 1 retries (default 30s). Failures unrelated to DNS stop after 30s regardless. */
   dnsBudgetMs?: number;
   /** Retry interval for Step 1 (default 1000ms). */
   retryIntervalMs?: number;
@@ -24,19 +33,23 @@ export interface ProbeVerifyOptions {
   onUpdate?: (verification: ManagedShareVerification, phaseDetail: string) => void;
 }
 
+export interface TryCloudflareDnsProgress {
+  checks: number;
+  lastCheckedAtMs: number;
+  lastAnswer: ManagedShareDnsAnswer;
+}
+
 export interface TryCloudflareDnsWaitOptions {
-  /** Total wait budget for authoritative DNS publication (default 180_000ms). */
+  /** Total wait budget for authoritative DNS publication (default 30 minutes). */
   budgetMs?: number;
-  /** Interval between authoritative NS polls (default 2_000ms). */
+  /** Interval between authoritative NS polls (default 2s for the first minute, then 5s). */
   pollIntervalMs?: number;
   /** Per-query UDP timeout in ms (default 3_000ms). */
   queryTimeoutMs?: number;
-  /** Consecutive transport errors before degrading to OS-resolver fallback (default 3). */
+  /** Transport errors before degrading to OS-resolver fallback, if no query was ever answered (default 3). */
   maxTransportErrors?: number;
-  /** Elapsed threshold before appending propagation note to phaseDetail (default 15_000ms). */
-  slowNoticeThresholdMs?: number;
   signal?: AbortSignal;
-  onPhase?: (detail: string) => void;
+  onProgress?: (progress: TryCloudflareDnsProgress) => void;
   /** Test seam: resolve authoritative NS IP addresses for trycloudflare.com. */
   resolveAuthNsIps?: () => Promise<string[]>;
   /** Test seam: query authoritative NS for hostname records (throws NodeJS.ErrnoException on failure). */
@@ -158,8 +171,6 @@ export async function waitForTryCloudflareDns(
     return { status: "aborted", elapsedMs: 0 };
   }
 
-  opts.onPhase?.("Waiting for Cloudflare DNS to publish hostname…");
-
   let servers: string[];
   try {
     servers = await (opts.resolveAuthNsIps ?? resolveDefaultTryCloudflareAuthNsIps)();
@@ -170,11 +181,9 @@ export async function waitForTryCloudflareDns(
     return { status: "fallback", elapsedMs: Date.now() - startedAt };
   }
 
-  const budgetMs = opts.budgetMs ?? 180_000;
-  const pollIntervalMs = opts.pollIntervalMs ?? 2_000;
+  const budgetMs = opts.budgetMs ?? CLOUDFLARED_DNS_WAIT_BUDGET_MS;
   const queryTimeoutMs = opts.queryTimeoutMs ?? 3_000;
   const maxTransportErrors = opts.maxTransportErrors ?? 3;
-  const slowNoticeThresholdMs = opts.slowNoticeThresholdMs ?? 15_000;
   const deadline = startedAt + budgetMs;
   const queryFn =
     opts.queryAuthoritative ??
@@ -182,6 +191,12 @@ export async function waitForTryCloudflareDns(
       queryAuthoritativeDefault(hostname, srv, queryTimeoutMs, sig));
 
   let transportErrors = 0;
+  let answered = false;
+  let checks = 0;
+  const report = (lastAnswer: ManagedShareDnsAnswer): void => {
+    checks += 1;
+    opts.onProgress?.({ checks, lastCheckedAtMs: Date.now(), lastAnswer });
+  };
 
   while (Date.now() <= deadline) {
     if (opts.signal?.aborted) {
@@ -190,30 +205,31 @@ export async function waitForTryCloudflareDns(
     try {
       const records = await queryFn(parsed.hostname, servers, opts.signal);
       if (records.length > 0) {
+        report("published");
         return { status: "ready", elapsedMs: Date.now() - startedAt };
       }
-      transportErrors = 0;
+      answered = true;
+      report("unpublished");
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code ?? "";
       if (opts.signal?.aborted || code === "ECANCELLED") {
         return { status: "aborted", elapsedMs: Date.now() - startedAt };
       }
       if (code === "ENOTFOUND" || code === "ENODATA") {
-        transportErrors = 0;
+        answered = true;
+        report("unpublished");
       } else {
+        report("unreachable");
         transportErrors += 1;
-        if (transportErrors >= maxTransportErrors) {
+        // Fall back only when this network never reached the nameservers.
+        if (!answered && transportErrors >= maxTransportErrors) {
           return { status: "fallback", elapsedMs: Date.now() - startedAt };
         }
       }
     }
 
-    const elapsedMs = Date.now() - startedAt;
-    if (elapsedMs >= slowNoticeThresholdMs) {
-      opts.onPhase?.(
-        `Waiting for Cloudflare DNS to publish hostname (${Math.floor(elapsedMs / 1000)}s) — trycloudflare.com propagation can take a few minutes…`,
-      );
-    }
+    const pollIntervalMs =
+      opts.pollIntervalMs ?? (Date.now() - startedAt < 60_000 ? 2_000 : 5_000);
     if (Date.now() + pollIntervalMs > deadline) break;
     await sleepAbortable(pollIntervalMs, opts.signal);
   }
@@ -284,6 +300,14 @@ function httpsRequest(
     reject(err);
   };
 
+  let resolving = false;
+  const timeoutError = (): Error => {
+    const err: NodeJS.ErrnoException = new Error("Request timed out");
+    // A lookup that never returned is a DNS failure, not an unreachable origin.
+    if (resolving) err.code = "EAI_AGAIN";
+    return err;
+  };
+
   const req = https.request(
     {
       protocol: "https:",
@@ -295,6 +319,13 @@ function httpsRequest(
       ca: opts.ca,
       rejectUnauthorized: true,
       timeout: timeoutMs,
+      lookup: (hostname, options, callback) => {
+        resolving = true;
+        dns.lookup(hostname, options, (err, address, family) => {
+          resolving = false;
+          callback(err, address, family);
+        });
+      },
     },
     (res) => {
       const chunks: Buffer[] = [];
@@ -316,12 +347,12 @@ function httpsRequest(
     },
   );
   const overallTimer = setTimeout(() => {
-    const err = new Error("Request timed out");
+    const err = timeoutError();
     req.destroy(err);
     finishReject(err);
   }, timeoutMs);
   req.on("timeout", () => {
-    const err = new Error("Request timed out");
+    const err = timeoutError();
     req.destroy(err);
     finishReject(err);
   });
@@ -369,8 +400,7 @@ function classifyTlsOrNetworkError(
     if (provider === "cloudflared") {
       return {
         error: `Cloudflare Quick Tunnel hostname could not be resolved (${code})`,
-        recoveryHint:
-          "Cloudflare Quick Tunnel DNS (trycloudflare.com) is taking longer than expected to publish. Try again later, or switch to Self-hosted relay or a stable Public share URL.",
+        recoveryHint: CLOUDFLARED_DNS_RECOVERY_HINT,
       };
     }
     return {
@@ -437,8 +467,10 @@ export async function verifyManagedSharePublicOrigin(
   const retryInterval = opts.retryIntervalMs ?? 1_000;
   let step1Ok = false;
   let lastStep1Err: { error: string; recoveryHint: string } | null = null;
+  let otherFailureDeadline: number | null = null;
 
   while (Date.now() <= deadline) {
+    let awaitingDns = false;
     if (opts.signal?.aborted) {
       verification.guestPage = "failed";
       return {
@@ -471,6 +503,7 @@ export async function verifyManagedSharePublicOrigin(
         break;
       }
       if (opts.provider === "cloudflared") {
+        awaitingDns = res.status === 530;
         lastStep1Err =
           res.status === 530
             ? {
@@ -490,9 +523,14 @@ export async function verifyManagedSharePublicOrigin(
         };
       }
     } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      awaitingDns = code === "ENOTFOUND" || code === "EAI_AGAIN";
       lastStep1Err = classifyTlsOrNetworkError(err, opts.provider);
     }
-    if (Date.now() + retryInterval > deadline) break;
+    otherFailureDeadline = awaitingDns
+      ? null
+      : (otherFailureDeadline ?? Date.now() + NON_DNS_RETRY_MS);
+    if (Date.now() + retryInterval > Math.min(deadline, otherFailureDeadline ?? deadline)) break;
     await sleepAbortable(retryInterval, opts.signal);
   }
 

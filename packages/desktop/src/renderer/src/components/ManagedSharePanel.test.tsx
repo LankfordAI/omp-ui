@@ -41,6 +41,7 @@ function makeManagedShareState(patch: Partial<ManagedShareState> = {}): ManagedS
     error: null,
     recoveryHint: null,
     verification: null,
+    cloudflaredStartup: null,
     startedAtMs: null,
     lastVerifiedAtMs: null,
     relayConfig: {
@@ -61,6 +62,31 @@ function makeManagedShareState(patch: Partial<ManagedShareState> = {}): ManagedS
     },
     ...patch,
   };
+}
+
+/** A Quick Tunnel that has waited 4m 12s for Cloudflare to publish its hostname. */
+function makeDnsWaitState(lastAnswer: "unpublished" | "published"): ManagedShareState {
+  const now = Date.now();
+  return makeManagedShareState({
+    status: "connecting",
+    selectedProvider: "cloudflared",
+    activeProvider: "cloudflared",
+    publicOrigin: "https://demo.trycloudflare.com",
+    phaseDetail: "Waiting for Cloudflare DNS to publish hostname…",
+    verification: { guestPage: "pending", redeemPath: "pending", liveSocket: "pending" },
+    cloudflaredStartup: {
+      tunnel: "registered",
+      edgeLocation: "iad15",
+      dns: {
+        source: "authoritative",
+        startedAtMs: now - 252_000,
+        deadlineMs: now + 1_548_000,
+        checks: 68,
+        lastCheckedAtMs: now - 3_000,
+        lastAnswer,
+      },
+    },
+  });
 }
 
 let container: HTMLDivElement | null = null;
@@ -209,7 +235,45 @@ describe("ManagedSharePanel", () => {
   });
 });
 
+describe("ManagedSharePanel while Cloudflare DNS is pending", () => {
+  it("shows the DNS step, hostname warning and slow note, and Cancel stops the tunnel", async () => {
+    useStore.setState({ managedShare: makeDnsWaitState("unpublished") });
+    await renderNode(<ManagedSharePanel />);
+
+    const steps = Array.from(document.querySelectorAll("li")).map((li) => li.textContent);
+    expect(steps[0]).toBe("Tunnel registered (iad15): Done");
+    expect(steps[1]).toMatch(/^Hostname in Cloudflare DNS · 4m 1\ds: In progress/);
+    expect(steps[1]).toContain("do not list this hostname yet. Checked 68 times");
+    expect(steps.slice(2)).toEqual([
+      "Guest page: Not started",
+      "Redemption path: Not started",
+      "Live connection: Not started",
+    ]);
+    expect(document.body.textContent).toContain("https://demo.trycloudflare.com");
+    expect(document.body.textContent).toContain("Don't open this link yet.");
+    expect(document.body.textContent).toContain("omp-ui stops trying in 25m.");
+
+    await act(async () => {
+      findButton("Cancel").click();
+    });
+    expect(backendMock.managedShareStop).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("ManagedShareChip", () => {
+  it("shows the DNS wait, then its normal label once the hostname is published", async () => {
+    useStore.setState({ managedShare: makeDnsWaitState("unpublished") });
+    await renderNode(<ManagedShareChip />);
+    expect(document.querySelector("button")!.textContent).toMatch(
+      /^Waiting on Cloudflare DNS · 4m 1\ds$/,
+    );
+
+    await act(async () => {
+      useStore.setState({ managedShare: makeDnsWaitState("published") });
+    });
+    expect(findButton("Connecting public link…")).not.toBeNull();
+  });
+
   it("opens popover on click and dismisses on Escape or outside pointerdown", async () => {
     useStore.setState({
       managedShare: makeManagedShareState({

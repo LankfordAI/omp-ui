@@ -1,11 +1,11 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KeyCipher } from "@omp-ui/core";
 import type { ChannelTable } from "@omp-ui/core/backend-channels";
 import type { ManagedShareState } from "@omp-ui/core/managed-share";
-import { ManagedShareController } from "./controller";
+import { ManagedShareController, type ManagedShareControllerDeps } from "./controller";
 import type { ManagedShareProvider, ManagedShareProviderCallbacks } from "./provider";
 
 function makeCipher(available: boolean): KeyCipher {
@@ -20,6 +20,39 @@ function makeCipher(available: boolean): KeyCipher {
 describe("ManagedShareController", () => {
   let tmpDir: string | null = null;
   let controller: ManagedShareController | null = null;
+
+  /** A controller whose Quick Tunnel comes up at once, so tests start at the DNS wait. */
+  function makeCloudflaredController(
+    patch: Partial<ManagedShareControllerDeps>,
+  ): ManagedShareController {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-"));
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => ({
+        kind: "cloudflared",
+        async start() {
+          return { publicOrigin: "https://demo.trycloudflare.com" };
+        },
+        async stop() {},
+      }),
+      livenessIntervalMs: 0,
+      ...patch,
+    });
+    return controller;
+  }
 
   afterEach(async () => {
     if (controller) {
@@ -379,8 +412,8 @@ describe("ManagedShareController", () => {
       onStateChanged: (s) => phases.push(s.phaseDetail),
       createProvider: () => fakeProvider,
       waitForCloudflaredDns: async (_origin, opts) => {
-        opts?.onPhase?.("Waiting for Cloudflare DNS to publish hostname…");
-        return { status: "timeout", elapsedMs: 180_000 };
+        opts?.onProgress?.({ checks: 1, lastCheckedAtMs: Date.now(), lastAnswer: "unpublished" });
+        return { status: "timeout", elapsedMs: 1_800_000 };
       },
       livenessIntervalMs: 0,
     });
@@ -391,8 +424,84 @@ describe("ManagedShareController", () => {
     });
     expect(phases).toContain("Waiting for Cloudflare DNS to publish hostname…");
     expect(finalState.status).toBe("stopped");
-    expect(finalState.error).toBe("Cloudflare Quick Tunnel DNS did not publish in time");
-    expect(finalState.recoveryHint).toContain("trycloudflare.com DNS propagation is delayed");
+    expect(finalState.error).toBe(
+      "Cloudflare had not published this tunnel's hostname after 30 minutes",
+    );
+    expect(finalState.recoveryHint).toContain("starts a new tunnel with a new hostname");
+    expect(finalState.cloudflaredStartup).toBeNull();
+  });
+
+  it("publishes DNS progress, then stop() during the wait settles as stopped without an error", async () => {
+    const states: ManagedShareState[] = [];
+    const lines: string[] = [];
+    const waiting = Promise.withResolvers<void>();
+    const ctrl = makeCloudflaredController({
+      onStateChanged: (s) => states.push(s),
+      log: (line) => lines.push(line),
+      waitForCloudflaredDns: async (_origin, opts) => {
+        opts?.onProgress?.({ checks: 1, lastCheckedAtMs: 111, lastAnswer: "unpublished" });
+        opts?.onProgress?.({ checks: 2, lastCheckedAtMs: 222, lastAnswer: "unreachable" });
+        const aborted = Promise.withResolvers<void>();
+        opts?.signal?.addEventListener("abort", () => aborted.resolve(), { once: true });
+        waiting.resolve();
+        await aborted.promise;
+        return { status: "aborted", elapsedMs: 10 };
+      },
+    });
+
+    const started = ctrl.start({ provider: "cloudflared", disclosureAccepted: true });
+    await waiting.promise;
+    // Earlier emissions keep the values they were sent with.
+    expect(
+      states.flatMap((s) => (s.cloudflaredStartup?.dns ? [s.cloudflaredStartup.dns] : [])),
+    ).toMatchObject([
+      { source: "authoritative", checks: 0, lastAnswer: null },
+      { checks: 1, lastCheckedAtMs: 111, lastAnswer: "unpublished" },
+      { checks: 2, lastCheckedAtMs: 222, lastAnswer: "unreachable" },
+    ]);
+
+    const stopped = await ctrl.stop();
+    await started;
+    expect(stopped).toMatchObject({ status: "stopped", error: null, cloudflaredStartup: null });
+    expect(lines).toEqual([
+      "[managed-share] tunnel ready provider=cloudflared origin=https://demo.trycloudflare.com",
+      "[managed-share] dns aborted origin=https://demo.trycloudflare.com elapsedMs=10 checks=2",
+    ]);
+  });
+
+  it("clears startup progress once the tunnel is reachable", async () => {
+    const states: ManagedShareState[] = [];
+    const ctrl = makeCloudflaredController({
+      onStateChanged: (s) => states.push(s),
+      verifyOrigin: async () => ({
+        ok: true,
+        verification: { guestPage: "ok", redeemPath: "ok", liveSocket: "ok" },
+      }),
+    });
+
+    const reachable = await ctrl.start({ provider: "cloudflared", disclosureAccepted: true });
+    expect(states[0].cloudflaredStartup).toEqual({
+      tunnel: "starting",
+      edgeLocation: null,
+      dns: null,
+    });
+    expect(reachable).toMatchObject({ status: "reachable", cloudflaredStartup: null });
+  });
+
+  it("gives the system DNS path the rest of the 30 minutes", async () => {
+    const ctrl = makeCloudflaredController({
+      waitForCloudflaredDns: async () => ({ status: "fallback", elapsedMs: 10_000 }),
+    });
+    const activeProbe = (): { expiresAtMs: number } | null =>
+      (ctrl as unknown as { activeProbe: { expiresAtMs: number } | null }).activeProbe;
+
+    const started = ctrl.start({ provider: "cloudflared", disclosureAccepted: true });
+    // The 5s initial delay is running, so nothing has touched the network yet.
+    await vi.waitFor(() => expect(activeProbe()).not.toBeNull());
+    expect(activeProbe()!.expiresAtMs - Date.now()).toBeGreaterThan(29 * 60_000);
+    expect(ctrl.getState().cloudflaredStartup?.dns?.source).toBe("system");
+    await ctrl.stop();
+    await started;
   });
 
   it("mints probe challenge only after cloudflared DNS wait completes", async () => {

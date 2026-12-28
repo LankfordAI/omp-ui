@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Globe, Square } from "lucide-react";
+import { formatWait, pendingDnsWait, slowDnsNote } from "../lib/managed-share-progress";
+import { useNow } from "../lib/use-now";
 import { useStore } from "../store";
 import { Button, Chip, Dot, type Tone } from "./ui";
 
@@ -13,6 +15,8 @@ export function ManagedShareChip() {
   const stopManagedShare = useStore((s) => s.stopManagedShare);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const dns = pendingDnsWait(managedShare);
+  const now = useNow(dns !== null);
 
   useEffect(() => {
     if (!open) return;
@@ -44,8 +48,10 @@ export function ManagedShareChip() {
         ? "copper"
         : "rose";
 
-  const label =
-    managedShare.status === "reachable"
+  const dnsNote = dns ? slowDnsNote(dns, now) : null;
+  const label = dns
+    ? `Waiting on Cloudflare DNS · ${formatWait(now - dns.startedAtMs)}`
+    : managedShare.status === "reachable"
       ? `Public HTTPS · ${managedShare.connectedGuests}`
       : managedShare.status === "connecting"
         ? "Connecting public link…"
@@ -64,7 +70,7 @@ export function ManagedShareChip() {
       >
         <Dot tone={tone} pulse={managedShare.status === "connecting"} />
         <Globe className="size-3" aria-hidden />
-        <span>{label}</span>
+        <span className="tabular-nums">{label}</span>
       </Button>
 
       {open && (
@@ -88,6 +94,10 @@ export function ManagedShareChip() {
             · {managedShare.connectedGuests} connected{" "}
             {managedShare.connectedGuests === 1 ? "guest" : "guests"}
           </div>
+          {managedShare.status === "connecting" && managedShare.phaseDetail && (
+            <div className="text-xs text-ink-mid">{managedShare.phaseDetail}</div>
+          )}
+          {dnsNote && <div className="text-xs tabular-nums text-ink-dim">{dnsNote}</div>}
           {managedShare.error && (
             <div className="text-xs text-rose">{managedShare.error}</div>
           )}

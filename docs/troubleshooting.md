@@ -69,6 +69,34 @@ npm run build:web --workspace @omp-ui/desktop
 
 After the build completes, reload the same connection URL. The server checks bundle availability on each authenticated static request, so no remote-access restart is needed. Remote access uses plain HTTP; read the exposure and sign-in guidance before enabling a LAN bind in [Remote access](remote-access.md).
 
+## A Cloudflare Quick Tunnel stays on "Waiting for Cloudflare DNS"
+
+### Cause
+
+Cloudflare sometimes publishes new `trycloudflare.com` hostnames late. The tunnel is already running, but its hostname does not resolve until Cloudflare adds it to DNS. This can take 15 minutes or more. omp-ui keeps the same tunnel and hostname for up to 30 minutes.
+
+### Check
+
+The **Hostname in Cloudflare DNS** step shows how long omp-ui has waited and what Cloudflare's nameservers last answered. To ask a nameserver yourself, replace `NAME` with the hostname shown in the panel:
+
+```bash
+dig @kevin.ns.cloudflare.com NAME.trycloudflare.com
+```
+
+`NXDOMAIN` means Cloudflare has not published the hostname yet. Do not open the link in a browser to test it. An early visit can make your DNS remember the hostname as missing for about a minute.
+
+The `[managed-share]` lines in `main.log` record the hostname, the DNS result, the wait time, and any failure. On Linux:
+
+```bash
+grep '\[managed-share\]' ~/.config/@omp-ui/desktop/logs/main.log
+```
+
+### Fix
+
+Leave the tunnel running. You can close the dialog, and the title bar chip keeps showing the wait. Cancelling and starting again gets a new hostname and starts the wait over.
+
+If omp-ui stops after 30 minutes, wait a while before trying again, or use a [self-hosted relay](managed-share-relay.md) or a stable **Public share URL**.
+
 ## A remote view says "Reconnecting" after a phone locks or opens the camera
 
 ### Cause

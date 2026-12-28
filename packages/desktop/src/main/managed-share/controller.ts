@@ -4,6 +4,7 @@ import {
   INITIAL_MANAGED_SHARE_STATE,
   scrubManagedShareLogLine,
   type ManagedShareCloudflaredView,
+  type ManagedShareDnsWait,
   type ManagedShareProviderKind,
   type ManagedShareRelayConfigureInput,
   type ManagedShareStartInput,
@@ -23,6 +24,8 @@ import type { ManagedShareProvider } from "./provider";
 import { RelayManagedShareProvider } from "./relay-provider";
 import { ManagedShareStore } from "./store";
 import {
+  CLOUDFLARED_DNS_RECOVERY_HINT,
+  CLOUDFLARED_DNS_WAIT_BUDGET_MS,
   checkManagedShareLiveness,
   mintGuestShareProbeChallenge,
   verifyManagedSharePublicOrigin,
@@ -38,6 +41,7 @@ export interface ManagedShareControllerDeps {
   nativeShare: NativeShareAuth;
   onStateChanged: (state: ManagedShareState) => void;
   onGuestPortChanged?: (port: number | null) => void;
+  log?: (line: string) => void;
   /** Optional custom CA (tests only). */
   ca?: string | Buffer | Array<string | Buffer>;
   /** Optional provider factory override (tests only). */
@@ -52,7 +56,7 @@ export interface ManagedShareControllerDeps {
   ) => Promise<ProbeVerifyResult>;
   /** Optional liveness check interval in ms (default 30s; 0 disables in tests). */
   livenessIntervalMs?: number;
-  /** Optional DNS publication wait budget for cloudflared in ms (default 180_000). */
+  /** Optional DNS publication wait budget for cloudflared in ms (default 30 minutes). */
   cloudflaredDnsWaitBudgetMs?: number;
   /** Optional authoritative DNS pre-flight override (tests only). */
   waitForCloudflaredDns?: typeof waitForTryCloudflareDns;
@@ -99,6 +103,18 @@ export class ManagedShareController {
 
   private emit(): void {
     this.deps.onStateChanged(this.getState());
+  }
+
+  private log(line: string): void {
+    this.deps.log?.(`[managed-share] ${scrubManagedShareLogLine(line)}`);
+  }
+
+  /** Replaces the object, so states already emitted never change. */
+  private updateDnsWait(patch: Partial<ManagedShareDnsWait>): void {
+    const startup = this.state.cloudflaredStartup;
+    if (!startup?.dns) return;
+    this.state.cloudflaredStartup = { ...startup, dns: { ...startup.dns, ...patch } };
+    this.emit();
   }
 
   private probeCloudflaredSync(): ManagedShareCloudflaredView {
@@ -167,6 +183,10 @@ export class ManagedShareController {
           redeemPath: "pending",
           liveSocket: "pending",
         },
+        cloudflaredStartup:
+          input.provider === "cloudflared"
+            ? { tunnel: "starting", edgeLocation: null, dns: null }
+            : null,
         phaseDetail: "Starting isolated guest ingress…",
         error: null,
         recoveryHint: null,
@@ -252,6 +272,7 @@ export class ManagedShareController {
           return this.getState();
         }
 
+        this.log(`tunnel ready provider=${input.provider} origin=${publicOrigin}`);
         this.state.publicOrigin = publicOrigin;
         this.emit();
 
@@ -262,6 +283,7 @@ export class ManagedShareController {
           return this.getState();
         }
         if (startupInterruption.value !== null) {
+          this.log(`failed: ${startupInterruption.value.reason}`);
           await this.stopInternal();
           this.state = {
             ...this.state,
@@ -270,6 +292,7 @@ export class ManagedShareController {
             publicOrigin: null,
             connectedGuests: 0,
             verification: probeResult.verification,
+            cloudflaredStartup: null,
             phaseDetail: null,
             error: startupInterruption.value.reason,
             recoveryHint: startupInterruption.value.recoveryHint,
@@ -278,6 +301,7 @@ export class ManagedShareController {
           return this.getState();
         }
         if (!probeResult.ok) {
+          this.log(`failed: ${probeResult.error}`);
           await this.stopInternal();
           this.state = {
             ...this.state,
@@ -286,6 +310,7 @@ export class ManagedShareController {
             publicOrigin: null,
             connectedGuests: 0,
             verification: probeResult.verification,
+            cloudflaredStartup: null,
             phaseDetail: null,
             error: probeResult.error,
             recoveryHint: probeResult.recoveryHint,
@@ -294,8 +319,10 @@ export class ManagedShareController {
           return this.getState();
         }
 
+        this.log(`reachable origin=${publicOrigin}`);
         this.state.status = "reachable";
         this.state.verification = probeResult.verification;
+        this.state.cloudflaredStartup = null;
         this.state.phaseDetail = null;
         this.state.error = null;
         this.state.recoveryHint = null;
@@ -309,6 +336,7 @@ export class ManagedShareController {
           return this.getState();
         }
         const msg = scrubManagedShareLogLine(err instanceof Error ? err.message : String(err));
+        this.log(`failed: ${msg}`);
         await this.stopInternal();
         this.state = {
           ...this.state,
@@ -316,6 +344,7 @@ export class ManagedShareController {
           activeProvider: null,
           publicOrigin: null,
           connectedGuests: 0,
+          cloudflaredStartup: null,
           phaseDetail: null,
           error: msg,
           recoveryHint:
@@ -346,6 +375,7 @@ export class ManagedShareController {
         publicOrigin: null,
         connectedGuests: 0,
         verification: null,
+        cloudflaredStartup: null,
         phaseDetail: null,
         error: null,
         recoveryHint: null,
@@ -411,6 +441,11 @@ export class ManagedShareController {
         this.state.cloudflared = { ...this.state.cloudflared, downloadProgress: progress };
         this.emit();
       },
+      onTunnelState: (tunnel) => {
+        if (!this.state.cloudflaredStartup) return;
+        this.state.cloudflaredStartup = { ...this.state.cloudflaredStartup, ...tunnel };
+        this.emit();
+      },
       onBinaryInstalled: () => {
         this.state.cloudflared = this.probeCloudflaredSync();
         this.emit();
@@ -444,19 +479,38 @@ export class ManagedShareController {
       let dnsBudgetMs = 30_000;
       let retryIntervalMs = 1_000;
       let initialDelayMs = 0;
-      let challengeTtlMs = 60_000;
 
       if (provider === "cloudflared") {
+        const budgetMs = this.deps.cloudflaredDnsWaitBudgetMs ?? CLOUDFLARED_DNS_WAIT_BUDGET_MS;
+        const startedAtMs = Date.now();
+        if (this.state.cloudflaredStartup) {
+          this.state.cloudflaredStartup = {
+            ...this.state.cloudflaredStartup,
+            dns: {
+              source: "authoritative",
+              startedAtMs,
+              deadlineMs: startedAtMs + budgetMs,
+              checks: 0,
+              lastCheckedAtMs: null,
+              lastAnswer: null,
+            },
+          };
+        }
+        this.state.phaseDetail = "Waiting for Cloudflare DNS to publish hostname…";
+        this.emit();
+
         const waitFn = this.deps.waitForCloudflaredDns ?? waitForTryCloudflareDns;
         const dnsWait = await waitFn(publicOrigin, {
-          budgetMs: this.deps.cloudflaredDnsWaitBudgetMs ?? 180_000,
+          budgetMs,
           signal: abort.signal,
-          onPhase: (detail) => {
+          onProgress: (progress) => {
             if (gen !== this.runGeneration) return;
-            this.state.phaseDetail = detail;
-            this.emit();
+            this.updateDnsWait(progress);
           },
         });
+        this.log(
+          `dns ${dnsWait.status} origin=${publicOrigin} elapsedMs=${dnsWait.elapsedMs} checks=${this.state.cloudflaredStartup?.dns?.checks ?? 0}`,
+        );
         if (dnsWait.status === "aborted" || gen !== this.runGeneration) {
           return {
             ok: false,
@@ -469,24 +523,23 @@ export class ManagedShareController {
           return {
             ok: false,
             verification: { guestPage: "failed", redeemPath: "pending", liveSocket: "pending" },
-            error: "Cloudflare Quick Tunnel DNS did not publish in time",
-            recoveryHint:
-              "trycloudflare.com DNS propagation is delayed upstream. Try again later, or switch to Self-hosted relay or a stable Public share URL.",
+            error: `Cloudflare had not published this tunnel's hostname after ${Math.max(1, Math.round(dnsWait.elapsedMs / 60_000))} minutes`,
+            recoveryHint: CLOUDFLARED_DNS_RECOVERY_HINT,
           };
         }
         if (dnsWait.status === "ready") {
-          dnsBudgetMs = 30_000;
-          retryIntervalMs = 1_500;
-          challengeTtlMs = 60_000;
+          // Outlasts the zone's 60s negative-cache TTL.
+          dnsBudgetMs = 150_000;
+          retryIntervalMs = 3_000;
         } else {
+          this.updateDnsWait({ source: "system", lastAnswer: null });
           initialDelayMs = 5_000;
-          dnsBudgetMs = 90_000;
-          retryIntervalMs = 5_000;
-          challengeTtlMs = 120_000;
+          dnsBudgetMs = Math.max(90_000, budgetMs - dnsWait.elapsedMs);
+          retryIntervalMs = 15_000;
         }
       }
 
-      const challenge = mintGuestShareProbeChallenge(challengeTtlMs);
+      const challenge = mintGuestShareProbeChallenge(initialDelayMs + dnsBudgetMs + 60_000);
       this.activeProbe = challenge;
       this.consumedProbeTokens.clear();
 

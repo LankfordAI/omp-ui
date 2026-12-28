@@ -2,7 +2,10 @@ import type { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import { CloudflaredManagedShareProvider } from "./cloudflared-provider";
+import {
+  CloudflaredManagedShareProvider,
+  type CloudflaredProviderOptions,
+} from "./cloudflared-provider";
 import type { ManagedShareProviderCallbacks } from "./provider";
 
 interface FakeChild extends EventEmitter {
@@ -117,6 +120,57 @@ describe("CloudflaredManagedShareProvider", () => {
     const result = await startPromise;
     expect(result).toEqual({ publicOrigin: "https://grace-fallback.trycloudflare.com" });
     expect(ready).toEqual(["https://grace-fallback.trycloudflare.com"]);
+
+    await provider.stop();
+  });
+
+  it("reports the edge location with a registered connection", async () => {
+    const child = createFakeChild();
+    const { callbacks } = makeCallbacks();
+    const onTunnelState = vi.fn<NonNullable<CloudflaredProviderOptions["onTunnelState"]>>();
+    const provider = new CloudflaredManagedShareProvider({
+      onTunnelState,
+      resolveBinary: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      spawnImpl: (() => child) as unknown as typeof spawn,
+    });
+
+    const startPromise = provider.start(4321, callbacks);
+    child.stderr.write("2026-12-28T00:00:00Z INF |  https://edge.trycloudflare.com  |\n");
+    child.stderr.write(
+      "2026-12-28T00:00:01Z INF Registered tunnel connection connIndex=0 ip=198.41.200.1 location=iad15 protocol=quic\n",
+    );
+    await startPromise;
+    expect(onTunnelState.mock.calls.map(([s]) => s)).toEqual([
+      { tunnel: "registering", edgeLocation: null },
+      { tunnel: "registered", edgeLocation: "iad15" },
+    ]);
+
+    await provider.stop();
+  });
+
+  it("reports unconfirmed after the grace period, then registered if the line arrives later", async () => {
+    const child = createFakeChild();
+    const { callbacks } = makeCallbacks();
+    const onTunnelState = vi.fn<NonNullable<CloudflaredProviderOptions["onTunnelState"]>>();
+    const provider = new CloudflaredManagedShareProvider({
+      registrationGraceMs: 10,
+      onTunnelState,
+      resolveBinary: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      spawnImpl: (() => child) as unknown as typeof spawn,
+    });
+
+    const startPromise = provider.start(4321, callbacks);
+    child.stderr.write("2026-12-28T00:00:00Z INF |  https://late.trycloudflare.com  |\n");
+    await startPromise;
+    expect(onTunnelState).toHaveBeenLastCalledWith({ tunnel: "unconfirmed", edgeLocation: null });
+
+    child.stderr.write("2026-12-28T00:00:20Z INF Registered tunnel connection location=iad15\n");
+    await vi.waitFor(() =>
+      expect(onTunnelState).toHaveBeenLastCalledWith({
+        tunnel: "registered",
+        edgeLocation: "iad15",
+      }),
+    );
 
     await provider.stop();
   });
