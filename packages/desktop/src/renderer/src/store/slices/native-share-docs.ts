@@ -281,7 +281,9 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           const local = localFor(get(), rev.docId);
           docsLocalByDoc[rev.docId] = {
             ...local,
-            atoms: atomsFromRevision(rev.epoch, rev.text),
+            atoms: local.pending.length > 0 && local.atoms && local.atoms.epoch === rev.epoch
+              ? local.atoms
+              : atomsFromRevision(rev.epoch, rev.text),
           };
         }
         set({ docsByDoc, docsLocalByDoc });

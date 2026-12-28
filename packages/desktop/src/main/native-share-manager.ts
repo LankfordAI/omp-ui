@@ -2825,7 +2825,7 @@ export class NativeShareManager {
     this.#revokeAllPersonCredentials(person);
     person.updatedAtMs = this.now();
     this.#persist();
-    this.revokeSharedDocAccess(personId, null, "member-revoked");
+    this.revokeSharedDocAccess(personId, null, "member-revoked", "person");
     this.deps.disconnectMember?.(personId, "member-revoked");
     this.publishPeopleState();
     return this.#buildPersonSummary(person);
@@ -3540,9 +3540,13 @@ export class NativeShareManager {
     for (const doc of restored) {
       const status = this.deps.sessionStatus(doc.tabId);
       // Documents whose tab is not yet resolvable during boot are kept in
-      // memory; a later authoritative prune removes true orphans.
-      if (status === "ineligible" && !this.#tabGeneration.has(doc.tabId)) continue;
+      // memory and on disk; a later authoritative prune removes true orphans.
+      const unresolved = status === "ineligible" && !this.#tabGeneration.has(doc.tabId);
       eligible.add(doc.tabId);
+      if (unresolved) {
+        this.#sharedDocs.set(doc.docId, doc);
+        continue;
+      }
       if (status === "live-eligible" &&
           this.deps.sessionBindingCurrent?.(doc.tabId, doc.epoch) === false) {
         doc.epoch = mintDocEpoch();
@@ -3993,10 +3997,10 @@ export class NativeShareManager {
   }
 
   /** Emits a unicast revocation to affected guests and clears their presence. */
-  revokeSharedDocAccess(principalId: string | null, tabId: string | null, reason: string): void {
+  revokeSharedDocAccess(principalId: string | null, tabId: string | null, reason: string, principal: "guest" | "person" = "guest"): void {
     const guests = principalId === null
       ? new Set<string>()
-      : new Set(this.#guestIdsForPrincipal("guest", principalId));
+      : new Set(this.#guestIdsForPrincipal(principal, principalId));
     let generationBumped = false;
     for (const doc of this.#sharedDocs.values()) {
       if (tabId !== null && doc.tabId !== tabId) continue;
