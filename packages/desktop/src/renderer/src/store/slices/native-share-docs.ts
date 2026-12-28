@@ -144,21 +144,16 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
     op: SharedDocOp,
     beforeText: string,
     afterText: string,
+    windowStart: number,
     accepted: SharedDocRevision,
   ): SharedDocOp {
-    const diffStart = findCommonPrefix(beforeText, afterText);
-    const diffEndLocal = findCommonSuffix(beforeText, afterText, diffStart);
-    const diffEndAfter = afterText.length - (beforeText.length - diffEndLocal);
-    const deleted = beforeText.slice(diffStart, diffEndLocal);
-    const insert = afterText.slice(diffStart, diffEndAfter);
-    const rebased = rebaseOp(accepted.text, {
-      ...op,
-      from: diffStart,
-      to: diffEndLocal,
-      context: makeOpContext(beforeText, diffStart, diffEndLocal),
-    });
-    const from = rebased?.from ?? Math.min(diffStart, accepted.text.length);
-    const to = rebased?.to ?? Math.min(diffStart + deleted.length, accepted.text.length);
+    const diffStart = windowStart + findCommonPrefix(beforeText, afterText);
+    const diffEndLocal = windowStart + findCommonSuffix(beforeText, afterText, diffStart - windowStart);
+    const diffEndAfter = diffEndLocal + (afterText.length - beforeText.length);
+    const deleted = accepted.text.slice(diffStart, diffEndLocal);
+    const insert = afterText.slice(diffStart - windowStart, diffEndAfter - windowStart);
+    const from = Math.min(diffStart, accepted.text.length);
+    const to = Math.min(diffStart + deleted.length, accepted.text.length);
     return {
       ...op,
       baseRevision: accepted.revision,
@@ -176,8 +171,9 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
     if (!revision || local.conflict || local.pending.length === 0) return;
     const head = local.pending[0]!;
     const group = head.undoGroup;
+    const windowStart = (head as SharedDocOp & { windowStart?: number }).windowStart ?? 0;
     const op = group
-      ? queuedOpFor(head, group.before, group.after, revision)
+      ? queuedOpFor(head, group.before, group.after, windowStart, revision)
       : head;
     try {
       const ack: SharedDocAck = await backend.sharedDocApply(tabId, docId, op);
@@ -259,7 +255,9 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
                 ...current.docsLocalByDoc,
                 [docId]: {
                   ...local,
-                  atoms: atomsFromRevision(revision.epoch, revision.text),
+                  atoms: local.pending.length > 0 && local.atoms && local.atoms.epoch === revision.epoch
+                    ? local.atoms
+                    : atomsFromRevision(revision.epoch, revision.text),
                 },
               },
             });
@@ -349,7 +347,8 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           before: currentText.slice(windowStart, windowEnd),
           after: currentText.slice(windowStart, clampedFrom) + insert + currentText.slice(clampedTo, windowEnd),
         },
-      };
+        windowStart,
+      } as SharedDocOp & { windowStart: number };
       updateLocal(set, docId, get(), {
         atoms: optimistic.state,
         pending: [...local.pending, op],
@@ -522,12 +521,13 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
               const group = op.undoGroup;
               let found: { from: number; to: number } | null = null;
               if (group) {
-                const start = findCommonPrefix(group.before, group.after);
-                const end = findCommonSuffix(group.before, group.after, start);
-                const prefix = group.before.slice(0, Math.min(8, start));
-                const at = prefix.length > 0 ? rev.text.indexOf(prefix) : 0;
+                const winStart = (op as SharedDocOp & { windowStart?: number }).windowStart ?? 0;
+                const start = winStart + findCommonPrefix(group.before, group.after);
+                const end = winStart + findCommonSuffix(group.before, group.after, start - winStart);
+                const prefix = group.before.slice(0, Math.min(8, start - winStart));
+                const at = prefix.length > 0 ? rev.text.indexOf(prefix, Math.max(0, winStart - 32)) : winStart;
                 if (at !== -1) {
-                  const shift = at;
+                  const shift = at - winStart;
                   const from = start + shift;
                   const to = end + shift;
                   if (to <= rev.text.length) found = { from, to };

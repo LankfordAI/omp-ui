@@ -3886,6 +3886,8 @@ export class NativeShareManager {
       hash: doc.hash,
     };
     receipts[op.opId] = ack;
+    const ids = Object.keys(receipts);
+    for (const stale of ids.slice(0, Math.max(0, ids.length - 64))) delete receipts[stale];
     this.#sharedDocReceipts.set(receiptKey, receipts);
     this.deps.onSharedDocChanged?.(tabId, docId, doc.epoch, doc.revision);
     return ack;
