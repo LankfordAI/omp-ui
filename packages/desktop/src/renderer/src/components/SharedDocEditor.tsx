@@ -5,7 +5,7 @@
  */
 
 import { Language, defineLanguageFacet, syntaxTree } from "@codemirror/language";
-import { EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { parser as markdownParser } from "@lezer/markdown";
 import { useEffect, useRef } from "react";
@@ -108,6 +108,7 @@ export function SharedDocEditor({
 }: SharedDocEditorProps) {
   const host = useRef<HTMLDivElement | null>(null);
   const view = useRef<EditorView | null>(null);
+  const editableCompartment = useRef(new Compartment());
   const syncing = useRef(false);
   const onChangeRef = useRef(onChange);
   const onSelectionRef = useRef(onSelectionChange);
@@ -124,8 +125,10 @@ export function SharedDocEditor({
         markdownHighlight,
         remoteCursorField,
         EditorView.contentAttributes.of({ "aria-label": "Shared document editor", "data-language": "markdown" }),
-        EditorState.readOnly.of(!editable),
-        EditorView.editable.of(editable),
+        editableCompartment.current.of([
+          EditorState.readOnly.of(!editable),
+          EditorView.editable.of(editable),
+        ]),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !syncing.current) {
             // iterChanges reports fromA/toA in the original document; adjust
@@ -153,7 +156,17 @@ export function SharedDocEditor({
       editor.destroy();
       view.current = null;
     };
-    // Created once per document identity; subsequent updates flow through effects.
+    // Created once per mounted document; `editable` and text flow through
+    // effects so a grant change keeps scroll position and local history.
+  }, []);
+
+  useEffect(() => {
+    view.current?.dispatch({
+      effects: editableCompartment.current.reconfigure([
+        EditorState.readOnly.of(!editable),
+        EditorView.editable.of(editable),
+      ]),
+    });
   }, [editable]);
 
   useEffect(() => {
