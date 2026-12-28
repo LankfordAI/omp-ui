@@ -2697,6 +2697,8 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
   // host and nothing invalidates the table (issue #301).
   const table = host.handlers();
 
+  /** A guest further behind than this misses pointer updates, never edits. */
+  const POINTER_BACKLOG_BYTES = 256 * 1024;
   // One sink for the whole server, not one per socket: the host fans out once and we fan to clients.
   const unsink = host.addSink((channel, args) => {
     const payload = args[1];
@@ -2767,6 +2769,7 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
             client.send(JSON.stringify(makeServerEventFrame(channel, [args[0], projected])));
           }
         } else {
+          if (channel === CH.onSharedSketchPointer && client.bufferedAmount > POINTER_BACKLOG_BYTES) continue;
           client.send(frame);
         }
         continue;

@@ -1,0 +1,205 @@
+/**
+ * Shared sketches (ADR-0117): one drawing that several people edit at once.
+ * The host applies edits in arrival order and numbers them. A view shows the
+ * accepted drawing plus its own edits the host has not confirmed yet.
+ * No DOM and no `node:` imports.
+ */
+import type { DocAuthor } from "./native-share-docs";
+import {
+  applySketchOp,
+  commitSketch,
+  redoSketch,
+  startSketch,
+  undoSketch,
+  type SketchBody,
+  type SketchColor,
+  type SketchDoc,
+  type SketchItem,
+  type SketchOp,
+  type SketchSession,
+  type SketchWidth,
+} from "./sketch";
+
+export const SHARED_SKETCH_MAX_PER_SESSION = 20;
+export const SHARED_SKETCH_MAX_MARKS = 2_000;
+/** Pen coordinates plus text characters over all marks. Keeps a full sheet under 4 MB of JSON. */
+export const SHARED_SKETCH_MAX_WEIGHT = 400_000;
+/** Numbers in one pen mark: 2,000 samples. A longer stroke continues as a new mark. */
+export const SHARED_SKETCH_MAX_POINTS = 4_000;
+/** The editor allows 500 characters, and wrapping can add a line break after each. */
+export const SHARED_SKETCH_MAX_TEXT = 1_000;
+export const SHARED_SKETCH_BASE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** `sk_` and 32 hex digits. */
+export type SharedSketchId = string;
+
+export function isSharedSketchId(value: unknown): value is SharedSketchId {
+  return typeof value === "string" && /^sk_[0-9a-f]{32}$/.test(value);
+}
+
+export interface SharedSketchSummary {
+  readonly sketchId: SharedSketchId;
+  readonly tabId: string;
+  /** Shown as "Sketch 1". Unique within the session. */
+  readonly number: number;
+}
+
+export interface SharedSketchEdit {
+  readonly opId: string;
+  readonly op: SketchOp;
+}
+
+export interface SharedSketchAck {
+  /** Changes when the host restarts, which also forgets which edits it has seen. */
+  readonly epoch: string;
+  readonly revision: number;
+}
+
+export interface SharedSketchEvent extends SharedSketchAck, SharedSketchEdit {}
+
+export interface SharedSketchSnapshot extends SharedSketchSummary, SharedSketchAck, SketchDoc {
+  readonly hasBase: boolean;
+}
+
+function weightOf(items: readonly SketchItem[]): number {
+  let weight = 0;
+  for (const item of items) {
+    if (item.kind === "pen") weight += item.points.length;
+    else if (item.kind === "text") weight += item.text.length;
+  }
+  return weight;
+}
+
+/** `applySketchOp` within the sheet limits. Throws when an add would pass them. */
+export function applySharedSketchOp(doc: SketchDoc, op: SketchOp): SketchDoc {
+  const next = applySketchOp(doc, op);
+  if (
+    op.type === "add" &&
+    next !== doc &&
+    (next.items.length > SHARED_SKETCH_MAX_MARKS || weightOf(next.items) > SHARED_SKETCH_MAX_WEIGHT)
+  ) {
+    throw new Error("This sketch is full. The host can start a new one.");
+  }
+  return next;
+}
+
+interface PendingEdit extends SharedSketchEdit {
+  /** The host's number for this edit once it answered, null before. */
+  readonly revision: number | null;
+}
+
+export interface SharedSketchView extends SharedSketchSummary, SharedSketchAck {
+  readonly hasBase: boolean;
+  /** The host's drawing at `revision`. */
+  readonly accepted: SketchDoc;
+  readonly pending: readonly PendingEdit[];
+  /** What is on screen: `accepted` plus `pending`, with this person's undo history. */
+  readonly session: SketchSession;
+}
+
+function rebuild(view: SharedSketchView, patch: Partial<SharedSketchView>): SharedSketchView {
+  const next = { ...view, ...patch };
+  const pending = next.pending.filter((edit) => edit.revision === null || edit.revision > next.revision);
+  const doc = pending.reduce((now, edit) => applySketchOp(now, edit.op), next.accepted);
+  return { ...next, pending, session: { ...next.session, doc } };
+}
+
+/** Starts a view, or brings an open one up to a fresh snapshot without losing unsent edits. */
+export function openSketchView(snapshot: SharedSketchSnapshot, open?: SharedSketchView): SharedSketchView {
+  const { width, height, items, ...head } = snapshot;
+  const accepted: SketchDoc = { width, height, items };
+  if (open === undefined) return { ...head, accepted, pending: [], session: startSketch(accepted) };
+  const sameEpoch = open.epoch === head.epoch;
+  if (sameEpoch && head.revision < open.revision) return open;
+  // A restarted host has no record of edits it confirmed but did not save.
+  const pending = sameEpoch ? open.pending : open.pending.map((edit) => ({ ...edit, revision: null }));
+  return rebuild(open, { ...head, accepted, pending });
+}
+
+/** Shows a change at once and queues it. Returns `view` itself when nothing changes; throws when the sheet is full. */
+export function queueSketchEdit(
+  view: SharedSketchView,
+  change: SketchOp | "undo" | "redo",
+  opId: string,
+): SharedSketchView {
+  const before = view.session;
+  let session = before;
+  let op: SketchOp;
+  if (typeof change === "string") {
+    // Steps over edits that someone else already took back.
+    do {
+      const step = change === "undo" ? session.undo.at(-1)?.revert : session.redo.at(-1)?.apply;
+      if (step === undefined) return session === before ? view : { ...view, session };
+      op = step;
+      session = change === "undo" ? undoSketch(session) : redoSketch(session);
+    } while (session.doc === before.doc);
+  } else {
+    op = change;
+    session = commitSketch(before, op);
+    if (session === before) return view;
+  }
+  applySharedSketchOp(before.doc, op);
+  return { ...view, session, pending: [...view.pending, { opId, op, revision: null }] };
+}
+
+/** Applies the host's next edit. Null means one was missed and the view needs a snapshot. */
+export function receiveSketchEdit(view: SharedSketchView, event: SharedSketchEvent): SharedSketchView | null {
+  if (event.epoch !== view.epoch || event.revision > view.revision + 1) return null;
+  if (event.revision <= view.revision) return view;
+  return rebuild(view, {
+    revision: event.revision,
+    accepted: applySketchOp(view.accepted, event.op),
+    pending: view.pending.filter((edit) => edit.opId !== event.opId),
+  });
+}
+
+/** Notes the host's answer. The edit stays pending until `revision` reaches it. */
+export function confirmSketchEdit(view: SharedSketchView, opId: string, ack: SharedSketchAck): SharedSketchView {
+  return rebuild(view, {
+    pending: view.pending.map((edit) => (edit.opId === opId ? { ...edit, revision: ack.revision } : edit)),
+  });
+}
+
+/** Takes a refused edit off the screen. */
+export function dropSketchEdit(view: SharedSketchView, opId: string): SharedSketchView {
+  return rebuild(view, { pending: view.pending.filter((edit) => edit.opId !== opId) });
+}
+
+export type SharedSketchLiveMark = {
+  readonly id: string;
+  readonly color: SketchColor;
+  readonly width: SketchWidth;
+} & (
+  | { readonly kind: "pen"; /** Numbers sent before `points`. */ readonly from: number; readonly points: readonly number[] }
+  | Extract<SketchBody, { kind: "arrow" | "box" }>
+);
+
+/** One person's pointer and unfinished mark. Never saved. */
+export interface SharedSketchLive {
+  readonly x: number;
+  readonly y: number;
+  readonly mark: SharedSketchLiveMark | null;
+}
+
+export interface SketchPointer {
+  readonly author: DocAuthor;
+  readonly x: number;
+  readonly y: number;
+  readonly mark: SketchItem | null;
+}
+
+export function mergeSketchPointer(
+  previous: SketchPointer | undefined,
+  author: DocAuthor,
+  { x, y, mark }: SharedSketchLive,
+): SketchPointer {
+  if (mark === null) return { author, x, y, mark: null };
+  if (mark.kind !== "pen") return { author, x, y, mark: { ...mark, z: 0 } };
+  const { from, ...pen } = mark;
+  const shown = previous?.mark;
+  const known = from > 0 && shown?.kind === "pen" && shown.id === pen.id ? shown.points : [];
+  const points = [...known, ...pen.points];
+  // Joined mid-stroke, or a part went missing: only the cursor shows until the next stroke.
+  const whole = known.length === from && points.length >= 2 && points.length <= SHARED_SKETCH_MAX_POINTS;
+  return { author, x, y, mark: whole ? { ...pen, z: 0, points } : null };
+}

@@ -2315,6 +2315,31 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         </span>
       </Button>
     ) : null;
+  // Saved sheets stay open to the host while Remote access is off.
+  const canHoldSketches = useStore((s) => {
+    const { kind } = nativeShareEligibility(s, tabId);
+    return kind === "ready" || kind === "remote-off";
+  });
+  const sketches = useStore((s) => s.sharedSketchesByTab[tabId]);
+  const sketchOpen = useStore((s) => s.sharedSketchOpenByTab[tabId] !== undefined);
+  const showSharedSketch = useStore((s) => s.showSharedSketch);
+  const refreshSharedSketches = useStore((s) => s.refreshSharedSketches);
+  useEffect(() => {
+    if (!isGuestSession && canHoldSketches) void refreshSharedSketches(tabId);
+  }, [isGuestSession, canHoldSketches, tabId, refreshSharedSketches]);
+  const sharedSketchesChip =
+    !isGuestSession && canHoldSketches && sketches !== undefined && sketches.length > 0 ? (
+      <Button
+        size="xs"
+        variant="ghost"
+        selected={sketchOpen}
+        onClick={() => showSharedSketch(tabId, sketchOpen ? null : sketches.at(-1)!.sketchId)}
+        className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
+        title="Toggle shared sketches"
+      >
+        Sketches
+      </Button>
+    ) : null;
 
   const refresh = () => {
     void refreshState(tabId);
@@ -2341,6 +2366,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {secretsChip}
           {agentParticipationChip}
           {sharedArtifactsToggleChip}
+          {sharedSketchesChip}
           {goalChip}
           {loopChip}
           {vibeChip}
@@ -2520,6 +2546,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {secretsChip}
         {agentParticipationChip}
         {sharedArtifactsToggleChip}
+        {sharedSketchesChip}
         {!goalSteady && goalChip}
         {loopChip}
         {/* Remote sessions retain the informational and finish-capable

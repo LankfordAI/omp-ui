@@ -178,6 +178,17 @@ import type {
 } from "./managed-share";
 import type { ReviewAck, ReviewEdit, ReviewRange, ReviewResolution, ReviewSnapshot } from "./native-share-review";
 import type {
+  SharedSketchAck,
+  SharedSketchEdit,
+  SharedSketchEvent,
+  SharedSketchId,
+  SharedSketchLive,
+  SharedSketchSnapshot,
+  SharedSketchSummary,
+} from "./native-share-sketches";
+import type { SketchDoc } from "./sketch";
+import type {
+  DocAuthor,
   DocEpoch,
   DocSyncCursor,
   SharedDocAck,
@@ -488,6 +499,11 @@ import {
   sharedArtifactSyncCursorCodec,
   sharedArtifactPatchOpCodec,
   sharedArtifactOwnerEditCodec,
+  sharedSketchBaseCodec,
+  sharedSketchEditCodec,
+  sharedSketchIdCodec,
+  sharedSketchLiveCodec,
+  sketchSizeCodec,
   shareGrantsPatchCodec,
   shareGroupCreateInputCodec,
   shareGroupUpdateInputCodec,
@@ -3072,6 +3088,60 @@ export const BACKEND_CHANNELS = {
   onSharedArtifactRevoked: {
     channel: "shared-artifact:revoked",
     ...event<[tabId: string, shareArtifactId: SharedArtifactId, reason: string]>(),
+  },
+  // ── Shared sketches (ADR-0117) ──────────────────────────────────────────
+  sharedSketchList: {
+    channel: "shared-sketch:list",
+    ...request<[tabId: string], SharedSketchSummary[]>([str()]),
+  },
+  sharedSketchOpen: {
+    channel: "shared-sketch:open",
+    ...request<[tabId: string, sketchId: SharedSketchId], SharedSketchSnapshot>([str(), sharedSketchIdCodec]),
+  },
+  sharedSketchBase: {
+    channel: "shared-sketch:base",
+    ...request<[tabId: string, sketchId: SharedSketchId], ImageAttachment | null>([str(), sharedSketchIdCodec]),
+  },
+  sharedSketchEdit: {
+    channel: "shared-sketch:edit",
+    ...request<[tabId: string, sketchId: SharedSketchId, edit: SharedSketchEdit], SharedSketchAck>([
+      str(),
+      sharedSketchIdCodec,
+      sharedSketchEditCodec,
+    ]),
+  },
+  /** Host only. */
+  sharedSketchCreate: {
+    channel: "shared-sketch:create",
+    ...request<
+      [tabId: string, size: Pick<SketchDoc, "width" | "height">, base: ImageAttachment | null],
+      SharedSketchSummary
+    >([str(), sketchSizeCodec, nullable(sharedSketchBaseCodec)]),
+  },
+  /** Host only. */
+  sharedSketchRemove: {
+    channel: "shared-sketch:remove",
+    ...request<[tabId: string, sketchId: SharedSketchId], void>([str(), sharedSketchIdCodec]),
+  },
+  sharedSketchPointer: {
+    channel: "shared-sketch:pointer",
+    ...notify<[tabId: string, sketchId: SharedSketchId, live: SharedSketchLive | null]>([
+      str(),
+      sharedSketchIdCodec,
+      nullable(sharedSketchLiveCodec),
+    ]),
+  },
+  onSharedSketchEdited: {
+    channel: "shared-sketch:edited",
+    ...event<[tabId: string, sketchId: SharedSketchId, event: SharedSketchEvent]>(),
+  },
+  onSharedSketchList: {
+    channel: "shared-sketch:listChanged",
+    ...event<[tabId: string]>(),
+  },
+  onSharedSketchPointer: {
+    channel: "shared-sketch:pointerMoved",
+    ...event<[tabId: string, sketchId: SharedSketchId, author: DocAuthor, live: SharedSketchLive | null]>(),
   },
   // ── Named Membership & Groups (desktop owner only) ──────────────────────
   sharePeopleGetState: {

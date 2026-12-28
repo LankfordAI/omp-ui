@@ -20,6 +20,7 @@ import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/nat
 import { ManagedSharePanel } from "./ManagedSharePanel";
 import { SharedDocsOwnerPanel } from "./SharedDocsOwnerPanel";
 import { SharedArtifactsOwnerPanel } from "./SharedArtifactsOwnerPanel";
+import { SharedSketchesOwnerPanel } from "./SharedSketchesOwnerPanel";
 import { PairingQr } from "./PairingQr";
 import { Button, Chip, ChoiceCapsule, CopyButton, Dot, Label, Modal } from "./ui";
 
@@ -748,6 +749,7 @@ export function NativeShareDialog(
               <>
                 <SharedDocsOwnerPanel tabId={tabId} guests={guests} />
                 <SharedArtifactsOwnerPanel tabId={tabId} guests={guests} />
+                <SharedSketchesOwnerPanel tabId={tabId} onOpen={closeBoth} />
               </>
             )}
 

@@ -346,6 +346,7 @@ import {
   type NativeShareProjectInfo,
   type NativeShareSessionStatus,
 } from "./native-share-manager";
+import { SharedSketches } from "./shared-sketches";
 import {
   guestCanAccessTab,
   guestCanParticipateTab,
@@ -554,6 +555,7 @@ export class MainBackend {
   private readonly swarmWorkerRelay: RemoteSwarmWorkerRelay;
   /** Experimental linked plan-to-build review loop orchestrator (issue #1690). */
   private readonly planReviews: PlanReviewManager;
+  private readonly sharedSketches: SharedSketches;
   /** Joined remote instances (issue #416): their sockets, credentials, and merged registries. */
   private readonly remoteInstances: RemoteInstanceManager;
   /** Fleet host inventory and remote host management (issue #1629, ADR-0107). */
@@ -1408,7 +1410,7 @@ export class MainBackend {
             eligible: status !== "ineligible",
           });
         }
-        for (const inst of this.remoteInstances.summaries()) {
+        for (const inst of this.remoteInstances?.summaries() ?? []) {
           if (
             inst.status !== "joined" &&
             inst.status !== "connecting" &&
@@ -1542,6 +1544,19 @@ export class MainBackend {
           sink(CH.onRemoteState, [stripped]);
         }
       },
+    });
+    this.sharedSketches = new SharedSketches({
+      dir: path.join(path.dirname(registryFile), "native-shared-sketches"),
+      authorize: (auth, tabId, action) => this.nativeShare.authorizeSharedSketch(auth, tabId, action),
+      ownerOf: (tabId) => this.resolveShareSession(tabId)?.ownerInstanceId ?? null,
+      sessionExists: (tabId, instanceId) =>
+        this.resolveShareSession(tabId) !== null ||
+        // A machine that is offline or still joining may still hold the session. A removed one does not.
+        this.remoteInstances.summaries().some((remote) => remote.id === instanceId && remote.status !== "joined"),
+      onEdited: (tabId, sketchId, event) => this.send(CH.onSharedSketchEdited, tabId, sketchId, event),
+      onListChanged: (tabId) => this.send(CH.onSharedSketchList, tabId),
+      onPointer: (tabId, sketchId, author, live) =>
+        this.send(CH.onSharedSketchPointer, tabId, sketchId, author, live),
     });
     this.managedShare = new ManagedShareController({
       dataDir: path.dirname(registryFile),
@@ -2776,6 +2791,7 @@ export class MainBackend {
           onNativeSharingEnabledChanged: (on) => {
             if (!on) {
               this.nativeShare.clearAll();
+              this.sharedSketches.clear();
               void this.managedShare.stop();
             }
           },
@@ -4020,6 +4036,15 @@ export class MainBackend {
           this.nativeShare.ownerEditSharedArtifact(edit),
         [CH.sharedArtifactOwnerGrants]: (tabId: string) =>
           this.nativeShare.sharedArtifactOwnerGrants(tabId),
+        [CH.sharedSketchList]: (tabId) => this.sharedSketches.list(currentRemoteAuth(), tabId),
+        [CH.sharedSketchOpen]: (tabId, sketchId) => this.sharedSketches.open(currentRemoteAuth(), tabId, sketchId),
+        [CH.sharedSketchBase]: (tabId, sketchId) => this.sharedSketches.base(currentRemoteAuth(), tabId, sketchId),
+        [CH.sharedSketchEdit]: (tabId, sketchId, edit) =>
+          this.sharedSketches.edit(currentRemoteAuth(), tabId, sketchId, edit),
+        [CH.sharedSketchCreate]: (tabId, size, base) =>
+          this.sharedSketches.create(currentRemoteAuth(), tabId, size, base),
+        [CH.sharedSketchRemove]: (tabId, sketchId) =>
+          this.sharedSketches.remove(currentRemoteAuth(), tabId, sketchId),
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
         [CH.nativeShareStartSession]: async (
           projectHandle: string,
@@ -4794,6 +4819,8 @@ export class MainBackend {
         [CH.sharedDocClearPresence]: (tabId: string, docId: SharedDocId) => {
           this.nativeShare.clearSharedDocPresence(currentRemoteAuth(), tabId, docId);
         },
+        [CH.sharedSketchPointer]: (tabId, sketchId, live) =>
+          this.sharedSketches.pointer(currentRemoteAuth(), tabId, sketchId, live),
         [CH.ptyWrite]: (tabId: string, data: string) => this.sessions.ptyWrite(tabId, data),
         [CH.ptyResize]: (tabId: string, cols: number, rows: number) =>
           this.sessions.ptyResize(tabId, cols, rows),
@@ -5882,6 +5909,7 @@ export class MainBackend {
     this.capabilitiesProbe.dispose();
     this.remoteInstances.stop();
     this.nativeShare.suspendAll();
+    this.sharedSketches.flush();
     const managedShareStopped = this.managedShare.stop();
     void this.remote.stop();
     return Promise.allSettled([
@@ -6891,6 +6919,7 @@ export class MainBackend {
             const state = await this.buildState();
             if (!this.disposed) {
               this.nativeShare.revokeIneligible();
+              this.sharedSketches.sweep();
               this.send(CH.onStateChanged, state);
               this.fleetWake.observe(state);
               this.#releaseBroadcastWaiters();
@@ -6998,6 +7027,8 @@ export class MainBackend {
         turnRunning: this.sessions.isTurnRunning(tabId),
       };
     }
+    // Saved shares are read while the constructor still runs, before the joined machines exist.
+    if (!this.remoteInstances) return null;
     if (this.#remoteShareSessionIndex === null) {
       const index = new Map<
         string,

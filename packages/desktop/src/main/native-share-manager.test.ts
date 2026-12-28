@@ -717,6 +717,39 @@ describe("shared documents host authority", () => {
       { ...op("22222222-89ab-4cde-8123-456789abcdef", 12, 12, "?", 2), epoch: DOC_EPOCH })).toThrow("Forbidden");
   });
 
+  it("lets the host edit a shared document", async () => {
+    const { manager, grant } = await docHarness();
+    const ack = manager.sharedDocApply(null, "tab-1", grant.docId, op("11111111-89ab-4cde-8123-456789abcdef", 11, 11, "!", 1));
+    expect(ack.text).toBe("Hello world!");
+  });
+
+  it("tells only the guests who lost a document, and leaves other sessions alone", async () => {
+    const { manager, auth, grant, sendToGuest } = await docHarness();
+    const created = await manager.createShare("tab-2", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const other = manager.redeem({
+      shareId: created.link.shareId, secret: created.url.split("#")[1]!, displayName: "Bob", role: "participant",
+    });
+    if (!("token" in other)) throw new Error("redeem failed");
+    manager.revokeSharedDocAccess(null, "tab-1", "share-stopped");
+    expect(sendToGuest.mock.calls).toEqual([[auth.guestId, "shared-doc:revoked", ["tab-1", grant.docId, "share-stopped"]]]);
+  });
+
+  it("gates shared sketches by role, approval posture and session", async () => {
+    let unpinned = false;
+    const { manager, auth, deps } = await docHarness();
+    deps.needsWriteApprovalPin = () => unpinned;
+    expect(manager.authorizeSharedSketch(null, "tab-1", "host")).toMatchObject({ kind: "host" });
+    expect(manager.authorizeSharedSketch(auth, "tab-1", "edit")).toMatchObject({ key: `guest:${auth.guestId}`, name: "Alex" });
+    expect(() => manager.authorizeSharedSketch(auth, "tab-1", "host")).toThrow("Forbidden");
+    expect(() => manager.authorizeSharedSketch(auth, "tab-2", "read")).toThrow("Forbidden");
+    unpinned = true;
+    expect(() => manager.authorizeSharedSketch(auth, "tab-1", "edit")).toThrow("Forbidden");
+    unpinned = false;
+    await manager.setGuestRole(auth.guestId, "viewer");
+    expect(manager.authorizeSharedSketch(auth, "tab-1", "read")).toMatchObject({ kind: "guest" });
+    expect(() => manager.authorizeSharedSketch(auth, "tab-1", "edit")).toThrow("Forbidden");
+  });
+
   it("verifies exact selection hashes for explicit send to agent", async () => {
     const { manager, auth, grant } = await docHarness();
     const revision = manager.sharedDocOpen(auth, "tab-1", grant.docId)!;

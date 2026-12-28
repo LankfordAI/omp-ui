@@ -17,8 +17,10 @@ export const SKETCH_TEXT: Record<SketchWidth, number> = { thin: 18, medium: 24, 
 /** Line height as a multiple of the text size. */
 export const SKETCH_LINE_HEIGHT = 1.25;
 
-/** Longest side of a drawing. */
-const MAX_SIDE = 16_384;
+/** Longest side of a drawing, so also the largest coordinate. */
+export const SKETCH_MAX_SIDE = 16_384;
+/** The size of a sheet with no picture under it. */
+export const BLANK_SKETCH = { width: 1600, height: 1000 } as const;
 /** 8K UHD worth of pixels. */
 const MAX_PIXELS = 33_177_600;
 /** Average glyph width as a multiple of the text size; hit testing has no font metrics. */
@@ -187,7 +189,7 @@ export function sketchItemAt(doc: SketchDoc, x: number, y: number, tolerance: nu
 
 /** Scales an image down to what a canvas can hold; never up. */
 export function fitSketchSize(width: number, height: number): { width: number; height: number } {
-  const scale = Math.min(1, MAX_SIDE / Math.max(width, height), Math.sqrt(MAX_PIXELS / (width * height)));
+  const scale = Math.min(1, SKETCH_MAX_SIDE / Math.max(width, height), Math.sqrt(MAX_PIXELS / (width * height)));
   return {
     width: Math.max(1, Math.floor(width * scale)),
     height: Math.max(1, Math.floor(height * scale)),

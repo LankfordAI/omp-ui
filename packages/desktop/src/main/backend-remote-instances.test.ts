@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CH, RpcClient, type BackendState, type InstanceIdentity } from "@omp-ui/core";
 import { mintRemoteToken, startRemoteServer, type RemoteServerHandle } from "@omp-ui/server";
 import { MainBackend } from "./backend";
+import { sharedDocHash } from "@omp-ui/core/native-share-docs";
+import { makeInitialDocAtoms, mintSharedDocId, SharedDocumentStore } from "./shared-document-store";
 import { ownedSessionRecord, seedRegistry } from "./test/fixtures";
+
+const DOC_EPOCH = "01234567-89ab-4cde-8123-456789abcdef";
 
 // Only the child transport is replaced: preparation, process state, owner routing,
 // request codecs and the joined-instance socket all use their real implementations.
@@ -89,6 +93,17 @@ describe("remote instances wiring (issue #416)", () => {
     const identity = (await invoke(CH.getInstanceIdentity)) as InstanceIdentity;
     expect(identity.version).toBe("1.2.3");
     expect(identity.instanceId).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  it("starts when a saved shared document belongs to a session that is gone", async () => {
+    new SharedDocumentStore(path.join(base, "native-shared-docs")).save({
+      docId: mintSharedDocId(), tabId: "gone", title: "Notes", epoch: DOC_EPOCH, revision: 1, text: "Hello",
+      hash: sharedDocHash(DOC_EPOCH, 1, "Hello"), grants: {},
+      updatedBy: { key: "host", name: "Host", kind: "host" }, updatedAtMs: 1, saved: true,
+      atoms: makeInitialDocAtoms(DOC_EPOCH, "Hello"),
+    });
+    boot();
+    expect(((await invoke(CH.getState)) as BackendState).remoteInstances).toEqual([]);
   });
 
   it("keeps the same instanceId across a reload", async () => {

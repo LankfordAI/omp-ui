@@ -604,7 +604,7 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
     },
 
     markGuestRevoked(reason: string) {
-      get().clearSharedDocs(get().state?.guestSession?.tabId ?? "", reason);
+      for (const tabId of Object.keys(get().docsGrantsByTab)) get().clearSharedDocs(tabId, reason);
       get().disconnectReviews(true);
       set({ guestRevokedReason: reason });
     },

@@ -42,8 +42,11 @@ export function openImageViewer(images: ViewerImage[], index: number): void {
  *  `onAddToPrompt` there is no prompt to add to, so markup is not offered. */
 export function ImageViewerHost({
   onAddToPrompt,
+  onShare,
 }: {
   onAddToPrompt?: (image: ImageAttachment) => void;
+  /** Starts a shared sketch over the image. Only for the host of a session that can be shared. */
+  onShare?: (image: ImageAttachment) => void;
 }) {
   const [open, setOpen] = useState<ViewerOpenDetail | null>(null);
   // Holds the callback from the moment Mark up was pressed: a tab switch while
@@ -87,6 +90,13 @@ export function ImageViewerHost({
           setMarkup({ base, add: onAddToPrompt });
         })
       }
+      onShare={
+        onShare &&
+        ((base) => {
+          setOpen(null);
+          onShare(base);
+        })
+      }
     />
   );
 }
@@ -102,11 +112,13 @@ export function ImageViewer({
   start,
   onClose,
   onMarkUp,
+  onShare,
 }: {
   images: ViewerImage[];
   start: number;
   onClose: () => void;
   onMarkUp?: (base: ImageAttachment, index: number) => void;
+  onShare?: (base: ImageAttachment) => void;
 }) {
   const titleId = useId();
   const [index, setIndex] = useState(
@@ -119,7 +131,7 @@ export function ImageViewer({
   const [failed, setFailed] = useState(false);
   const image = images[index]!;
   const many = images.length > 1;
-  const canMarkUp = onMarkUp !== undefined && size !== null && !failed;
+  const canMarkUp = (onMarkUp ?? onShare) !== undefined && size !== null && !failed;
   // The data URI can be 20 MB, so it is split once per image, not per render.
   const markable = useMemo(
     () => (canMarkUp ? attachmentFromDataUri(image.src) : null),
@@ -169,6 +181,11 @@ export function ImageViewer({
         {onMarkUp !== undefined && markable !== null && (
           <Button size="xs" onClick={() => onMarkUp(markable, index)}>
             Mark up
+          </Button>
+        )}
+        {onShare !== undefined && markable !== null && (
+          <Button size="xs" onClick={() => onShare(markable)}>
+            Mark up together
           </Button>
         )}
         {many && (

@@ -913,6 +913,24 @@ const VALID_ARGS = {
     },
   ],
   sharedArtifactOwnerGrants: ["tab-1"],
+  sharedSketchList: ["tab-1"],
+  sharedSketchOpen: ["tab-1", "sk_" + "a".repeat(32)],
+  sharedSketchBase: ["tab-1", "sk_" + "a".repeat(32)],
+  sharedSketchEdit: [
+    "tab-1",
+    "sk_" + "a".repeat(32),
+    {
+      opId: "op-1",
+      op: { type: "add", items: [{ id: "m1", z: 0, color: "red", width: "thin", kind: "pen", points: [0, 0, 5.5, 5] }] },
+    },
+  ],
+  sharedSketchCreate: ["tab-1", { width: 1600, height: 1000 }, null],
+  sharedSketchRemove: ["tab-1", "sk_" + "a".repeat(32)],
+  sharedSketchPointer: [
+    "tab-1",
+    "sk_" + "a".repeat(32),
+    { x: 5, y: 5, mark: { id: "m1", color: "red", width: "thin", kind: "pen", from: 2, points: [5, 5] } },
+  ],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {

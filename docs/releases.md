@@ -4,6 +4,8 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- Draw together in Multiplayer with **shared sketches**: start a blank sheet or one over an image, and everyone in the session sees each mark as it is drawn. Collaborators can draw, viewers can watch, and anyone who can draw can add the result to their prompt (#1955).
+- Shared documents in Multiplayer: the host can edit them (#1951), named collaborators can edit them (#1952), project guests and named members see changes live (#1953), and ending one share no longer affects guests of another session (#1954). omp-ui also starts again when a saved shared document belongs to a deleted session (#1950).
 - Mark up images and draw sketches for the agent: click an image in the composer, choose **Draw a sketch** in the `+` menu, or press **Mark up** on an enlarged conversation image. The result goes into the draft as a normal image (#1946).
 - Share live sessions now support explicitly shared, session-scoped Markdown documents with live attributed cursors, host-authoritative concurrent editing, per-author undo, and saved revisions; recipients can preview and explicitly send a selected excerpt to the agent (#1934).
 - Share live reviewers can discuss changed lines in Changes, see when code is outdated, and preview selected feedback before explicitly sending it to the agent (#1933).

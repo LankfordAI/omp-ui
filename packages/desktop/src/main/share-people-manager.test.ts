@@ -110,6 +110,18 @@ describe("NativeShareManager: Named Membership, Groups, Persistence & Lifecycle"
     const { auth } = redemption;
     expect(mgr.authorizeReview(auth, "t1", "send")?.role).toEqual("participant");
     expect(mgr.authorizeReview(auth, "t2", "read")?.role).toEqual("viewer");
+    // Collaborate covers shared content too, and losing a document reaches every device.
+    expect(mgr.authorizeSharedSketch(auth, "t1", "edit")).toMatchObject({ kind: "member", name: "Alex" });
+    expect(() => mgr.authorizeSharedSketch(auth, "t2", "edit")).toThrow("Forbidden");
+    const sendToGuest = vi.fn();
+    deps.sendToGuest = sendToGuest;
+    const { docId } = mgr.ownerEditSharedDoc({
+      kind: "create", tabId: "t1", epoch: "01234567-89ab-4cde-8123-456789abcdef", title: "Notes", text: "Hello",
+    })!;
+    mgr.ownerEditSharedDoc({ kind: "grant", docId, principal: "person", principalId: person.personId, access: "edit" });
+    expect(mgr.sharedDocUndo(auth, "t1", docId, "none", "undo").conflict?.message).toBe("Nothing to undo");
+    mgr.revokeSharedDocAccess(null, "t1", "share-stopped");
+    expect(sendToGuest).toHaveBeenCalledExactlyOnceWith(auth.guestId, "shared-doc:revoked", ["t1", docId, "share-stopped"]);
     expect(() => mgr.authorizeReview(auth, "t2", "edit")).toThrow(/denied/);
     const initial = (await mgr.getReview(auth, "t1"))!;
     await mgr.setPersonGrants(person.personId, {

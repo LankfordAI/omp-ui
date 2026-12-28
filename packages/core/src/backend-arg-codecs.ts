@@ -41,6 +41,26 @@ import {
   type SharedArtifactPatchOp,
   type SharedArtifactSyncCursor,
 } from "./native-share-artifacts";
+import {
+  isSharedSketchId,
+  SHARED_SKETCH_BASE_MAX_BYTES,
+  SHARED_SKETCH_MAX_MARKS,
+  SHARED_SKETCH_MAX_POINTS,
+  SHARED_SKETCH_MAX_TEXT,
+  type SharedSketchEdit,
+  type SharedSketchId,
+  type SharedSketchLive,
+  type SharedSketchLiveMark,
+} from "./native-share-sketches";
+import {
+  fitSketchSize,
+  SKETCH_COLORS,
+  SKETCH_MAX_SIDE,
+  SKETCH_WIDTHS,
+  type SketchDoc,
+  type SketchItem,
+  type SketchOp,
+} from "./sketch";
 import { parseAgentCommand, parseAgentQuery } from "./agents/parse";
 import {
   SETTLED_RETENTION_MAX_DAYS,
@@ -2613,6 +2633,117 @@ export const sharedArtifactOwnerEditCodec: ArgCodec<SharedArtifactOwnerEdit> = {
     }
   },
 };
+
+// ── Shared sketches (ADR-0117) ────────────────────────────────────────────
+const coordinateCodec = codec<number>(
+  `a coordinate from 0 to ${SKETCH_MAX_SIDE}`,
+  (v) => typeof v === "number" && v >= 0 && v <= SKETCH_MAX_SIDE,
+);
+const markIdCodec = codec<string>("a mark or edit id", (v) => typeof v === "string" && /^[\w-]{1,64}$/.test(v));
+export const wholeNumberCodec = codec<number>("a whole number", (v) => Number.isSafeInteger(v) && (v as number) >= 0);
+
+/** x and y pairs. An unfinished stroke can send an empty part. */
+function penPointsCodec(min: 0 | 2): ArgCodec<readonly number[]> {
+  return codec(`${min} to ${SHARED_SKETCH_MAX_POINTS} coordinates in pairs`, (v) => {
+    if (!Array.isArray(v) || v.length < min || v.length > SHARED_SKETCH_MAX_POINTS || v.length % 2 !== 0) return false;
+    return v.every((n) => typeof n === "number" && n >= 0 && n <= SKETCH_MAX_SIDE);
+  });
+}
+
+/** An array of `min` to `max` entries, checked before each entry is. */
+function shortArrayOf<T>(inner: ArgCodec<T>, min: number, max: number): ArgCodec<readonly T[]> {
+  const entries = arrayOf(inner);
+  const expected = `${min} to ${max} entries`;
+  return {
+    expected,
+    decode(value, path) {
+      if (!Array.isArray(value) || value.length < min || value.length > max) fail(path, expected);
+      return entries.decode(value, path);
+    },
+  };
+}
+
+/** Picks the codec for `value[tag]`. */
+function byTag<T>(tag: "kind" | "type", variants: Readonly<Record<string, ArgCodec<T>>>): ArgCodec<T> {
+  const expected = `an object whose ${tag} is ${Object.keys(variants).join(", ")}`;
+  return {
+    expected,
+    decode(value, path) {
+      const name = isPlainRecord(value) ? value[tag] : undefined;
+      if (typeof name !== "string" || !Object.hasOwn(variants, name)) fail(path, expected);
+      return variants[name]!.decode(value, path);
+    },
+  };
+}
+
+const markStyle = { color: oneOf(...SKETCH_COLORS), width: oneOf(...SKETCH_WIDTHS) };
+const arrowShape = { kind: lit("arrow"), x1: coordinateCodec, y1: coordinateCodec, x2: coordinateCodec, y2: coordinateCodec };
+const boxShape = { kind: lit("box"), x: coordinateCodec, y: coordinateCodec, w: coordinateCodec, h: coordinateCodec };
+const itemHead = { id: markIdCodec, z: wholeNumberCodec, ...markStyle };
+
+export const sketchItemCodec: ArgCodec<SketchItem> = byTag<SketchItem>("kind", {
+  pen: objectOf({ ...itemHead, kind: lit("pen"), points: penPointsCodec(2) }),
+  arrow: objectOf({ ...itemHead, ...arrowShape }),
+  box: objectOf({ ...itemHead, ...boxShape }),
+  text: objectOf({
+    ...itemHead,
+    kind: lit("text"),
+    x: coordinateCodec,
+    y: coordinateCodec,
+    text: codec<string>(
+      `1 to ${SHARED_SKETCH_MAX_TEXT} characters`,
+      (v) => typeof v === "string" && v !== "" && v.length <= SHARED_SKETCH_MAX_TEXT,
+    ),
+  }),
+});
+const sketchItemsCodec = shortArrayOf(sketchItemCodec, 0, SHARED_SKETCH_MAX_MARKS);
+
+export const sketchSizeCodec: ArgCodec<Pick<SketchDoc, "width" | "height">> = {
+  expected: "a size a canvas can hold",
+  decode(value, path) {
+    const size = objectOf({ width: wholeNumberCodec, height: wholeNumberCodec }).decode(value, path);
+    const fitted = fitSketchSize(size.width, size.height);
+    if (size.width === 0 || size.height === 0 || fitted.width !== size.width || fitted.height !== size.height) {
+      fail(path, this.expected);
+    }
+    return size;
+  },
+};
+export const sketchDocCodec: ArgCodec<SketchDoc> = objectOf<SketchDoc>({
+  width: wholeNumberCodec,
+  height: wholeNumberCodec,
+  items: sketchItemsCodec,
+});
+
+export const sharedSketchIdCodec = codec<SharedSketchId>("a shared sketch id", isSharedSketchId);
+export const sharedSketchBaseCodec: ArgCodec<ImageAttachment> = objectOf<ImageAttachment>({
+  type: lit("image"),
+  mimeType: oneOf("image/png", "image/jpeg", "image/webp", "image/gif"),
+  data: codec<string>(
+    "base64 image data of at most 5 MB",
+    (v) => typeof v === "string" && v.length <= Math.ceil(SHARED_SKETCH_BASE_MAX_BYTES / 3) * 4,
+  ),
+});
+export const sharedSketchEditCodec: ArgCodec<SharedSketchEdit> = objectOf<SharedSketchEdit>({
+  opId: markIdCodec,
+  op: byTag<SketchOp>("type", {
+    add: objectOf({ type: lit("add"), items: shortArrayOf(sketchItemCodec, 1, SHARED_SKETCH_MAX_MARKS) }),
+    remove: objectOf({ type: lit("remove"), ids: shortArrayOf(markIdCodec, 1, SHARED_SKETCH_MAX_MARKS) }),
+  }),
+});
+
+const liveHead = { id: markIdCodec, ...markStyle };
+export const sharedSketchLiveCodec: ArgCodec<SharedSketchLive> = objectOf<SharedSketchLive>({
+  x: coordinateCodec,
+  y: coordinateCodec,
+  mark: nullable(
+    byTag<SharedSketchLiveMark>("kind", {
+      pen: objectOf({ ...liveHead, kind: lit("pen"), from: wholeNumberCodec, points: penPointsCodec(0) }),
+      arrow: objectOf({ ...liveHead, ...arrowShape }),
+      box: objectOf({ ...liveHead, ...boxShape }),
+    }),
+  ),
+});
 
 export const guestUploadRequestCodec: ArgCodec<GuestUploadRequest> = {
   expected: "a GuestUploadRequest object",

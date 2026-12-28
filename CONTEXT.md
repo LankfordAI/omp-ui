@@ -1727,6 +1727,14 @@ remain script-free static previews in guest browsers (ADR-0082) with live
 read-only state updates.
 _Avoid_: shared library, live HTML guest script, synced artifact session
 
+**Shared sketch**:
+A drawing sheet that everyone in a shared session sees live (issue #1955,
+ADR-0117). Only the host creates and deletes sheets. Participants draw, viewers
+watch. The sheet lives on the host's computer until the host deletes it, the
+session is deleted, or Multiplayer is turned off. **Add to prompt** flattens it
+into an Attachment, like a **Sketch**.
+_Avoid_: whiteboard, canvas, collaborative sketch
+
 
 **Knowledge vault**:
 The curated, human-readable store of decisions, lessons, and write-ups that
