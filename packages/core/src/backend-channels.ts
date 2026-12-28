@@ -172,6 +172,19 @@ import type {
 } from "./native-share";
 import type { ReviewAck, ReviewEdit, ReviewRange, ReviewResolution, ReviewSnapshot } from "./native-share-review";
 import type {
+  DocEpoch,
+  DocSyncCursor,
+  SharedDocAck,
+  SharedDocCursor,
+  SharedDocEdit,
+  SharedDocGrant,
+  SharedDocId,
+  SharedDocOp,
+  SharedDocRevision,
+  SharedDocSendSelection,
+  SharedDocSyncResult,
+} from "./native-share-docs";
+import type {
   ShareGrantsPatch,
   ShareGroupCreateInput,
   ShareGroupSummary,
@@ -441,6 +454,13 @@ import {
   reviewEditCodec,
   reviewRangesCodec,
   reviewTabCodec,
+  sharedDocIdCodec,
+  sharedDocUuidCodec,
+  sharedDocCursorCodec,
+  sharedDocOpCodec,
+  sharedDocEditCodec,
+  sharedDocSyncCursorCodec,
+  sharedDocSendSelectionCodec,
   shareGrantsPatchCodec,
   shareGroupCreateInputCodec,
   shareGroupUpdateInputCodec,
@@ -2876,6 +2896,79 @@ export const BACKEND_CHANNELS = {
   onNativeShareRestoredDrafts: {
     channel: "native-share:restoredDrafts",
     ...event<[tabId: string, drafts: NativeShareRestoredDrafts]>(),
+  },
+  // ── Explicitly shared, session-scoped Markdown documents (#1934) ────────
+  sharedDocList: {
+    channel: "shared-doc:list",
+    ...request<[tabId: string], SharedDocGrant[]>([str()]),
+  },
+  sharedDocOpen: {
+    channel: "shared-doc:open",
+    ...request<[tabId: string, docId: SharedDocId], SharedDocRevision | null>([str(), sharedDocIdCodec]),
+  },
+  sharedDocSync: {
+    channel: "shared-doc:sync",
+    ...request<[tabId: string, docId: SharedDocId, cursor: DocSyncCursor], SharedDocSyncResult>([
+      str(),
+      sharedDocIdCodec,
+      sharedDocSyncCursorCodec,
+    ]),
+  },
+  sharedDocApply: {
+    channel: "shared-doc:apply",
+    ...request<[tabId: string, docId: SharedDocId, op: SharedDocOp], SharedDocAck>([
+      str(),
+      sharedDocIdCodec,
+      sharedDocOpCodec,
+    ]),
+  },
+  sharedDocUndo: {
+    channel: "shared-doc:undo",
+    ...request<[tabId: string, docId: SharedDocId, groupId: string, direction: "undo" | "redo"], SharedDocAck>([
+      str(),
+      sharedDocIdCodec,
+      sharedDocUuidCodec,
+      oneOf("undo", "redo"),
+    ]),
+  },
+  sharedDocSendToAgent: {
+    channel: "shared-doc:sendToAgent",
+    ...request<[tabId: string, selection: SharedDocSendSelection], { ok: true }>([
+      str(),
+      sharedDocSendSelectionCodec,
+    ]),
+  },
+  sharedDocPresence: {
+    channel: "shared-doc:presence",
+    ...notify<[tabId: string, docId: SharedDocId, cursor: SharedDocCursor | null]>([
+      str(),
+      sharedDocIdCodec,
+      nullable(sharedDocCursorCodec),
+    ]),
+  },
+  sharedDocOwnerEdit: {
+    channel: "shared-doc:ownerEdit",
+    ...request<[edit: SharedDocEdit], SharedDocGrant | null>([sharedDocEditCodec]),
+  },
+  sharedDocOwnerGrants: {
+    channel: "shared-doc:ownerGrants",
+    ...request<[tabId: string], Array<SharedDocGrant & { principal: "guest" | "person"; principalId: string }>>([str()]),
+  },
+  onSharedDocChanged: {
+    channel: "shared-doc:changed",
+    ...event<[tabId: string, docId: SharedDocId, epoch: DocEpoch, revision: number]>(),
+  },
+  onSharedDocPresence: {
+    channel: "shared-doc:presenceChanged",
+    ...event<[tabId: string, docId: SharedDocId, cursors: SharedDocCursor[]]>(),
+  },
+  onSharedDocGrants: {
+    channel: "shared-doc:grantsChanged",
+    ...event<[tabId: string, generation: number]>(),
+  },
+  onSharedDocRevoked: {
+    channel: "shared-doc:revoked",
+    ...event<[tabId: string, docId: SharedDocId, reason: string]>(),
   },
   // ── Named Membership & Groups (desktop owner only) ──────────────────────
   sharePeopleGetState: {

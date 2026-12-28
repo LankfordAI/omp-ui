@@ -18,6 +18,16 @@ import type {
 } from "./types";
 import type { ReviewSelection } from "./native-share-review";
 import {
+  DOC_PROSE,
+  isDocEpoch,
+  isSharedDocHash,
+  isSharedDocId,
+  SHARED_DOC_NOTE_MAX,
+  SHARED_DOC_TEXT_MAX,
+  type SharedDocGrant,
+  type SharedDocSendSelection,
+} from "./native-share-docs";
+import {
   makeShareProjectKey,
   type MemberEffectiveAccessView,
   type MemberEffectiveProjectView,
@@ -431,6 +441,9 @@ export const GUEST_READ_CHANNELS: ReadonlySet<string> = new Set([
   "native-share:readFileBytes",
   "native-share:checkFiles",
   "native-share:listFiles",
+  "shared-doc:list",
+  "shared-doc:open",
+  "shared-doc:sync",
 ]);
 
 /** Request channels only a participant guest may invoke on their own bound tab (verified against CH). */
@@ -439,6 +452,9 @@ export const GUEST_PARTICIPANT_REQUEST_CHANNELS: ReadonlySet<string> = new Set([
   "native-share:editReview",
   "native-share:uploadAttachment",
   "native-share:abort",
+  "shared-doc:apply",
+  "shared-doc:undo",
+  "shared-doc:sendToAgent",
 ]);
 
 /** Request channels for collaborator session start/resume (gated by start_session / resume_session). */
@@ -451,6 +467,7 @@ export const GUEST_SESSION_LIFECYCLE_CHANNELS: ReadonlySet<string> = new Set([
 export const GUEST_CONTROL_NOTIFIES: ReadonlySet<string> = new Set([
   "tab:viewed",
   "browser-pane:subscribe",
+  "shared-doc:presence",
 ]);
 
 /** Server→client events a guest may receive (verified against CH). */
@@ -467,9 +484,60 @@ export const GUEST_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "native-share:queueOwners",
   "native-share:diffChanged",
   "native-share:restoredDrafts",
+  "shared-doc:changed",
+  "shared-doc:presenceChanged",
+  "shared-doc:grantsChanged",
+  "shared-doc:revoked",
 ]);
 
 export const REVIEW_PROSE = "Please address the selected review feedback.";
+
+/** Pure predicate for the document-scoped channel family. */
+export function isSharedDocChannel(channel: string): boolean {
+  return channel.startsWith("shared-doc:") && (
+    GUEST_READ_CHANNELS.has(channel) ||
+    GUEST_PARTICIPANT_REQUEST_CHANNELS.has(channel) ||
+    channel === "shared-doc:presence"
+  );
+}
+
+/** One caller's live, opaque shared-document grants for a tab (no bytes, no paths). */
+export interface SharedDocGrantResolver {
+  (auth: NativeShareGuestAuth, tabId: string): readonly SharedDocGrant[];
+}
+
+/** Whether `auth` holds the required live grant on `docId` for `tabId`. */
+export function guestHasSharedDocGrant(
+  auth: NativeShareGuestAuth,
+  tabId: string,
+  docId: unknown,
+  action: "read" | "edit",
+  resolveGrants?: SharedDocGrantResolver,
+): boolean {
+  if (!isSharedDocId(docId) || resolveGrants === undefined) return false;
+  const grants = resolveGrants(auth, tabId);
+  return grants.some(
+    (grant) => grant.docId === docId && grant.tabId === tabId &&
+      (action === "read" || grant.access === "edit"),
+  );
+}
+
+/** Validates a shared-document selection for the fixed explicit-send prose. */
+export function isSharedDocSendSelection(value: unknown): value is SharedDocSendSelection {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const raw = value as Record<string, unknown>;
+  return (
+    isSharedDocId(raw.docId) &&
+    isDocEpoch(raw.epoch) &&
+    typeof raw.revision === "number" && Number.isSafeInteger(raw.revision) && raw.revision >= 0 &&
+    isSharedDocHash(raw.hash) &&
+    typeof raw.from === "number" && Number.isSafeInteger(raw.from) && raw.from >= 0 && raw.from <= SHARED_DOC_TEXT_MAX &&
+    typeof raw.to === "number" && Number.isSafeInteger(raw.to) && raw.to >= raw.from && raw.to <= SHARED_DOC_TEXT_MAX &&
+    isSharedDocHash(raw.quoteHash) &&
+    (raw.note === undefined || (typeof raw.note === "string" && raw.note.length <= SHARED_DOC_NOTE_MAX)) &&
+    Object.keys(raw).every((k) => ["docId", "epoch", "revision", "hash", "from", "to", "quoteHash", "note"].includes(k))
+  );
+}
 
 export function isReviewId(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
@@ -752,6 +820,19 @@ export function sanitizeGuestRpcCommand(
     return {
       type, ...(id === undefined ? {} : { id }), message: REVIEW_PROSE,
       streamingBehavior: "followUp", reviewSelection: raw.reviewSelection,
+    };
+  }
+
+  if ("sharedDocSelection" in raw) {
+    if (role !== "participant" || type !== "prompt" || raw.message !== DOC_PROSE ||
+        (raw.streamingBehavior !== undefined && raw.streamingBehavior !== "followUp") ||
+        !isSharedDocSendSelection(raw.sharedDocSelection) ||
+        Object.keys(raw).some(key => !["type", "id", "message", "streamingBehavior", "sharedDocSelection"].includes(key))) {
+      return null;
+    }
+    return {
+      type, ...(id === undefined ? {} : { id }), message: DOC_PROSE,
+      streamingBehavior: "followUp", sharedDocSelection: raw.sharedDocSelection,
     };
   }
 
@@ -1231,12 +1312,14 @@ export function effectiveTabCapabilities(
 
   if (scopeKind === "tab") {
     if (tabId !== guest.tabId) return [];
-    return guest.role === "participant" ? ["view", "participate"] : ["view"];
+    return guest.role === "participant"
+      ? ["view", "participate", "edit_shared_content"]
+      : ["view"];
   }
 
   if (!guest.projectKey || session.projectKey !== guest.projectKey) return [];
   const caps: ShareCapability[] = ["view"];
-  if (guest.role === "participant") caps.push("participate");
+  if (guest.role === "participant") caps.push("participate", "edit_shared_content");
   if (guest.allowStartSession === true) caps.push("start_session");
   if (guest.allowResumeSession === true) caps.push("resume_session");
   return caps;
@@ -1373,6 +1456,7 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
   getAuth: () => NativeShareGuestAuth | null,
   resolveSession: GuestSessionResolver,
   isGuestActive?: (auth: NativeShareGuestAuth) => boolean,
+  resolveSharedDocGrants?: SharedDocGrantResolver,
 ): T {
   const initial = getAuth();
   if (initial?.kind !== "guest") return table;
@@ -1407,7 +1491,9 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
         if (
           auth === null ||
           typeof tabId !== "string" ||
-          !guestCanAccessTab(auth, tabId, resolveSession)
+          !guestCanAccessTab(auth, tabId, resolveSession) ||
+          (isSharedDocChannel(channel) &&
+            !guestHasSharedDocGrant(auth, tabId, args[1], "read", resolveSharedDocGrants))
         ) {
           throw new Error("Forbidden");
         }
@@ -1419,12 +1505,23 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
       request[channel] = (...args) => {
         const auth = connectedGuest();
         const tabId = args[0];
+        const caps = auth !== null && typeof tabId === "string"
+          ? effectiveTabCapabilities(auth, tabId, resolveSession)
+          : [];
         if (
           auth === null ||
           typeof tabId !== "string" ||
-          !effectiveTabCapabilities(auth, tabId, resolveSession).includes("participate")
+          !caps.includes("participate")
         ) {
           throw new Error("Forbidden");
+        }
+        if (isSharedDocChannel(channel)) {
+          if (
+            !guestHasSharedDocGrant(auth, tabId, channel === "shared-doc:sendToAgent" ? (args[1] as { docId?: unknown } | undefined)?.docId : args[1], "edit", resolveSharedDocGrants) ||
+            !caps.includes("edit_shared_content")
+          ) {
+            throw new Error("Forbidden");
+          }
         }
         if (resolveSession(tabId)?.needsWriteApprovalPin === true) {
           throw new Error(
@@ -1507,6 +1604,11 @@ export function authorizeGuestChannelTable<T extends ChannelTableShape>(
           })
         ) {
           return;
+        }
+        if (isSharedDocChannel(channel)) {
+          const cursor = args[2] as { hidePresence?: unknown } | null | undefined;
+          if (cursor?.hidePresence === true) return;
+          if (!guestHasSharedDocGrant(auth, tabId, args[1], "read", resolveSharedDocGrants)) return;
         }
         local(...args);
       };
@@ -1759,6 +1861,7 @@ function projectMemberProjects(
 export function projectStateForGuest(
   state: BackendState,
   guest: NativeShareGuestAuth,
+  resolveSharedDocGrantsForGuest?: (guest: NativeShareGuestAuth) => readonly SharedDocGrant[],
 ): BackendState {
   const isMember = (guest.scopeKind ?? "tab") === "member";
   const memberProjection = isMember ? projectMemberProjects(state, guest) : null;
@@ -1875,6 +1978,11 @@ export function projectStateForGuest(
     swarms: [],
     planReviews: [],
   };
+  // Only the caller's own opaque grants (titles + access), never text or host paths.
+  (projected as BackendState & { sharedDocGrants?: SharedDocGrant[] }).sharedDocGrants =
+    resolveSharedDocGrantsForGuest !== undefined
+      ? [...resolveSharedDocGrantsForGuest(guest)]
+      : [];
   return projected;
 }
 

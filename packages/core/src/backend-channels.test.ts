@@ -838,6 +838,36 @@ const VALID_ARGS = {
   setSettledRetentionDays: [30],
   setSettledRetentionNoticeSeen: [true],
   agentsProposalConsumed: ["tab-1"],
+  sharedDocList: ["tab-1"],
+  sharedDocOpen: ["tab-1", "doc_" + "a".repeat(32)],
+  sharedDocSync: ["tab-1", "doc_" + "a".repeat(32), { sinceRevision: 0 }],
+  sharedDocApply: ["tab-1", "doc_" + "a".repeat(32), {
+    opId: "01234567-89ab-4cde-8123-456789abcdef",
+    epoch: "01234567-89ab-4cde-8123-456789abcdef",
+    baseRevision: 0,
+    context: { before: "", after: "", offset: 0 },
+    from: 0,
+    to: 0,
+    insert: "hello",
+  }],
+  sharedDocUndo: ["tab-1", "doc_" + "a".repeat(32), "01234567-89ab-4cde-8123-456789abcdef", "undo"],
+  sharedDocSendToAgent: ["tab-1", {
+    docId: "doc_" + "a".repeat(32),
+    epoch: "01234567-89ab-4cde-8123-456789abcdef",
+    revision: 1,
+    hash: "a".repeat(64),
+    from: 0,
+    to: 5,
+    quoteHash: "b".repeat(64),
+  }],
+  sharedDocPresence: ["tab-1", "doc_" + "a".repeat(32), {
+    author: { key: "g-1", name: "Alex", kind: "guest" },
+    anchor: 0,
+    head: 0,
+    hidePresence: false,
+  }],
+  sharedDocOwnerEdit: [{ kind: "create", epoch: "01234567-89ab-4cde-8123-456789abcdef", title: "Notes", text: "" }],
+  sharedDocOwnerGrants: ["tab-1"],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {

@@ -17,6 +17,7 @@ import {
 } from "@omp-ui/core/native-share";
 import { useStore } from "../store";
 import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
+import { SharedDocsOwnerPanel } from "./SharedDocsOwnerPanel";
 import { PairingQr } from "./PairingQr";
 import { Button, Chip, ChoiceCapsule, CopyButton, Dot, Label, Modal } from "./ui";
 
@@ -718,6 +719,10 @@ export function NativeShareDialog(
                 </ul>
               )}
             </div>
+
+            {!isProject && (
+              <SharedDocsOwnerPanel tabId={tabId} guests={guests} />
+            )}
 
             <div className="flex justify-end gap-2">
               <Button variant="ghost" onClick={closeBoth}>Done</Button>

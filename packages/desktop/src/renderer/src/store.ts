@@ -42,6 +42,7 @@ import { createDiffPaneSlice } from "./store/slices/diff-pane";
 import { createEditorPaneSlice } from "./store/slices/editor-pane";
 import { createCollabSlice } from "./store/slices/collab";
 import { createNativeShareSlice } from "./store/slices/native-share";
+import { createSharedDocsSlice } from "./store/slices/native-share-docs";
 import { createCommitRequestSlice, installCommitRequestRunner } from "./store/slices/commit-request";
 import { createFrameReductionSlice } from "./store/slices/frame-reduction";
 import { createStatsSlice } from "./store/slices/stats";
@@ -202,6 +203,7 @@ subscribeTheme(paintWindowChrome);
 // StrictMode double-invokes effects in dev, and the preload listener API has
 // no unsubscribe — init must be idempotent or every listener registers twice.
 let initialized = false;
+let eventsRegistered = false;
 
 export const useStore = create<UiStore>()((set, get, api) => {
   const m = createMachinery(set, get, api);
@@ -550,6 +552,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       };
     });
     get().reconcileReviews(previous, reconnect);
+    get().reconcileSharedDocs(previous, reconnect);
     for (const tabId of reboot) void get().bootRpcTab(tabId);
     for (const tabId of reloadSwarm) void get().loadSwarm(tabId);
     // Raise a single unread mark on the planner when a linked plan review concludes (approved or needs-human).
@@ -644,6 +647,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...createArtifactReferencesSlice(set, get),
     ...collab,
     ...createNativeShareSlice(set, get),
+    ...createSharedDocsSlice(set, get),
     ...sideQuestions,
     ...migrate,
     ...handoff,
@@ -679,6 +683,8 @@ export const useStore = create<UiStore>()((set, get, api) => {
     async init() {
       if (initialized) return;
       initialized = true;
+      if (eventsRegistered) return;
+      eventsRegistered = true;
       let hydrating = true;
       let pushedState: BackendState | undefined;
       let pushedAppUpdate: AppUpdateState | undefined;
@@ -842,6 +848,30 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onNativeShareQueueOwners?.((tabId, owners) => get().replaceNativeShareQueueOwners(tabId, owners));
       backend.onNativeShareDiffChanged?.((tabId) => get().bumpGuestDiffRevision(tabId));
       backend.onNativeShareRestoredDrafts?.((tabId, drafts) => get().applyRestoredDrafts(tabId, drafts));
+      backend.onSharedDocChanged?.((tabId, docId) => {
+        const current = get();
+        const activeTab = current.state?.guestSession?.tabId ?? tabId;
+        const unread = current.docsUnreadByDoc[docId] ?? 0;
+        set({ docsUnreadByDoc: { ...current.docsUnreadByDoc, [docId]: unread + 1 } });
+        if (current.docsByDoc[docId]) void current.refreshSharedDoc(activeTab, docId);
+        else void current.refreshSharedDoc(activeTab, "");
+      });
+      backend.onSharedDocPresence?.((_tabId, docId, cursors) => {
+        set({ docsPresenceByDoc: { ...get().docsPresenceByDoc, [docId]: cursors } });
+      });
+      backend.onSharedDocGrants?.((tabId) => {
+        void get().refreshSharedDoc(tabId, "");
+      });
+      backend.onSharedDocRevoked?.((_tabId, docId, reason) => {
+        const current = get();
+        const docsByDoc = { ...current.docsByDoc };
+        const docsLocalByDoc = { ...current.docsLocalByDoc };
+        const docsPresenceByDoc = { ...current.docsPresenceByDoc };
+        delete docsByDoc[docId];
+        delete docsLocalByDoc[docId];
+        delete docsPresenceByDoc[docId];
+        set({ docsByDoc, docsLocalByDoc, docsPresenceByDoc, guestRevokedReason: reason });
+      });
       if (IS_ELECTRON) {
         void backend.nativeShareList?.()
           .then((shares) => get().replaceNativeShares(shares))
@@ -987,6 +1017,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
       }
       if (connection !== get().reviewConnection) return;
       applyAuthoritativeState(state, true);
+      void get().resyncSharedDocsAfterReconnect();
       if (state.artifactLibraryEnabled === true) void get().refreshArtifactSummary();
       for (const tab of get().tabs) {
         if (tab.hidden) continue;

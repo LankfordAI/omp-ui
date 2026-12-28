@@ -10,6 +10,7 @@ import type { ProjectGroup } from "@omp-ui/core/types";
 import { backend } from "./backend";
 import { AppFeedback } from "./components/AppFeedback";
 import { BackdropLayer } from "./components/BackdropLayer";
+import { SharedDocPane } from "./components/SharedDocPane";
 import { AppUpdateCard } from "./components/AppUpdateCard";
 import { CommandPalette } from "./components/CommandPalette";
 import { CornerTools } from "./components/CornerTools";
@@ -382,6 +383,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const [startingProjectHandle, setStartingProjectHandle] = useState<string | null>(null);
   const [resumingTabId, setResumingTabId] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<{ code: string; message: string } | null>(null);
+  const [docsOpen, setDocsOpen] = useState(false);
 
   const sharedProjects = useMemo(() => {
     if (isMemberScope && guestSession.memberAccess) {
@@ -619,6 +621,15 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
               title="Browse session files (read-only)"
             >
               Files
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              selected={docsOpen}
+              onClick={() => setDocsOpen((v) => !v)}
+              title="Shared documents"
+            >
+              Docs
             </Button>
             <Button
               size="xs"
@@ -913,9 +924,23 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                   Waiting on {activeProject?.hostLabel ?? guestSession.hostLabel} to approve a tool action.
                 </p>
               )}
-              <AndroidBackTab.Provider value={activeTabId}>
-                <Deferred><RpcTab tabId={activeTabId} active /></Deferred>
-              </AndroidBackTab.Provider>
+              <div className="flex min-h-0 flex-1 overflow-hidden">
+                <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+                  <AndroidBackTab.Provider value={activeTabId}>
+                    <Deferred><RpcTab tabId={activeTabId} active /></Deferred>
+                  </AndroidBackTab.Provider>
+                </div>
+                {docsOpen && (
+                  <SharedDocPane
+                    tabId={activeTabId}
+                    authorKey={guestSession.principalKind === "member" && guestSession.personId
+                      ? `person:${guestSession.personId}`
+                      : `guest:${guestSession.guestId}`}
+                    displayName={guestSession.displayName}
+                    onClose={() => setDocsOpen(false)}
+                  />
+                )}
+              </div>
             </>
           )}
         </div>

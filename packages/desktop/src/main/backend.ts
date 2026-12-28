@@ -323,6 +323,15 @@ import { CURATED_THEME_SOURCES } from "@omp-ui/core/theme-sources";
 import { currentRemoteAuth, mintRemoteToken, type FleetPeerAuth } from "@omp-ui/server";
 import { splitAnnotationContext } from "@omp-ui/core/annotations";
 import type { ReviewEdit, ReviewRange, ReviewResolution } from "@omp-ui/core/native-share-review";
+import { DOC_PROSE } from "@omp-ui/core/native-share-docs";
+import type {
+  DocSyncCursor,
+  SharedDocCursor,
+  SharedDocEdit,
+  SharedDocId,
+  SharedDocOp,
+  SharedDocSendSelection,
+} from "@omp-ui/core/native-share-docs";
 import { resolveReviewSources } from "./native-review-source";
 import {
   NativeShareManager,
@@ -336,6 +345,7 @@ import {
   guestCanParticipateTab,
   GUEST_MAX_MESSAGE_CHARS,
   isReviewSelection,
+  isSharedDocSendSelection,
   parsePublicShareOrigin,
   sanitizeGuestRpcCommand,
   splitChatDigestContext,
@@ -1221,6 +1231,21 @@ export class MainBackend {
     this.nativeShare = new NativeShareManager({
       onReviewChanged: (tabId, epoch, version) =>
         this.send(CH.onNativeShareReviewChanged, tabId, epoch, version),
+      sendToGuest: (guestId, channel, args) => this.remote.sendToGuest(guestId, channel, args),
+      sessionBindingCurrent: (tabId, epoch) => {
+        const session = this.resolveShareSession(tabId);
+        if (!session || session.status === "ineligible") return false;
+        const record = session.ownerInstanceId === null
+          ? this.registry.findSession(tabId)
+          : this.findRemoteSessionSummary(tabId);
+        return !!record && (record.sessionId === null || record.sessionId === epoch);
+      },
+      onSharedDocChanged: (tabId, docId, epoch, revision) =>
+        this.send(CH.onSharedDocChanged, tabId, docId, epoch, revision),
+      onSharedDocPresence: (tabId, docId, cursors) =>
+        this.send(CH.onSharedDocPresence, tabId, docId, cursors),
+      onSharedDocGrants: (tabId, generation) =>
+        this.send(CH.onSharedDocGrants, tabId, generation),
       reviewBindingCurrent: (tabId, binding) => {
         const session = this.resolveShareSession(tabId);
         if (!session || session.status === "ineligible") return false;
@@ -3831,6 +3856,24 @@ export class MainBackend {
           this.nativeShare.getReview(currentRemoteAuth(), tabId),
         [CH.nativeShareEditReview]: (tabId: string, edit: ReviewEdit) =>
           this.nativeShare.editReview(currentRemoteAuth(), tabId, edit),
+        [CH.sharedDocList]: (tabId: string) =>
+          this.nativeShare.sharedDocList(currentRemoteAuth(), tabId),
+        [CH.sharedDocOpen]: (tabId: string, docId: SharedDocId) =>
+          this.nativeShare.sharedDocOpen(currentRemoteAuth(), tabId, docId),
+        [CH.sharedDocSync]: (tabId: string, docId: SharedDocId, cursor: DocSyncCursor) =>
+          this.nativeShare.sharedDocSync(currentRemoteAuth(), tabId, docId, cursor),
+        [CH.sharedDocApply]: (tabId: string, docId: SharedDocId, op: SharedDocOp) =>
+          this.nativeShare.sharedDocApply(currentRemoteAuth(), tabId, docId, op),
+        [CH.sharedDocUndo]: (tabId: string, docId: SharedDocId, groupId: string, direction: "undo" | "redo") =>
+          this.nativeShare.sharedDocUndo(currentRemoteAuth(), tabId, docId, groupId, direction),
+        [CH.sharedDocSendToAgent]: (tabId: string, selection: SharedDocSendSelection) => {
+          this.nativeShare.prepareSharedDocSend(currentRemoteAuth(), tabId, selection);
+          return { ok: true as const };
+        },
+        [CH.sharedDocOwnerEdit]: (edit: SharedDocEdit) =>
+          this.nativeShare.ownerEditSharedDoc(edit),
+        [CH.sharedDocOwnerGrants]: (tabId: string) =>
+          this.nativeShare.sharedDocOwnerGrants(tabId),
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
         [CH.nativeShareStartSession]: async (
           projectHandle: string,
@@ -4584,6 +4627,11 @@ export class MainBackend {
         } : {}),
       },
       notify: {
+        [CH.sharedDocPresence]: (tabId: string, docId: SharedDocId, cursor: SharedDocCursor | null) => {
+          const auth = currentRemoteAuth();
+          if (auth?.kind !== "guest") return;
+          this.nativeShare.setSharedDocPresence(auth, tabId, docId, cursor);
+        },
         [CH.ptyWrite]: (tabId: string, data: string) => this.sessions.ptyWrite(tabId, data),
         [CH.ptyResize]: (tabId: string, cols: number, rows: number) =>
           this.sessions.ptyResize(tabId, cols, rows),
@@ -7082,7 +7130,32 @@ export class MainBackend {
         (!auth || auth.kind === "guest" || ownerBefore !== null || "reviewSelection" in finalCmd)) {
       throw new Error("Invalid review handoff");
     }
-    if ("reviewSelection" in finalCmd) {
+    if ("sharedDocSelection" in finalCmd) {
+      const request = sanitizeGuestRpcCommand(cmd, "participant");
+      if (!request || !isSharedDocSendSelection(request.sharedDocSelection)) {
+        throw new Error("Invalid shared document selection");
+      }
+      const selection = request.sharedDocSelection;
+      const prepared = this.nativeShare.prepareSharedDocSend(auth, tabId, selection);
+      const prefix = auth?.kind === "guest"
+        ? `[${auth.principalKind === "member" ? "Member" : "From"} ${prepared.author.name}]\n`
+        : "";
+      const body = [
+        DOC_PROSE,
+        `Document ${prepared.docId}, revision ${prepared.revision} (${prepared.hash}):`,
+        "```markdown",
+        prepared.quote,
+        "```",
+        ...(prepared.note ? [`Note from ${prepared.author.name}: ${prepared.note}`] : []),
+      ].join("\n");
+      const message = prefix + body;
+      if (message.length > GUEST_MAX_MESSAGE_CHARS) throw new Error("Selection exceeds the prompt limit");
+      finalCmd = {
+        type: "prompt", id: request.id, message,
+        streamingBehavior: "followUp",
+        sharedDocSelection: selection,
+      };
+    } else if ("reviewSelection" in finalCmd) {
       // Accept a selector, never caller-supplied annotations or routing flags.
       const request = sanitizeGuestRpcCommand(cmd, "participant");
       if (!request || !isReviewSelection(request.reviewSelection)) {

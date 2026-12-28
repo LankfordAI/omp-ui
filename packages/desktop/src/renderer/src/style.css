@@ -1229,3 +1229,30 @@
   --swarm-hex-fill: light-dark(rgb(234 176 38 / 0.34), rgb(243 189 79 / 0.22));
   --swarm-hex-stroke: light-dark(rgb(191 125 20 / 0.36), rgb(243 189 79 / 0.36));
 }
+/* Explicitly shared session documents (#1934) */
+.shared-doc-editor-host .cm-editor { height: 100%; }
+.shared-doc-editor-host .cm-scroller { overflow: auto; font-family: var(--font-mono, monospace); }
+.shared-doc-remote-selection { background: color-mix(in srgb, var(--color-signal, #d97757) 28%, transparent); }
+.shared-doc-caret-label {
+  display: inline-block;
+  margin-left: 1px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--color-signal, #d97757);
+  color: #fff;
+  font-size: 9px;
+  line-height: 1.2;
+  pointer-events: none;
+  vertical-align: top;
+}
+.shared-doc-presence-chip {
+  border: 1px solid var(--color-line, rgba(128, 128, 128, 0.35));
+  border-radius: 999px;
+  padding: 0 6px;
+}
+.shared-doc-unread {
+  border-radius: 999px;
+  background: var(--color-signal, #d97757);
+  padding: 0 5px;
+  color: #fff;
+}

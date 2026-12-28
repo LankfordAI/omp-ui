@@ -1,0 +1,472 @@
+/**
+ * Guest/owner renderer state for explicitly shared session documents.
+ *
+ * Host revisions are authoritative; local pending ops are stored separately
+ * and rebased on resync. Undo/redo stacks keep only the local author's groups.
+ */
+
+import {
+  DOC_PROSE,
+  applySharedDocOp,
+  atomsToText,
+  emptyAtoms,
+  makeOpContext,
+  rebaseOp,
+  verifySharedDocSendSelection,
+  type DocAuthor,
+  type SharedDocAck,
+  type SharedDocAtoms,
+  type SharedDocCursor,
+  type SharedDocEdit,
+  type SharedDocGrant,
+  type SharedDocId,
+  type SharedDocOp,
+  type SharedDocRevision,
+  type SharedDocSendSelection,
+  type UndoEntry,
+} from "@omp-ui/core/native-share-docs";
+import { backend } from "../../backend";
+import { randomUuid } from "../../lib/random-id";
+import type { UiStore } from "../types";
+import type { GetState, SetState } from "./shared";
+
+export interface SharedDocLocalState {
+  pending: SharedDocOp[];
+  atoms: SharedDocAtoms | null;
+  undoStack: UndoEntry[];
+  redoStack: UndoEntry[];
+  conflict: { reason: string; message: string } | null;
+  savedDraft?: string;
+}
+
+export interface SharedDocsSlice {
+  docsGrantsByTab: Record<string, SharedDocGrant[]>;
+  docsOwnerGrantsByTab: Record<string, Array<SharedDocGrant & { principal: "guest" | "person"; principalId: string }>>;
+  docsByDoc: Record<string, SharedDocRevision>;
+  docsPresenceByDoc: Record<string, SharedDocCursor[]>;
+  docsLocalByDoc: Record<string, SharedDocLocalState>;
+  docsHidePresence: boolean;
+  docsUnreadByDoc: Record<string, number>;
+  watchSharedDocs(tabId: string): () => void;
+  refreshSharedDoc(tabId: string, docId: SharedDocId): Promise<SharedDocRevision | null>;
+  refreshSharedDocOwnerGrants(tabId: string): Promise<void>;
+  applySharedDocEdit(tabId: string, edit: SharedDocEdit): Promise<SharedDocGrant | null>;
+  applySharedDocChange(tabId: string, docId: SharedDocId, from: number, to: number, insert: string): Promise<void>;
+  sendSharedDocPresence(tabId: string, docId: SharedDocId, cursor: SharedDocCursor | null): void;
+  undoSharedDoc(tabId: string, docId: SharedDocId): Promise<void>;
+  redoSharedDoc(tabId: string, docId: SharedDocId): Promise<void>;
+  resolveSharedDocConflict(tabId: string, docId: SharedDocId, action: "reload" | "copy"): Promise<void>;
+  clearSharedDocs(tabId: string, revokedReason?: string): void;
+  reconcileSharedDocs(previous: UiStore["state"], reconnect?: boolean): void;
+  resyncSharedDocsAfterReconnect(): Promise<void>;
+  sendSharedDocSelectionToAgent(tabId: string, selection: SharedDocSendSelection): Promise<void>;
+  toggleDocsHidePresence(): void;
+  markSharedDocRead(docId: SharedDocId): void;
+}
+
+const MAX_UNDO = 100;
+
+function localFor(state: SharedDocsSlice, docId: SharedDocId): SharedDocLocalState {
+  return state.docsLocalByDoc[docId] ?? {
+    pending: [],
+    atoms: null,
+    undoStack: [],
+    redoStack: [],
+    conflict: null,
+  };
+}
+
+function updateLocal(
+  set: SetState,
+  docId: SharedDocId,
+  current: SharedDocsSlice,
+  patch: Partial<SharedDocLocalState>,
+): void {
+  set({ docsLocalByDoc: { ...current.docsLocalByDoc, [docId]: { ...localFor(current, docId), ...patch } } });
+}
+
+function authorFor(get: GetState): DocAuthor {
+  const guest = get().state?.guestSession;
+  if (guest) {
+    return {
+      key: guest.principalKind === "member" && guest.personId
+        ? `person:${guest.personId}`
+        : `guest:${guest.guestId}`,
+      name: guest.displayName,
+      kind: guest.principalKind === "member" ? "member" : "guest",
+    };
+  }
+  return { key: "host", name: "Host", kind: "host" };
+}
+
+function writableGrant(get: GetState, tabId: string, docId: SharedDocId): boolean {
+  if (get().guestRevokedReason) return false;
+  return (get().docsGrantsByTab[tabId] ?? []).some((g) => g.docId === docId && g.access === "edit");
+}
+
+export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsSlice {
+  const watchers = new Map<string, number>();
+
+  async function sendPending(tabId: string, docId: SharedDocId): Promise<void> {
+    const slice = get();
+    const local = localFor(slice, docId);
+    const revision = slice.docsByDoc[docId];
+    if (!revision || local.conflict || local.pending.length === 0) return;
+    const op = local.pending[0]!;
+    try {
+      const ack: SharedDocAck = await backend.sharedDocApply(tabId, docId, op);
+      if (ack.conflict) {
+        updateLocal(set, docId, get(), {
+          conflict: { reason: ack.conflict.reason, message: ack.conflict.message },
+          savedDraft: atomsToText(local.atoms ?? emptyAtoms(revision.epoch)),
+        });
+        return;
+      }
+      const current = get();
+      const currentLocal = localFor(current, docId);
+      const rest = currentLocal.pending.slice(1);
+      const atoms = currentLocal.atoms;
+      let nextAtoms = atoms;
+      if (atoms && ack.text !== undefined) {
+        nextAtoms = { ...atoms, epoch: ack.epoch, revision: ack.revision };
+      }
+      updateLocal(set, docId, current, { pending: rest, atoms: nextAtoms, conflict: null });
+      if (ack.text !== undefined && ack.hash !== undefined) {
+        set({
+          docsByDoc: {
+            ...get().docsByDoc,
+            [docId]: {
+              ...revision,
+              epoch: ack.epoch,
+              revision: ack.revision,
+              text: ack.text,
+              hash: ack.hash,
+              saved: true,
+              updatedBy: authorFor(get),
+              updatedAtMs: Date.now(),
+            },
+          },
+        });
+      }
+      if (rest.length > 0) void sendPending(tabId, docId);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("Forbidden")) {
+        get().clearSharedDocs(tabId, "Shared document access was revoked.");
+        return;
+      }
+      updateLocal(set, docId, get(), { conflict: { reason: "rejected", message } });
+    }
+  }
+
+  return {
+    docsGrantsByTab: {},
+    docsOwnerGrantsByTab: {},
+    docsByDoc: {},
+    docsPresenceByDoc: {},
+    docsLocalByDoc: {},
+    docsHidePresence: false,
+    docsUnreadByDoc: {},
+
+    watchSharedDocs(tabId) {
+      watchers.set(tabId, (watchers.get(tabId) ?? 0) + 1);
+      void get().refreshSharedDoc(tabId, "");
+      return () => {
+        const count = (watchers.get(tabId) ?? 1) - 1;
+        if (count <= 0) watchers.delete(tabId);
+        else watchers.set(tabId, count);
+      };
+    },
+
+    async refreshSharedDoc(tabId, docId) {
+      try {
+        if (docId) {
+          const revision = await backend.sharedDocOpen(tabId, docId);
+          if (revision) {
+            const current = get();
+            const previous = current.docsByDoc[docId];
+            const local = localFor(current, docId);
+            set({
+              docsByDoc: { ...current.docsByDoc, [docId]: revision },
+              docsLocalByDoc: {
+                ...current.docsLocalByDoc,
+                [docId]: {
+                  ...local,
+                  atoms: previous?.epoch === revision.epoch && local.atoms
+                    ? local.atoms
+                    : emptyAtoms(revision.epoch),
+                },
+              },
+            });
+            return revision;
+          }
+        }
+        const grants = await backend.sharedDocList(tabId);
+        const current = get();
+        set({ docsGrantsByTab: { ...current.docsGrantsByTab, [tabId]: grants } });
+        if (!current.state?.guestSession) {
+          void get().refreshSharedDocOwnerGrants(tabId);
+        }
+        const fetched = await Promise.all(
+          grants.map((g) => backend.sharedDocOpen(tabId, g.docId)),
+        );
+        const docsByDoc = { ...get().docsByDoc };
+        const docsLocalByDoc = { ...get().docsLocalByDoc };
+        for (const rev of fetched) {
+          if (!rev) continue;
+          docsByDoc[rev.docId] = rev;
+          const local = localFor(get(), rev.docId);
+          docsLocalByDoc[rev.docId] = {
+            ...local,
+            atoms: docsByDoc[rev.docId]?.epoch === rev.epoch && local.atoms
+              ? local.atoms
+              : emptyAtoms(rev.epoch),
+          };
+        }
+        set({ docsByDoc, docsLocalByDoc });
+        return docId ? docsByDoc[docId] ?? null : null;
+      } catch {
+        return null;
+      }
+    },
+
+    async refreshSharedDocOwnerGrants(tabId) {
+      if (!backend.sharedDocOwnerGrants) return;
+      try {
+        const grants = await backend.sharedDocOwnerGrants(tabId);
+        set({ docsOwnerGrantsByTab: { ...get().docsOwnerGrantsByTab, [tabId]: grants } });
+      } catch {
+        // Host-only channel; guests keep no owner grant matrix.
+      }
+    },
+
+    async applySharedDocEdit(tabId, edit) {
+      const grant = await backend.sharedDocOwnerEdit(edit);
+      if (edit.kind === "create" && grant) {
+        await get().refreshSharedDoc(tabId, grant.docId);
+      } else {
+        await get().refreshSharedDoc(tabId, "");
+      }
+      await get().refreshSharedDocOwnerGrants(tabId);
+      return grant;
+    },
+
+    async applySharedDocChange(tabId, docId, from, to, insert) {
+      const revision = get().docsByDoc[docId];
+      if (!revision || !writableGrant(get, tabId, docId)) return;
+      const local = localFor(get(), docId);
+      if (local.conflict) return;
+      const atoms = local.atoms ?? emptyAtoms(revision.epoch);
+      const currentText = atomsToText(atoms);
+      const baseForOp = currentText === revision.text ? currentText : revision.text;
+      const clampedFrom = Math.min(from, baseForOp.length);
+      const clampedTo = Math.min(to, baseForOp.length);
+      const context = makeOpContext(baseForOp, clampedFrom, clampedTo);
+      const groupId = randomUuid();
+      const op: SharedDocOp = {
+        opId: randomUuid(),
+        epoch: revision.epoch,
+        baseRevision: revision.revision,
+        context,
+        from: clampedFrom,
+        to: clampedTo,
+        insert,
+        undoGroup: { groupId, before: baseForOp, after: baseForOp.slice(0, clampedFrom) + insert + baseForOp.slice(clampedTo) },
+      };
+      const optimistic = currentText === revision.text ? applySharedDocOp(atoms, op, {
+        siteId: authorFor(get).key,
+        author: authorFor(get),
+      }, groupId) : { ok: true as const, state: atoms, insertedIds: [], deletedIds: [] };
+      if (!optimistic.ok) {
+        updateLocal(set, docId, get(), { conflict: { reason: optimistic.reason ?? "rejected", message: optimistic.message ?? "Invalid edit" } });
+        return;
+      }
+      const entry: UndoEntry = {
+        groupId,
+        authorKey: authorFor(get).key,
+        insertedIds: optimistic.insertedIds ?? [],
+        deletedIds: optimistic.deletedIds ?? [],
+      };
+      updateLocal(set, docId, get(), {
+        atoms: optimistic.state,
+        pending: [...local.pending, op],
+        undoStack: [...local.undoStack, entry].slice(-MAX_UNDO),
+        redoStack: [],
+      });
+      await sendPending(tabId, docId);
+    },
+
+    sendSharedDocPresence(tabId, docId, cursor) {
+      const effective = cursor === null || get().docsHidePresence ? null : cursor;
+      backend.sharedDocPresence(tabId, docId, effective);
+    },
+
+    async undoSharedDoc(tabId, docId) {
+      const local = localFor(get(), docId);
+      const entry = local.undoStack[local.undoStack.length - 1];
+      if (!entry || !writableGrant(get, tabId, docId)) return;
+      try {
+        await backend.sharedDocUndo(tabId, docId, entry.groupId, "undo");
+        const current = get();
+        const nextLocal = localFor(current, docId);
+        updateLocal(set, docId, current, {
+          undoStack: nextLocal.undoStack.slice(0, -1),
+          redoStack: [...nextLocal.redoStack, entry],
+        });
+        await get().refreshSharedDoc(tabId, docId);
+      } catch {
+        // Revision changed on host; the next sync reconciles.
+      }
+    },
+
+    async redoSharedDoc(tabId, docId) {
+      const local = localFor(get(), docId);
+      const entry = local.redoStack[local.redoStack.length - 1];
+      if (!entry || !writableGrant(get, tabId, docId)) return;
+      try {
+        await backend.sharedDocUndo(tabId, docId, entry.groupId, "redo");
+        const current = get();
+        const nextLocal = localFor(current, docId);
+        updateLocal(set, docId, current, {
+          redoStack: nextLocal.redoStack.slice(0, -1),
+          undoStack: [...nextLocal.undoStack, entry],
+        });
+        await get().refreshSharedDoc(tabId, docId);
+      } catch {
+        // Revision changed on host; the next sync reconciles.
+      }
+    },
+
+    async resolveSharedDocConflict(tabId, docId, action) {
+      const local = localFor(get(), docId);
+      if (action === "copy" && local.savedDraft !== undefined) {
+        try {
+          await navigator.clipboard.writeText(local.savedDraft);
+        } catch {
+          // Clipboard may be unavailable in a headless context.
+        }
+        return;
+      }
+      updateLocal(set, docId, get(), {
+        pending: [],
+        atoms: null,
+        conflict: null,
+        savedDraft: undefined,
+      });
+      await get().refreshSharedDoc(tabId, docId);
+    },
+
+    clearSharedDocs(tabId, revokedReason) {
+      const current = get();
+      const grants = current.docsGrantsByTab[tabId] ?? [];
+      const docsByDoc = { ...current.docsByDoc };
+      const docsLocalByDoc = { ...current.docsLocalByDoc };
+      const docsPresenceByDoc = { ...current.docsPresenceByDoc };
+      for (const grant of grants) {
+        delete docsByDoc[grant.docId];
+        delete docsLocalByDoc[grant.docId];
+        delete docsPresenceByDoc[grant.docId];
+      }
+      set({
+        docsGrantsByTab: { ...current.docsGrantsByTab, [tabId]: [] },
+        docsOwnerGrantsByTab: { ...current.docsOwnerGrantsByTab, [tabId]: [] },
+        docsByDoc,
+        docsLocalByDoc,
+        docsPresenceByDoc,
+        ...(revokedReason ? { guestRevokedReason: revokedReason } : {}),
+      });
+    },
+
+    reconcileSharedDocs(previous, reconnect) {
+      const grants = (get().state as (UiStore["state"] & { sharedDocGrants?: SharedDocGrant[] }) | null)?.sharedDocGrants;
+      if (!grants) return;
+      const tabId = get().state?.guestSession?.tabId;
+      if (!tabId) return;
+      const current = get();
+      const known = current.docsGrantsByTab[tabId] ?? [];
+      const same = grants.length === known.length &&
+        grants.every((g, i) => known[i]?.docId === g.docId && known[i]?.access === g.access && known[i]?.title === g.title);
+      if (!same) {
+        set({ docsGrantsByTab: { ...current.docsGrantsByTab, [tabId]: [...grants] } });
+        if (reconnect) void get().resyncSharedDocsAfterReconnect();
+        else void get().refreshSharedDoc(tabId, "");
+      }
+      void previous;
+    },
+
+    async resyncSharedDocsAfterReconnect() {
+      const tabId = get().state?.guestSession?.tabId;
+      if (!tabId) return;
+      const grants = await backend.sharedDocList(tabId).catch(() => null);
+      if (grants === null) return;
+      const current = get();
+      set({ docsGrantsByTab: { ...current.docsGrantsByTab, [tabId]: grants } });
+      const byDoc = { ...get().docsByDoc };
+      const locals = { ...get().docsLocalByDoc };
+      const presence = { ...get().docsPresenceByDoc };
+      for (const grant of grants) {
+        const existing = byDoc[grant.docId];
+        const local = localFor(get(), grant.docId);
+        try {
+          const result = await backend.sharedDocSync(tabId, grant.docId, {
+            sinceRevision: existing?.revision ?? 0,
+          });
+          if (result.revision) {
+            byDoc[grant.docId] = result.revision;
+            if (!existing || existing.epoch !== result.revision.epoch) {
+              locals[grant.docId] = { pending: [], atoms: emptyAtoms(result.revision.epoch), undoStack: [], redoStack: [], conflict: null };
+            }
+          }
+          presence[grant.docId] = result.cursors;
+        } catch {
+          get().clearSharedDocs(tabId, "Shared document access was revoked.");
+          return;
+        }
+        if (local.pending.length > 0 && !local.conflict) {
+          const rev = byDoc[grant.docId];
+          if (rev) {
+            const rebased = local.pending.map((op) => {
+              const found = rebaseOp(rev.text, op);
+              return found ? { ...op, baseRevision: rev.revision, from: found.from, to: found.to, context: makeOpContext(rev.text, found.from, found.to) } : null;
+            });
+            if (rebased.some((op) => op === null)) {
+              locals[grant.docId] = {
+                ...local,
+                conflict: { reason: "diverged", message: "Your pending edit could not be rebased after reconnect." },
+                savedDraft: atomsToText(local.atoms ?? emptyAtoms(rev.epoch)),
+              };
+            } else {
+              locals[grant.docId] = { ...local, pending: rebased as SharedDocOp[] };
+            }
+          }
+        }
+      }
+      set({ docsByDoc: byDoc, docsLocalByDoc: locals, docsPresenceByDoc: presence });
+      for (const grant of grants) void sendPending(tabId, grant.docId);
+    },
+
+    async sendSharedDocSelectionToAgent(tabId, selection) {
+      const rev = get().docsByDoc[selection.docId];
+      if (!rev || get().guestRevokedReason) return;
+      const verified = verifySharedDocSendSelection(rev, selection);
+      if (!verified.ok) throw new Error(verified.message);
+      await backend.sharedDocSendToAgent(tabId, selection);
+      const id = randomUuid();
+      backend.rpcSend(tabId, {
+        type: "prompt",
+        id,
+        message: DOC_PROSE,
+        streamingBehavior: "followUp",
+        sharedDocSelection: selection,
+      });
+    },
+
+    toggleDocsHidePresence() {
+      set({ docsHidePresence: !get().docsHidePresence });
+    },
+
+    markSharedDocRead(docId) {
+      set({ docsUnreadByDoc: { ...get().docsUnreadByDoc, [docId]: 0 } });
+    },
+  };
+}

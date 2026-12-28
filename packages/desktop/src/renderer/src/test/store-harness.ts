@@ -4,6 +4,7 @@
 // ordering. Every store test file imports the single `h` namespace and
 // nothing else from here — no test file may import ../store directly.
 import type { WebhookSecretReveal, WebhooksState } from "@omp-ui/core/webhook";
+import type { SharedDocGrant, SharedDocRevision } from "@omp-ui/core/native-share-docs";
 import type { McpEndpointState, McpTokenReveal } from "@omp-ui/core/mcp-endpoint";
 import { beforeEach, vi } from "vitest";
 import type {
@@ -202,6 +203,19 @@ const mockBackend = {
   reportStallCap: vi.fn(),
   onRpcFrame: vi.fn(),
   onStateChanged: vi.fn(),
+  onSharedDocChanged: vi.fn(),
+  onSharedDocPresence: vi.fn(),
+  onSharedDocGrants: vi.fn(),
+  onSharedDocRevoked: vi.fn(),
+  sharedDocList: vi.fn(async (): Promise<SharedDocGrant[]> => []),
+  sharedDocOpen: vi.fn<(...args: [string, string]) => Promise<SharedDocRevision | null>>(),
+  sharedDocSync: vi.fn(),
+  sharedDocApply: vi.fn(),
+  sharedDocUndo: vi.fn(),
+  sharedDocPresence: vi.fn(),
+  sharedDocOwnerEdit: vi.fn(),
+  sharedDocOwnerGrants: vi.fn(async () => []),
+  sharedDocSendToAgent: vi.fn(),
   onArtifactLibraryChanged: vi.fn(),
   setArtifactLibraryEnabled: vi.fn(async () => {}),
   onBranchChanged: vi.fn(),

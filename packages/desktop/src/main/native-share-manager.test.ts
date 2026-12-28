@@ -10,6 +10,11 @@ import {
   NATIVE_SHARE_MAX_RECORDS_PER_SHARE,
   NATIVE_SHARE_MIN_TTL_MS,
 } from "@omp-ui/core/native-share";
+import {
+  sharedDocHash,
+  sharedDocSubstringHash,
+  type SharedDocOp,
+} from "@omp-ui/core/native-share-docs";
 import type { RemoteState } from "@omp-ui/core/types";
 import {
   NativeShareManager,
@@ -625,5 +630,129 @@ describe("NativeShareManager", () => {
     // 17th link succeeds because the first 16 are exhausted.
     const extra = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS);
     expect(extra.link.shareId).toBeTruthy();
+  });
+});
+
+describe("shared documents host authority", () => {
+  const DOC_EPOCH = "01234567-89ab-4cde-8123-456789abcdef";
+
+  async function docHarness() {
+    const sendToGuest = vi.fn();
+    const onSharedDocChanged = vi.fn();
+    const { manager, deps } = harness({
+      needsWriteApprovalPin: () => false,
+      sendToGuest,
+      onSharedDocChanged,
+      storeFile: tempStoreFile(),
+    });
+    const created = await manager.createShare("tab-1", "participant", NATIVE_SHARE_DEFAULT_TTL_MS);
+    const redeemed = manager.redeem({
+      shareId: created.link.shareId,
+      secret: created.url.split("#")[1]!,
+      displayName: "Alex",
+      role: "participant",
+    });
+    if (!("token" in redeemed)) throw new Error("redeem failed");
+    const auth = manager.resolveGuestToken(redeemed.token)!;
+    const grant = manager.ownerEditSharedDoc({
+      kind: "create", tabId: "tab-1", epoch: DOC_EPOCH, title: "Notes", text: "Hello world",
+    })!;
+    manager.ownerEditSharedDoc({
+      kind: "grant", docId: grant.docId, principal: "guest",
+      principalId: auth.guestId, access: "edit",
+    });
+    return { manager, deps, auth, grant, sendToGuest, onSharedDocChanged };
+  }
+
+  function op(id: string, from: number, to: number, insert: string, baseRevision: number): SharedDocOp {
+    const base = baseRevision <= 1 ? "Hello world" : baseRevision === 2 ? "Hello world!" : "Hello world!?";
+    return {
+      opId: id,
+      epoch: DOC_EPOCH,
+      baseRevision,
+      context: {
+        before: base.slice(Math.max(0, from - 20), from),
+        after: base.slice(to, to + 20),
+        offset: from,
+      },
+      from,
+      to,
+      insert,
+    };
+  }
+
+  it("enforces read-only vs edit grants and emits revocation on kickGuest", async () => {
+    const { manager, auth, grant, sendToGuest } = await docHarness();
+    expect(manager.sharedDocGrantsForAuth(auth, "tab-1")).toEqual([
+      { docId: grant.docId, tabId: "tab-1", title: "Notes", access: "edit" },
+    ]);
+    expect(manager.sharedDocOpen(null, "tab-1", grant.docId)?.text).toBe("Hello world");
+
+    manager.ownerEditSharedDoc({
+      kind: "grant", docId: grant.docId, principal: "guest",
+      principalId: auth.guestId, access: "read",
+    });
+    expect(() => manager.sharedDocApply(auth, "tab-1", grant.docId,
+      { ...op("11111111-89ab-4cde-8123-456789abcdef", 11, 11, "!", 1), epoch: DOC_EPOCH })).toThrow("Forbidden");
+    expect(manager.sharedDocOpen(auth, "tab-1", grant.docId)?.text).toBe("Hello world");
+
+    manager.ownerEditSharedDoc({
+      kind: "grant", docId: grant.docId, principal: "guest",
+      principalId: auth.guestId, access: "edit",
+    });
+    expect(manager.sharedDocOpen(null, "tab-1", grant.docId)!.epoch).toBe(DOC_EPOCH);
+    const ack = manager.sharedDocApply(auth, "tab-1", grant.docId,
+      op("11111111-89ab-4cde-8123-456789abcdef", 11, 11, "!", 1));
+    expect(ack.conflict).toBeUndefined();
+    expect(ack.text).toBe("Hello world!");
+    expect(ack.revision).toBe(2);
+    expect(manager.checkSharedDocResponse(auth, "tab-1", grant.docId, DOC_EPOCH, 2)).toBe(true);
+
+    manager.kickGuest(auth.guestId);
+    expect(sendToGuest).toHaveBeenCalledWith(
+      auth.guestId, "shared-doc:revoked", ["tab-1", grant.docId, "guest-kicked"],
+    );
+    expect(manager.checkSharedDocResponse(auth, "tab-1", grant.docId, DOC_EPOCH, 2)).toBe(false);
+    expect(() => manager.sharedDocApply(auth, "tab-1", grant.docId,
+      { ...op("22222222-89ab-4cde-8123-456789abcdef", 12, 12, "?", 2), epoch: DOC_EPOCH })).toThrow("Forbidden");
+  });
+
+  it("verifies exact selection hashes for explicit send to agent", async () => {
+    const { manager, auth, grant } = await docHarness();
+    const revision = manager.sharedDocOpen(auth, "tab-1", grant.docId)!;
+    const selection = {
+      docId: grant.docId,
+      epoch: DOC_EPOCH,
+      revision: revision.revision,
+      hash: revision.hash,
+      from: 0,
+      to: 5,
+      quoteHash: sharedDocSubstringHash("Hello"),
+    };
+    const prepared = manager.prepareSharedDocSend(auth, "tab-1", selection);
+    expect(prepared.quote).toBe("Hello");
+    expect(prepared.author.name).toBe("Alex");
+    expect(() => manager.prepareSharedDocSend(auth, "tab-1", { ...selection, quoteHash: "b".repeat(64) }))
+      .toThrow("Selection quote hash mismatch");
+    expect(() => manager.prepareSharedDocSend(auth, "tab-1", { ...selection, hash: "c".repeat(64) }))
+      .toThrow();
+  });
+
+  it("persists accepted revisions and keeps presence empty after restart", async () => {
+    const { manager, deps, auth, grant } = await docHarness();
+    const ack = manager.sharedDocApply(auth, "tab-1", grant.docId,
+      op("11111111-89ab-4cde-8123-456789abcdef", 11, 11, "!", 1));
+    manager.setSharedDocPresence(auth, "tab-1", grant.docId, {
+      author: { key: `guest:${auth.guestId}`, name: "Alex", kind: "guest" },
+      anchor: 3, head: 6, hidePresence: false,
+    });
+    expect(manager.sharedDocSync(auth, "tab-1", grant.docId, { sinceRevision: 1 }).cursors).toHaveLength(1);
+
+    const restarted = new NativeShareManager(deps);
+    expect(() => restarted.sharedDocApply(auth, "tab-1", grant.docId,
+      { ...op("22222222-89ab-4cde-8123-456789abcdef", 12, 12, "?", 2), epoch: DOC_EPOCH })).not.toThrow();
+    expect(restarted.sharedDocOpen(null, "tab-1", grant.docId)?.text).toBe("Hello world!?");
+    expect(restarted.sharedDocSync(auth, "tab-1", grant.docId, { sinceRevision: 0 }).cursors).toEqual([]);
+    expect(sharedDocHash(DOC_EPOCH, 2, "Hello world!")).toBe(ack.hash!);
   });
 });

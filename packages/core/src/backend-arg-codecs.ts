@@ -9,6 +9,22 @@ import {
   type NativeShareCreateOptions,
 } from "./native-share";
 import type { ReviewEdit, ReviewRange, ReviewSource } from "./native-share-review";
+import {
+  isDocEpoch,
+  isSharedDocHash,
+  isSharedDocId,
+  SHARED_DOC_CONTEXT_MAX,
+  SHARED_DOC_INSERT_MAX,
+  SHARED_DOC_NOTE_MAX,
+  SHARED_DOC_TEXT_MAX,
+  SHARED_DOC_TITLE_MAX,
+  type DocAuthor,
+  type DocSyncCursor,
+  type SharedDocCursor,
+  type SharedDocEdit,
+  type SharedDocOp,
+  type SharedDocSendSelection,
+} from "./native-share-docs";
 import { parseAgentCommand, parseAgentQuery } from "./agents/parse";
 import {
   SETTLED_RETENTION_MAX_DAYS,
@@ -2330,6 +2346,112 @@ export const reviewEditCodec: ArgCodec<ReviewEdit> = {
       case "post": return reviewPost.decode(value, path);
       case "reply": return reviewReply.decode(value, path);
       default: return reviewStatus.decode(value, path);
+    }
+  },
+};
+
+const sharedDocIdCheck = codec<string>("an opaque shared document id", (v) => isSharedDocId(v));
+export const sharedDocIdCodec: ArgCodec<string> = sharedDocIdCheck;
+export const sharedDocUuidCodec: ArgCodec<string> = codec<string>("a UUID", (v) => isDocEpoch(v));
+const sharedDocHashCodec: ArgCodec<string> = codec<string>("a SHA-256 hex digest", (v) => isSharedDocHash(v));
+const sharedDocTextCodec = codec<string>(
+  `a string of at most ${SHARED_DOC_TEXT_MAX} characters`,
+  (v) => typeof v === "string" && v.length <= SHARED_DOC_TEXT_MAX && !v.includes("\0"),
+);
+const sharedDocTitleCodec = codec<string>(
+  `a display title of at most ${SHARED_DOC_TITLE_MAX} characters`,
+  (v) => typeof v === "string" && v.length <= SHARED_DOC_TITLE_MAX && !/[%`\r\n\0]/.test(v),
+);
+const sharedDocAuthorCodec: ArgCodec<DocAuthor> = objectOf<DocAuthor>({
+  key: codec<string>("a bounded author key", (v) => typeof v === "string" && v.length > 0 && v.length <= 128),
+  name: codec<string>("a bounded author name", (v) => typeof v === "string" && v.length <= 64),
+  kind: oneOf("host", "guest", "member"),
+});
+const sharedDocNonNegInt = (max: number): ArgCodec<number> =>
+  codec<number>(`an integer from 0 to ${max}`, (v) => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max);
+const sharedDocContextCodec = objectOf<SharedDocOp["context"]>({
+  before: codec<string>("context before the edit", (v) => typeof v === "string" && v.length <= SHARED_DOC_CONTEXT_MAX),
+  after: codec<string>("context after the edit", (v) => typeof v === "string" && v.length <= SHARED_DOC_CONTEXT_MAX),
+  offset: sharedDocNonNegInt(SHARED_DOC_TEXT_MAX),
+});
+const sharedDocUndoGroupCodec = objectOf<NonNullable<SharedDocOp["undoGroup"]>>({
+  groupId: sharedDocUuidCodec,
+  before: sharedDocTextCodec,
+  after: sharedDocTextCodec,
+});
+export const sharedDocOpCodec: ArgCodec<SharedDocOp> = objectOf<SharedDocOp>({
+  opId: sharedDocUuidCodec,
+  epoch: sharedDocUuidCodec,
+  baseRevision: sharedDocNonNegInt(Number.MAX_SAFE_INTEGER),
+  context: sharedDocContextCodec,
+  from: sharedDocNonNegInt(SHARED_DOC_TEXT_MAX),
+  to: sharedDocNonNegInt(SHARED_DOC_TEXT_MAX),
+  insert: codec<string>(
+    `an insertion of at most ${SHARED_DOC_INSERT_MAX} characters`,
+    (v) => typeof v === "string" && v.length <= SHARED_DOC_INSERT_MAX && !v.includes("\0"),
+  ),
+  undoGroup: optional(sharedDocUndoGroupCodec),
+});
+export const sharedDocCursorCodec: ArgCodec<SharedDocCursor> = objectOf<SharedDocCursor>({
+  author: sharedDocAuthorCodec,
+  anchor: sharedDocNonNegInt(SHARED_DOC_TEXT_MAX),
+  head: sharedDocNonNegInt(SHARED_DOC_TEXT_MAX),
+  hidePresence: bool(),
+});
+export const sharedDocSyncCursorCodec: ArgCodec<DocSyncCursor> = objectOf<DocSyncCursor>({
+  sinceRevision: sharedDocNonNegInt(Number.MAX_SAFE_INTEGER),
+  cursor: optional(nullable(sharedDocCursorCodec)),
+});
+export const sharedDocSendSelectionCodec: ArgCodec<SharedDocSendSelection> = objectOf<SharedDocSendSelection>({
+  docId: sharedDocIdCodec,
+  epoch: sharedDocUuidCodec,
+  revision: sharedDocNonNegInt(Number.MAX_SAFE_INTEGER),
+  hash: sharedDocHashCodec,
+  from: sharedDocNonNegInt(SHARED_DOC_TEXT_MAX),
+  to: sharedDocNonNegInt(SHARED_DOC_TEXT_MAX),
+  quoteHash: sharedDocHashCodec,
+  note: optional(codec<string>(`a note of at most ${SHARED_DOC_NOTE_MAX} characters`, (v) => typeof v === "string" && v.length <= SHARED_DOC_NOTE_MAX)),
+});
+const sharedDocCreateCodec = objectOf<Extract<SharedDocEdit, { kind: "create" }>>({
+  kind: lit("create"),
+  tabId: optional(shortStr(200)),
+  epoch: sharedDocUuidCodec,
+  title: sharedDocTitleCodec,
+  text: sharedDocTextCodec,
+});
+const sharedDocRenameCodec = objectOf<Extract<SharedDocEdit, { kind: "rename" }>>({
+  kind: lit("rename"),
+  docId: sharedDocIdCodec,
+  title: sharedDocTitleCodec,
+});
+const sharedDocGrantCodec = objectOf<Extract<SharedDocEdit, { kind: "grant" }>>({
+  kind: lit("grant"),
+  docId: sharedDocIdCodec,
+  principal: oneOf("guest", "person"),
+  principalId: codec<string>("a bounded principal id", (v) => typeof v === "string" && v.length > 0 && v.length <= 128),
+  access: oneOf("read", "edit"),
+});
+const sharedDocRevokeCodec = objectOf<Extract<SharedDocEdit, { kind: "revoke" }>>({
+  kind: lit("revoke"),
+  docId: sharedDocIdCodec,
+  principal: oneOf("guest", "person"),
+  principalId: codec<string>("a bounded principal id", (v) => typeof v === "string" && v.length > 0 && v.length <= 128),
+});
+const sharedDocDeleteCodec = objectOf<Extract<SharedDocEdit, { kind: "delete" }>>({
+  kind: lit("delete"),
+  docId: sharedDocIdCodec,
+});
+export const sharedDocEditCodec: ArgCodec<SharedDocEdit> = {
+  expected: "a shared document owner edit",
+  decode(value, path) {
+    if (!isPlainRecord(value)) fail(path, this.expected);
+    switch (value.kind) {
+      case "create": return sharedDocCreateCodec.decode(value, path);
+      case "rename": return sharedDocRenameCodec.decode(value, path);
+      case "grant": return sharedDocGrantCodec.decode(value, path);
+      case "revoke": return sharedDocRevokeCodec.decode(value, path);
+      case "delete": return sharedDocDeleteCodec.decode(value, path);
+      default: return fail(`${path}.kind`, '"create" | "rename" | "grant" | "revoke" | "delete"');
     }
   },
 };

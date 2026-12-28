@@ -9,6 +9,7 @@
  */
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import * as path from "node:path";
 import type { RemoteAuthContext } from "@omp-ui/server";
 import {
   reviewBody, reviewHash, type ReviewAck, type ReviewBinding, type ReviewEdit,
@@ -84,6 +85,34 @@ import {
   type WebAuthnAlgorithm,
 } from "@omp-ui/server/webauthn";
 import { NativeShareQueueLedger } from "@omp-ui/core/native-share-queue";
+import {
+  applyUndoEntry,
+  atomsToText,
+  hostApplySharedDocOp,
+  sharedDocHash,
+  verifySharedDocSendSelection,
+  type DocAuthor,
+  type DocSyncCursor,
+  type SharedDocAck,
+  type SharedDocCursor,
+  type SharedDocEdit,
+  type SharedDocGrant,
+  type SharedDocId,
+  type SharedDocOp,
+  type SharedDocRevision,
+  type SharedDocSendPayload,
+  type SharedDocSendSelection,
+  type SharedDocSyncResult,
+  type UndoEntry,
+} from "@omp-ui/core/native-share-docs";
+import {
+  SharedDocumentStore,
+  makeInitialDocAtoms,
+  mintDocEpoch,
+  mintSharedDocId,
+  toSharedDocRevision,
+  type StoredSharedDoc,
+} from "./shared-document-store";
 import {
   clearAllGuestUploads,
   clearTabGuestUploads,
@@ -280,6 +309,14 @@ export interface NativeShareManagerDeps {
   ) => void;
   /** Publishes owner-only People & Groups state snapshot to desktop renderers. */
   publishPeopleState?: (state: SharePeopleSnapshot) => void;
+  /** Unicast an event to one guest's sockets (bypasses tab fan-out). */
+  sendToGuest?: (guestId: string, channel: string, args: unknown[]) => void;
+  /** Current session lineage binding for restart/ineligibility validation. */
+  sessionBindingCurrent?: (tabId: string, epoch: string) => boolean;
+  /** Publishes document changes to host and authorized guest sockets. */
+  onSharedDocChanged?: (tabId: string, docId: SharedDocId, epoch: string, revision: number) => void;
+  onSharedDocPresence?: (tabId: string, docId: SharedDocId, cursors: SharedDocCursor[]) => void;
+  onSharedDocGrants?: (tabId: string, generation: number) => void;
 }
 
 interface PendingApprovalRecord {
@@ -355,6 +392,13 @@ export class NativeShareManager {
   #globalGeneration = 0;
   /** Tracks tabs whose presence was last published as non-empty so stop/expiry clears them. */
   readonly #publishedPresenceTabs = new Set<string>();
+  /** Host-authoritative shared Markdown documents and per-document presence. */
+  readonly #sharedDocs = new Map<SharedDocId, StoredSharedDoc>();
+  readonly #sharedDocPresence = new Map<SharedDocId, Map<string, SharedDocCursor>>();
+  readonly #sharedDocReceipts = new Map<string, Record<string, SharedDocAck>>();
+  readonly #sharedDocUndo = new Map<string, { undo: UndoEntry[]; redo: UndoEntry[] }>();
+  #sharedDocGrantsGeneration = 1;
+  #sharedDocStore: SharedDocumentStore | null = null;
   #expiryTimer: ReturnType<typeof setTimeout> | null = null;
   /** True when initial load hit a non-ENOENT I/O read error; prevents clobbering an unreadable file. */
   #loadUnreadable = false;
@@ -381,6 +425,10 @@ export class NativeShareManager {
   constructor(private readonly deps: NativeShareManagerDeps) {
     if (deps.storeFile) {
       this.#loadFromDisk(deps.storeFile);
+      this.#sharedDocStore = new SharedDocumentStore(
+        path.join(path.dirname(deps.storeFile), "native-shared-docs"),
+      );
+      this.#rehydrateSharedDocs();
     }
   }
 
@@ -903,6 +951,7 @@ export class NativeShareManager {
 
   /** implements NativeShareAuth.onGuestDisconnected */
   onGuestDisconnected(guestId: string): void {
+    this.#clearSharedDocPresenceForGuest(guestId);
     if (guestId.startsWith("mbr:")) {
       const conn = this.#connectedMemberDevices.get(guestId);
       this.#connectedMemberDevices.delete(guestId);
@@ -1155,6 +1204,8 @@ export class NativeShareManager {
     this.#persist();
     this.#scheduleExpiryTimer();
     for (const guestId of kicked) {
+      this.revokeSharedDocAccess(guestId, link.scopeKind === "tab" ? link.tabId : null, "link-revoked");
+      this.#clearSharedDocPresenceForGuest(guestId);
       this.deps.disconnectGuest(guestId, "share-stopped");
     }
     for (const guestId of detached) {
@@ -1666,6 +1717,7 @@ export class NativeShareManager {
       changed = true;
     }
     this.#clearTabEphemeral(tabId);
+    this.revokeSharedDocAccess(null, tabId, "share-stopped");
     if (!changed) return;
     this.#persist();
     this.#scheduleExpiryTimer();
@@ -1678,7 +1730,10 @@ export class NativeShareManager {
   /** Owner channel: revoke one guest and close its sockets. */
   kickGuest(guestId: string): void {
     if (!this.#guests.has(guestId)) return;
+    const guest = this.#guests.get(guestId)!;
+    this.revokeSharedDocAccess(guestId, guest.scopeKind === "tab" ? guest.tabId : null, "guest-kicked");
     this.#deleteGuest(guestId);
+    this.#clearSharedDocPresenceForGuest(guestId);
     this.#persist();
     this.#scheduleExpiryTimer();
     this.deps.disconnectGuest(guestId, "guest-kicked");
@@ -1721,6 +1776,11 @@ export class NativeShareManager {
 
   /** Called only when the user disables Native session sharing in Settings → Experimental. */
   clearAll(): void {
+    this.#sharedDocs.clear();
+    this.#sharedDocPresence.clear();
+    this.#sharedDocReceipts.clear();
+    this.#sharedDocUndo.clear();
+    this.#sharedDocStore?.deleteAll();
     this.#reviewReads.clear();
     for (const tabId of this.#reviews.keys()) this.#dropReview(tabId);
     this.#globalGeneration += 1;
@@ -2765,6 +2825,7 @@ export class NativeShareManager {
     this.#revokeAllPersonCredentials(person);
     person.updatedAtMs = this.now();
     this.#persist();
+    this.revokeSharedDocAccess(personId, null, "member-revoked");
     this.deps.disconnectMember?.(personId, "member-revoked");
     this.publishPeopleState();
     return this.#buildPersonSummary(person);
@@ -3466,6 +3527,525 @@ export class NativeShareManager {
     const device = person?.devices.find((d) => d.deviceId === ref.deviceId);
     if (!person || !device) return null;
     return this.#buildMemberAuth(person, device, tokenHashHex);
+  }
+
+  // ── Explicitly shared, session-scoped Markdown documents (#1934) ────────
+
+  #rehydrateSharedDocs(): void {
+    const store = this.#sharedDocStore;
+    if (store === null) return;
+    const eligible = new Set<string>();
+    for (const [tabId] of this.#tabGeneration) eligible.add(tabId);
+    const restored = store.loadAll();
+    for (const doc of restored) {
+      const status = this.deps.sessionStatus(doc.tabId);
+      if (status !== "live-eligible") {
+        store.delete(doc.docId);
+        continue;
+      }
+      eligible.add(doc.tabId);
+      if (this.deps.sessionBindingCurrent?.(doc.tabId, doc.epoch) === false) {
+        doc.epoch = mintDocEpoch();
+        doc.hash = sharedDocHash(doc.epoch, doc.revision, doc.text);
+        doc.atoms = { ...doc.atoms, epoch: doc.epoch };
+        store.save(doc);
+      }
+      this.#sharedDocs.set(doc.docId, doc);
+    }
+    store.pruneInvalid(eligible);
+    this.#sharedDocPresence.clear();
+    this.#sharedDocReceipts.clear();
+    this.#sharedDocUndo.clear();
+  }
+
+  /** Rebuilds current authority from `#guests` or `#people`/`#devices` at point of use. */
+  authorizeSharedDoc(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    docId: SharedDocId,
+    action: "read" | "edit" | "send",
+  ): { auth: NativeShareGuestAuth | null; doc: StoredSharedDoc; author: DocAuthor; principalKey: string } {
+    if (!this.enabled() || this.deps.sessionStatus(tabId) !== "live-eligible") {
+      throw new Error("Forbidden");
+    }
+    const doc = this.#sharedDocs.get(docId);
+    if (!doc || doc.tabId !== tabId) throw new Error("Forbidden");
+
+    if (auth?.kind !== "guest") {
+      return {
+        auth: null,
+        doc,
+        author: { key: "host", name: "Host", kind: "host" },
+        principalKey: "host",
+      };
+    }
+
+    let current: NativeShareGuestAuth;
+    let principalKey: string;
+    if (auth.scopeKind === "member") {
+      const now = this.now();
+      const person = auth.personId ? this.#people.get(auth.personId) : undefined;
+      const device = person?.devices.find((d) => d.deviceId === auth.deviceId);
+      if (!person || !device || person.status !== "active" ||
+          (person.expiresAtMs !== null && person.expiresAtMs <= now) ||
+          device.status !== "active" || device.credentialEpoch !== person.credentialEpoch ||
+          auth.guestId !== memberGuestId(person.personId, device.deviceId) ||
+          !safeEqualHex(auth.credentialDigest, device.sessionTokenHashHex)) {
+        throw new Error("Forbidden");
+      }
+      current = { ...auth, displayName: person.displayName, principalKind: "member",
+        memberScope: this.#freshMemberScope(person, now) };
+      principalKey = `person:${person.personId}`;
+    } else {
+      const guest = this.#guests.get(auth.guestId);
+      if (!guest || guest.expiresAtMs <= this.now() ||
+          !safeEqualHex(auth.credentialDigest, guest.tokenHash.toString("hex")) ||
+          (guest.scopeKind === "project" && !this.#isProjectEligible(guest.projectCwd, guest.instanceId))) {
+        throw new Error("Forbidden");
+      }
+      current = this.#guestAuth(guest);
+      principalKey = `guest:${guest.guestId}`;
+    }
+
+    const caps = effectiveTabCapabilities(current, tabId, this.isEligibleSession);
+    if (!caps.includes("view") || !caps.includes("edit_shared_content")) throw new Error("Forbidden");
+    const access = doc.grants[principalKey];
+    if (access !== "read" && access !== "edit") throw new Error("Forbidden");
+    if (action !== "read" && (access !== "edit" || this.deps.needsWriteApprovalPin(tabId))) {
+      throw new Error("Forbidden");
+    }
+    return {
+      auth: current,
+      doc,
+      author: {
+        key: principalKey,
+        name: current.displayName || "Participant",
+        kind: current.principalKind === "member" ? "member" : "guest",
+      },
+      principalKey,
+    };
+  }
+
+  /** Grants visible to one guest (or member device) on `tabId`, opaque ids only. */
+  sharedDocGrantsForAuth(auth: NativeShareGuestAuth, tabId: string): SharedDocGrant[] {
+    const principalKey = auth.principalKind === "member" && auth.personId
+      ? `person:${auth.personId}`
+      : `guest:${auth.guestId}`;
+    const out: SharedDocGrant[] = [];
+    for (const doc of this.#sharedDocs.values()) {
+      if (doc.tabId !== tabId) continue;
+      const access = doc.grants[principalKey];
+      if (access === "read" || access === "edit") {
+        out.push({ docId: doc.docId, tabId: doc.tabId, title: doc.title, access });
+      }
+    }
+    return out;
+  }
+
+  /** Channel wrapper hook: live per-document grants re-read on every frame. */
+  resolveSharedDocGrants = (auth: NativeShareGuestAuth, tabId: string): SharedDocGrant[] =>
+    this.sharedDocGrantsForAuth(auth, tabId);
+
+  /** Server response recheck hook: returns false if grant/content changed before reply. */
+  checkSharedDocResponse(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    docId: SharedDocId,
+    epoch: string,
+    revision: number,
+  ): boolean {
+    try {
+      const authorized = this.authorizeSharedDoc(auth, tabId, docId, "read");
+      return authorized.doc.epoch === epoch && authorized.doc.revision === revision;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Owner-only create/rename/grant/revoke/delete. */
+  ownerEditSharedDoc(edit: SharedDocEdit): SharedDocGrant | null {
+    if (!this.enabled()) throw new Error("Enable native sharing and Remote access first.");
+    if (edit.kind === "create") {
+      const tabId = edit.tabId ?? this.#firstEligibleTabId();
+      const docId = mintSharedDocId();
+      const epoch = edit.epoch;
+      const atoms = makeInitialDocAtoms(epoch, edit.text);
+      const doc: StoredSharedDoc = {
+        docId,
+        tabId,
+        title: edit.title,
+        epoch,
+        revision: atoms.revision,
+        text: edit.text,
+        hash: sharedDocHash(epoch, atoms.revision, edit.text),
+        grants: {},
+        updatedBy: { key: "host", name: "Host", kind: "host" },
+        updatedAtMs: this.now(),
+        saved: true,
+        atoms,
+      };
+      this.#sharedDocs.set(docId, doc);
+      this.#sharedDocStore?.save(doc);
+      this.#bumpSharedDocGrants(tabId);
+      return { docId, tabId, title: doc.title, access: "read" };
+    }
+    const doc = this.#sharedDocs.get(edit.docId);
+    if (!doc) return null;
+    switch (edit.kind) {
+      case "rename": {
+        doc.title = edit.title;
+        this.#sharedDocStore?.save(doc);
+        this.#bumpSharedDocGrants(doc.tabId);
+        return { docId: doc.docId, tabId: doc.tabId, title: doc.title, access: "read" };
+      }
+      case "grant": {
+        const key = `${edit.principal}:${edit.principalId}`;
+        doc.grants[key] = edit.access;
+        this.#sharedDocStore?.save(doc);
+        this.#bumpSharedDocGrants(doc.tabId);
+        return { docId: doc.docId, tabId: doc.tabId, title: doc.title, access: edit.access };
+      }
+      case "revoke": {
+        const key = `${edit.principal}:${edit.principalId}`;
+        delete doc.grants[key];
+        const affectedGuestIds = this.#guestIdsForPrincipal(edit.principal, edit.principalId);
+        this.#revokeSharedDocForPrincipal(doc, affectedGuestIds, `${edit.principal}:${edit.principalId}`);
+        this.#sharedDocStore?.save(doc);
+        this.#bumpSharedDocGrants(doc.tabId);
+        break;
+      }
+      case "delete": {
+        this.#sharedDocs.delete(edit.docId);
+        this.#sharedDocPresence.delete(edit.docId);
+        this.#sharedDocReceipts.delete(edit.docId);
+        this.#sharedDocUndo.delete(edit.docId);
+        this.#sharedDocStore?.delete(edit.docId);
+        this.#bumpSharedDocGrants(doc.tabId);
+        break;
+      }
+    }
+    return null;
+  }
+
+  sharedDocList(auth: RemoteAuthContext | null, tabId: string): SharedDocGrant[] {
+    if (auth?.kind === "guest") {
+      const allowed = this.authorizeSharedDoc(auth, tabId, "", "read").auth;
+      return allowed ? this.sharedDocGrantsForAuth(allowed, tabId) : [];
+    }
+    return this.sharedDocOwnerGrants(tabId).map((grant) => ({ ...grant, access: "edit" }));
+  }
+
+  /** Owner-only per-principal grant matrix (opaque docIds, no content or host paths). */
+  sharedDocOwnerGrants(tabId: string): Array<SharedDocGrant & { principal: "guest" | "person"; principalId: string }> {
+    const out: Array<SharedDocGrant & { principal: "guest" | "person"; principalId: string }> = [];
+    for (const doc of this.#sharedDocs.values()) {
+      if (doc.tabId !== tabId) continue;
+      for (const [key, access] of Object.entries(doc.grants)) {
+        if (access !== "read" && access !== "edit") continue;
+        const sep = key.indexOf(":");
+        const principal = key.slice(0, sep) === "person" ? "person" : "guest";
+        out.push({ docId: doc.docId, tabId, title: doc.title, access, principal, principalId: key.slice(sep + 1) });
+      }
+    }
+    return out;
+  }
+
+  sharedDocOpen(auth: RemoteAuthContext | null, tabId: string, docId: SharedDocId): SharedDocRevision | null {
+    const { doc } = this.authorizeSharedDoc(auth, tabId, docId, "read");
+    return toSharedDocRevision(doc);
+  }
+
+  sharedDocSync(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    docId: SharedDocId,
+    cursor: DocSyncCursor,
+  ): SharedDocSyncResult {
+    const authorized = this.authorizeSharedDoc(auth, tabId, docId, "read");
+    const doc = authorized.doc;
+    if (cursor.cursor && authorized.auth) {
+      this.setSharedDocPresence(authorized.auth, tabId, docId, cursor.cursor);
+    }
+    return {
+      revision: toSharedDocRevision(doc),
+      ops: [],
+      cursors: this.#visiblePresence(docId),
+    };
+  }
+
+  sharedDocApply(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    docId: SharedDocId,
+    op: SharedDocOp,
+  ): SharedDocAck {
+    const authorized = this.authorizeSharedDoc(auth, tabId, docId, "edit");
+    const { doc, author, principalKey } = authorized;
+    const receiptKey = `${docId}\0${principalKey}`;
+    const receipts = this.#sharedDocReceipts.get(receiptKey) ?? {};
+    const prior = receipts[op.opId];
+    if (prior) return prior;
+    if (op.epoch !== doc.epoch) {
+      return {
+        docId,
+        epoch: doc.epoch,
+        revision: doc.revision,
+        appliedOpIds: [],
+        text: doc.text,
+        hash: doc.hash,
+        conflict: { reason: "rejected", message: "Document epoch expired" },
+      };
+    }
+    const result = hostApplySharedDocOp(doc.atoms, op, {
+      siteId: principalKey,
+      author,
+    });
+    if (!result.ok) {
+      return {
+        docId,
+        epoch: doc.epoch,
+        revision: doc.revision,
+        appliedOpIds: [],
+        text: doc.text,
+        hash: doc.hash,
+        conflict: {
+          reason: result.reason === "diverged" ? "diverged" : "rejected",
+          message: result.message ?? "Document edit rejected",
+        },
+      };
+    }
+    const undoKey = `${docId}\0${principalKey}`;
+    if (op.undoGroup) {
+      const entry: UndoEntry = {
+        groupId: op.undoGroup.groupId,
+        authorKey: author.key,
+        insertedIds: result.insertedIds ?? [],
+        deletedIds: result.deletedIds ?? [],
+      };
+      const stack = this.#sharedDocUndo.get(undoKey) ?? { undo: [], redo: [] };
+      if (!stack.undo.some((e) => e.groupId === entry.groupId)) {
+        stack.undo.push(entry);
+        stack.redo = [];
+      }
+      this.#sharedDocUndo.set(undoKey, stack);
+    }
+    doc.atoms = result.state;
+    doc.revision = result.state.revision;
+    doc.text = atomsToText(result.state);
+    doc.hash = sharedDocHash(doc.epoch, doc.revision, doc.text);
+    doc.updatedBy = author;
+    doc.updatedAtMs = this.now();
+    this.#sharedDocStore?.save(doc);
+    const ack: SharedDocAck = {
+      docId,
+      epoch: doc.epoch,
+      revision: doc.revision,
+      appliedOpIds: [op.opId],
+      text: doc.text,
+      hash: doc.hash,
+    };
+    receipts[op.opId] = ack;
+    this.#sharedDocReceipts.set(receiptKey, receipts);
+    this.deps.onSharedDocChanged?.(tabId, docId, doc.epoch, doc.revision);
+    return ack;
+  }
+
+  sharedDocUndo(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    docId: SharedDocId,
+    groupId: string,
+    direction: "undo" | "redo",
+  ): SharedDocAck {
+    const authorized = this.authorizeSharedDoc(auth, tabId, docId, "edit");
+    const { doc, author, principalKey } = authorized;
+    const undoKey = `${docId}\0${principalKey}`;
+    const stack = this.#sharedDocUndo.get(undoKey);
+    if (!stack) {
+      return { docId, epoch: doc.epoch, revision: doc.revision, appliedOpIds: [], text: doc.text, hash: doc.hash,
+        conflict: { reason: "rejected", message: "Nothing to undo" } };
+    }
+    const source = direction === "undo" ? stack.undo : stack.redo;
+    const index = source.findIndex((e) => e.groupId === groupId);
+    if (index === -1) {
+      return { docId, epoch: doc.epoch, revision: doc.revision, appliedOpIds: [], text: doc.text, hash: doc.hash,
+        conflict: { reason: "rejected", message: "Undo group not found" } };
+    }
+    const entry = source[index]!;
+    const result = applyUndoEntry(doc.atoms, entry, direction, { siteId: principalKey, author });
+    if (!result.ok) {
+      return { docId, epoch: doc.epoch, revision: doc.revision, appliedOpIds: [], text: doc.text, hash: doc.hash,
+        conflict: { reason: "rejected", message: result.message ?? "Nothing to undo" } };
+    }
+    source.splice(index, 1);
+    (direction === "undo" ? stack.redo : stack.undo).push(entry);
+    this.#sharedDocUndo.set(undoKey, stack);
+    doc.atoms = result.state;
+    doc.revision = result.state.revision;
+    doc.text = atomsToText(result.state);
+    doc.hash = sharedDocHash(doc.epoch, doc.revision, doc.text);
+    doc.updatedBy = author;
+    doc.updatedAtMs = this.now();
+    this.#sharedDocStore?.save(doc);
+    this.deps.onSharedDocChanged?.(tabId, docId, doc.epoch, doc.revision);
+    return { docId, epoch: doc.epoch, revision: doc.revision, appliedOpIds: [], text: doc.text, hash: doc.hash };
+  }
+
+  setSharedDocPresence(
+    auth: NativeShareGuestAuth | null,
+    tabId: string,
+    docId: SharedDocId,
+    cursor: SharedDocCursor | null,
+  ): void {
+    if (!auth || cursor === null || cursor.hidePresence) return;
+    try {
+      this.authorizeSharedDoc(auth, tabId, docId, "read");
+    } catch {
+      return;
+    }
+    const key = cursor.author.key;
+    const byAuthor = this.#sharedDocPresence.get(docId) ?? new Map<string, SharedDocCursor>();
+    if (cursor.anchor === cursor.head && cursor.anchor === 0) {
+      byAuthor.delete(key);
+    } else {
+      byAuthor.set(key, cursor);
+    }
+    this.#sharedDocPresence.set(docId, byAuthor);
+    this.deps.onSharedDocPresence?.(tabId, docId, this.#visiblePresence(docId));
+  }
+
+  /** Host-verified attribution for explicit send-to-agent. */
+  prepareSharedDocSend(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    selection: SharedDocSendSelection,
+  ): SharedDocSendPayload {
+    const authorized = this.authorizeSharedDoc(auth, tabId, selection.docId, "send");
+    const doc = authorized.doc;
+    const verified = verifySharedDocSendSelection(toSharedDocRevision(doc), selection);
+    if (!verified.ok) throw new Error(verified.message);
+    return {
+      docId: doc.docId,
+      revision: doc.revision,
+      hash: doc.hash,
+      quote: verified.quote.slice(0, 8 * 1024),
+      author: authorized.author,
+      ...(selection.note !== undefined ? { note: selection.note } : {}),
+    };
+  }
+
+  /** Emits a unicast revocation to affected guests and clears their presence. */
+  revokeSharedDocAccess(principalId: string | null, tabId: string | null, reason: string): void {
+    const guests = principalId === null
+      ? new Set<string>()
+      : new Set(this.#guestIdsForPrincipal("guest", principalId));
+    let generationBumped = false;
+    for (const doc of this.#sharedDocs.values()) {
+      if (tabId !== null && doc.tabId !== tabId) continue;
+      let changed = false;
+      if (principalId === null) {
+        for (const key of Object.keys(doc.grants)) {
+          if (key.startsWith("guest:") || key.startsWith("person:")) {
+            delete doc.grants[key];
+            changed = true;
+          }
+        }
+      } else {
+        for (const key of [`guest:${principalId}`, `person:${principalId}`]) {
+          if (key in doc.grants) {
+            delete doc.grants[key];
+            changed = true;
+          }
+        }
+      }
+      if (!changed) continue;
+      const affected = new Set(guests);
+      for (const [key] of Object.entries(doc.grants)) {
+        const id = key.slice(key.indexOf(":") + 1);
+        if (this.#guests.get(id)) affected.add(id);
+      }
+      for (const guestId of affected) {
+        const auth = this.#guestAuthById(guestId);
+        if (auth && doc.grants[this.#principalKeyOf(auth)] === undefined) {
+          this.deps.sendToGuest?.(guestId, "shared-doc:revoked", [doc.tabId, doc.docId, reason]);
+        }
+        const byAuthor = this.#sharedDocPresence.get(doc.docId);
+        if (byAuthor) {
+          for (const key of [...byAuthor.keys()]) {
+            if (key === `guest:${guestId}` || key === `person:${principalId}`) byAuthor.delete(key);
+          }
+        }
+      }
+      this.#sharedDocStore?.save(doc);
+      generationBumped = true;
+    }
+    if (generationBumped && tabId !== null) this.#bumpSharedDocGrants(tabId);
+  }
+
+  #firstEligibleTabId(): string {
+    for (const [tabId] of this.#tabGeneration) {
+      if (this.deps.sessionStatus(tabId) === "live-eligible") return tabId;
+    }
+    for (const tabId of this.#eligibleTabIds()) return tabId;
+    throw new Error("No live eligible session available.");
+  }
+
+  #eligibleTabIds(): string[] {
+    const catalog = this.deps.listAllEligibleCatalog?.();
+    if (!catalog) return [];
+    return Object.keys(catalog.sessions).filter(
+      (id) => this.deps.sessionStatus(id) === "live-eligible",
+    );
+  }
+
+  #bumpSharedDocGrants(tabId: string): void {
+    this.#sharedDocGrantsGeneration += 1;
+    this.deps.onSharedDocGrants?.(tabId, this.#sharedDocGrantsGeneration);
+  }
+
+  #visiblePresence(docId: SharedDocId): SharedDocCursor[] {
+    const byAuthor = this.#sharedDocPresence.get(docId);
+    return byAuthor ? [...byAuthor.values()] : [];
+  }
+
+  #guestIdsForPrincipal(principal: "guest" | "person", principalId: string): string[] {
+    if (principal === "guest") return this.#guests.has(principalId) ? [principalId] : [];
+    const person = this.#people.get(principalId);
+    if (!person) return [];
+    return person.devices.map((d) => memberGuestId(person.personId, d.deviceId))
+      .filter((id) => this.#guests.has(id));
+  }
+
+  #clearSharedDocPresenceForGuest(guestId: string): void {
+    const key = guestId.startsWith("mbr:") ? guestId : `guest:${guestId}`;
+    for (const [docId, byAuthor] of this.#sharedDocPresence) {
+      if (!byAuthor.delete(key)) continue;
+      const doc = this.#sharedDocs.get(docId);
+      if (doc) this.deps.onSharedDocPresence?.(doc.tabId, docId, this.#visiblePresence(docId));
+    }
+  }
+
+  #revokeSharedDocForPrincipal(doc: StoredSharedDoc, guestIds: string[], revokedKey: string): void {
+    for (const guestId of guestIds) {
+      this.deps.sendToGuest?.(guestId, "shared-doc:revoked", [doc.tabId, doc.docId, "grant-revoked"]);
+    }
+    const byAuthor = this.#sharedDocPresence.get(doc.docId);
+    if (!byAuthor) return;
+    for (const key of [...byAuthor.keys()]) {
+      if (key === revokedKey || guestIds.some((id) => key === `guest:${id}`)) byAuthor.delete(key);
+    }
+    this.deps.onSharedDocPresence?.(doc.tabId, doc.docId, this.#visiblePresence(doc.docId));
+  }
+
+  #guestAuthById(guestId: string): NativeShareGuestAuth | null {
+    const guest = this.#guests.get(guestId);
+    return guest ? this.#guestAuth(guest) : null;
+  }
+
+  #principalKeyOf(auth: NativeShareGuestAuth): string {
+    return auth.principalKind === "member" && auth.personId
+      ? `person:${auth.personId}`
+      : `guest:${auth.guestId}`;
   }
 }
 
