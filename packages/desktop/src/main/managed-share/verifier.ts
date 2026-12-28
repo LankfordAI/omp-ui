@@ -31,7 +31,7 @@ export interface ProbeVerifySuccess {
 
 export type ProbeVerifyResult = ProbeVerifySuccess | ProbeVerifyFailure;
 
-export function mintGuestShareProbeChallenge(ttlMs = 30_000): GuestShareProbeChallenge {
+export function mintGuestShareProbeChallenge(ttlMs = 60_000): GuestShareProbeChallenge {
   return {
     probeId: randomBytes(12).toString("base64url"),
     probeSecret: randomBytes(18).toString("base64url"),

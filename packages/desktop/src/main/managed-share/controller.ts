@@ -398,7 +398,7 @@ export class ManagedShareController {
         recoveryHint: "Try enabling public HTTPS again when ready.",
       };
     }
-    const challenge = mintGuestShareProbeChallenge(30_000);
+    const challenge = mintGuestShareProbeChallenge(60_000);
     this.activeProbe = challenge;
     this.consumedProbeTokens.clear();
     const abort = new AbortController();
