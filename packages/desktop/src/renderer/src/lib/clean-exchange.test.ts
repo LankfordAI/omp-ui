@@ -1604,6 +1604,26 @@ describe("completed assistant replies preserved across continuations (issue #187
       expect(pinnedRows(ex).map((r) => r.item.id)).toEqual(["ui1"]);
     });
 
+    it("gives work phases split by an IRC run distinct keys and anchors", () => {
+      const items: RenderItem[] = [
+        user("u1", "Coordinate", 1_000),
+        tool("t1", "read", { path: "a.ts" }, { timestamp: 2_000 }),
+        irc("i1", "Channels", "one"),
+        tool("t2", "read", { path: "b.ts" }, { timestamp: 4_000 }),
+        assistant("a1", "Done.", { timestamp: 5_000 }),
+      ];
+      const ex = build(items)[0]!;
+      const works = workBlocks(ex);
+      expect(works).toHaveLength(2);
+      expect(works[0]!.key).not.toBe(works[1]!.key);
+      expect(ex.blocks.map((b) => `${b.kind}:${b.key}`)).toEqual([
+        `work:${works[0]!.key}`,
+        "irc:irc:i1",
+        `work:${works[1]!.key}`,
+        "reply:a1",
+      ]);
+    });
+
     it("emits a trailing IRC run with no following reply", () => {
       const items: RenderItem[] = [
         user("u1", "Coordinate", 1_000),

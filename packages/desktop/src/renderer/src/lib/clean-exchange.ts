@@ -1138,6 +1138,8 @@ export function buildCleanExchanges({
       if (row.group === undefined && row.item.kind === "irc") {
         if (pendingIrcRows.length === 0 && hasSubstantiveWorkRow) {
           flushWork(false, false);
+          phaseAnchorKey = `${row.item.id}:work`;
+          phaseStartedAtFallbackMs = itemTimestamp(row.item);
         }
         flushCurrentTurn();
         if (pendingIrcRows.length === 0) pendingIrcKey = row.item.id;
