@@ -6,10 +6,16 @@ import {
 import {
   capabilitiesToRolePreset,
   makeShareProjectKey,
+  MAX_SHARE_LAUNCH_CONCURRENT,
+  MAX_SHARE_LAUNCH_COST_USD,
+  normalizeShareCapabilities,
+  normalizeShareLaunchPolicy,
   SHARE_ROLE_PRESET_CAPABILITIES,
   type ShareCapability,
+  type ShareLaunchWorkspaceMode,
   type SharePersonSummary,
   type ShareProjectGrant,
+  type ShareProjectLaunchPolicy,
   type ShareRolePreset,
 } from "@omp-ui/core/share-people";
 import { useStore } from "../../store";
@@ -342,56 +348,171 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                       const existing = group.projectGrants.find(
                         (g) => g.projectCwd === proj.projectCwd && g.instanceId === proj.instanceId,
                       );
-                      const roleValue = existing
-                        ? capabilitiesToRolePreset(existing.capabilities)
-                        : "none";
+                      const baseRole = !existing
+                        ? "none"
+                        : existing.capabilities.includes("participate")
+                          ? "collaborator"
+                          : "viewer";
+                      const hasStart = existing?.capabilities.includes("start_session") ?? false;
+                      const hasResume = existing?.capabilities.includes("resume_session") ?? false;
+                      const policy = normalizeShareLaunchPolicy(existing?.launchPolicy);
+                      const updateGroupProjectGrant = (
+                        nextCaps: ShareCapability[] | null,
+                        nextPolicy?: ShareProjectLaunchPolicy,
+                      ) => {
+                        const rest = group.projectGrants.filter(
+                          (g) =>
+                            !(g.projectCwd === proj.projectCwd && g.instanceId === proj.instanceId),
+                        );
+                        const nextGrants: ShareProjectGrant[] =
+                          nextCaps === null
+                            ? rest
+                            : [
+                                ...rest,
+                                {
+                                  grantId: existing?.grantId ?? "",
+                                  projectCwd: proj.projectCwd,
+                                  instanceId: proj.instanceId,
+                                  projectName: proj.projectName,
+                                  capabilities: normalizeShareCapabilities(nextCaps),
+                                  ...(nextPolicy !== undefined
+                                    ? { launchPolicy: nextPolicy }
+                                    : existing?.launchPolicy !== undefined
+                                      ? { launchPolicy: existing.launchPolicy }
+                                      : {}),
+                                },
+                              ];
+                        void setGroupGrants(group.groupId, {
+                          projectGrants: nextGrants,
+                          sessionGrants: group.sessionGrants,
+                          sessionRestrictions: group.sessionRestrictions,
+                        });
+                      };
                       return (
                         <div
                           key={makeShareProjectKey(proj.projectCwd, proj.instanceId)}
-                          className="flex items-center justify-between text-xs"
+                          className="space-y-1 rounded border border-[var(--color-border)]/60 p-2 text-xs"
                         >
-                          <span className="text-[var(--color-ink)]">{proj.projectName}</span>
-                          <select
-                            value={roleValue}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              if (val === "custom") return;
-                              const rest = group.projectGrants.filter(
-                                (g) =>
-                                  !(g.projectCwd === proj.projectCwd && g.instanceId === proj.instanceId),
-                              );
-                              const nextGrants: ShareProjectGrant[] =
-                                val === "none"
-                                  ? rest
-                                  : [
-                                      ...rest,
-                                      {
-                                        grantId: existing?.grantId ?? "",
-                                        projectCwd: proj.projectCwd,
-                                        instanceId: proj.instanceId,
-                                        projectName: proj.projectName,
-                                        capabilities: presetCaps(
-                                          val === "collaborator" ? "collaborator" : "viewer",
-                                        ),
-                                      },
-                                    ];
-                              void setGroupGrants(group.groupId, {
-                                projectGrants: nextGrants,
-                                sessionGrants: group.sessionGrants,
-                                sessionRestrictions: group.sessionRestrictions,
-                              });
-                            }}
-                            className="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-xs text-[var(--color-ink)]"
-                          >
-                            <option value="none">No access</option>
-                            <option value="viewer">Viewer</option>
-                            <option value="collaborator">Collaborator</option>
-                            {roleValue === "custom" && existing && (
-                              <option value="custom" disabled>
-                                Custom ({existing.capabilities.join(", ")})
-                              </option>
-                            )}
-                          </select>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[var(--color-ink)]">{proj.projectName}</span>
+                            <select
+                              value={baseRole}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === "none") {
+                                  updateGroupProjectGrant(null);
+                                  return;
+                                }
+                                const nextCaps: ShareCapability[] = [
+                                  ...presetCaps(val === "collaborator" ? "collaborator" : "viewer"),
+                                  ...(hasStart ? (["start_session"] as const) : []),
+                                  ...(hasResume ? (["resume_session"] as const) : []),
+                                ];
+                                updateGroupProjectGrant(nextCaps);
+                              }}
+                              className="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-xs text-[var(--color-ink)]"
+                            >
+                              <option value="none">No access</option>
+                              <option value="viewer">Viewer</option>
+                              <option value="collaborator">Collaborator</option>
+                            </select>
+                          </div>
+                          {baseRole !== "none" && (
+                            <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-[var(--color-ink-muted)]">
+                              <label className="flex items-center gap-1">
+                                <input
+                                  type="checkbox"
+                                  checked={hasStart}
+                                  onChange={(e) => {
+                                    const caps: ShareCapability[] = (
+                                      existing?.capabilities ?? ["view"]
+                                    ).filter((c) => c !== "start_session");
+                                    if (e.target.checked) caps.push("start_session");
+                                    updateGroupProjectGrant(caps);
+                                  }}
+                                />
+                                Start session
+                              </label>
+                              <label className="flex items-center gap-1">
+                                <input
+                                  type="checkbox"
+                                  checked={hasResume}
+                                  onChange={(e) => {
+                                    const caps: ShareCapability[] = (
+                                      existing?.capabilities ?? ["view"]
+                                    ).filter((c) => c !== "resume_session");
+                                    if (e.target.checked) caps.push("resume_session");
+                                    updateGroupProjectGrant(caps);
+                                  }}
+                                />
+                                Resume session
+                              </label>
+                            </div>
+                          )}
+                          {baseRole !== "none" && (hasStart || hasResume) && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                              <select
+                                aria-label={`${proj.projectName} workspace policy`}
+                                value={policy.workspace}
+                                onChange={(e) =>
+                                  updateGroupProjectGrant(existing?.capabilities ?? ["view"], {
+                                    ...policy,
+                                    workspace: e.target.value as ShareLaunchWorkspaceMode,
+                                  })
+                                }
+                                className="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
+                              >
+                                <option value="inherit">Workspace: Inherit</option>
+                                <option value="worktree">Workspace: Worktree</option>
+                                <option value="checkout">Workspace: Checkout</option>
+                              </select>
+                              <input
+                                type="number"
+                                aria-label={`${proj.projectName} spend cap`}
+                                min={0.01}
+                                max={1000}
+                                step="0.5"
+                                placeholder="Cap $"
+                                value={policy.maxCostUsd ?? ""}
+                                onChange={(e) => {
+                                  const v = e.target.value.trim() ? Number.parseFloat(e.target.value) : null;
+                                  updateGroupProjectGrant(
+                                    existing?.capabilities ?? ["view"],
+                                    normalizeShareLaunchPolicy({
+                                      ...policy,
+                                      maxCostUsd:
+                                        v !== null && Number.isFinite(v) && v > 0
+                                          ? Math.min(v, MAX_SHARE_LAUNCH_COST_USD)
+                                          : null,
+                                    }),
+                                  );
+                                }}
+                                className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
+                              />
+                              <input
+                                type="number"
+                                aria-label={`${proj.projectName} max concurrent`}
+                                min={1}
+                                max={32}
+                                placeholder="Max 4"
+                                value={policy.maxConcurrentSessions ?? ""}
+                                onChange={(e) => {
+                                  const v = e.target.value.trim() ? Number.parseInt(e.target.value, 10) : null;
+                                  updateGroupProjectGrant(
+                                    existing?.capabilities ?? ["view"],
+                                    normalizeShareLaunchPolicy({
+                                      ...policy,
+                                      maxConcurrentSessions:
+                                        v !== null && Number.isInteger(v) && v >= 1
+                                          ? Math.min(v, MAX_SHARE_LAUNCH_CONCURRENT)
+                                          : null,
+                                    }),
+                                  );
+                                }}
+                                className="w-16 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
+                              />
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -752,56 +873,171 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                   const existing = selectedPerson.projectGrants.find(
                     (g) => g.projectCwd === proj.projectCwd && g.instanceId === proj.instanceId,
                   );
-                  const roleValue = existing
-                    ? capabilitiesToRolePreset(existing.capabilities)
-                    : "none";
+                  const baseRole = !existing
+                    ? "none"
+                    : existing.capabilities.includes("participate")
+                      ? "collaborator"
+                      : "viewer";
+                  const hasStart = existing?.capabilities.includes("start_session") ?? false;
+                  const hasResume = existing?.capabilities.includes("resume_session") ?? false;
+                  const policy = normalizeShareLaunchPolicy(existing?.launchPolicy);
+                  const updatePersonProjectGrant = (
+                    nextCaps: ShareCapability[] | null,
+                    nextPolicy?: ShareProjectLaunchPolicy,
+                  ) => {
+                    const rest = selectedPerson.projectGrants.filter(
+                      (g) =>
+                        !(g.projectCwd === proj.projectCwd && g.instanceId === proj.instanceId),
+                    );
+                    const nextGrants: ShareProjectGrant[] =
+                      nextCaps === null
+                        ? rest
+                        : [
+                            ...rest,
+                            {
+                              grantId: existing?.grantId ?? "",
+                              projectCwd: proj.projectCwd,
+                              instanceId: proj.instanceId,
+                              projectName: proj.projectName,
+                              capabilities: normalizeShareCapabilities(nextCaps),
+                              ...(nextPolicy !== undefined
+                                ? { launchPolicy: nextPolicy }
+                                : existing?.launchPolicy !== undefined
+                                  ? { launchPolicy: existing.launchPolicy }
+                                  : {}),
+                            },
+                          ];
+                    void setPersonGrants(selectedPerson.personId, {
+                      projectGrants: nextGrants,
+                      sessionGrants: selectedPerson.sessionGrants,
+                      sessionRestrictions: selectedPerson.sessionRestrictions,
+                    });
+                  };
                   return (
                     <div
                       key={makeShareProjectKey(proj.projectCwd, proj.instanceId)}
-                      className="flex items-center justify-between text-xs"
+                      className="space-y-1 rounded border border-[var(--color-border)]/60 p-2 text-xs"
                     >
-                      <span className="text-[var(--color-ink)]">{proj.projectName}</span>
-                      <select
-                        value={roleValue}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val === "custom") return;
-                          const rest = selectedPerson.projectGrants.filter(
-                            (g) =>
-                              !(g.projectCwd === proj.projectCwd && g.instanceId === proj.instanceId),
-                          );
-                          const nextGrants: ShareProjectGrant[] =
-                            val === "none"
-                              ? rest
-                              : [
-                                  ...rest,
-                                  {
-                                    grantId: existing?.grantId ?? "",
-                                    projectCwd: proj.projectCwd,
-                                    instanceId: proj.instanceId,
-                                    projectName: proj.projectName,
-                                    capabilities: presetCaps(
-                                      val === "collaborator" ? "collaborator" : "viewer",
-                                    ),
-                                  },
-                                ];
-                          void setPersonGrants(selectedPerson.personId, {
-                            projectGrants: nextGrants,
-                            sessionGrants: selectedPerson.sessionGrants,
-                            sessionRestrictions: selectedPerson.sessionRestrictions,
-                          });
-                        }}
-                        className="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-xs text-[var(--color-ink)]"
-                      >
-                        <option value="none">No direct grant</option>
-                        <option value="viewer">Viewer</option>
-                        <option value="collaborator">Collaborator</option>
-                        {roleValue === "custom" && existing && (
-                          <option value="custom" disabled>
-                            Custom ({existing.capabilities.join(", ")})
-                          </option>
-                        )}
-                      </select>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[var(--color-ink)]">{proj.projectName}</span>
+                        <select
+                          value={baseRole}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === "none") {
+                              updatePersonProjectGrant(null);
+                              return;
+                            }
+                            const nextCaps: ShareCapability[] = [
+                              ...presetCaps(val === "collaborator" ? "collaborator" : "viewer"),
+                              ...(hasStart ? (["start_session"] as const) : []),
+                              ...(hasResume ? (["resume_session"] as const) : []),
+                            ];
+                            updatePersonProjectGrant(nextCaps);
+                          }}
+                          className="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-2 py-1 text-xs text-[var(--color-ink)]"
+                        >
+                          <option value="none">No direct grant</option>
+                          <option value="viewer">Viewer</option>
+                          <option value="collaborator">Collaborator</option>
+                        </select>
+                      </div>
+                      {baseRole !== "none" && (
+                        <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-[var(--color-ink-muted)]">
+                          <label className="flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={hasStart}
+                              onChange={(e) => {
+                                const caps: ShareCapability[] = (
+                                  existing?.capabilities ?? ["view"]
+                                ).filter((c) => c !== "start_session");
+                                if (e.target.checked) caps.push("start_session");
+                                updatePersonProjectGrant(caps);
+                              }}
+                            />
+                            Start session
+                          </label>
+                          <label className="flex items-center gap-1">
+                            <input
+                              type="checkbox"
+                              checked={hasResume}
+                              onChange={(e) => {
+                                const caps: ShareCapability[] = (
+                                  existing?.capabilities ?? ["view"]
+                                ).filter((c) => c !== "resume_session");
+                                if (e.target.checked) caps.push("resume_session");
+                                updatePersonProjectGrant(caps);
+                              }}
+                            />
+                            Resume session
+                          </label>
+                        </div>
+                      )}
+                      {baseRole !== "none" && (hasStart || hasResume) && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px]">
+                          <select
+                            aria-label={`${proj.projectName} workspace policy`}
+                            value={policy.workspace}
+                            onChange={(e) =>
+                              updatePersonProjectGrant(existing?.capabilities ?? ["view"], {
+                                ...policy,
+                                workspace: e.target.value as ShareLaunchWorkspaceMode,
+                              })
+                            }
+                            className="rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
+                          >
+                            <option value="inherit">Workspace: Inherit</option>
+                            <option value="worktree">Workspace: Worktree</option>
+                            <option value="checkout">Workspace: Checkout</option>
+                          </select>
+                          <input
+                            type="number"
+                            aria-label={`${proj.projectName} spend cap`}
+                            min={0.01}
+                            max={1000}
+                            step="0.5"
+                            placeholder="Cap $"
+                            value={policy.maxCostUsd ?? ""}
+                            onChange={(e) => {
+                              const v = e.target.value.trim() ? Number.parseFloat(e.target.value) : null;
+                              updatePersonProjectGrant(
+                                existing?.capabilities ?? ["view"],
+                                normalizeShareLaunchPolicy({
+                                  ...policy,
+                                  maxCostUsd:
+                                    v !== null && Number.isFinite(v) && v > 0
+                                      ? Math.min(v, MAX_SHARE_LAUNCH_COST_USD)
+                                      : null,
+                                }),
+                              );
+                            }}
+                            className="w-20 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
+                          />
+                          <input
+                            type="number"
+                            aria-label={`${proj.projectName} max concurrent`}
+                            min={1}
+                            max={32}
+                            placeholder="Max 4"
+                            value={policy.maxConcurrentSessions ?? ""}
+                            onChange={(e) => {
+                              const v = e.target.value.trim() ? Number.parseInt(e.target.value, 10) : null;
+                              updatePersonProjectGrant(
+                                existing?.capabilities ?? ["view"],
+                                normalizeShareLaunchPolicy({
+                                  ...policy,
+                                  maxConcurrentSessions:
+                                    v !== null && Number.isInteger(v) && v >= 1
+                                      ? Math.min(v, MAX_SHARE_LAUNCH_CONCURRENT)
+                                      : null,
+                                }),
+                              );
+                            }}
+                            className="w-16 rounded border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink)]"
+                          />
+                        </div>
+                      )}
                     </div>
                   );
                 })}

@@ -38,6 +38,77 @@ export type SharePersonPresenceState = "online" | "offline" | "invited" | "suspe
 export type MemberCredentialType = "passkey" | "device-token";
 export type MemberDeviceStatus = "pending_approval" | "active";
 
+export type ShareLaunchWorkspaceMode = "inherit" | "worktree" | "checkout";
+
+export const DEFAULT_SHARE_LAUNCH_MAX_CONCURRENT = 4;
+export const MAX_SHARE_LAUNCH_CONCURRENT = 32;
+export const MAX_SHARE_LAUNCH_COST_USD = 1000;
+
+export interface ShareProjectLaunchPolicy {
+  /** Owner-approved omp selector (`provider/id`), or null to inherit project/host default. */
+  model: string | null;
+  /** Owner-approved workspace rule for collaborator-started sessions. */
+  workspace: ShareLaunchWorkspaceMode;
+  /** Optional per-session spend cap in USD (omp-ui-spend.yml `session.maxCost`), or null to inherit host/project cap. */
+  maxCostUsd: number | null;
+  /** Optional concurrent live collaborator-started session cap for this project (1..32), or null for default (4). */
+  maxConcurrentSessions: number | null;
+}
+
+export const DEFAULT_SHARE_PROJECT_LAUNCH_POLICY: ShareProjectLaunchPolicy = {
+  model: null,
+  workspace: "inherit",
+  maxCostUsd: null,
+  maxConcurrentSessions: null,
+};
+
+export function normalizeShareLaunchPolicy(
+  raw?: Partial<ShareProjectLaunchPolicy> | null,
+): ShareProjectLaunchPolicy {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_SHARE_PROJECT_LAUNCH_POLICY };
+  }
+  let model: string | null = null;
+  if (typeof raw.model === "string") {
+    const trimmed = raw.model.trim();
+    let hasControl = false;
+    for (let i = 0; i < trimmed.length; i++) {
+      const code = trimmed.charCodeAt(i);
+      if (code < 0x20 || code === 0x7f) {
+        hasControl = true;
+        break;
+      }
+    }
+    if (trimmed.length > 0 && trimmed.length <= 256 && !hasControl && trimmed.includes("/")) {
+      model = trimmed;
+    }
+  }
+  const workspace: ShareLaunchWorkspaceMode =
+    raw.workspace === "worktree" || raw.workspace === "checkout" || raw.workspace === "inherit"
+      ? raw.workspace
+      : "inherit";
+  const maxCostUsd =
+    typeof raw.maxCostUsd === "number" &&
+    Number.isFinite(raw.maxCostUsd) &&
+    raw.maxCostUsd > 0 &&
+    raw.maxCostUsd <= MAX_SHARE_LAUNCH_COST_USD
+      ? raw.maxCostUsd
+      : null;
+  const maxConcurrentSessions =
+    typeof raw.maxConcurrentSessions === "number" &&
+    Number.isInteger(raw.maxConcurrentSessions) &&
+    raw.maxConcurrentSessions >= 1 &&
+    raw.maxConcurrentSessions <= MAX_SHARE_LAUNCH_CONCURRENT
+      ? raw.maxConcurrentSessions
+      : null;
+  return {
+    model,
+    workspace,
+    maxCostUsd,
+    maxConcurrentSessions,
+  };
+}
+
 export type ShareSessionRestriction =
   | { kind: "deny" }
   | { kind: "cap"; maxCapabilities: readonly ShareCapability[] };
@@ -48,6 +119,7 @@ export interface ShareProjectGrant {
   instanceId: string | null;
   projectName?: string;
   capabilities: ShareCapability[];
+  launchPolicy?: ShareProjectLaunchPolicy;
 }
 
 export interface ShareSessionGrant {
@@ -93,6 +165,8 @@ export interface ShareAccessCatalogProject {
   projectCwd: string;
   instanceId: string | null;
   projectName: string;
+  hostLabel?: string;
+  hostStatus?: "online" | "offline";
 }
 
 export interface ShareAccessCatalog {
@@ -149,6 +223,9 @@ export interface ShareEffectiveProjectAccess {
   projectName: string;
   capabilities: ShareCapability[];
   sources: ShareGrantSource[];
+  launchPolicy: ShareProjectLaunchPolicy;
+  hostLabel: string;
+  hostStatus: "online" | "offline";
 }
 
 export interface ShareEffectiveSessionAccess {
@@ -178,6 +255,10 @@ export interface MemberServerGrantSnapshot {
     {
       capabilities: ShareCapability[];
       projectName: string;
+      projectHandle: string;
+      hostLabel: string;
+      hostStatus: "online" | "offline";
+      launchPolicy: ShareProjectLaunchPolicy;
     }
   >;
   /**
@@ -196,7 +277,10 @@ export interface MemberServerGrantSnapshot {
 
 /** Browser-safe effective access view aligned 1:1 with projected `BackendState.projects[]`. */
 export interface MemberEffectiveProjectView {
+  projectHandle: string;
   projectName: string;
+  hostLabel: string;
+  hostStatus: "online" | "offline";
   capabilities: ShareCapability[];
 }
 
@@ -404,11 +488,91 @@ function intersectCapabilities(
  * Evaluates a person's effective access across all projects and eligible sessions,
  * returning both the owner-facing provenance report and the O(1) server enforcement snapshot.
  */
+interface ContributingLaunchPolicy {
+  kind: "direct" | "group";
+  groupId: string;
+  policy: ShareProjectLaunchPolicy;
+}
+
+const WORKSPACE_STRICTNESS: Readonly<Record<ShareLaunchWorkspaceMode, number>> = {
+  checkout: 0,
+  inherit: 1,
+  worktree: 2,
+};
+
+function mergeContributingLaunchPolicies(
+  contributors: readonly ContributingLaunchPolicy[],
+): ShareProjectLaunchPolicy {
+  if (contributors.length === 0) {
+    return { ...DEFAULT_SHARE_PROJECT_LAUNCH_POLICY };
+  }
+  let maxCostUsd: number | null = null;
+  let maxConcurrentSessions: number | null = null;
+  for (const c of contributors) {
+    if (c.policy.maxCostUsd !== null) {
+      maxCostUsd = maxCostUsd === null ? c.policy.maxCostUsd : Math.min(maxCostUsd, c.policy.maxCostUsd);
+    }
+    if (c.policy.maxConcurrentSessions !== null) {
+      maxConcurrentSessions =
+        maxConcurrentSessions === null
+          ? c.policy.maxConcurrentSessions
+          : Math.min(maxConcurrentSessions, c.policy.maxConcurrentSessions);
+    }
+  }
+
+  const direct = contributors.filter((c) => c.kind === "direct");
+  const groups = contributors
+    .filter((c) => c.kind === "group")
+    .sort((a, b) => a.groupId.localeCompare(b.groupId));
+
+  let workspace: ShareLaunchWorkspaceMode = "inherit";
+  if (direct.length > 0) {
+    // Direct grant wins over group grants; if multiple direct grants exist, prefer stricter.
+    workspace = direct[0]!.policy.workspace;
+    for (let i = 1; i < direct.length; i++) {
+      if (WORKSPACE_STRICTNESS[direct[i]!.policy.workspace] > WORKSPACE_STRICTNESS[workspace]) {
+        workspace = direct[i]!.policy.workspace;
+      }
+    }
+  } else if (groups.length > 0) {
+    workspace = groups[0]!.policy.workspace;
+    for (let i = 1; i < groups.length; i++) {
+      if (WORKSPACE_STRICTNESS[groups[i]!.policy.workspace] > WORKSPACE_STRICTNESS[workspace]) {
+        workspace = groups[i]!.policy.workspace;
+      }
+    }
+  }
+
+  let model: string | null = null;
+  for (const c of direct) {
+    if (c.policy.model !== null) {
+      model = c.policy.model;
+      break;
+    }
+  }
+  if (model === null) {
+    for (const c of groups) {
+      if (c.policy.model !== null) {
+        model = c.policy.model;
+        break;
+      }
+    }
+  }
+
+  return {
+    model,
+    workspace,
+    maxCostUsd,
+    maxConcurrentSessions,
+  };
+}
+
 export function resolvePersonEffectiveAccess(
   person: SharePersonPolicyInput,
   groups: readonly ShareGroupPolicyInput[],
   catalog: ShareAccessCatalog,
   nowMs: number,
+  resolveProjectHandle?: (projectKey: string) => string,
 ): {
   report: ShareEffectiveAccessReport;
   snapshot: MemberServerGrantSnapshot;
@@ -442,8 +606,11 @@ export function resolvePersonEffectiveAccess(
       projectCwd: string;
       instanceId: string | null;
       projectName: string;
+      hostLabel: string;
+      hostStatus: "online" | "offline";
       capabilities: ShareCapability[];
       sources: ShareGrantSource[];
+      launchContributors: ContributingLaunchPolicy[];
     }
   >();
 
@@ -453,18 +620,35 @@ export function resolvePersonEffectiveAccess(
     const projectKey = makeShareProjectKey(grant.projectCwd, grant.instanceId);
     const catalogProj = catalogProjectByKey.get(projectKey);
     const projectName = catalogProj?.projectName ?? grant.projectName ?? grant.projectCwd;
+    const hostLabel = catalogProj?.hostLabel ?? (grant.instanceId ? "Remote host" : "Local");
+    const hostStatus = catalogProj?.hostStatus ?? "online";
+    const confersLaunch =
+      normCaps.includes("start_session") || normCaps.includes("resume_session");
+    const contributor: ContributingLaunchPolicy | null = confersLaunch
+      ? {
+          kind: source.kind === "direct-project" ? "direct" : "group",
+          groupId: source.kind === "group-project" ? source.groupId : "",
+          policy: normalizeShareLaunchPolicy(grant.launchPolicy),
+        }
+      : null;
     const existing = projectMap.get(projectKey);
     if (existing) {
       existing.capabilities = unionCapabilities(existing.capabilities, normCaps);
       existing.sources.push({ ...source, capabilities: normCaps });
+      if (contributor) {
+        existing.launchContributors.push(contributor);
+      }
     } else {
       projectMap.set(projectKey, {
         projectKey,
         projectCwd: grant.projectCwd,
         instanceId: grant.instanceId,
         projectName,
+        hostLabel,
+        hostStatus,
         capabilities: normCaps,
         sources: [{ ...source, capabilities: normCaps }],
+        launchContributors: contributor ? [contributor] : [],
       });
     }
   };
@@ -649,14 +833,28 @@ export function resolvePersonEffectiveAccess(
     }
   }
 
-  const projects: ShareEffectiveProjectAccess[] = Array.from(projectMap.values()).sort((a, b) =>
-    a.projectName.localeCompare(b.projectName),
-  );
+  const projects: ShareEffectiveProjectAccess[] = Array.from(projectMap.values())
+    .map((entry) => ({
+      projectKey: entry.projectKey,
+      projectCwd: entry.projectCwd,
+      instanceId: entry.instanceId,
+      projectName: entry.projectName,
+      capabilities: entry.capabilities,
+      sources: entry.sources,
+      launchPolicy: mergeContributingLaunchPolicies(entry.launchContributors),
+      hostLabel: entry.hostLabel,
+      hostStatus: entry.hostStatus,
+    }))
+    .sort((a, b) => a.projectName.localeCompare(b.projectName));
   const snapshotProjects: MemberServerGrantSnapshot["projects"] = {};
   for (const p of projects) {
     snapshotProjects[p.projectKey] = {
       capabilities: p.capabilities,
       projectName: p.projectName,
+      projectHandle: resolveProjectHandle ? resolveProjectHandle(p.projectKey) : "",
+      hostLabel: p.hostLabel,
+      hostStatus: p.hostStatus,
+      launchPolicy: p.launchPolicy,
     };
   }
 

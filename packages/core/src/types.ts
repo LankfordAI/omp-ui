@@ -21,6 +21,7 @@ import type { FleetModelChoice, FleetPendingDispatch, FleetProvenance, FleetSpaw
 import type { FleetEphemeralWorkspace } from "./fleet-workspace-types";
 import type { FleetPeerView, FleetPendingReturnInvite } from "./fleet-peers";
 import type { NativeShareGuestView } from "./native-share";
+import type { SharePrincipalKind } from "./share-people";
 import type { APPROVAL_MODES } from "./approval";
 import type { HeldPrompt } from "./held-prompt";
 import type { ScheduledPrompt } from "./scheduled-prompt";
@@ -767,6 +768,45 @@ export interface OwnedSessionRecord {
   movedTo?: SessionMoveRef | null;
   /** Handoff source set only on the target host's row; null otherwise. */
   movedFrom?: SessionMoveRef | null;
+  /** Collaborator start/resume attribution & spend cap (issue #1932); null for owner-only sessions. */
+  sharedLaunch?: SharedLaunchRecord | null;
+}
+
+export interface SharedLaunchActor {
+  name: string;
+  principalKind: SharePrincipalKind;
+  /** Stable personId for named members; guestId for temporary project guests. */
+  principalId: string;
+  /** ISO-8601 UTC timestamp. */
+  at: string;
+}
+
+export interface SharedLaunchRecord {
+  /** Collaborator who started this session; null when owner-started and later collaborator-resumed. */
+  startedBy: SharedLaunchActor | null;
+  /** Most recent collaborator who resumed this session; null if never collaborator-resumed. */
+  lastResumedBy: SharedLaunchActor | null;
+  /** Owner-enforced per-session spending limit in USD; null when inheriting host/project spend cap. */
+  maxCostUsd: number | null;
+  /** Optional spend warning threshold in USD (derived as 80% of maxCostUsd when capped). */
+  warnCostUsd: number | null;
+}
+
+export interface SharedLaunchSpawnSpec {
+  startedBy: SharedLaunchActor;
+  /** Always non-yolo; enforced by parseSpawnRequest and SessionManager. */
+  approvalMode: Exclude<ApprovalMode, "yolo">;
+  maxCostUsd: number | null;
+  warnCostUsd: number | null;
+}
+
+export interface SharedResumeSpawnSpec {
+  resumedBy: SharedLaunchActor;
+  /** Minimum approval floor applied atomically if the record currently has null or "yolo". */
+  approvalFloor: Exclude<ApprovalMode, "yolo">;
+  /** Optional stricter per-session spend cap applied if tighter than existing cap. */
+  maxCostUsd: number | null;
+  warnCostUsd: number | null;
 }
 
 /**
@@ -1375,6 +1415,8 @@ export interface NewRpcSpawnRequest extends NewSpawnRequestBase {
   preferredModel?: string;
   /** RAM-only per-session provider env vars forwarded from orchestrator; never persisted or logged. */
   ephemeralProviderEnv?: Record<string, string>;
+  /** Collaborator-started session spec (issue #1932); rejected on pty, chat, private, fleet, swarm, or planReview. */
+  sharedLaunch?: SharedLaunchSpawnSpec;
 }
 
 interface ResumeSpawnRequestBase {
@@ -1397,6 +1439,8 @@ interface ResumeSpawnRequestBase {
   /** Renderer-retained transcript digest for a restart whose omp transcript
    *  never materialized (#824). Ignored when a real --resume target exists. */
   carryoverContext?: string;
+  /** Collaborator-resumed session spec (issue #1932); rejected on pty. */
+  sharedResume?: SharedResumeSpawnSpec;
   projectCwd?: never;
   worktree?: never;
   planImplementationSource?: never;

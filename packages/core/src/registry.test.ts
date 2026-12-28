@@ -58,6 +58,7 @@ function sessionRecord(patch: Partial<OwnedSessionRecord> = {}): OwnedSessionRec
     ephemeralWorkspace: null,
     movedTo: null,
     movedFrom: null,
+    sharedLaunch: null,
     cachedTitle: null,
     cachedModified: null,
     agentMode: "build",

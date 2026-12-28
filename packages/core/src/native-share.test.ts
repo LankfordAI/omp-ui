@@ -628,4 +628,57 @@ describe("M3 origin parsing, reachability, and strict rel paths", () => {
     expect(() => validateStrictGuestRelPath("C:\\Windows\\win.ini")).toThrow();
     expect(() => validateStrictGuestRelPath("a\0b")).toThrow();
   });
+
+  it("gates native-share:startSession and native-share:resumeSession by exact capability (#1932)", () => {
+    const pKey = "local\0/repo/alpha";
+    const startSpy = vi.fn<(handle: string) => { ok: true; tabId: string }>(() => ({
+      ok: true as const,
+      tabId: "new-tab",
+    }));
+    const resumeSpy = vi.fn<(tabId: string) => { ok: true; tabId: string }>(() => ({
+      ok: true as const,
+      tabId: "dormant-tab",
+    }));
+    const baseTable = {
+      request: {
+        "native-share:startSession": startSpy,
+        "native-share:resumeSession": resumeSpy,
+      },
+      notify: {},
+    };
+    const resolver = (tabId: string) =>
+      tabId === "dormant-tab"
+        ? { live: false, owned: true, local: true, projectKey: pKey, private: false, chat: false, mode: "rpc" }
+        : null;
+
+    // Legacy participant project link (allowStartSession/allowResumeSession omitted) -> Forbidden for both.
+    const legacyGuest: NativeShareGuestAuth = {
+      kind: "guest",
+      guestId: "g1",
+      shareId: "s1",
+      scopeKind: "project",
+      tabId: "",
+      projectKey: pKey,
+      projectHandle: "proj_abc",
+      role: "participant",
+      displayName: "Alex",
+      hostLabel: "Host",
+      credentialDigest: "d",
+    };
+    const legacyTable = authorizeGuestChannelTable(baseTable, () => legacyGuest, resolver);
+    expect(() => legacyTable.request["native-share:startSession"]!("proj_abc")).toThrow("Forbidden");
+    expect(() => legacyTable.request["native-share:resumeSession"]!("dormant-tab")).toThrow("Forbidden");
+
+    // Opt-in project link with start + resume allowed -> permitted; launchPolicy stripped by toGuestView.
+    const optInGuest: NativeShareGuestAuth = {
+      ...legacyGuest,
+      allowStartSession: true,
+      allowResumeSession: true,
+      launchPolicy: { model: "anthropic/claude-sonnet-4", workspace: "worktree", maxCostUsd: 5, maxConcurrentSessions: 2 },
+    };
+    const optInTable = authorizeGuestChannelTable(baseTable, () => optInGuest, resolver);
+    expect(optInTable.request["native-share:startSession"]!("proj_abc")).toEqual({ ok: true, tabId: "new-tab" });
+    expect(optInTable.request["native-share:resumeSession"]!("dormant-tab")).toEqual({ ok: true, tabId: "dormant-tab" });
+    expect("launchPolicy" in toGuestView(optInGuest)).toBe(false);
+  });
 });

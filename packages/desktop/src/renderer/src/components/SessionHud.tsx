@@ -1852,6 +1852,8 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const fleetFrom = useStore((s) => findRecord(s.state, tabId)?.fleet?.requestedBy ?? null);
   // Routine provenance (ADR-0100): the routine's own name, pinned on the record.
   const routineName = useStore((s) => findRecord(s.state, tabId)?.routine?.name ?? null);
+  // Collaborator start/resume attribution (#1932).
+  const sharedLaunch = useStore((s) => findRecord(s.state, tabId)?.sharedLaunch ?? null);
   // The dispatching session (#1226, ADR-0098): the same R1–R6 resolution as the
   // sidebar; the cached map keeps the reference stable per state.
   const dispatcher = useStore(
@@ -2243,6 +2245,22 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         className={compact ? undefined : "max-w-64 [app-region:no-drag]"}
       >
         {`Started by the routine ${routineName}`}
+      </Chip>
+    ) : sharedLaunch?.startedBy ? (
+      <Chip
+        truncate
+        title={`Started by ${sharedLaunch.startedBy.name}${sharedLaunch.startedBy.principalKind === "guest" ? " (guest)" : ""}`}
+        className={compact ? undefined : "max-w-64 [app-region:no-drag]"}
+      >
+        {`Started by ${sharedLaunch.startedBy.name}${sharedLaunch.startedBy.principalKind === "guest" ? " (guest)" : ""}`}
+      </Chip>
+    ) : sharedLaunch?.lastResumedBy ? (
+      <Chip
+        truncate
+        title={`Resumed by ${sharedLaunch.lastResumedBy.name}${sharedLaunch.lastResumedBy.principalKind === "guest" ? " (guest)" : ""}`}
+        className={compact ? undefined : "max-w-64 [app-region:no-drag]"}
+      >
+        {`Resumed by ${sharedLaunch.lastResumedBy.name}${sharedLaunch.lastResumedBy.principalKind === "guest" ? " (guest)" : ""}`}
       </Chip>
     ) : (
       fleetFrom !== null && (

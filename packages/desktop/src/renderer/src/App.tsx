@@ -1,6 +1,11 @@
 import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import type { FleetTerminalRecord } from "@omp-ui/core/fleet";
-import { effectiveGuestViewRole, type NativeSharePresenceEntry } from "@omp-ui/core/native-share";
+import {
+  effectiveGuestViewRole,
+  guestViewCanResumeTab,
+  guestViewCanStartInProject,
+  type NativeSharePresenceEntry,
+} from "@omp-ui/core/native-share";
 import type { ProjectGroup } from "@omp-ui/core/types";
 import { backend } from "./backend";
 import { AppFeedback } from "./components/AppFeedback";
@@ -372,23 +377,132 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
     return firstLive?.tabId ?? projectSessions[0]?.tabId ?? null;
   });
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const startGuestSession = useStore((s) => s.startGuestSession);
+  const resumeGuestSession = useStore((s) => s.resumeGuestSession);
+  const [startingProjectHandle, setStartingProjectHandle] = useState<string | null>(null);
+  const [resumingTabId, setResumingTabId] = useState<string | null>(null);
+  const [launchError, setLaunchError] = useState<{ code: string; message: string } | null>(null);
+
+  const sharedProjects = useMemo(() => {
+    if (isMemberScope && guestSession.memberAccess) {
+      return allProjects.map((group, idx) => {
+        const meta = guestSession.memberAccess!.projects[idx];
+        return {
+          projectHandle: meta?.projectHandle ?? `idx_${idx}`,
+          projectName: meta?.projectName ?? group.project.name,
+          hostLabel: meta?.hostLabel ?? guestSession.hostLabel,
+          hostStatus: meta?.hostStatus ?? ("online" as const),
+          canStart: meta ? meta.capabilities.includes("start_session") : false,
+          sessions: group.sessions,
+        };
+      });
+    }
+    if (guestSession.scopeKind === "project") {
+      const handle = guestSession.projectHandle ?? "project";
+      const sessions = allProjects.flatMap((g) => g.sessions);
+      return [
+        {
+          projectHandle: handle,
+          projectName: guestSession.projectName ?? allProjects[0]?.project.name ?? "Shared project",
+          hostLabel: guestSession.projectHostLabel ?? guestSession.hostLabel,
+          hostStatus: guestSession.projectHostStatus ?? ("online" as const),
+          canStart: guestViewCanStartInProject(guestSession, handle),
+          sessions,
+        },
+      ];
+    }
+    return [];
+  }, [allProjects, guestSession, isMemberScope]);
+
+  const [selectedProjectHandle, setSelectedProjectHandle] = useState<string | null>(
+    () => sharedProjects[0]?.projectHandle ?? null,
+  );
+  const pendingSelectedTabIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!isProjectScope) {
+      pendingSelectedTabIdRef.current = null;
       setSelectedTabId(guestSession.tabId);
       return;
     }
-    if (selectedTabId && projectSessions.some((s) => s.tabId === selectedTabId)) return;
+    const pendingTabId = pendingSelectedTabIdRef.current;
+    if (pendingTabId !== null) {
+      if (projectSessions.some((s) => s.tabId === pendingTabId)) {
+        pendingSelectedTabIdRef.current = null;
+        if (selectedTabId !== pendingTabId) setSelectedTabId(pendingTabId);
+      }
+      // Keep waiting for the newly started/resumed tab to land in state:changed
+      // instead of snapping back to a stale session.
+      return;
+    }
+    if (
+      selectedProjectHandle &&
+      sharedProjects.some((p) => p.projectHandle === selectedProjectHandle)
+    ) {
+      if (selectedTabId && projectSessions.some((s) => s.tabId === selectedTabId)) return;
+      const proj = sharedProjects.find((p) => p.projectHandle === selectedProjectHandle);
+      const firstLive = proj?.sessions.find((s) => s.live === "live");
+      setSelectedTabId(firstLive?.tabId ?? proj?.sessions[0]?.tabId ?? null);
+      return;
+    }
+    const firstProj = sharedProjects[0] ?? null;
+    setSelectedProjectHandle(firstProj?.projectHandle ?? null);
     const firstLive = projectSessions.find((s) => s.live === "live");
     setSelectedTabId(firstLive?.tabId ?? projectSessions[0]?.tabId ?? null);
-  }, [isProjectScope, guestSession.tabId, projectSessions, selectedTabId]);
+  }, [isProjectScope, guestSession.tabId, projectSessions, selectedTabId, selectedProjectHandle, sharedProjects]);
 
   const activeTabId = isProjectScope ? selectedTabId : guestSession.tabId;
   const effectiveRole = effectiveGuestViewRole(guestSession, activeTabId);
   const activeSession = useStore((s) =>
     activeTabId ? (s.state?.projects.flatMap((g) => g.sessions).find((row) => row.tabId === activeTabId) ?? null) : null,
   );
+  const activeProject = useMemo(() => {
+    if (activeTabId) {
+      const byTab = sharedProjects.find((p) => p.sessions.some((s) => s.tabId === activeTabId));
+      if (byTab) return byTab;
+    }
+    return (
+      sharedProjects.find((p) => p.projectHandle === selectedProjectHandle) ??
+      sharedProjects[0] ??
+      null
+    );
+  }, [sharedProjects, activeTabId, selectedProjectHandle]);
   const isHibernated = activeSession !== null && activeSession.live !== "live";
+  const canStartActiveProject = activeProject?.canStart === true;
+  const canResumeActiveTab = activeTabId ? guestViewCanResumeTab(guestSession, activeTabId) : false;
+
+  const handleStartSession = async (projectHandle: string) => {
+    setLaunchError(null);
+    setStartingProjectHandle(projectHandle);
+    try {
+      const res = await startGuestSession(projectHandle);
+      if (res.ok) {
+        pendingSelectedTabIdRef.current = res.tabId;
+        setSelectedProjectHandle(projectHandle);
+        setSelectedTabId(res.tabId);
+      } else {
+        setLaunchError({ code: res.code, message: res.message });
+      }
+    } finally {
+      setStartingProjectHandle(null);
+    }
+  };
+
+  const handleResumeSession = async (tabId: string) => {
+    setLaunchError(null);
+    setResumingTabId(tabId);
+    try {
+      const res = await resumeGuestSession(tabId);
+      if (res.ok) {
+        pendingSelectedTabIdRef.current = res.tabId;
+        setSelectedTabId(res.tabId);
+      } else {
+        setLaunchError({ code: res.code, message: res.message });
+      }
+    } finally {
+      setResumingTabId(null);
+    }
+  };
   const unpinnedWriteTab =
     effectiveRole === "participant" &&
     activeSession !== null &&
@@ -537,40 +651,114 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
         {isProjectScope && sidebarOpen && guestRevokedReason === null && (
           <aside
             aria-label="Shared project sessions"
-            className="flex w-60 shrink-0 flex-col border-r border-line chrome-void"
+            className="flex w-64 shrink-0 flex-col border-r border-line chrome-void"
           >
-            <div className="border-b border-line px-3 py-2 text-xs font-medium text-ink-mid">
-              {guestSession.projectName ?? "Shared project"}
-            </div>
-            <ul className="flex-1 overflow-y-auto p-1.5 space-y-1">
-              {projectSessions.map((session) => {
-                const isSelected = session.tabId === activeTabId;
-                const isLive = session.live === "live";
+            <div className="flex-1 overflow-y-auto divide-y divide-line">
+              {sharedProjects.map((proj) => {
+                const isOffline = proj.hostStatus === "offline";
+                const isStarting = startingProjectHandle === proj.projectHandle;
                 return (
-                  <li key={session.tabId}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedTabId(session.tabId)}
-                      className={`flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs transition ${
-                        isSelected
-                          ? "bg-raised text-ink font-medium"
-                          : "text-ink-mid hover:bg-raised/60 hover:text-ink"
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-1.5 truncate">
-                        <Dot tone={isLive ? "signal" : "neutral"} />
-                        <span className="truncate">{session.title || session.cachedTitle || "Session"}</span>
-                      </span>
-                      {!isLive && (
-                        <span className="shrink-0 rounded border border-line px-1 py-0.5 text-[10px] text-ink-faint">
-                          Hibernated
-                        </span>
+                  <div key={proj.projectHandle} className="p-2">
+                    <div className="mb-1.5 flex items-center justify-between gap-1.5 px-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          pendingSelectedTabIdRef.current = null;
+                          setSelectedProjectHandle(proj.projectHandle);
+                          if (!proj.sessions.some((s) => s.tabId === selectedTabId)) {
+                            const firstLive = proj.sessions.find((s) => s.live === "live");
+                            setSelectedTabId(firstLive?.tabId ?? proj.sessions[0]?.tabId ?? null);
+                          }
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium text-ink-mid hover:text-ink"
+                      >
+                        <span className="truncate">{proj.projectName}</span>
+                        {isOffline && <Chip tone="copper">Offline</Chip>}
+                      </button>
+                      {proj.canStart && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={isOffline || isStarting}
+                          onClick={() => void handleStartSession(proj.projectHandle)}
+                          title={
+                            isOffline
+                              ? `${proj.hostLabel} is offline`
+                              : `Start a new session in ${proj.projectName}`
+                          }
+                        >
+                          {isStarting ? "Starting…" : "+ New"}
+                        </Button>
                       )}
-                    </button>
-                  </li>
+                    </div>
+                    <ul className="space-y-1">
+                      {proj.sessions.map((session) => {
+                        const isSelected = session.tabId === activeTabId;
+                        const isLive = session.live === "live";
+                        const canResumeRow = !isLive && guestViewCanResumeTab(guestSession, session.tabId);
+                        const isResumingRow = resumingTabId === session.tabId;
+                        const launchCaption = session.sharedLaunch?.startedBy
+                          ? `Started by ${session.sharedLaunch.startedBy.name}`
+                          : session.sharedLaunch?.lastResumedBy
+                            ? `Resumed by ${session.sharedLaunch.lastResumedBy.name}`
+                            : null;
+                        return (
+                          <li key={session.tabId} className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                pendingSelectedTabIdRef.current = null;
+                                setSelectedProjectHandle(proj.projectHandle);
+                                setSelectedTabId(session.tabId);
+                              }}
+                              className={`flex min-w-0 flex-1 flex-col gap-0.5 rounded px-2 py-1.5 text-left text-xs transition ${
+                                isSelected
+                                  ? "bg-raised text-ink font-medium"
+                                  : "text-ink-mid hover:bg-raised/60 hover:text-ink"
+                              }`}
+                            >
+                              <span className="flex w-full items-center justify-between gap-1.5">
+                                <span className="flex min-w-0 items-center gap-1.5 truncate">
+                                  <Dot tone={isLive ? "signal" : "neutral"} />
+                                  <span className="truncate">
+                                    {session.title || session.cachedTitle || "Session"}
+                                  </span>
+                                </span>
+                                {isLive && session.awaitingHumanAnswer && (
+                                  <span className="shrink-0 rounded border border-copper/50 px-1 py-0.5 text-[10px] text-copper">
+                                    Approval
+                                  </span>
+                                )}
+                                {!isLive && !canResumeRow && (
+                                  <span className="shrink-0 rounded border border-line px-1 py-0.5 text-[10px] text-ink-faint">
+                                    Hibernated
+                                  </span>
+                                )}
+                              </span>
+                              {launchCaption && (
+                                <span className="truncate pl-3.5 text-[10px] text-ink-faint">
+                                  {launchCaption}
+                                </span>
+                              )}
+                            </button>
+                            {canResumeRow && (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                disabled={isOffline || isResumingRow}
+                                onClick={() => void handleResumeSession(session.tabId)}
+                              >
+                                {isResumingRow ? "…" : "Resume"}
+                              </Button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
                 );
               })}
-            </ul>
+            </div>
           </aside>
         )}
         <div className="relative min-h-0 flex-1" data-tab-id={activeTabId ?? ""}>
@@ -586,19 +774,60 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                 <p className="mt-3 text-xs text-ink-lo">Host: {guestSession.hostLabel}</p>
               </div>
             </div>
-          ) : isProjectScope && projectSessions.length === 0 ? (
+          ) : isProjectScope && (activeProject?.sessions.length ?? projectSessions.length) === 0 ? (
             <div className="flex h-full items-center justify-center p-6">
               <div
                 role="status"
                 className="w-full max-w-md rounded-xl border border-line bg-raised p-6 text-center shadow-lg"
               >
-                <Chip tone="neutral" className="mb-3">Waiting for host</Chip>
-                <h1 className="text-base font-semibold text-ink">
-                  No active sessions in {guestSession.projectName ?? "this project"} yet
-                </h1>
-                <p className="mt-2 text-sm text-ink-mid">
-                  Waiting for {guestSession.hostLabel} to start a native session.
-                </p>
+                {activeProject?.hostStatus === "offline" ? (
+                  <>
+                    <Chip tone="copper" className="mb-3">Host offline</Chip>
+                    <h1 className="text-base font-semibold text-ink">
+                      {activeProject.hostLabel} is offline
+                    </h1>
+                    <p className="mt-2 text-sm text-ink-mid">
+                      Sessions in {activeProject.projectName} cannot be started until {activeProject.hostLabel} reconnects.
+                    </p>
+                  </>
+                ) : canStartActiveProject && activeProject ? (
+                  <>
+                    <Chip tone="signal" className="mb-3">Ready to start</Chip>
+                    <h1 className="text-base font-semibold text-ink">
+                      No active sessions in {activeProject.projectName} yet
+                    </h1>
+                    <p className="mt-2 text-sm text-ink-mid">
+                      Start a new session on {activeProject.hostLabel}. Write and shell tool approvals remain with the host.
+                    </p>
+                    <div className="mt-4 flex justify-center">
+                      <Button
+                        size="sm"
+                        variant="solid"
+                        disabled={startingProjectHandle === activeProject.projectHandle}
+                        onClick={() => void handleStartSession(activeProject.projectHandle)}
+                      >
+                        {startingProjectHandle === activeProject.projectHandle
+                          ? "Starting session…"
+                          : "Start session"}
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <Chip tone="neutral" className="mb-3">Waiting for host</Chip>
+                    <h1 className="text-base font-semibold text-ink">
+                      No active sessions in {activeProject?.projectName ?? guestSession.projectName ?? "this project"} yet
+                    </h1>
+                    <p className="mt-2 text-sm text-ink-mid">
+                      Waiting for {activeProject?.hostLabel ?? guestSession.hostLabel} to start a native session.
+                    </p>
+                  </>
+                )}
+                {launchError && (
+                  <p role="alert" className="mt-3 rounded border border-copper/40 bg-surface px-3 py-2 text-xs text-copper">
+                    {launchError.message}
+                  </p>
+                )}
               </div>
             </div>
           ) : isHibernated || activeTabId === null ? (
@@ -607,11 +836,48 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                 role="status"
                 className="w-full max-w-md rounded-xl border border-line bg-raised p-6 text-center shadow-lg"
               >
-                <Chip tone="neutral" className="mb-3">Session hibernated</Chip>
-                <h1 className="text-base font-semibold text-ink">Waiting for host to resume</h1>
-                <p className="mt-2 text-sm text-ink-mid">
-                  This session is currently hibernated on {guestSession.hostLabel}. Keep this tab open or bookmark it — you will reconnect automatically as soon as the host resumes it.
-                </p>
+                {activeProject?.hostStatus === "offline" ? (
+                  <>
+                    <Chip tone="copper" className="mb-3">Host offline</Chip>
+                    <h1 className="text-base font-semibold text-ink">
+                      {activeProject.hostLabel} is offline
+                    </h1>
+                    <p className="mt-2 text-sm text-ink-mid">
+                      This session cannot be resumed until {activeProject.hostLabel} reconnects.
+                    </p>
+                  </>
+                ) : canResumeActiveTab && activeTabId ? (
+                  <>
+                    <Chip tone="signal" className="mb-3">Session hibernated</Chip>
+                    <h1 className="text-base font-semibold text-ink">Resume hibernated session</h1>
+                    <p className="mt-2 text-sm text-ink-mid">
+                      Wake this session on {activeProject?.hostLabel ?? guestSession.hostLabel}. Write and shell tool approvals remain with the host.
+                    </p>
+                    <div className="mt-4 flex justify-center">
+                      <Button
+                        size="sm"
+                        variant="solid"
+                        disabled={resumingTabId === activeTabId}
+                        onClick={() => void handleResumeSession(activeTabId)}
+                      >
+                        {resumingTabId === activeTabId ? "Resuming…" : "Resume session"}
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <Chip tone="neutral" className="mb-3">Session hibernated</Chip>
+                    <h1 className="text-base font-semibold text-ink">Waiting for host to resume</h1>
+                    <p className="mt-2 text-sm text-ink-mid">
+                      This session is currently hibernated on {activeProject?.hostLabel ?? guestSession.hostLabel}. Keep this tab open or bookmark it — you will reconnect automatically as soon as the host resumes it.
+                    </p>
+                  </>
+                )}
+                {launchError && (
+                  <p role="alert" className="mt-3 rounded border border-copper/40 bg-surface px-3 py-2 text-xs text-copper">
+                    {launchError.message}
+                  </p>
+                )}
               </div>
             </div>
           ) : (
@@ -621,14 +887,30 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                   {roleNotice}
                 </p>
               )}
+              {launchError && (
+                <div
+                  role="alert"
+                  className="absolute top-2 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded border border-copper/40 bg-raised px-3 py-1.5 text-xs text-copper shadow"
+                >
+                  <span>{launchError.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => setLaunchError(null)}
+                    className="text-ink-faint hover:text-ink"
+                    aria-label="Dismiss"
+                  >
+                    ×
+                  </button>
+                </div>
+              )}
               {unpinnedWriteTab && (
                 <p role="status" className="absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded border border-copper/40 bg-raised px-3 py-1 text-xs text-ink-mid">
                   View-only on this session — write-approval pinning is off on the host.
                 </p>
               )}
-              {effectiveRole === "participant" && pendingApproval && (
+              {(pendingApproval || activeSession?.awaitingHumanAnswer === true) && (
                 <p role="status" className="absolute top-10 left-1/2 z-20 -translate-x-1/2 rounded border border-line bg-raised px-3 py-1 text-xs text-ink-mid">
-                  Waiting on the host to approve a tool action.
+                  Waiting on {activeProject?.hostLabel ?? guestSession.hostLabel} to approve a tool action.
                 </p>
               )}
               <AndroidBackTab.Provider value={activeTabId}>

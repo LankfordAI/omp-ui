@@ -99,6 +99,8 @@ import type { RpcFrame } from "./rpc/codec";
 import type { BrowserPaneInputEvent, BrowserPaneNavigate } from "./browser-pane";
 import {
   isShareCapability,
+  MAX_SHARE_LAUNCH_CONCURRENT,
+  MAX_SHARE_LAUNCH_COST_USD,
   type ShareCapability,
   type ShareGrantsPatch,
   type ShareGroupCreateInput,
@@ -107,6 +109,7 @@ import {
   type SharePersonIssueInviteOptions,
   type SharePersonUpdateInput,
   type ShareProjectGrant,
+  type ShareProjectLaunchPolicy,
   type ShareRolePreset,
   type ShareSessionGrant,
   type ShareSessionRestriction,
@@ -2294,11 +2297,84 @@ export const guestUploadRequestCodec: ArgCodec<GuestUploadRequest> = {
   },
 };
 
+export const shareProjectLaunchPolicyCodec: ArgCodec<ShareProjectLaunchPolicy> = {
+  expected: "a ShareProjectLaunchPolicy object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a ShareProjectLaunchPolicy object");
+    exactKeys(value, ["model", "workspace", "maxCostUsd", "maxConcurrentSessions"], path);
+    let model: string | null = null;
+    if (value.model !== null && value.model !== undefined) {
+      if (typeof value.model !== "string") {
+        return fail(`${path}.model`, "string or null");
+      }
+      const trimmed = value.model.trim();
+      if (trimmed.length > 0) {
+        let hasControl = false;
+        for (let i = 0; i < trimmed.length; i++) {
+          const code = trimmed.charCodeAt(i);
+          if (code < 0x20 || code === 0x7f) {
+            hasControl = true;
+            break;
+          }
+        }
+        if (trimmed.length > 256 || hasControl || !trimmed.includes("/")) {
+          return fail(`${path}.model`, 'null or a valid "provider/id" model selector');
+        }
+        model = trimmed;
+      }
+    }
+    if (
+      value.workspace !== "inherit" &&
+      value.workspace !== "worktree" &&
+      value.workspace !== "checkout"
+    ) {
+      return fail(`${path}.workspace`, '"inherit" | "worktree" | "checkout"');
+    }
+    let maxCostUsd: number | null = null;
+    if (value.maxCostUsd !== null && value.maxCostUsd !== undefined) {
+      if (
+        typeof value.maxCostUsd !== "number" ||
+        !Number.isFinite(value.maxCostUsd) ||
+        value.maxCostUsd <= 0 ||
+        value.maxCostUsd > MAX_SHARE_LAUNCH_COST_USD
+      ) {
+        return fail(`${path}.maxCostUsd`, `null or a finite number in (0, ${MAX_SHARE_LAUNCH_COST_USD}]`);
+      }
+      maxCostUsd = value.maxCostUsd;
+    }
+    let maxConcurrentSessions: number | null = null;
+    if (value.maxConcurrentSessions !== null && value.maxConcurrentSessions !== undefined) {
+      if (
+        typeof value.maxConcurrentSessions !== "number" ||
+        !Number.isInteger(value.maxConcurrentSessions) ||
+        value.maxConcurrentSessions < 1 ||
+        value.maxConcurrentSessions > MAX_SHARE_LAUNCH_CONCURRENT
+      ) {
+        return fail(
+          `${path}.maxConcurrentSessions`,
+          `null or an integer in [1, ${MAX_SHARE_LAUNCH_CONCURRENT}]`,
+        );
+      }
+      maxConcurrentSessions = value.maxConcurrentSessions;
+    }
+    return {
+      model,
+      workspace: value.workspace,
+      maxCostUsd,
+      maxConcurrentSessions,
+    };
+  },
+};
+
 export const nativeShareCreateOptionsCodec: ArgCodec<NativeShareCreateOptions> = {
   expected: "a NativeShareCreateOptions object",
   decode(value, path) {
     if (!isObject(value)) return fail(path, "a NativeShareCreateOptions object");
-    exactKeys(value, ["label", "maxUses"], path);
+    exactKeys(
+      value,
+      ["label", "maxUses", "allowStartSession", "allowResumeSession", "launchPolicy"],
+      path,
+    );
     const out: NativeShareCreateOptions = {};
     if (value.label !== undefined) {
       const parsedLabel = parseShareLabel(value.label);
@@ -2313,6 +2389,24 @@ export const nativeShareCreateOptionsCodec: ArgCodec<NativeShareCreateOptions> =
         return fail(`${path}.maxUses`, "null or an integer between 1 and 1000");
       }
       out.maxUses = parsedMaxUses;
+    }
+    if (value.allowStartSession !== undefined) {
+      if (typeof value.allowStartSession !== "boolean") {
+        return fail(`${path}.allowStartSession`, "a boolean");
+      }
+      out.allowStartSession = value.allowStartSession;
+    }
+    if (value.allowResumeSession !== undefined) {
+      if (typeof value.allowResumeSession !== "boolean") {
+        return fail(`${path}.allowResumeSession`, "a boolean");
+      }
+      out.allowResumeSession = value.allowResumeSession;
+    }
+    if (value.launchPolicy !== undefined) {
+      out.launchPolicy = shareProjectLaunchPolicyCodec.decode(
+        value.launchPolicy,
+        `${path}.launchPolicy`,
+      );
     }
     return out;
   },
@@ -2334,7 +2428,11 @@ function decodeProjectGrants(value: unknown, path: string): ShareProjectGrant[] 
   return value.map((item, i) => {
     const p = `${path}[${i}]`;
     if (!isObject(item)) return fail(p, "a ShareProjectGrant object");
-    exactKeys(item, ["grantId", "projectCwd", "instanceId", "projectName", "capabilities"], p);
+    exactKeys(
+      item,
+      ["grantId", "projectCwd", "instanceId", "projectName", "capabilities", "launchPolicy"],
+      p,
+    );
     if (typeof item.grantId !== "string") return fail(`${p}.grantId`, "a string");
     if (typeof item.projectCwd !== "string" || item.projectCwd.length === 0) {
       return fail(`${p}.projectCwd`, "a non-empty string");
@@ -2351,6 +2449,14 @@ function decodeProjectGrants(value: unknown, path: string): ShareProjectGrant[] 
       instanceId: item.instanceId,
       ...(item.projectName !== undefined ? { projectName: item.projectName } : {}),
       capabilities: decodeCapabilities(item.capabilities, `${p}.capabilities`),
+      ...(item.launchPolicy !== undefined
+        ? {
+            launchPolicy: shareProjectLaunchPolicyCodec.decode(
+              item.launchPolicy,
+              `${p}.launchPolicy`,
+            ),
+          }
+        : {}),
     };
   });
 }

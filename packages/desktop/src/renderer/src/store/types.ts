@@ -26,6 +26,7 @@ import type {
 import type { FleetPullBranchOptions, FleetPullBranchResult, FleetSyncBaseMode } from "@omp-ui/core/fleet-git-sync";
 import type { FleetPairingInviteView } from "@omp-ui/core/fleet-peers";
 import type {
+  GuestSessionLaunchResult,
   NativeShareChatMessage,
   NativeShareCreateOptions,
   NativeShareCreateResult,
@@ -1540,6 +1541,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
     ttlMs: number,
     opts?: NativeShareCreateOptions,
   ): Promise<NativeShareCreateResult | null>;
+  startGuestSession(projectHandle: string): Promise<GuestSessionLaunchResult>;
+  resumeGuestSession(tabId: string): Promise<GuestSessionLaunchResult>;
   stopNativeProjectShare(projectCwd: string, instanceId: string | null): Promise<void>;
   revokeNativeShareLink(shareId: string, removeGuests: boolean): Promise<void>;
   setNativeShareGuestRole(guestId: string, role: NativeShareRole): Promise<void>;

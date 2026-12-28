@@ -1,5 +1,13 @@
 import { useId, useState } from "react";
 import {
+  DEFAULT_SHARE_PROJECT_LAUNCH_POLICY,
+  MAX_SHARE_LAUNCH_CONCURRENT,
+  MAX_SHARE_LAUNCH_COST_USD,
+  normalizeShareLaunchPolicy,
+  type ShareLaunchWorkspaceMode,
+  type ShareProjectLaunchPolicy,
+} from "@omp-ui/core/share-people";
+import {
   classifyShareOriginReachability,
   NATIVE_SHARE_LABEL_MAX,
   NATIVE_SHARE_MAX_USES_LIMIT,
@@ -117,6 +125,12 @@ export function NativeShareDialog(
   const [customUses, setCustomUses] = useState("5");
   const [usesError, setUsesError] = useState<string | null>(null);
   const [ttl, setTtl] = useState<TtlLabel>("4h");
+  const [allowStartSession, setAllowStartSession] = useState(false);
+  const [allowResumeSession, setAllowResumeSession] = useState(false);
+  const [launchWorkspace, setLaunchWorkspace] = useState<ShareLaunchWorkspaceMode>("inherit");
+  const [launchModel, setLaunchModel] = useState("");
+  const [launchMaxCost, setLaunchMaxCost] = useState("");
+  const [launchMaxConcurrent, setLaunchMaxConcurrent] = useState("");
   const [busy, setBusy] = useState(false);
   const [qrShareId, setQrShareId] = useState<string | null>(null);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
@@ -141,11 +155,48 @@ export function NativeShareDialog(
     setUsesError(null);
     setBusy(true);
     try {
+      let launchPolicy: ShareProjectLaunchPolicy | undefined;
+      if (target.kind === "project" && (allowStartSession || allowResumeSession)) {
+        const trimmedModel = launchModel.trim();
+        if (trimmedModel.length > 0 && !trimmedModel.includes("/")) {
+          setUsesError('Model selector must use "provider/id" format (or leave blank to inherit).');
+          return;
+        }
+        const parsedCost = launchMaxCost.trim() ? Number.parseFloat(launchMaxCost.trim()) : null;
+        if (
+          parsedCost !== null &&
+          (!Number.isFinite(parsedCost) || parsedCost <= 0 || parsedCost > MAX_SHARE_LAUNCH_COST_USD)
+        ) {
+          setUsesError(`Spend cap must be between $0.01 and $${MAX_SHARE_LAUNCH_COST_USD}.`);
+          return;
+        }
+        const parsedConcurrent = launchMaxConcurrent.trim()
+          ? Number.parseInt(launchMaxConcurrent.trim(), 10)
+          : null;
+        if (
+          parsedConcurrent !== null &&
+          (!Number.isInteger(parsedConcurrent) ||
+            parsedConcurrent < 1 ||
+            parsedConcurrent > MAX_SHARE_LAUNCH_CONCURRENT)
+        ) {
+          setUsesError(`Max concurrent sessions must be between 1 and ${MAX_SHARE_LAUNCH_CONCURRENT}.`);
+          return;
+        }
+        launchPolicy = normalizeShareLaunchPolicy({
+          model: trimmedModel || null,
+          workspace: launchWorkspace,
+          maxCostUsd: parsedCost,
+          maxConcurrentSessions: parsedConcurrent,
+        });
+      }
       const created =
         target.kind === "project"
           ? await createNativeProjectShare(target.projectCwd, target.instanceId, role, ttlEntry.ms, {
               label: label.trim() || undefined,
               maxUses,
+              ...(allowStartSession ? { allowStartSession: true } : {}),
+              ...(allowResumeSession ? { allowResumeSession: true } : {}),
+              ...(launchPolicy ? { launchPolicy } : {}),
             })
           : await createNativeShare(tabId, role, ttlEntry.ms, {
               label: label.trim() || undefined,
@@ -153,6 +204,12 @@ export function NativeShareDialog(
             });
       if (created !== null) {
         setLabel("");
+        setAllowStartSession(false);
+        setAllowResumeSession(false);
+        setLaunchWorkspace(DEFAULT_SHARE_PROJECT_LAUNCH_POLICY.workspace);
+        setLaunchModel("");
+        setLaunchMaxCost("");
+        setLaunchMaxConcurrent("");
         setShowCreate(false);
         setQrShareId(null);
       }
@@ -336,6 +393,8 @@ export function NativeShareDialog(
                             <Chip tone={link.role === "participant" ? "signal" : "copper"}>
                               {link.role === "participant" ? "Collaborate" : "View-only"}
                             </Chip>
+                            {link.allowStartSession && <Chip tone="neutral">Start</Chip>}
+                            {link.allowResumeSession && <Chip tone="neutral">Resume</Chip>}
                           </div>
                           <span className="shrink-0 text-ink-faint">
                             {usesText} · expires {new Date(link.expiresAtMs).toLocaleString()}
@@ -474,6 +533,90 @@ export function NativeShareDialog(
                       : "Guests watch the transcript and browser pane; they cannot send prompts."}
                   </p>
                 </div>
+
+                {target.kind === "project" && (
+                  <div className="flex flex-col gap-2 rounded border border-line bg-surface/60 p-2.5">
+                    <Label>Session lifecycle (off by default)</Label>
+                    <div className="flex flex-wrap gap-4 text-xs text-ink">
+                      <label className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={allowStartSession}
+                          onChange={(e) => setAllowStartSession(e.target.checked)}
+                        />
+                        Allow starting sessions
+                      </label>
+                      <label className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          checked={allowResumeSession}
+                          onChange={(e) => setAllowResumeSession(e.target.checked)}
+                        />
+                        Allow resuming hibernated sessions
+                      </label>
+                    </div>
+                    {(allowStartSession || allowResumeSession) && (
+                      <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                        <label className="flex flex-col gap-0.5 text-ink-mid">
+                          <span>Workspace</span>
+                          <select
+                            aria-label="Launch workspace policy"
+                            value={launchWorkspace}
+                            onChange={(e) =>
+                              setLaunchWorkspace(e.target.value as ShareLaunchWorkspaceMode)
+                            }
+                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                          >
+                            <option value="inherit">Inherit project policy</option>
+                            <option value="worktree">Isolated worktree</option>
+                            <option value="checkout">Project checkout</option>
+                          </select>
+                        </label>
+                        <label className="flex flex-col gap-0.5 text-ink-mid">
+                          <span>Model (optional)</span>
+                          <input
+                            type="text"
+                            aria-label="Launch model selector"
+                            placeholder="Inherit project default"
+                            value={launchModel}
+                            onChange={(e) => setLaunchModel(e.target.value)}
+                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5 text-ink-mid">
+                          <span>Spend cap ($)</span>
+                          <input
+                            type="number"
+                            aria-label="Launch spend cap"
+                            min={0.01}
+                            max={1000}
+                            step="0.5"
+                            placeholder="Inherit"
+                            value={launchMaxCost}
+                            onChange={(e) => setLaunchMaxCost(e.target.value)}
+                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5 text-ink-mid">
+                          <span>Max concurrent</span>
+                          <input
+                            type="number"
+                            aria-label="Launch max concurrent sessions"
+                            min={1}
+                            max={32}
+                            placeholder="Default (4)"
+                            value={launchMaxConcurrent}
+                            onChange={(e) => setLaunchMaxConcurrent(e.target.value)}
+                            className="rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
+                          />
+                        </label>
+                      </div>
+                    )}
+                    <p className="text-[11px] text-ink-faint">
+                      Write and shell tool approvals always remain with you on the host.
+                    </p>
+                  </div>
+                )}
 
                 <div className="flex flex-col gap-1">
                   <Label>Uses</Label>

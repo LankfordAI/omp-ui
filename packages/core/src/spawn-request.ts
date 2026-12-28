@@ -1,13 +1,19 @@
 import type {
+  ApprovalMode,
   PlanImplementationSource,
   SessionCapabilityOverrides,
   SessionExperiment,
   SessionMode,
   SessionWorktree,
+  SharedLaunchActor,
+  SharedLaunchSpawnSpec,
+  SharedResumeSpawnSpec,
   SpawnRequest,
   SpawnWorktree,
   SessionPlanReviewMembership,
 } from "./types";
+import { parseGuestDisplayName } from "./native-share";
+import { MAX_SHARE_LAUNCH_COST_USD } from "./share-people";
 import { LOCAL_MACHINE_KEY, parseFleetSpawnSpec, validateFleetModel, type FleetSpawnSpec } from "./fleet";
 import { CARRYOVER_CONTEXT_CHAR_MAX } from "./carryover-context";
 import { parseSwarmSpawnSpec, type SwarmSpawnSpec } from "./swarm";
@@ -222,6 +228,7 @@ const NEW_KEYS = [
   "ephemeralWorkspace",
   "preferredModel",
   "ephemeralProviderEnv",
+  "sharedLaunch",
 ] as const;
 
 const CHAT_KEYS = ["origin", "chat", "mode", "advisor", "advisorModel", "cols", "rows", "private", "askSource"] as const;
@@ -237,7 +244,87 @@ const RESUME_KEYS = [
   "model",
   "planMode",
   "carryoverContext",
+  "sharedResume",
 ] as const;
+
+const NON_YOLO_APPROVAL_MODES: Readonly<Record<string, true>> = {
+  write: true,
+  "always-ask": true,
+  "always-ask-cached": true,
+};
+
+function parseSharedLaunchActorSpec(raw: unknown, label: string): SharedLaunchActor {
+  const obj = objectValue(raw, label);
+  rejectUnknownKeys(obj, ["name", "principalKind", "principalId", "at"], label);
+  const name = parseGuestDisplayName(obj.name);
+  if (!name) throw new Error(`${label}.name must be a valid collaborator display name`);
+  if (obj.principalKind !== "guest" && obj.principalKind !== "member") {
+    throw new Error(`${label}.principalKind must be "guest" or "member"`);
+  }
+  const principalId = requiredString(obj, "principalId", label);
+  if (principalId.length === 0 || principalId.length > 128) {
+    throw new Error(`${label}.principalId must be 1..128 characters`);
+  }
+  const at = requiredString(obj, "at", label);
+  if (Number.isNaN(Date.parse(at))) {
+    throw new Error(`${label}.at must be a valid ISO timestamp`);
+  }
+  return { name, principalKind: obj.principalKind, principalId, at };
+}
+
+function parseOptionalSpendCap(raw: unknown, label: string): number | null {
+  if (raw === null) return null;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0 || raw > MAX_SHARE_LAUNCH_COST_USD) {
+    throw new Error(`${label} must be null or a finite number in (0, ${MAX_SHARE_LAUNCH_COST_USD}]`);
+  }
+  return raw;
+}
+
+function parseSharedLaunchSpec(raw: unknown): SharedLaunchSpawnSpec {
+  const obj = objectValue(raw, "spawn request.sharedLaunch");
+  rejectUnknownKeys(
+    obj,
+    ["startedBy", "approvalMode", "maxCostUsd", "warnCostUsd"],
+    "spawn request.sharedLaunch",
+  );
+  const startedBy = parseSharedLaunchActorSpec(obj.startedBy, "spawn request.sharedLaunch.startedBy");
+  if (typeof obj.approvalMode !== "string" || !NON_YOLO_APPROVAL_MODES[obj.approvalMode]) {
+    throw new Error(
+      'spawn request.sharedLaunch.approvalMode must be "write", "always-ask", or "always-ask-cached"',
+    );
+  }
+  const maxCostUsd = parseOptionalSpendCap(obj.maxCostUsd, "spawn request.sharedLaunch.maxCostUsd");
+  const warnCostUsd = parseOptionalSpendCap(obj.warnCostUsd, "spawn request.sharedLaunch.warnCostUsd");
+  return {
+    startedBy,
+    approvalMode: obj.approvalMode as Exclude<ApprovalMode, "yolo">,
+    maxCostUsd,
+    warnCostUsd,
+  };
+}
+
+function parseSharedResumeSpec(raw: unknown): SharedResumeSpawnSpec {
+  const obj = objectValue(raw, "spawn request.sharedResume");
+  rejectUnknownKeys(
+    obj,
+    ["resumedBy", "approvalFloor", "maxCostUsd", "warnCostUsd"],
+    "spawn request.sharedResume",
+  );
+  const resumedBy = parseSharedLaunchActorSpec(obj.resumedBy, "spawn request.sharedResume.resumedBy");
+  if (typeof obj.approvalFloor !== "string" || !NON_YOLO_APPROVAL_MODES[obj.approvalFloor]) {
+    throw new Error(
+      'spawn request.sharedResume.approvalFloor must be "write", "always-ask", or "always-ask-cached"',
+    );
+  }
+  const maxCostUsd = parseOptionalSpendCap(obj.maxCostUsd, "spawn request.sharedResume.maxCostUsd");
+  const warnCostUsd = parseOptionalSpendCap(obj.warnCostUsd, "spawn request.sharedResume.warnCostUsd");
+  return {
+    resumedBy,
+    approvalFloor: obj.approvalFloor as Exclude<ApprovalMode, "yolo">,
+    maxCostUsd,
+    warnCostUsd,
+  };
+}
 
 /** Parse and structurally validate a spawn request received from either wire transport. */
 export function parseSpawnRequest(raw: unknown): SpawnRequest {
@@ -266,6 +353,13 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     if (carryoverContext !== undefined && carryoverContext.length > CARRYOVER_CONTEXT_CHAR_MAX) {
       throw new Error(`spawn request.carryoverContext exceeds ${CARRYOVER_CONTEXT_CHAR_MAX} characters`);
     }
+    let sharedResume: SharedResumeSpawnSpec | undefined;
+    if (hasOwn(value, "sharedResume")) {
+      if (mode === "pty") {
+        throw new Error("spawn request.sharedResume is not valid for pty mode");
+      }
+      sharedResume = parseSharedResumeSpec(value.sharedResume);
+    }
     const common = {
       origin: "resume" as const,
       resumeTabId: requiredString(value, "resumeTabId"),
@@ -281,6 +375,7 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
       ...common,
       ...(mode === undefined ? {} : { mode }),
       ...(planMode === undefined ? {} : { planMode }),
+      ...(sharedResume === undefined ? {} : { sharedResume }),
     };
   }
 
@@ -393,6 +488,24 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
       }
     }
   }
+  let sharedLaunch: SharedLaunchSpawnSpec | undefined;
+  if (hasOwn(value, "sharedLaunch")) {
+    if (mode !== "rpc-ui") {
+      throw new Error("spawn request.sharedLaunch requires rpc-ui");
+    }
+    if (priv === true) {
+      throw new Error("spawn request.sharedLaunch cannot be combined with private");
+    }
+    if (fleet !== undefined) throw new Error("spawn request.sharedLaunch cannot carry fleet");
+    if (swarm !== undefined) throw new Error("spawn request.sharedLaunch cannot carry swarm");
+    if (planReview !== undefined) {
+      throw new Error("spawn request.sharedLaunch cannot carry planReview");
+    }
+    if (hasOwn(value, "experiment") && value.experiment !== null) {
+      throw new Error("spawn request.sharedLaunch cannot carry experiment");
+    }
+    sharedLaunch = parseSharedLaunchSpec(value.sharedLaunch);
+  }
   let preferredModel: string | undefined;
   if (hasOwn(value, "preferredModel")) {
     if (mode !== "rpc-ui") {
@@ -454,6 +567,7 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
         ...(ephemeralWorkspace === undefined ? {} : { ephemeralWorkspace }),
         ...(preferredModel === undefined ? {} : { preferredModel }),
         ...(ephemeralProviderEnv === undefined ? {} : { ephemeralProviderEnv }),
+        ...(sharedLaunch === undefined ? {} : { sharedLaunch }),
       };
 }
 
