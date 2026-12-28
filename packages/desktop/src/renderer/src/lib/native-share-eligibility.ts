@@ -7,7 +7,7 @@ export type NativeShareEligibility =
   | { kind: "ineligible" };
 
 /**
- * Single renderer gate for the experimental native Share live surface.
+ * Single renderer gate for the experimental native Multiplayer surface.
  * Mirrors NativeShareManager's eligibility checks; the manager enforces them
  * again before creating or redeeming a share.
  */
@@ -41,7 +41,7 @@ export function nativeShareUnavailableReason(reason: NativeShareEligibility): st
     return "Enable Remote access in Settings to share this native session with coworkers in a browser.";
   }
   if (reason.kind === "ineligible") {
-    return "Live sharing needs a non-private, non-chat native session on this computer or a joined Fleet host.";
+    return "Multiplayer needs a non-private, non-chat native session on this computer or a joined Fleet host.";
   }
   return null;
 }

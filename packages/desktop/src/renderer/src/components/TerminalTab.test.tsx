@@ -409,21 +409,23 @@ describe("TerminalTab find (issue #270)", () => {
   });
 });
 
-describe("TerminalTab share-live entry (issue #686)", () => {
+describe("TerminalTab Multiplayer entry (issue #686)", () => {
   const mount = (): void => {
     const host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
     act(() => root!.render(<TerminalTab tabId={TAB} active />));
   };
-  const shareButton = (): HTMLButtonElement | undefined =>
+  const cornerButton = (): HTMLButtonElement | undefined =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")]
-      .find((b) => b.textContent?.trim() === "Share live");
+      .find((b) => b.getAttribute("data-tip") === "Start Multiplayer from this terminal session");
 
-  it("shows a share-live button on a live terminal and opens the dialog", () => {
+  it("shows a Multiplayer button on a live terminal and opens the dialog", () => {
     mount();
-    const button = shareButton();
+    const button = [...document.body.querySelectorAll<HTMLButtonElement>("button")]
+      .find((b) => b.textContent?.trim() === "Multiplayer");
     expect(button).toBeDefined();
+    expect(button!.getAttribute("data-tip")).toBe("Start Multiplayer from this terminal session");
     act(() => button!.click());
     expect(mocks.store.openShareLive).toHaveBeenCalledWith(TAB);
   });
@@ -442,13 +444,13 @@ describe("TerminalTab share-live entry (issue #686)", () => {
       },
     };
     mount();
-    expect(document.body.textContent).toContain("live");
-    expect(shareButton()).toBeUndefined();
+    expect(document.body.querySelector('[data-tip="Multiplayer — full access"]')).not.toBeNull();
+    expect(cornerButton()).toBeUndefined();
   });
 
   it("shows no share entry while the process has exited", () => {
     mocks.store.exited = { [TAB]: 1 };
     mount();
-    expect(shareButton()).toBeUndefined();
+    expect(cornerButton()).toBeUndefined();
   });
 });

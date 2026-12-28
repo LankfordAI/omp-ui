@@ -1374,7 +1374,7 @@ export interface FleetSlice {
 }
 
 /**
- * One tab's live-share posture (issue #686): `off` = no host this tab (omp
+ * One tab's Multiplayer posture (issue #686): `off` = no host this tab (omp
  * exposes none or `/collab stop` ran), `sharing` carries the registry row's
  * state. Native tabs cannot host at all — omp's command lives in the TUI —
  * a fact the dialog reads from tab mode, not from this map.
@@ -1428,7 +1428,7 @@ export interface PromptAttachments {
   references?: SessionReference[];
   artifactReferences?: ArtifactReference[];
   refreshes?: ArtifactRefreshEntry[];
-  /** Opaque session-scoped uploadIds submitted by a Native Live Share participant guest. */
+  /** Opaque session-scoped uploadIds submitted by a Native Multiplayer participant guest. */
   guestAttachmentIds?: string[];
 }
 
@@ -1497,9 +1497,9 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   applyHandoffProgress(progress: SessionHandoffProgress): void;
   /** Moves one session to another joined fleet host (issue #1858). */
   continueOnHost(req: ContinueOnHostRequest): Promise<void>;
-  /** Per-tab live-share state (issue #686); absent = off. */
+  /** Per-tab Multiplayer state (issue #686); absent = off. */
   collab: Record<string, CollabTabView>;
-  /** The tab whose Share-live dialog is open (issue #686); null = closed. */
+  /** The tab whose Multiplayer dialog is open (issue #686); null = closed. */
   shareLiveTab: string | null;
   nativeShares: NativeShareTabSummary[];
   nativeProjectShares: NativeShareProjectSummary[];
@@ -1542,11 +1542,11 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   bumpGuestDiffRevision(tabId: string): void;
   applyRestoredDrafts(tabId: string, drafts: NativeShareRestoredDrafts): void;
   markGuestRevoked(reason: string): void;
-  /** The tab/access a first live share (issue #686) awaits privacy
+  /** The tab/access a first Multiplayer share (issue #686) awaits privacy
    *  confirmation for; null = closed. */
   shareLiveConfirmTab: { tabId: string; access: CollabAccess } | null;
   openShareLive(tabId: string): void;
-  /** Records the privacy flag and starts the pending live share. */
+  /** Records the privacy flag and starts the pending Multiplayer share. */
   confirmShareLivePrivacy(): void;
   cancelShareLivePrivacy(): void;
   closeShareLive(): void;

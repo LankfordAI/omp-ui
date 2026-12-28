@@ -4227,7 +4227,7 @@ export class SessionManager {
     return { status: "settled" };
   }
 
-  /** Optional outbound frame transformer/observer registered by MainBackend (e.g. Native Live Share). */
+  /** Optional outbound frame transformer/observer registered by MainBackend (e.g. Native Multiplayer). */
   private outboundRpcTransform: ((tabId: string, frame: RpcFrame) => RpcFrame) | null = null;
   private readonly internalRpcWaiters = new Map<string, (frame: RpcFrame) => void>();
 

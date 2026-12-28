@@ -159,7 +159,7 @@ export function sharePage(
 <div class="card">
   <span class="badge">${badge}</span>
   <h1>${title}</h1>
-  <p class="sub">Shared live by ${host}</p>${hostNotice}
+  <p class="sub">Shared by ${host} in Multiplayer</p>${hostNotice}
   <form id="join">
     <label for="name">Your display name</label>
     <input id="name" name="displayName" type="text" maxlength="48" required autofocus autocomplete="nickname" placeholder="Alex">

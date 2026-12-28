@@ -185,7 +185,9 @@ export function NativeShareDialog(
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 id={titleId} className="text-base font-semibold text-ink">
-              {isProject ? `Share project live${targetMeta.projectName ? ` — ${targetMeta.projectName}` : ""}` : "Share live session"}
+              {isProject
+                ? `Multiplayer — ${targetMeta.projectName ?? "project"}`
+                : "Multiplayer"}
             </h2>
             {targetMeta.remoteNickname !== null && (
               <Chip tone="copper">Hosted on {targetMeta.remoteNickname}</Chip>

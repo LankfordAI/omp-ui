@@ -1,5 +1,5 @@
 /**
- * Session-scoped guest upload storage for Native Live Share (#1919).
+ * Session-scoped guest upload storage for Native Multiplayer (#1919).
  *
  * Node-only (zero Electron imports, ADR-0002). Writes validated guest images
  * and documents into a per-tab temp directory (`0o700`) with UUID filenames

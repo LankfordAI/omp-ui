@@ -36,7 +36,7 @@ export interface RemoteSettings {
   tlsMode?: RemoteTlsMode;
   /** Whether mDNS LAN advertisement is enabled when bound to LAN; defaults to false. */
   advertiseLan?: boolean;
-  /** Optional HTTPS/HTTP base URL for Live Share invite links; "" = unset. */
+  /** Optional HTTPS/HTTP base URL for Multiplayer invite links; "" = unset. */
   publicOrigin?: string;
 }
 

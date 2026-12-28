@@ -3,7 +3,7 @@ import { useStore } from "../store";
 import { Button, Modal } from "./ui";
 
 /**
- * The first live-share privacy dialog (issue #686): what omp's /collab
+ * The first Multiplayer privacy dialog (issue #686): what omp's /collab
  * guarantees while a room is open. One confirm per install, sharing the
  * flag with the snapshot /share dialog (#679) — the facts differ, the
  * contract (omp publishes, a link is secret material) does not.
@@ -17,9 +17,9 @@ export function ShareLiveConfirmDialog() {
     <Modal onClose={cancel} labelledBy={titleId} width="w-[32rem]" role="alertdialog">
       <div className="border-b border-line px-5 pb-4 pt-5">
         <h2 id={titleId} className="font-display text-xl font-semibold tracking-tight text-ink">
-          Share this session live?
+          Start Multiplayer for this session?
         </h2>
-        <p className="mt-0.5 text-xs text-ink-dim">omp opens a live Collab room. Before the first share:</p>
+        <p className="mt-0.5 text-xs text-ink-dim">Multiplayer opens a live Collab room. Before the first share:</p>
       </div>
       <ul className="space-y-2.5 px-5 py-4 text-xs leading-relaxed text-ink-mid">
         <li className="flex gap-2">

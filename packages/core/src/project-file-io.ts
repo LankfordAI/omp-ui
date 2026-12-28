@@ -25,7 +25,7 @@ export interface ProjectFileIoOptions {
   /**
    * Confine strictly to `projectCwd` (never widen to an enclosing parent git repo root),
    * force `allowOutside = false`, and return `"outside"` uniformly for any external
-   * absolute path to avoid existence oracles. Used for guest Native Live Share reads.
+   * absolute path to avoid existence oracles. Used for guest Native Multiplayer reads.
    */
   strictRoot?: boolean;
 }

@@ -52,7 +52,7 @@ import type {
   UiStore,
 } from "../types";
 
-/** True when this renderer is attached to a live-shared session as a guest. */
+/** True when this renderer is attached to a Multiplayer session as a guest. */
 export function isGuestSession(state: BackendState | null | undefined): boolean {
   return state?.guestSession !== null && state?.guestSession !== undefined;
 }

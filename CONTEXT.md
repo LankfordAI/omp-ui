@@ -565,7 +565,7 @@ over-budget goal) always sit in the row, first; once two or more steady chips
 show, they fold behind one **Active chip**. The title menu
 holds rename and retitle, the View toggles (console, browser pane, device pane), Session
 actions (branch, session tree, new session, compact now), Share actions
-(export HTML, encrypted snapshot, redacted copy, share live), Capabilities, queue modes and
+(export HTML, encrypted snapshot, redacted copy, Multiplayer), Capabilities, queue modes and
 retry, and refresh. The gauge chip shows context fill and whole-session spend;
 its popover holds the context meter, compact now, the auto-compact switch, the
 spend breakdown, quota windows, the advisor readout and roster, and extension
@@ -694,7 +694,7 @@ omp-ui's native control shows the truth and switches the setting; terminal
 tabs stay on omp's own `/fast`.
 _Avoid_: turbo, priority mode as a UI label — `fast` is the wire word
 
-**Share live**:
+**Multiplayer**:
 Exposing one running **terminal session** to teammates as a live **Collab
 room** through omp's `/collab`. omp hosts the room from inside the session's
 TUI; omp-ui opens it, reads its state from omp's local registry, and closes it.
@@ -702,7 +702,7 @@ Terminal tabs only: the command lives in the TUI, and the RPC protocol exposes
 no collab surface, so a native session's dialog reads as unavailable. It is
 distinct from the HUD title menu's **Publish encrypted snapshot** item, which uploads an encrypted static
 snapshot, and from **remote access**, which reaches whole-instance omp-ui users.
-_Avoid_: live share (as a noun), collab (as a verb), mirror, broadcast
+_Avoid_: live share, live sharing (as feature names), collab (as a verb), mirror, broadcast
 
 **Collab room**:
 The live room omp hosts for one session's current **generation**, reached from

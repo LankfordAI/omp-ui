@@ -316,7 +316,7 @@ export interface RegistrySettings {
   remoteTlsMode: RemoteTlsMode;
   /** Advertise on LAN over mDNS when remoteEnabled && remoteBind === "lan". */
   remoteAdvertiseLan: boolean;
-  /** Optional HTTPS/HTTP base URL for Live Share invite links; "" = unset. */
+  /** Optional HTTPS/HTTP base URL for Multiplayer invite links; "" = unset. */
   remotePublicOrigin: string;
   /** Bearer token; "" until first minted. */
   remoteToken: string;

@@ -2,10 +2,10 @@ import { useStore } from "../store";
 import { Button } from "./ui";
 
 /**
- * The terminal tab's live-share chip (issue #686): shows while this tab
+ * The terminal tab's Multiplayer chip (issue #686): shows while this tab
  * hosts a Collab room (or a guest is waiting on the host's TUI), and opens
- * the Share-live dialog. Off-state tabs render nothing — TerminalTab's
- * share-live button carries that corner until a room hosts, and this chip
+ * the Multiplayer dialog. Off-state tabs render nothing — TerminalTab's
+ * Multiplayer button carries that corner until a room hosts, and this chip
  * takes over the same slot.
  */
 export function CollabChip({ tabId }: { tabId: string }) {
@@ -21,15 +21,15 @@ export function CollabChip({ tabId }: { tabId: string }) {
       title={
         state.inputRequired
           ? state.inputKind === "approval"
-            ? "Sharing live — host waiting on an approval prompt (answer it in the terminal)"
+            ? "Multiplayer — host waiting on an approval prompt (answer it in the terminal)"
             : state.inputKind === "ask"
-              ? "Sharing live — host waiting for a typed answer"
+              ? "Multiplayer — host waiting for a typed answer"
               : state.inputKind === "dialog"
-                ? "Sharing live — a dialog is open in the host"
+                ? "Multiplayer — a dialog is open in the host"
                 : "A guest is waiting for input in this terminal"
           : state.status === "full"
-            ? "Sharing live — full access"
-            : "Sharing live — view-only"
+            ? "Multiplayer — full access"
+            : "Multiplayer — view-only"
       }
       onClick={() => open(tabId)}
     >
@@ -40,7 +40,7 @@ export function CollabChip({ tabId }: { tabId: string }) {
           (state.inputRequired ? "bg-copper" : state.relayConnected ? "bg-signal" : "bg-rose")
         }
       />
-      live
+      Multiplayer
       {state.participants > 0 && (
         <span className="font-mono tabular-nums">{state.participants}</span>
       )}

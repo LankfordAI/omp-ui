@@ -1896,7 +1896,7 @@ export interface RemoteState {
   tlsFingerprint?: string | null;
   /** Whether mDNS LAN advertisement is enabled when bound to LAN. */
   advertiseLan?: boolean;
-  /** Optional owner-configured HTTPS/HTTP base origin used for Live Share invite links. */
+  /** Optional owner-configured HTTPS/HTTP base origin used for Multiplayer invite links. */
   publicOrigin?: string | null;
   /** The bearer token in the clear — fallback credential; settings page reveals, copies, QRs it. */
   token: string;

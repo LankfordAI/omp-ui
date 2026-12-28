@@ -499,7 +499,7 @@ describe("SessionHud title menu (issue #941)", () => {
       "Settle",
       "Export HTML",
       "Publish encrypted snapshot",
-      "Share live",
+      "Multiplayer",
       "Write redacted copy",
       "Capabilities",
       "Queue modes & retry…",
@@ -539,7 +539,7 @@ describe("SessionHud title menu (issue #941)", () => {
     expect(exportHtml).toHaveBeenCalledWith(TAB);
   });
 
-  it("describes native Share live when the experimental flag and Remote access are on", () => {
+  it("describes native Multiplayer when the experimental flag and Remote access are on", () => {
     const host = render();
     useStore.setState({
       state: { ...state, nativeSharingEnabled: true },
@@ -552,17 +552,17 @@ describe("SessionHud title menu (issue #941)", () => {
       },
     });
     openTitleMenu(host);
-    const row = menuItem("Share live")!;
+    const row = menuItem("Multiplayer")!;
     expect(row.getAttribute("data-tip") ?? row.getAttribute("aria-label") ?? row.getAttribute("title") ?? "").toContain("Share this native session with coworkers in any browser");
     act(() => row.click());
     expect(useStore.getState().shareLiveTab).toBe(TAB);
   });
 
-  it("offers Share live in the Share group, opening the share-live dialog", () => {
+  it("offers Multiplayer in the Share group, opening the Multiplayer dialog", () => {
     useStore.setState({ shareLiveTab: null });
     const host = render();
     openTitleMenu(host);
-    const row = menuItem("Share live")!;
+    const row = menuItem("Multiplayer")!;
     expect(row).toBeDefined();
     expect(row.disabled).toBe(false);
     act(() => row.click());

@@ -3649,7 +3649,7 @@ describe("lineage leaf identity adoption (#1806)", () => {
     expect(hooks.observeSource).not.toHaveBeenCalled();
     expect(hooks.noteSessionId).not.toHaveBeenCalled();
 
-    // Live Share Collaborate calls setSessionApprovalMode("write") -> relaunch.
+    // Multiplayer Collaborate calls setSessionApprovalMode("write") -> relaunch.
     rpc.kill.mockImplementation(() => rpc.exit(0));
     await expect(manager.setSessionApprovalMode(TAB, "write")).resolves.toBeUndefined();
     expect(RpcClientMock.mock.calls.length).toBe(callsBefore + 1);

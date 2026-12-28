@@ -1,4 +1,4 @@
-// Live session sharing for terminal tabs (issue #686). omp's `/collab` hosts
+// Multiplayer for terminal tabs (issue #686). omp's `/collab` hosts
 // a room from inside the TUI; the main process watches omp's own local
 // registry and mirrors per-tab state here. The renderer never sees a room
 // key: links are opaque URLs fetched on demand and held only while the
@@ -52,7 +52,7 @@ export function createCollabSlice(set: SetState, get: GetState): CollabSlice {
     },
 
     async startCollab(tabId, access) {
-      // First live share per install rides the privacy dialog — same flag as
+      // First Multiplayer session per install rides the privacy dialog — same flag as
       // the snapshot /share (#679): the trust facts differ, the contract
       // (omp publishes, the link is secret material) does not.
       if (!hasSeenSharePrivacy()) {

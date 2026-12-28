@@ -6070,7 +6070,7 @@ export class MainBackend {
   }
 
   readonly #remoteRpcWaiters = new Map<string, (frame: RpcFrame) => void>();
-  /** Per-broadcast O(1) index of remote Fleet sessions for Native Live Share lookups. */
+  /** Per-broadcast O(1) index of remote Fleet sessions for Native Multiplayer lookups. */
   #remoteShareSessionIndex: Map<
     string,
     {
@@ -6262,7 +6262,7 @@ export class MainBackend {
   }
 
   /**
-   * Observes/transforms outbound `rpc:frame`s for Native Live Share:
+   * Observes/transforms outbound `rpc:frame`s for Native Multiplayer:
    * - Reconciles `queue_update` and `get_state` queuedMessages into `NativeShareQueueLedger`.
    * - Partitions `abort_and_restore_queue` responses by sender, unicasting guest drafts via
    *   `sendToGuest` and returning only host-owned drafts on the host frame.

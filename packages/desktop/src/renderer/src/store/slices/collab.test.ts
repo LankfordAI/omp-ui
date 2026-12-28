@@ -1,4 +1,4 @@
-// The live-share slice (issue #686): the privacy gate, the optimistic chip a
+// The Multiplayer slice (issue #686): the privacy gate, the optimistic chip a
 // share leaves behind, the registry mirror's shape, and the per-tab teardown
 // that retires a dead process's share state.
 import { describe, expect, it } from "vitest";
@@ -22,7 +22,7 @@ function setup(): void {
 }
 
 describe("collab slice", () => {
-  it("gates a first live share on the privacy dialog and starts on confirm", async () => {
+  it("gates a first Multiplayer share on the privacy dialog and starts on confirm", async () => {
     setup();
     const started = h.useStore.getState().startCollab(h.TAB, "full");
     await started;

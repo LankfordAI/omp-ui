@@ -85,7 +85,7 @@ function randomSecret(prefix: string): string {
 export type NativeShareSessionStatus = "live-eligible" | "dormant-eligible" | "ineligible";
 
 /**
- * Classifies an `OwnedSessionRecord` + optional live entry kind for Native Live Share.
+ * Classifies an `OwnedSessionRecord` + optional live entry kind for Native Multiplayer.
  * Uses loose null checks on optional fields (`movedTo`, `settledAtMs`) because freshly
  * spawned sessions omit `movedTo` (`undefined`) until `Registry.load()` normalizes it.
  */
@@ -765,7 +765,7 @@ export class NativeShareManager {
       if (!this.enabled()) throw new Error("Enable native sharing and Remote access first.");
       const proj = this.#isProjectEligible(projectCwd, instanceId);
       if (proj === null) {
-        throw new Error("Project is not available for live sharing.");
+        throw new Error("Project is not available for Multiplayer.");
       }
       const label = parseShareLabel(opts?.label);
       if (label === null) {
@@ -900,7 +900,7 @@ export class NativeShareManager {
     if (initial.scopeKind === "project") {
       const proj = this.#isProjectEligible(initial.projectCwd, initial.instanceId);
       if (proj === null) {
-        throw new Error("Project is no longer available for live sharing.");
+        throw new Error("Project is no longer available for Multiplayer.");
       }
       if (nextRole === "participant") {
         for (const tabId of proj.liveEligibleTabIds) {

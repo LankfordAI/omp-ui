@@ -1,6 +1,6 @@
-# Live session sharing (Collab)
+# Multiplayer
 
-Share live hands one running **terminal session** to teammates as a live
+Multiplayer hands one running **terminal session** to teammates as a live
 **Collab room**: they watch the session as it runs from a link, and — with a
 control link — steer it: prompt, interrupt, and answer its approval prompts.
 OMP hosts the room; omp-ui opens it, shows the links, and keeps the tab's
@@ -21,19 +21,19 @@ This is different from omp-ui's own [remote access](remote-access.md) and
 omp-ui app with its credentials and grant whole-instance access. Collab grants
 one person one session, needs no omp-ui account on their side, and works for
 anyone who can open a link. It is also different from the HUD's **share**
-control, which uploads an encrypted static snapshot; live sharing is the running
+control, which uploads an encrypted static snapshot; Multiplayer is the running
 session.
 
 ## Share a terminal session
 
-Live sharing works on terminal tabs only. omp's `/collab` lives in the TUI;
+Multiplayer works on terminal tabs only. omp's `/collab` lives in the TUI;
 native transcript sessions do not expose it over the RPC protocol, and the
-native title menu's **Share live** row opens that explanation rather than a
+native title menu's **Multiplayer** row opens that explanation rather than a
 dead control.
 
-1. Click **Share live** in the corner of the terminal tab, or open the command
-   palette on it and choose **Share live**. Once a room is up, the corner shows
-   the **live** chip instead; clicking it reopens this dialog.
+1. Click **Multiplayer** in the corner of the terminal tab, or open the command
+   palette on it and choose **Multiplayer**. Once a room is up, the corner shows
+   the **Multiplayer** chip instead; clicking it reopens this dialog.
 2. The first share on this install shows the privacy confirmation once.
 3. Choose **Full** or **View-only** and start sharing. omp types `/collab` (or
    `/collab view`) into the session itself — the same keystroke channel as
@@ -43,7 +43,7 @@ dead control.
    chose; a **view-only link** is always read-only, whatever the host's access
    is.
 
-While the room is up, the tab shows a **live** chip; hovering it names the
+While the room is up, the tab shows a **Multiplayer** chip; hovering it names the
 access level. The dialog shows the guest count, a relay-offline notice when the
 relay cannot be reached, and a waiting marker when a guest's request needs an
 answer in the terminal. **Stop sharing** types `/collab stop` into the session;
@@ -69,7 +69,7 @@ Read this before the first share:
   read; the dialog says this too.
 - **Full-access guests drive a session that runs tools on this machine.**
   Share full access the way you would hand over the keyboard.
-- **Guests see everything the session says while they watch.** Live sharing is
+- **Guests see everything the session says while they watch.** Multiplayer is
   a room, not a snapshot: there is no retrospective redaction.
 
 ## Room lifetime
@@ -94,7 +94,7 @@ no row within six seconds reports the doubt instead of claiming a room. Join
 links come from `omp collab link <pid> [--view] --json`, fetched on demand and
 held only while the dialog is open. The renderer never holds a room key: links
 are opaque URLs, re-fetched whenever the generation changes. See
-[Architecture — Live sharing](architecture.md#live-sharing-collab).
+[Architecture — Multiplayer](architecture.md#multiplayer).
 
 ## Related guides
 

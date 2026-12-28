@@ -337,7 +337,7 @@ export function RemotePage() {
         )}
         <Row
           title="Public share URL"
-          hint="Optional HTTPS base URL (Tailscale Funnel, Cloudflare Tunnel, or reverse proxy) used for Live Share invite links. Updating this does not restart Remote access."
+          hint="Optional HTTPS base URL (Tailscale Funnel, Cloudflare Tunnel, or reverse proxy) used for Multiplayer invite links. Updating this does not restart Remote access."
           stacked
         >
           <div className="flex flex-col gap-1.5">
