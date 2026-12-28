@@ -1,7 +1,9 @@
 import { EventEmitter } from "node:events";
+import type { ClientRequest } from "node:http";
 import https from "node:https";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  type TryCloudflareDnsProgress,
   mintGuestShareProbeChallenge,
   verifyManagedSharePublicOrigin,
   waitForTryCloudflareDns,
@@ -11,6 +13,31 @@ function dnsErr(code: string, message = code): NodeJS.ErrnoException {
   const err = new Error(message) as NodeJS.ErrnoException;
   err.code = code;
   return err;
+}
+
+/** Every request ends in this error, or in a response with this status. */
+function mockHttps(outcome: NodeJS.ErrnoException | number) {
+  return vi.spyOn(https, "request").mockImplementation(((_opts: unknown, cb?: unknown) => {
+    const req = new EventEmitter() as unknown as ClientRequest;
+    req.end = (() => {
+      queueMicrotask(() => {
+        if (typeof outcome !== "number") {
+          req.emit("error", outcome);
+          return;
+        }
+        const res = Object.assign(new EventEmitter(), {
+          statusCode: outcome,
+          headers: {},
+          complete: true,
+        });
+        if (typeof cb === "function") cb(res);
+        res.emit("end");
+      });
+      return req;
+    }) as typeof req.end;
+    req.destroy = (() => req) as typeof req.destroy;
+    return req;
+  }) as typeof https.request);
 }
 
 describe("waitForTryCloudflareDns", () => {
@@ -25,11 +52,11 @@ describe("waitForTryCloudflareDns", () => {
 
   it("retries on ENOTFOUND and returns ready once records publish", async () => {
     let calls = 0;
-    const phases: string[] = [];
+    const progress: TryCloudflareDnsProgress[] = [];
     const res = await waitForTryCloudflareDns("https://demo.trycloudflare.com", {
       budgetMs: 2_000,
       pollIntervalMs: 5,
-      onPhase: (d) => phases.push(d),
+      onProgress: (p) => progress.push(p),
       resolveAuthNsIps: async () => ["108.162.192.1", "108.162.193.1"],
       queryAuthoritative: async () => {
         calls += 1;
@@ -39,7 +66,11 @@ describe("waitForTryCloudflareDns", () => {
     });
     expect(res.status).toBe("ready");
     expect(calls).toBe(3);
-    expect(phases[0]).toBe("Waiting for Cloudflare DNS to publish hostname…");
+    expect(progress.map((p) => [p.checks, p.lastAnswer])).toEqual([
+      [1, "unpublished"],
+      [2, "unpublished"],
+      [3, "published"],
+    ]);
   });
 
   it("retries on ENODATA and resolves when AAAA record appears", async () => {
@@ -58,20 +89,34 @@ describe("waitForTryCloudflareDns", () => {
     expect(calls).toBe(2);
   });
 
-  it("returns fallback after 3 consecutive transport errors and resets counter on ENOTFOUND", async () => {
-    const sequence = [
-      dnsErr("ETIMEOUT"),
-      dnsErr("ETIMEOUT"),
-      dnsErr("ENOTFOUND"), // resets consecutive transport error counter
-      dnsErr("ETIMEOUT"),
-      dnsErr("ECONNREFUSED"),
-      dnsErr("ESERVFAIL"),
-    ];
-    let idx = 0;
+  it("returns fallback after 3 transport errors when the nameservers never answered", async () => {
+    const answers: string[] = [];
     const res = await waitForTryCloudflareDns("https://blocked-udp.trycloudflare.com", {
       budgetMs: 5_000,
       pollIntervalMs: 5,
-      maxTransportErrors: 3,
+      resolveAuthNsIps: async () => ["108.162.192.1"],
+      onProgress: (p) => answers.push(p.lastAnswer),
+      queryAuthoritative: async () => {
+        throw dnsErr("ETIMEOUT");
+      },
+    });
+    expect(res.status).toBe("fallback");
+    expect(answers).toEqual(["unreachable", "unreachable", "unreachable"]);
+  });
+
+  it("keeps asking the nameservers through transport errors once they have answered", async () => {
+    const sequence = [
+      dnsErr("ENOTFOUND"),
+      dnsErr("ETIMEOUT"),
+      dnsErr("ETIMEOUT"),
+      dnsErr("ECONNREFUSED"),
+      dnsErr("ESERVFAIL"),
+      dnsErr("ETIMEOUT"),
+    ];
+    let idx = 0;
+    const res = await waitForTryCloudflareDns("https://network-drop.trycloudflare.com", {
+      budgetMs: 5_000,
+      pollIntervalMs: 5,
       resolveAuthNsIps: async () => ["108.162.192.1"],
       queryAuthoritative: async () => {
         const err = sequence[idx++];
@@ -79,8 +124,8 @@ describe("waitForTryCloudflareDns", () => {
         return ["104.16.1.1"];
       },
     });
-    expect(res.status).toBe("fallback");
-    expect(idx).toBe(6);
+    expect(res.status).toBe("ready");
+    expect(idx).toBe(7);
   });
 
   it("returns fallback when resolveAuthNsIps fails or returns empty", async () => {
@@ -116,40 +161,66 @@ describe("waitForTryCloudflareDns", () => {
     expect(res.elapsedMs).toBeLessThan(1_000);
   });
 
-  it("returns timeout on deadline exhaustion and emits slow-notice phase updates", async () => {
-    const phases: string[] = [];
+  it("returns timeout on deadline exhaustion", async () => {
     const res = await waitForTryCloudflareDns("https://never-publishes.trycloudflare.com", {
       budgetMs: 30,
       pollIntervalMs: 10,
-      slowNoticeThresholdMs: 0,
-      onPhase: (d) => phases.push(d),
       resolveAuthNsIps: async () => ["108.162.192.1"],
       queryAuthoritative: async () => {
         throw dnsErr("ENOTFOUND");
       },
     });
     expect(res.status).toBe("timeout");
-    expect(phases.some((p) => p.includes("trycloudflare.com propagation can take a few minutes"))).toBe(
-      true,
-    );
   });
 });
 
 describe("verifyManagedSharePublicOrigin provider-aware error copy", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
+  it("fails repeated HTTP 502 within a minute even with a 30-minute DNS budget", async () => {
+    vi.useFakeTimers();
+    mockHttps(502);
+    let error: string | null = null;
+    void verifyManagedSharePublicOrigin({
+      publicOrigin: "https://bad-gateway.trycloudflare.com",
+      challenge: mintGuestShareProbeChallenge(),
+      provider: "cloudflared",
+      dnsBudgetMs: 30 * 60_000,
+      retryIntervalMs: 15_000,
+    }).then((res) => {
+      error = res.ok ? null : res.error;
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(error).toBe("Guest page check returned HTTP 502");
+  });
+
+  it("keeps retrying ENOTFOUND past a minute with a 30-minute DNS budget", async () => {
+    vi.useFakeTimers();
+    const request = mockHttps(dnsErr("ENOTFOUND"));
+    const abort = new AbortController();
+    let settled = false;
+    const verify = verifyManagedSharePublicOrigin({
+      publicOrigin: "https://unresolved.trycloudflare.com",
+      challenge: mintGuestShareProbeChallenge(),
+      provider: "cloudflared",
+      dnsBudgetMs: 30 * 60_000,
+      retryIntervalMs: 15_000,
+      signal: abort.signal,
+    }).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(settled).toBe(false);
+    expect(request).toHaveBeenCalledTimes(5);
+    abort.abort();
+    await verify;
+  });
+
   it("produces Cloudflare-specific ENOTFOUND error and hint when provider is cloudflared", async () => {
-    vi.spyOn(https, "request").mockImplementation((() => {
-      const req = new EventEmitter() as unknown as ReturnType<typeof https.request>;
-      req.end = (() => {
-        queueMicrotask(() => req.emit("error", dnsErr("ENOTFOUND", "getaddrinfo ENOTFOUND")));
-        return req;
-      }) as typeof req.end;
-      req.destroy = (() => req) as typeof req.destroy;
-      return req;
-    }) as typeof https.request);
+    mockHttps(dnsErr("ENOTFOUND", "getaddrinfo ENOTFOUND"));
 
     const challenge = mintGuestShareProbeChallenge(60_000);
     const cfResult = await verifyManagedSharePublicOrigin({
@@ -183,26 +254,7 @@ describe("verifyManagedSharePublicOrigin provider-aware error copy", () => {
   });
 
   it("produces Cloudflare-specific HTTP 530 error and hint when provider is cloudflared", async () => {
-    vi.spyOn(https, "request").mockImplementation(((_opts: unknown, cb?: unknown) => {
-      const req = new EventEmitter() as unknown as ReturnType<typeof https.request>;
-      req.end = (() => {
-        queueMicrotask(() => {
-          const res = new EventEmitter() as EventEmitter & {
-            statusCode: number;
-            headers: Record<string, string>;
-            complete: boolean;
-          };
-          res.statusCode = 530;
-          res.headers = {};
-          res.complete = true;
-          if (typeof cb === "function") cb(res);
-          res.emit("end");
-        });
-        return req;
-      }) as typeof req.end;
-      req.destroy = (() => req) as typeof req.destroy;
-      return req;
-    }) as typeof https.request);
+    mockHttps(530);
 
     const challenge = mintGuestShareProbeChallenge(60_000);
     const cfResult = await verifyManagedSharePublicOrigin({

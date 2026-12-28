@@ -4,11 +4,13 @@ import { installManagedCloudflared } from "@omp-ui/core/cloudflared-install";
 import {
   parseCloudflaredQuickTunnelUrl,
   scrubManagedShareLogLine,
+  type ManagedShareTunnelStatus,
 } from "@omp-ui/core/managed-share";
 import { resolveCloudflaredBinary } from "@omp-ui/core";
 import type { ManagedShareProvider, ManagedShareProviderCallbacks } from "./provider";
 
 const CLOUDFLARED_REGISTERED_RE = /\bRegistered tunnel connection\b/i;
+const CLOUDFLARED_EDGE_LOCATION_RE = /\blocation=([a-z]{3}\d{2})\b/i;
 
 export interface CloudflaredProviderOptions {
   allowBinaryDownload?: boolean;
@@ -16,6 +18,10 @@ export interface CloudflaredProviderOptions {
   /** Max time to wait for "Registered tunnel connection" after the URL line prints (default 8_000ms). */
   registrationGraceMs?: number;
   onDownloadProgress?: (progress: { receivedBytes: number; totalBytes: number | null } | null) => void;
+  onTunnelState?: (state: {
+    tunnel: ManagedShareTunnelStatus;
+    edgeLocation: string | null;
+  }) => void;
   onBinaryInstalled?: () => void;
   /** Test seam: override binary resolution. */
   resolveBinary?: typeof resolveCloudflaredBinary;
@@ -132,22 +138,26 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     const handleLine = (rawLine: string): void => {
       const scrubbed = scrubManagedShareLogLine(rawLine.trim());
       if (scrubbed) lastScrubbedLine = scrubbed;
-      if (settled) return;
-      if (!assignedOrigin) {
-        const origin = parseCloudflaredQuickTunnelUrl(rawLine);
-        if (origin) assignedOrigin = origin;
-      }
-      if (CLOUDFLARED_REGISTERED_RE.test(rawLine)) {
+      // Read before the settled check so a late registration still updates the display.
+      if (!this.stopping && CLOUDFLARED_REGISTERED_RE.test(rawLine)) {
         connectionRegistered = true;
+        this.opts.onTunnelState?.({
+          tunnel: "registered",
+          edgeLocation: CLOUDFLARED_EDGE_LOCATION_RE.exec(rawLine)?.[1] ?? null,
+        });
       }
+      if (settled) return;
+      if (!assignedOrigin) assignedOrigin = parseCloudflaredQuickTunnelUrl(rawLine);
       if (assignedOrigin && connectionRegistered) {
         finishReady(assignedOrigin);
       } else if (assignedOrigin && !registrationTimer) {
+        this.opts.onTunnelState?.({ tunnel: "registering", edgeLocation: null });
         callbacks.onPhase("Registering Cloudflare Quick Tunnel connection…");
         const originForTimer = assignedOrigin;
         registrationTimer = setTimeout(() => {
           registrationTimer = null;
           if (!settled && !this.stopping) {
+            this.opts.onTunnelState?.({ tunnel: "unconfirmed", edgeLocation: null });
             finishReady(originForTimer);
           }
         }, registrationGraceMs);

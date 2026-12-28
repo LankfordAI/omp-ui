@@ -324,7 +324,9 @@ omp-ui provides opt-in **Managed public HTTPS** in the Multiplayer dialog and in
   - **Cloudflare Quick Tunnel (`cloudflared`):** Zero-VPS ephemeral `trycloudflare.com` fallback
     with explicit TLS-termination and ephemeral-origin disclosure. Prefers a system `cloudflared`
     binary on `PATH` (or `OMP_UI_CLOUDFLARED_PATH`) and otherwise downloads a pinned,
-    SHA-256-verified release only after confirmation.
+    SHA-256-verified release only after confirmation. Cloudflare can take 15 minutes or more to
+    publish a new hostname. omp-ui waits up to 30 minutes and shows its progress. Cancelling and
+    starting again gets a new hostname and starts the wait over.
 - **Non-destructive:** Enabling or stopping Managed public HTTPS never modifies Remote access
   settings or your configured **Public share URL** (`remotePublicOrigin`). While active, a
   TitleBar chip displays live status and provides one-click **Stop public access**.

@@ -1565,6 +1565,7 @@ export class MainBackend {
       webRoot: opts.webRoot ?? "",
       nativeShare: this.nativeShare,
       onGuestPortChanged: (port) => this.sessions.setManagedSharePort(port),
+      log: (line) => appendMainLog(this.logDir, "main.log", line),
       onStateChanged: (state) => {
         if (state.status === "reachable") {
           this.nativeShare.resumeAll();

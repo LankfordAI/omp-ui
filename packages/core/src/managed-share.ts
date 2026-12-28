@@ -39,6 +39,32 @@ export interface ManagedShareCloudflaredView {
   downloadProgress: { receivedBytes: number; totalBytes: number | null } | null;
 }
 
+export type ManagedShareTunnelStatus =
+  | "starting"
+  | "registering"
+  | "registered"
+  /** The URL printed, but cloudflared never logged a registered connection. */
+  | "unconfirmed";
+
+export type ManagedShareDnsAnswer = "unpublished" | "unreachable" | "published";
+
+export interface ManagedShareDnsWait {
+  /** "system" when Cloudflare's nameservers cannot be queried from this network. */
+  source: "authoritative" | "system";
+  startedAtMs: number;
+  deadlineMs: number;
+  checks: number;
+  lastCheckedAtMs: number | null;
+  lastAnswer: ManagedShareDnsAnswer | null;
+}
+
+export interface ManagedShareCloudflaredStartup {
+  tunnel: ManagedShareTunnelStatus;
+  /** Cloudflare edge code from the log, such as "iad15". */
+  edgeLocation: string | null;
+  dns: ManagedShareDnsWait | null;
+}
+
 export interface ManagedShareState {
   status: ManagedShareStatus;
   selectedProvider: ManagedShareProviderKind;
@@ -48,6 +74,8 @@ export interface ManagedShareState {
   /** Number of live guest sockets currently connected through the managed ingress. */
   connectedGuests: number;
   verification: ManagedShareVerification | null;
+  /** Quick Tunnel startup progress; null for relay and outside "connecting". */
+  cloudflaredStartup: ManagedShareCloudflaredStartup | null;
   phaseDetail: string | null;
   error: string | null;
   recoveryHint: string | null;
@@ -93,6 +121,7 @@ export const INITIAL_MANAGED_SHARE_STATE: ManagedShareState = {
   publicOrigin: null,
   connectedGuests: 0,
   verification: null,
+  cloudflaredStartup: null,
   phaseDetail: null,
   error: null,
   recoveryHint: null,

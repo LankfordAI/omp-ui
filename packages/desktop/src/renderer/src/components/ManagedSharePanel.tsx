@@ -1,10 +1,25 @@
 import { useEffect, useState } from "react";
 import type {
-  ManagedShareProbeStepStatus,
   ManagedShareProviderKind,
   ManagedShareRelayRoutingMode,
 } from "@omp-ui/core/managed-share";
-import { AlertTriangle, CheckCircle2, Globe, Loader2, Shield, Square, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CircleDashed,
+  Globe,
+  Loader2,
+  Shield,
+  Square,
+  XCircle,
+} from "lucide-react";
+import {
+  managedShareSteps,
+  pendingDnsWait,
+  slowDnsNote,
+  type ManagedShareStep,
+} from "../lib/managed-share-progress";
+import { useNow } from "../lib/use-now";
 import { useStore } from "../store";
 import { ManagedShareDisclosureModal } from "./ManagedShareDisclosureModal";
 import { Button, Chip, ChoiceCapsule, Dot } from "./ui";
@@ -17,14 +32,32 @@ interface ManagedSharePanelProps {
 const INPUT_CLASS =
   "w-full rounded-md border border-line bg-surface px-2.5 py-1.5 font-mono text-xs text-ink placeholder:text-ink-faint outline-none transition-colors focus:border-line-strong";
 
-function StepBadge({ label, status }: { label: string; status: ManagedShareProbeStepStatus }) {
+const STEP_ICON: Record<ManagedShareStep["status"], React.ReactNode> = {
+  ok: <CheckCircle2 className="size-3.5 text-signal" aria-hidden />,
+  failed: <XCircle className="size-3.5 text-rose" aria-hidden />,
+  pending: <Loader2 className="size-3.5 animate-spin text-ink-dim" aria-hidden />,
+  idle: <CircleDashed className="size-3.5 text-ink-faint" aria-hidden />,
+  warn: <AlertTriangle className="size-3.5 text-copper" aria-hidden />,
+};
+
+const STEP_STATUS_WORD: Record<ManagedShareStep["status"], string> = {
+  ok: "Done",
+  failed: "Failed",
+  pending: "In progress",
+  idle: "Not started",
+  warn: "Unconfirmed",
+};
+
+function StepRow({ step }: { step: ManagedShareStep }) {
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-ink-mid">
-      {status === "ok" && <CheckCircle2 className="size-3.5 text-signal" aria-hidden />}
-      {status === "failed" && <XCircle className="size-3.5 text-rose" aria-hidden />}
-      {status === "pending" && <Loader2 className="size-3.5 animate-spin text-ink-dim" aria-hidden />}
-      <span>{label}</span>
-    </span>
+    <li className="flex items-start gap-1.5 text-xs text-ink-mid">
+      <span className="mt-px shrink-0">{STEP_ICON[step.status]}</span>
+      <div className="min-w-0">
+        <span className="tabular-nums">{step.label}</span>
+        <span className="sr-only">: {STEP_STATUS_WORD[step.status]}</span>
+        {step.detail && <div className="text-xs text-ink-dim">{step.detail}</div>}
+      </div>
+    </li>
   );
 }
 
@@ -68,6 +101,10 @@ export function ManagedSharePanel({
       void checkCloudflared();
     }
   }, [provider, checkCloudflared]);
+
+  const now = useNow(managedShare.status === "connecting");
+  const dnsWait = pendingDnsWait(managedShare);
+  const dnsNote = dnsWait ? slowDnsNote(dnsWait, now) : null;
 
   const isRunning = managedShare.status !== "stopped";
   const collapsible = compact && defaultCollapsed && !isRunning && managedShare.error === null;
@@ -253,11 +290,20 @@ export function ManagedSharePanel({
               />
             </div>
           )}
-          {managedShare.verification && (
-            <div className="flex flex-wrap items-center gap-3 pt-0.5">
-              <StepBadge label="Guest page" status={managedShare.verification.guestPage} />
-              <StepBadge label="Redemption path" status={managedShare.verification.redeemPath} />
-              <StepBadge label="Live connection" status={managedShare.verification.liveSocket} />
+          <ul className="space-y-1.5 pt-0.5">
+            {managedShareSteps(managedShare, now).map((step, i) => (
+              <StepRow key={i} step={step} />
+            ))}
+          </ul>
+          {dnsWait && (
+            <div className="space-y-1.5 text-xs text-ink-dim">
+              {managedShare.publicOrigin && (
+                <div>
+                  <div className="break-all font-mono text-ink">{managedShare.publicOrigin}</div>
+                  {"Don't open this link yet. An early visit can make your DNS remember it as missing for about a minute."}
+                </div>
+              )}
+              {dnsNote && <div className="tabular-nums">{dnsNote}</div>}
             </div>
           )}
         </div>
@@ -414,6 +460,7 @@ export function ManagedSharePanel({
             <div className="space-y-3">
               <div className="text-xs leading-relaxed text-ink-mid">
                 Starts an ephemeral trycloudflare.com HTTPS tunnel without a VPS. Hostnames rotate on restart.
+                Cloudflare can take 15 minutes or more to publish a new one.
               </div>
               <div className="text-xs text-ink-faint">
                 {managedShare.cloudflared.installed
