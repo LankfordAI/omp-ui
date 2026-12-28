@@ -167,14 +167,14 @@ export function isSharedDocHash(value: unknown): value is string {
   return typeof value === "string" && SHARED_DOC_HASH_RE.test(value);
 }
 
-/** Deterministic site tie-break for equal Lamport timestamps, host sorts first. */
+/** Stable per-atom total order: Lamport clock, site id, then per-site insertion index. */
 export function compareAtomIds(a: AtomId, b: AtomId): number {
   if (a[0] !== b[0]) return a[0] - b[0];
   if (a[1] !== b[1]) return a[1] < b[1] ? -1 : 1;
-  return 0;
+  return a[2] - b[2];
 }
 
-export type AtomId = readonly [lamport: number, siteId: string];
+export type AtomId = readonly [lamport: number, siteId: string, seq: number];
 
 export interface DocAtom {
   id: AtomId;
@@ -446,14 +446,16 @@ export function applyReplacement(
   }
 
   let maxLamport = state.lamport;
+  let maxSeq = -1;
   for (const atom of atoms) {
     if (atom.id[0] > maxLamport) maxLamport = atom.id[0];
+    if (atom.id[1] === site.siteId && atom.id[2] > maxSeq) maxSeq = atom.id[2];
   }
   const lamport = maxLamport + 1;
   const insertedIds: AtomId[] = [];
   const inserted: DocAtom[] = [];
   for (let i = 0; i < insert.length; i += 1) {
-    const id: AtomId = [lamport, site.siteId];
+    const id: AtomId = [lamport, site.siteId, maxSeq + 1 + i];
     inserted.push({ id, ch: insert[i]!, deleted: false, author: site.author.key, groupId });
     insertedIds.push(id);
   }
@@ -461,7 +463,8 @@ export function applyReplacement(
   // Insert new atoms after all tombstones at the resolved position, so a later
   // concurrent insertion at the same visible offset orders cleanly by atom id.
   let insertAt = end;
-  while (insertAt < atoms.length && atoms[insertAt]!.deleted && atoms[insertAt]!.id[1] <= site.siteId) {
+  while (insertAt < atoms.length && atoms[insertAt]!.deleted &&
+      compareAtomIds(atoms[insertAt]!.id, inserted[0]!.id) < 0) {
     insertAt += 1;
   }
   atoms.splice(insertAt, 0, ...inserted);

@@ -236,8 +236,8 @@ export function makeInitialDocAtoms(epoch: DocEpoch, text: string): SharedDocAto
     epoch,
     revision: 1,
     lamport: 1,
-    atoms: [...text].map((ch) => ({
-      id: [1, "host"] as readonly [number, string],
+    atoms: [...text].map((ch, index) => ({
+      id: [1, "host", index] as const,
       ch,
       deleted: false,
       author: "host",

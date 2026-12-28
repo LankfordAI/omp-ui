@@ -108,6 +108,7 @@ export function SharedDocEditor({
 }: SharedDocEditorProps) {
   const host = useRef<HTMLDivElement | null>(null);
   const view = useRef<EditorView | null>(null);
+  const syncing = useRef(false);
   const onChangeRef = useRef(onChange);
   const onSelectionRef = useRef(onSelectionChange);
   onChangeRef.current = onChange;
@@ -126,7 +127,7 @@ export function SharedDocEditor({
         EditorState.readOnly.of(!editable),
         EditorView.editable.of(editable),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (update.docChanged && !syncing.current) {
             // CodeMirror batches changes; send contiguous replacements in order.
             update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
               onChangeRef.current(fromA, toA, inserted.toString());
@@ -156,9 +157,14 @@ export function SharedDocEditor({
     if (!editor) return;
     const current = editor.state.doc.toString();
     if (current === text) return;
-    editor.dispatch({
-      changes: { from: 0, to: current.length, insert: text },
-    });
+    syncing.current = true;
+    try {
+      editor.dispatch({
+        changes: { from: 0, to: current.length, insert: text },
+      });
+    } finally {
+      syncing.current = false;
+    }
   }, [text]);
 
   useEffect(() => {

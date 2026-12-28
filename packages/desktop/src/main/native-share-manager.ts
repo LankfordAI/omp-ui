@@ -3570,8 +3570,8 @@ export class NativeShareManager {
     }
     const doc = this.#sharedDocs.get(docId);
     if (!doc || doc.tabId !== tabId) throw new Error("Forbidden");
-
-    if (auth?.kind !== "guest") {
+    const verified = this.authorizeSharedDocGuest(auth, tabId, action);
+    if (verified === null) {
       return {
         auth: null,
         doc,
@@ -3579,7 +3579,34 @@ export class NativeShareManager {
         principalKey: "host",
       };
     }
+    const { current, principalKey } = verified;
+    const access = doc.grants[principalKey];
+    if (access !== "read" && access !== "edit") throw new Error("Forbidden");
+    if (action !== "read" && (access !== "edit" || this.deps.needsWriteApprovalPin(tabId))) {
+      throw new Error("Forbidden");
+    }
+    return {
+      auth: current,
+      doc,
+      author: {
+        key: principalKey,
+        name: current.displayName || "Participant",
+        kind: current.principalKind === "member" ? "member" : "guest",
+      },
+      principalKey,
+    };
+  }
 
+  /** Verifies the guest/member identity, capabilities and grant for a document action. */
+  private authorizeSharedDocGuest(
+    auth: RemoteAuthContext | null,
+    tabId: string,
+    action: "read" | "edit" | "send",
+  ): { current: NativeShareGuestAuth; principalKey: string } | null {
+    if (auth?.kind !== "guest") {
+      if (action !== "read") throw new Error("Forbidden");
+      return null;
+    }
     let current: NativeShareGuestAuth;
     let principalKey: string;
     if (auth.scopeKind === "member") {
@@ -3608,22 +3635,9 @@ export class NativeShareManager {
     }
 
     const caps = effectiveTabCapabilities(current, tabId, this.isEligibleSession);
-    if (!caps.includes("view") || !caps.includes("edit_shared_content")) throw new Error("Forbidden");
-    const access = doc.grants[principalKey];
-    if (access !== "read" && access !== "edit") throw new Error("Forbidden");
-    if (action !== "read" && (access !== "edit" || this.deps.needsWriteApprovalPin(tabId))) {
-      throw new Error("Forbidden");
-    }
-    return {
-      auth: current,
-      doc,
-      author: {
-        key: principalKey,
-        name: current.displayName || "Participant",
-        kind: current.principalKind === "member" ? "member" : "guest",
-      },
-      principalKey,
-    };
+    if (!caps.includes("view")) throw new Error("Forbidden");
+    if (action !== "read" && !caps.includes("edit_shared_content")) throw new Error("Forbidden");
+    return { current, principalKey };
   }
 
   /** Grants visible to one guest (or member device) on `tabId`, opaque ids only. */
@@ -3729,10 +3743,16 @@ export class NativeShareManager {
 
   sharedDocList(auth: RemoteAuthContext | null, tabId: string): SharedDocGrant[] {
     if (auth?.kind === "guest") {
-      const allowed = this.authorizeSharedDoc(auth, tabId, "", "read").auth;
-      return allowed ? this.sharedDocGrantsForAuth(allowed, tabId) : [];
+      const verified = this.authorizeSharedDocGuest(auth, tabId, "read");
+      return verified ? this.sharedDocGrantsForAuth(verified.current, tabId) : [];
     }
-    return this.sharedDocOwnerGrants(tabId).map((grant) => ({ ...grant, access: "edit" }));
+    const out: SharedDocGrant[] = [];
+    for (const doc of this.#sharedDocs.values()) {
+      if (doc.tabId === tabId) {
+        out.push({ docId: doc.docId, tabId, title: doc.title, access: "edit" });
+      }
+    }
+    return out;
   }
 
   /** Owner-only per-principal grant matrix (opaque docIds, no content or host paths). */

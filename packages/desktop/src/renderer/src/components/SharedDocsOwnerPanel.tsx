@@ -1,6 +1,6 @@
 /** Owner controls for session-scoped shared Markdown documents. */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { NativeShareGuestSummary } from "@omp-ui/core/native-share";
 import type { SharedDocAccess, SharedDocEdit } from "@omp-ui/core/native-share-docs";
 import { randomUuid } from "../lib/random-id";
@@ -14,8 +14,15 @@ export function SharedDocsOwnerPanel({ tabId, guests }: {
   const grants = useStore((s) => s.docsGrantsByTab[tabId] ?? []);
   const ownerGrants = useStore((s) => s.docsOwnerGrantsByTab[tabId] ?? []);
   const applyEdit = useStore((s) => s.applySharedDocEdit);
+  const refreshSharedDoc = useStore((s) => s.refreshSharedDoc);
+  const refreshOwnerGrants = useStore((s) => s.refreshSharedDocOwnerGrants);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void refreshSharedDoc(tabId, "");
+    void refreshOwnerGrants(tabId);
+  }, [tabId, refreshOwnerGrants, refreshSharedDoc]);
 
   const run = async (edit: SharedDocEdit) => {
     setBusy(true);
