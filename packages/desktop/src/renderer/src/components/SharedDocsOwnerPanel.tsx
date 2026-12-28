@@ -7,12 +7,15 @@ import { randomUuid } from "../lib/random-id";
 import { useStore } from "../store";
 import { Button, Label } from "./ui";
 
+const EMPTY_GRANTS: never[] = [];
+const EMPTY_OWNER_GRANTS: never[] = [];
+
 export function SharedDocsOwnerPanel({ tabId, guests }: {
   tabId: string;
   guests: readonly NativeShareGuestSummary[];
 }) {
-  const grants = useStore((s) => s.docsGrantsByTab[tabId] ?? []);
-  const ownerGrants = useStore((s) => s.docsOwnerGrantsByTab[tabId] ?? []);
+  const grants = useStore((s) => s.docsGrantsByTab[tabId]) ?? EMPTY_GRANTS;
+  const ownerGrants = useStore((s) => s.docsOwnerGrantsByTab[tabId]) ?? EMPTY_OWNER_GRANTS;
   const applyEdit = useStore((s) => s.applySharedDocEdit);
   const refreshSharedDoc = useStore((s) => s.refreshSharedDoc);
   const refreshOwnerGrants = useStore((s) => s.refreshSharedDocOwnerGrants);

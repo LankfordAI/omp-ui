@@ -11,6 +11,8 @@ import { useStore } from "../store";
 import { Button } from "./ui";
 import { SharedDocEditor } from "./SharedDocEditor";
 
+const EMPTY_GRANTS: never[] = [];
+
 interface Props {
   tabId: string;
   authorKey: string;
@@ -19,7 +21,7 @@ interface Props {
 }
 
 export function SharedDocPane({ tabId, authorKey, displayName, onClose }: Props) {
-  const grants = useStore((s) => s.docsGrantsByTab[tabId] ?? []);
+  const grants = useStore((s) => s.docsGrantsByTab[tabId]) ?? EMPTY_GRANTS;
   const docsByDoc = useStore((s) => s.docsByDoc);
   const presence = useStore((s) => s.docsPresenceByDoc);
   const locals = useStore((s) => s.docsLocalByDoc);
