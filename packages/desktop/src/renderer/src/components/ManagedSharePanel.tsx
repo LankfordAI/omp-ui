@@ -62,10 +62,19 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
 
   const isRunning = managedShare.status !== "stopped";
   const needsCloudflaredDownload = provider === "cloudflared" && !managedShare.cloudflared.installed;
+  const normalizedSubDraft = routingMode === "subdomain" ? subdomain.trim().toLowerCase() : "";
+  const relayDirty =
+    relayUrl.trim() !== managedShare.relayConfig.url ||
+    routingMode !== managedShare.relayConfig.routingMode ||
+    normalizedSubDraft !== managedShare.relayConfig.subdomain ||
+    tokenInput.trim() !== "";
+  const hasUsableToken =
+    tokenInput.trim() !== "" ||
+    (managedShare.relayConfig.hasToken && managedShare.relayConfig.tokenReadable);
   const relayReady =
-    managedShare.relayConfig.url.length > 0 &&
-    managedShare.relayConfig.hasToken &&
-    managedShare.relayConfig.tokenReadable;
+    relayUrl.trim().length > 0 &&
+    (routingMode !== "subdomain" || normalizedSubDraft.length > 0) &&
+    hasUsableToken;
 
   const handleSaveRelay = async () => {
     setSavingRelay(true);
@@ -91,6 +100,19 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
     setStarting(true);
     setShowDisclosure(false);
     try {
+      if (provider === "relay" && relayDirty) {
+        const saved = await configureRelay({
+          url: relayUrl,
+          routingMode,
+          subdomain: routingMode === "subdomain" ? subdomain : undefined,
+          token: tokenInput.trim() !== "" ? tokenInput.trim() : undefined,
+          sessionOnlyToken: !managedShare.relayConfig.credentialStoreAvailable
+            ? sessionOnlyToken
+            : undefined,
+        });
+        if (!saved) return;
+        setTokenInput("");
+      }
       await startManagedShare({
         provider,
         disclosureAccepted: true,
@@ -416,7 +438,7 @@ export function ManagedSharePanel({ compact = false }: ManagedSharePanelProps) {
       {showDisclosure && (
         <ManagedShareDisclosureModal
           provider={provider}
-          relayUrl={managedShare.relayConfig.url}
+          relayUrl={relayUrl.trim() || managedShare.relayConfig.url}
           needsCloudflaredDownload={needsCloudflaredDownload}
           busy={starting}
           onConfirm={() => void handleConfirmEnable()}

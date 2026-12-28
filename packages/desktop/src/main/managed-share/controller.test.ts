@@ -142,4 +142,76 @@ describe("ManagedShareController", () => {
     const onDisk = fs.readFileSync(path.join(tmpDir, "managed-share.json"), "utf8");
     expect(onDisk).not.toContain("ompui_rly_secret");
   });
+
+  it("ignores stale reconnect verification if stop() runs while reconnect is queued or in-flight", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-race-"));
+    let savedCallbacks: ManagedShareProviderCallbacks | null = null;
+    let verifyCount = 0;
+    const gate: { release: (() => void) | null; entered: (() => void) | null } = {
+      release: null,
+      entered: null,
+    };
+    const enteredSecondVerify = new Promise<void>((r) => {
+      gate.entered = r;
+    });
+
+    const fakeProvider: ManagedShareProvider = {
+      kind: "relay",
+      async start(_guestPort, callbacks) {
+        savedCallbacks = callbacks;
+        return { publicOrigin: "https://share.example.com" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => fakeProvider,
+      verifyOrigin: async () => {
+        verifyCount += 1;
+        if (verifyCount === 2) {
+          await new Promise<void>((r) => {
+            gate.release = r;
+            gate.entered?.();
+          });
+        }
+        return {
+          ok: true,
+          verification: { guestPage: "ok", redeemPath: "ok", liveSocket: "ok" },
+        };
+      },
+      livenessIntervalMs: 0,
+    });
+
+    await controller.configureRelay({
+      url: "https://share.example.com",
+      routingMode: "single-host",
+      token: "ompui_rly_test",
+    });
+    const started = await controller.start({ provider: "relay", disclosureAccepted: true });
+    expect(started.status).toBe("reachable");
+
+    // Fire reconnect, wait until reconnect verification is actively in flight, then stop()
+    savedCallbacks!.onInterrupted("drop", "retry");
+    savedCallbacks!.onReconnected("https://share.example.com");
+    await enteredSecondVerify;
+    const stopPromise = controller.stop();
+    gate.release?.();
+    await stopPromise;
+    expect(controller.getState().status).toBe("stopped");
+    expect(controller.getState().publicOrigin).toBeNull();
+  });
 });

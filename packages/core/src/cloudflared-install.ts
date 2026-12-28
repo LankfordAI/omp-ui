@@ -23,27 +23,27 @@ export interface CloudflaredReleaseAsset {
 export const CLOUDFLARED_ASSETS: Readonly<Record<string, CloudflaredReleaseAsset>> = {
   "linux-x64": {
     asset: "cloudflared-linux-amd64",
-    sha256: "242b2333815292d466292582411521a287948011264015382756455267978483",
+    sha256: "df13e7e0a027f648c410b5cc701fbcff028724d0e93209796cdbb79ec38695d4",
     archive: "raw",
   },
   "linux-arm64": {
     asset: "cloudflared-linux-arm64",
-    sha256: "865f402548379595716575776670939491642074074848617574151727162547",
+    sha256: "2561391ee9abdc828afcc52f5ac314b6551a9a6a31ff59cbc64efc63aec04615",
     archive: "raw",
   },
   "darwin-x64": {
     asset: "cloudflared-darwin-amd64.tgz",
-    sha256: "736829524143947510142530961273514702418971564123548791234567890a",
+    sha256: "e401a9731a5975d441023c0c0e13184032fcedfda030d7397242025a98efe45d",
     archive: "tgz",
   },
   "darwin-arm64": {
     asset: "cloudflared-darwin-arm64.tgz",
-    sha256: "41257891234567890123456789abcdef0123456789abcdef0123456789abcdef",
+    sha256: "7326d8684d759ff93d728ad35f136f987dd275712ae65b68589f5d544e6e6622",
     archive: "tgz",
   },
   "win32-x64": {
     asset: "cloudflared-windows-amd64.exe",
-    sha256: "91257891234567890123456789abcdef0123456789abcdef0123456789abcdef",
+    sha256: "0f62fae4c3e0fdad2b173d8c4387ecb69142f0647e5bf3b0d0ab70ca457d52f5",
     archive: "raw",
   },
 };

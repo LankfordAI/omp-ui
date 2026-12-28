@@ -120,10 +120,14 @@ const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const CLOUDFLARED_QUICK_TUNNEL_RE = /https:\/\/[a-z0-9][a-z0-9-]{0,62}\.trycloudflare\.com(?=$|[^a-zA-Z0-9.-])/;
 
 function isLoopbackOrLinkLocalHost(hostname: string): boolean {
+  const isIpv6Literal = hostname.startsWith("[") && hostname.endsWith("]");
   const bare = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (bare === "localhost" || bare.endsWith(".localhost")) return true;
-  if (bare === "::1" || bare === "0:0:0:0:0:0:0:1" || bare === "::") return true;
-  if (bare.startsWith("fe80:") || bare.startsWith("fc") || bare.startsWith("fd")) return true;
+  if (isIpv6Literal || bare.includes(":")) {
+    if (bare === "::1" || bare === "0:0:0:0:0:0:0:1" || bare === "::") return true;
+    if (bare.startsWith("fe80:") || /^f[cd][0-9a-f]{2}:/.test(bare)) return true;
+    return false;
+  }
   if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bare)) return true;
   if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(bare)) return true;
   if (bare === "0.0.0.0") return true;

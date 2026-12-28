@@ -206,8 +206,23 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
     emitRelayLog(logSink, "host_disconnected", { slot: entry.slot });
   };
 
+  const isExpectedSingleHost = (req: IncomingMessage): boolean => {
+    const rawHost = singleHeader(req, "host");
+    if (!rawHost || !singleOrigin) return false;
+    const expectedHost = singleOrigin.host.toLowerCase();
+    const expectedHostname = singleOrigin.hostname.toLowerCase();
+    const presented = rawHost.trim().toLowerCase();
+    if (presented === expectedHost) return true;
+    // Allow explicit :443 when publicUrl omitted default port 443, or bare hostname behind reverse proxy
+    if (singleOrigin.port === "" && (presented === expectedHostname || presented === `${expectedHostname}:443`)) {
+      return true;
+    }
+    return false;
+  };
+
   const resolveSlotForGuestHost = (req: IncomingMessage): ConnectedHostSlot | null => {
     if (opts.routingMode === "single-host") {
+      if (!isExpectedSingleHost(req)) return null;
       return slots.get("default") ?? null;
     }
     const rawHost = singleHeader(req, "host");
@@ -371,6 +386,10 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
       return;
     }
     if (!isAllowedGuestHttpRequest(req.method, rawUrl)) {
+      rejectHttp(res, 404, "not found");
+      return;
+    }
+    if (opts.routingMode === "single-host" && !isExpectedSingleHost(req)) {
       rejectHttp(res, 404, "not found");
       return;
     }
@@ -561,6 +580,10 @@ export function startShareRelayServer(opts: ShareRelayServerOptions): Promise<Sh
       return;
     }
     if (!isAllowedGuestWsUpgrade(rawUrl)) {
+      rejectUpgrade(socket, 404, "Not Found");
+      return;
+    }
+    if (opts.routingMode === "single-host" && !isExpectedSingleHost(req)) {
       rejectUpgrade(socket, 404, "Not Found");
       return;
     }

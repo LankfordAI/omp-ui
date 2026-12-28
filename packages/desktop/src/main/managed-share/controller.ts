@@ -63,6 +63,7 @@ export class ManagedShareController {
   private readonly store: ManagedShareStore;
   private state: ManagedShareState;
   private chain: Promise<void> = Promise.resolve();
+  private runGeneration = 0;
   private guestServer: GuestShareServerHandle | null = null;
   private provider: ManagedShareProvider | null = null;
   private activeProbe: GuestShareProbeChallenge | null = null;
@@ -201,16 +202,20 @@ export class ManagedShareController {
         this.provider = provider;
 
         // 3. Start provider tunnel
+        const gen = this.runGeneration;
         const { publicOrigin } = await provider.start(guestServer.port, {
           onPhase: (detail) => {
+            if (gen !== this.runGeneration) return;
             this.state.phaseDetail = detail;
             this.emit();
           },
           onReady: (origin) => {
+            if (gen !== this.runGeneration) return;
             this.state.publicOrigin = origin;
             this.emit();
           },
           onInterrupted: (reason, recoveryHint) => {
+            if (gen !== this.runGeneration) return;
             this.stopLivenessMonitor();
             if (this.state.status === "stopped") return;
             this.state.status = "interrupted";
@@ -220,7 +225,7 @@ export class ManagedShareController {
             this.emit();
           },
           onReconnected: (origin) => {
-            void this.handleProviderReconnected(origin);
+            void this.enqueue(() => this.handleProviderReconnected(origin, gen));
           },
         });
 
@@ -278,6 +283,10 @@ export class ManagedShareController {
   }
 
   stop(): Promise<ManagedShareState> {
+    // Immediately invalidate any in-flight start/reconnect verification so stop()
+    // cancels it instead of waiting behind a 30s DNS/HTTP probe on this.chain.
+    this.runGeneration += 1;
+    this.verifyAbort?.abort();
     return this.enqueue(async () => {
       await this.stopInternal();
       this.state = {
@@ -299,6 +308,7 @@ export class ManagedShareController {
   }
 
   private async stopInternal(): Promise<void> {
+    this.runGeneration += 1;
     this.stopLivenessMonitor();
     this.verifyAbort?.abort();
     this.verifyAbort = null;
@@ -385,14 +395,14 @@ export class ManagedShareController {
     }
   }
 
-  private async handleProviderReconnected(origin: string): Promise<void> {
-    if (this.state.status === "stopped") return;
+  private async handleProviderReconnected(origin: string, gen: number): Promise<void> {
+    if (gen !== this.runGeneration || this.state.status === "stopped") return;
     this.state.status = "connecting";
     this.state.publicOrigin = origin;
     this.state.phaseDetail = "Re-verifying public HTTPS link…";
     this.emit();
     const result = await this.runPublicVerification(origin);
-    if ((this.state.status as string) === "stopped") return;
+    if (gen !== this.runGeneration || (this.state.status as string) === "stopped") return;
     if (result.ok) {
       this.state.status = "reachable";
       this.state.verification = result.verification;
@@ -417,11 +427,12 @@ export class ManagedShareController {
     const intervalMs = this.deps.livenessIntervalMs ?? 30_000;
     if (intervalMs <= 0) return;
     this.consecutiveLivenessFailures = 0;
+    const gen = this.runGeneration;
     this.livenessTimer = setInterval(() => {
       const origin = this.state.publicOrigin;
-      if (this.state.status !== "reachable" || !origin) return;
+      if (gen !== this.runGeneration || this.state.status !== "reachable" || !origin) return;
       void checkManagedShareLiveness(origin, this.deps.ca).then((ok) => {
-        if (this.state.status !== "reachable") return;
+        if (gen !== this.runGeneration || this.state.status !== "reachable") return;
         if (ok) {
           this.consecutiveLivenessFailures = 0;
           this.state.lastVerifiedAtMs = Date.now();

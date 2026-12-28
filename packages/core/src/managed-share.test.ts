@@ -15,6 +15,10 @@ describe("managed-share validators and helpers", () => {
     expect(parseManagedRelayUrl("  ")).toBeNull();
     expect(parseManagedRelayUrl("https://share.example.com")).toBe("https://share.example.com");
     expect(parseManagedRelayUrl("https://share.example.com:8443/")).toBe("https://share.example.com:8443");
+    expect(parseManagedRelayUrl("https://fdi.example.com")).toBe("https://fdi.example.com");
+    expect(parseManagedRelayUrl("https://fc-shared.example.org")).toBe("https://fc-shared.example.org");
+    expect(parseManagedRelayUrl("https://[fd00::1]")).toBe("invalid");
+    expect(parseManagedRelayUrl("https://[fc00::1]")).toBe("invalid");
 
     expect(parseManagedRelayUrl("http://share.example.com")).toBe("invalid");
     expect(parseManagedRelayUrl("https://share.example.com/path")).toBe("invalid");

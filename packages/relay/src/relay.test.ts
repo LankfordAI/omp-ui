@@ -89,11 +89,31 @@ describe("packages/relay server + client integration", () => {
     });
     expect(loginRes.status).toBe(404);
 
-    // Offline host returns 503 for allowlisted guest route
-    const offlineRes = await fetch(`http://127.0.0.1:${relay.port}/share/abc`, {
-      headers: { "X-Forwarded-Proto": "https" },
+    // Mismatched Host header returns 404 in single-host mode
+    const wrongHostRes = await fetch(`http://127.0.0.1:${relay.port}/share/abc`, {
+      headers: { "X-Forwarded-Proto": "https", Host: "evil.example.com" },
     });
-    expect(offlineRes.status).toBe(503);
+    expect(wrongHostRes.status).toBe(404);
+
+    // Offline host with matching Host header returns 503 for allowlisted guest route
+    const offlineRes = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: "127.0.0.1",
+          port: relay!.port,
+          path: "/share/abc",
+          method: "GET",
+          headers: { "X-Forwarded-Proto": "https", Host: "share.example.com" },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    expect(offlineRes).toBe(503);
 
     // Verify token hash & logs contain no secrets
     expect(token.startsWith("ompui_rly_")).toBe(true);

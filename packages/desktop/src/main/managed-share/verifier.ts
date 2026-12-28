@@ -61,7 +61,22 @@ function httpsRequest(
   if (parsed.protocol !== "https:") {
     return Promise.reject(new Error("HTTPS is required for managed share verification"));
   }
+  const timeoutMs = opts.timeoutMs ?? 10_000;
   const { promise, resolve, reject } = Promise.withResolvers<HttpResponse>();
+  let settled = false;
+  const finishResolve = (res: HttpResponse): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(overallTimer);
+    resolve(res);
+  };
+  const finishReject = (err: Error): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(overallTimer);
+    reject(err);
+  };
+
   const req = https.request(
     {
       protocol: "https:",
@@ -72,13 +87,20 @@ function httpsRequest(
       headers: opts.headers,
       ca: opts.ca,
       rejectUnauthorized: true,
-      timeout: opts.timeoutMs ?? 10_000,
+      timeout: timeoutMs,
     },
     (res) => {
       const chunks: Buffer[] = [];
       res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("error", (err) => finishReject(err));
+      res.on("aborted", () => finishReject(new Error("Response aborted before completion")));
+      res.on("close", () => {
+        if (!res.complete) {
+          finishReject(new Error("Connection closed before response completed"));
+        }
+      });
       res.on("end", () => {
-        resolve({
+        finishResolve({
           status: res.statusCode ?? 0,
           headers: res.headers,
           body: Buffer.concat(chunks).toString("utf8"),
@@ -86,18 +108,33 @@ function httpsRequest(
       });
     },
   );
+  const overallTimer = setTimeout(() => {
+    const err = new Error("Request timed out");
+    req.destroy(err);
+    finishReject(err);
+  }, timeoutMs);
   req.on("timeout", () => {
-    req.destroy(new Error("Request timed out"));
+    const err = new Error("Request timed out");
+    req.destroy(err);
+    finishReject(err);
   });
-  req.on("error", reject);
+  req.on("error", (err) => finishReject(err));
   if (opts.signal) {
     if (opts.signal.aborted) {
-      req.destroy(new Error("Verification cancelled"));
+      const err = new Error("Verification cancelled");
+      req.destroy(err);
+      finishReject(err);
       return promise;
     }
-    opts.signal.addEventListener("abort", () => req.destroy(new Error("Verification cancelled")), {
-      once: true,
-    });
+    opts.signal.addEventListener(
+      "abort",
+      () => {
+        const err = new Error("Verification cancelled");
+        req.destroy(err);
+        finishReject(err);
+      },
+      { once: true },
+    );
   }
   if (opts.body !== undefined) req.write(opts.body);
   req.end();
