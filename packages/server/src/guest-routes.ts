@@ -22,7 +22,7 @@ export interface GuestShareServerOptions {
   nativeShare: NativeShareAuth;
   /** Live getter for the active managed HTTPS publicOrigin (https://...). */
   publicOrigin: () => string | null;
-  /** Live getter for the active one-time synthetic readiness probe (memory-only, 30s TTL). */
+  /** Live getter for the active one-time synthetic readiness probe (memory-only, cleared when verification ends). */
   activeProbe?: () => GuestShareProbeChallenge | null;
   /** Marks a probe WS token consumed on successful handshake; returns probeId if valid. */
   consumeProbeWsToken?: (token: string) => string | null;

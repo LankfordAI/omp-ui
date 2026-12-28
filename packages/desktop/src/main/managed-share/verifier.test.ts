@@ -1,3 +1,4 @@
+import dns from "node:dns";
 import { EventEmitter } from "node:events";
 import type { ClientRequest } from "node:http";
 import https from "node:https";
@@ -195,6 +196,28 @@ describe("verifyManagedSharePublicOrigin provider-aware error copy", () => {
     });
     await vi.advanceTimersByTimeAsync(60_000);
     expect(error).toBe("Guest page check returned HTTP 502");
+  });
+
+  it("keeps retrying past a minute when the system DNS lookup hangs", async () => {
+    vi.useFakeTimers();
+    const lookup = vi.spyOn(dns, "lookup").mockImplementation((() => {}) as never);
+    const abort = new AbortController();
+    let settled = false;
+    const verify = verifyManagedSharePublicOrigin({
+      publicOrigin: "https://hung-lookup.trycloudflare.com",
+      challenge: mintGuestShareProbeChallenge(),
+      provider: "cloudflared",
+      dnsBudgetMs: 30 * 60_000,
+      retryIntervalMs: 15_000,
+      signal: abort.signal,
+    }).finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(lookup).toHaveBeenCalledTimes(3);
+    expect(settled).toBe(false);
+    abort.abort();
+    await verify;
   });
 
   it("keeps retrying ENOTFOUND past a minute with a 30-minute DNS budget", async () => {

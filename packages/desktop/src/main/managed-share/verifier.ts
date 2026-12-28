@@ -300,6 +300,14 @@ function httpsRequest(
     reject(err);
   };
 
+  let resolving = false;
+  const timeoutError = (): Error => {
+    const err: NodeJS.ErrnoException = new Error("Request timed out");
+    // A lookup that never returned is a DNS failure, not an unreachable origin.
+    if (resolving) err.code = "EAI_AGAIN";
+    return err;
+  };
+
   const req = https.request(
     {
       protocol: "https:",
@@ -311,6 +319,13 @@ function httpsRequest(
       ca: opts.ca,
       rejectUnauthorized: true,
       timeout: timeoutMs,
+      lookup: (hostname, options, callback) => {
+        resolving = true;
+        dns.lookup(hostname, options, (err, address, family) => {
+          resolving = false;
+          callback(err, address, family);
+        });
+      },
     },
     (res) => {
       const chunks: Buffer[] = [];
@@ -332,12 +347,12 @@ function httpsRequest(
     },
   );
   const overallTimer = setTimeout(() => {
-    const err = new Error("Request timed out");
+    const err = timeoutError();
     req.destroy(err);
     finishReject(err);
   }, timeoutMs);
   req.on("timeout", () => {
-    const err = new Error("Request timed out");
+    const err = timeoutError();
     req.destroy(err);
     finishReject(err);
   });
