@@ -170,17 +170,22 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
     };
   }
 
+  const sendingDocs = new Set<string>();
+
   async function sendPending(tabId: string, docId: SharedDocId): Promise<void> {
+    if (sendingDocs.has(docId)) return;
     const slice = get();
     const local = localFor(slice, docId);
     const revision = slice.docsByDoc[docId];
     if (!revision || local.conflict || local.pending.length === 0) return;
+    sendingDocs.add(docId);
     const head = local.pending[0]!;
     const group = head.undoGroup;
     const windowStart = (head as SharedDocOp & { windowStart?: number }).windowStart ?? 0;
     const op = group
       ? queuedOpFor(head, group.before, group.after, windowStart, revision)
       : head;
+    let hasMore = false;
     try {
       const ack: SharedDocAck = await backend.sharedDocApply(tabId, docId, op);
       if (ack.conflict) {
@@ -218,7 +223,7 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           },
         });
       }
-      if (rest.length > 0) void sendPending(tabId, docId);
+      hasMore = rest.length > 0;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("Forbidden")) {
@@ -235,7 +240,10 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
         return;
       }
       updateLocal(set, docId, get(), { conflict: { reason: "rejected", message } });
+    } finally {
+      sendingDocs.delete(docId);
     }
+    if (hasMore) void sendPending(tabId, docId);
   }
 
   return {
