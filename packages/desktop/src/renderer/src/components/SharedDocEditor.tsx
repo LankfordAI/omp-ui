@@ -128,9 +128,13 @@ export function SharedDocEditor({
         EditorView.editable.of(editable),
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !syncing.current) {
-            // CodeMirror batches changes; send contiguous replacements in order.
+            // iterChanges reports fromA/toA in the original document; adjust
+            // each change by the length delta of earlier changes in the batch.
+            let delta = 0;
             update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-              onChangeRef.current(fromA, toA, inserted.toString());
+              const text = inserted.toString();
+              onChangeRef.current(fromA + delta, toA + delta, text);
+              delta += text.length - (toA - fromA);
             });
           }
           if (update.selectionSet) {

@@ -460,12 +460,24 @@ export function applyReplacement(
     insertedIds.push(id);
   }
 
-  // Insert new atoms after all tombstones at the resolved position, so a later
-  // concurrent insertion at the same visible offset orders cleanly by atom id.
+  // At the same visible position, order adjacent concurrent inserts by atom id
+  // so two sites applying the same ops in either order converge.
   let insertAt = end;
-  while (insertAt < atoms.length && atoms[insertAt]!.deleted &&
-      compareAtomIds(atoms[insertAt]!.id, inserted[0]!.id) < 0) {
-    insertAt += 1;
+  if (inserted.length > 0) {
+    while (
+      insertAt > start &&
+      atoms[insertAt - 1]!.deleted &&
+      compareAtomIds(atoms[insertAt - 1]!.id, inserted[0]!.id) < 0
+    ) {
+      insertAt -= 1;
+    }
+    while (
+      insertAt < atoms.length &&
+      atoms[insertAt]!.deleted &&
+      compareAtomIds(atoms[insertAt]!.id, inserted[0]!.id) < 0
+    ) {
+      insertAt += 1;
+    }
   }
   atoms.splice(insertAt, 0, ...inserted);
 

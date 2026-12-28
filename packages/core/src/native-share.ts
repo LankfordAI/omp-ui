@@ -498,7 +498,8 @@ export function isSharedDocChannel(channel: string): boolean {
   return channel.startsWith("shared-doc:") && (
     GUEST_READ_CHANNELS.has(channel) ||
     GUEST_PARTICIPANT_REQUEST_CHANNELS.has(channel) ||
-    channel === "shared-doc:presence"
+    channel === "shared-doc:presence" ||
+    channel === "shared-doc:clearPresence"
   );
 }
 

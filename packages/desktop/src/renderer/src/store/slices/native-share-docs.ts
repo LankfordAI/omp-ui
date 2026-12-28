@@ -519,7 +519,22 @@ export function createSharedDocsSlice(set: SetState, get: GetState): SharedDocsS
           const rev = byDoc[grant.docId];
           if (rev) {
             const rebased = local.pending.map((op) => {
-              const found = rebaseOp(rev.text, op);
+              const group = op.undoGroup;
+              let found: { from: number; to: number } | null = null;
+              if (group) {
+                const start = findCommonPrefix(group.before, group.after);
+                const end = findCommonSuffix(group.before, group.after, start);
+                const prefix = group.before.slice(0, Math.min(8, start));
+                const at = prefix.length > 0 ? rev.text.indexOf(prefix) : 0;
+                if (at !== -1) {
+                  const shift = at;
+                  const from = start + shift;
+                  const to = end + shift;
+                  if (to <= rev.text.length) found = { from, to };
+                }
+              } else {
+                found = rebaseOp(rev.text, op);
+              }
               return found ? { ...op, baseRevision: rev.revision, from: found.from, to: found.to, context: makeOpContext(rev.text, found.from, found.to) } : null;
             });
             if (rebased.some((op) => op === null)) {

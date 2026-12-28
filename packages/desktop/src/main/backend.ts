@@ -1232,13 +1232,15 @@ export class MainBackend {
       onReviewChanged: (tabId, epoch, version) =>
         this.send(CH.onNativeShareReviewChanged, tabId, epoch, version),
       sendToGuest: (guestId, channel, args) => this.remote.sendToGuest(guestId, channel, args),
-      sessionBindingCurrent: (tabId, epoch) => {
+      sessionBindingCurrent: (tabId) => {
         const session = this.resolveShareSession(tabId);
         if (!session || session.status === "ineligible") return false;
         const record = session.ownerInstanceId === null
           ? this.registry.findSession(tabId)
           : this.findRemoteSessionSummary(tabId);
-        return !!record && (record.sessionId === null || record.sessionId === epoch);
+        // Shared-document epochs are minted per document, not session ids;
+        // a saved doc stays valid as long as its owning session still exists.
+        return !!record;
       },
       onSharedDocChanged: (tabId, docId, epoch, revision) =>
         this.send(CH.onSharedDocChanged, tabId, docId, epoch, revision),

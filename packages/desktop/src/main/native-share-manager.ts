@@ -3730,8 +3730,12 @@ export class NativeShareManager {
       case "delete": {
         this.#sharedDocs.delete(edit.docId);
         this.#sharedDocPresence.delete(edit.docId);
-        this.#sharedDocReceipts.delete(edit.docId);
-        this.#sharedDocUndo.delete(edit.docId);
+        for (const key of [...this.#sharedDocReceipts.keys()]) {
+          if (key.startsWith(`${edit.docId}\0`)) this.#sharedDocReceipts.delete(key);
+        }
+        for (const key of [...this.#sharedDocUndo.keys()]) {
+          if (key.startsWith(`${edit.docId}\0`)) this.#sharedDocUndo.delete(key);
+        }
         this.#sharedDocStore?.delete(edit.docId);
         this.#bumpSharedDocGrants(doc.tabId);
         break;
