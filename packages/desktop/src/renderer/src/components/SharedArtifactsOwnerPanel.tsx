@@ -11,6 +11,7 @@ import type {
   SharedArtifactOwnerEdit,
   SharedArtifactOwnerGrantEntry,
 } from "@omp-ui/core/native-share-artifacts";
+import { displayMessage } from "../backend";
 import { useStore } from "../store";
 import { ShareArtifactDisclosureModal } from "./ShareArtifactDisclosureModal";
 import { Button, Chip, Label } from "./ui";
@@ -34,6 +35,7 @@ export function SharedArtifactsOwnerPanel({
   const paneOpen = useStore((s) => Boolean(s.sharedArtifactPaneOpenByTab[tabId]));
   const setPaneOpen = useStore((s) => s.setSharedArtifactPaneOpen);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [modalTarget, setModalTarget] = useState<
     | { mode: "publish" }
     | { mode: "update"; artifactId: string; shareArtifactId: SharedArtifactId }
@@ -47,8 +49,11 @@ export function SharedArtifactsOwnerPanel({
 
   const run = async (edit: SharedArtifactOwnerEdit) => {
     setBusy(true);
+    setError(null);
     try {
       await applyEdit(tabId, edit);
+    } catch (err) {
+      setError(displayMessage(err));
     } finally {
       setBusy(false);
     }
@@ -68,6 +73,15 @@ export function SharedArtifactsOwnerPanel({
           Share kept Artifact…
         </Button>
       </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded border border-rose/40 bg-rose/10 px-2 py-1.5 text-[11px] text-rose"
+        >
+          {error}
+        </div>
+      )}
 
       {grants.length === 0 ? (
         <p className="text-ink-faint">

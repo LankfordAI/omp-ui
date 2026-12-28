@@ -231,7 +231,10 @@ const mockBackend = {
   sharedArtifactList: vi.fn(async (): Promise<SharedArtifactGrant[]> => []),
   sharedArtifactOpen: vi.fn<(...args: [string, string]) => Promise<SharedArtifactSnapshot | null>>(),
   sharedArtifactSync: vi.fn<(...args: [string, string, unknown]) => Promise<SharedArtifactSyncResult>>(),
-  sharedArtifactSubscribe: vi.fn(async () => ({ ok: true as const })),
+  sharedArtifactSubscribe: vi.fn(async (...args: [string, string, boolean]) => {
+    void args;
+    return { ok: true as const };
+  }),
   sharedArtifactPatchState: vi.fn<(...args: [string, string, unknown]) => Promise<SharedArtifactPatchAck>>(),
   sharedArtifactPreviewPublish: vi.fn<(...args: [string, string]) => Promise<SharedArtifactPublishPreview>>(),
   sharedArtifactOwnerEdit: vi.fn(async (): Promise<SharedArtifactGrant | null> => null),

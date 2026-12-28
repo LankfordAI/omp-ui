@@ -488,6 +488,19 @@ export class NativeShareManager {
   /** Host-authoritative shared Kept artifact publication bindings (#1936). */
   readonly #sharedArtifacts = new Map<SharedArtifactId, StoredSharedArtifact>();
   #sharedArtifactGrantsGeneration = 1;
+  /** Cached summary metadata per binding (invalidated on every library/share mutation) so hot-path grant checks perform zero SQLite reads. */
+  readonly #sharedArtifactSummaryCache = new Map<
+    SharedArtifactId,
+    {
+      title: string;
+      revisionStatus: SharedArtifactRevisionStatus;
+      stateRevision: number;
+      dataSnapshotId: string;
+      latestRevisionNumber?: number;
+      datasetsUpdateAvailable: boolean;
+      revisionUpdateAvailable: boolean;
+    }
+  >();
   #sharedArtifactStore: SharedArtifactStore | null = null;
   readonly #sharedArtifactDirty = new Set<string>();
   #sharedArtifactSaveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1903,6 +1916,7 @@ export class NativeShareManager {
       this.#notifyAllGrantedArtifactGuestsRevoked(binding, "sharing-disabled");
     }
     this.#sharedArtifacts.clear();
+    this.#sharedArtifactSummaryCache.clear();
     this.#sharedArtifactStore?.deleteAll();
     this.#reviewReads.clear();
     for (const tabId of this.#reviews.keys()) this.#dropReview(tabId);
@@ -4470,21 +4484,31 @@ export class NativeShareManager {
     };
   }
 
+  #cachedLiveSummary(binding: StoredSharedArtifact) {
+    const cached = this.#sharedArtifactSummaryCache.get(binding.shareArtifactId);
+    if (cached !== undefined) return cached;
+    const live = this.#inspectBindingLiveStatus(binding);
+    const summary = {
+      title: live.current?.record.title ?? binding.title,
+      revisionStatus: live.revisionStatus,
+      stateRevision: live.stateRevision,
+      dataSnapshotId: live.dataSnapshotId,
+      ...(live.latestRevisionNumber !== undefined
+        ? { latestRevisionNumber: live.latestRevisionNumber }
+        : {}),
+      datasetsUpdateAvailable: live.datasetsUpdateAvailable,
+      revisionUpdateAvailable: live.revisionUpdateAvailable,
+    };
+    this.#sharedArtifactSummaryCache.set(binding.shareArtifactId, summary);
+    return summary;
+  }
+
   #toGrantSummary(
     binding: StoredSharedArtifact,
     access: SharedArtifactAccess,
     includeOwnerHints: boolean,
-    precomputedLive?: {
-      revisionStatus: SharedArtifactRevisionStatus;
-      stateRevision: number;
-      dataSnapshotId: string;
-      latestRevisionNumber?: number;
-      datasetsUpdateAvailable: boolean;
-      revisionUpdateAvailable: boolean;
-      current: SharedArtifactCurrentSource | null;
-    },
   ): SharedArtifactGrant {
-    const live = precomputedLive ?? this.#inspectBindingLiveStatus(binding);
+    const live = this.#cachedLiveSummary(binding);
     const interactiveSupported = isSharedArtifactInteractive(
       binding.publishedFormat,
       binding.publishedManaged,
@@ -4492,7 +4516,7 @@ export class NativeShareManager {
     return {
       shareArtifactId: binding.shareArtifactId,
       tabId: binding.tabId,
-      title: live.current?.record.title ?? binding.title,
+      title: live.title,
       format: binding.publishedFormat,
       managed: binding.publishedManaged,
       interactiveSupported,
@@ -4696,6 +4720,14 @@ export class NativeShareManager {
         updatedAtMs: now,
       };
       this.#sharedArtifacts.set(binding.shareArtifactId, binding);
+      this.#sharedArtifactSummaryCache.set(binding.shareArtifactId, {
+        title: binding.title,
+        revisionStatus: "current",
+        stateRevision: binding.lastKnownStateRevision,
+        dataSnapshotId: binding.lastKnownDataSnapshotId,
+        datasetsUpdateAvailable: false,
+        revisionUpdateAvailable: false,
+      });
       this.#sharedArtifactStore?.save(binding);
       this.#bumpSharedArtifactGrants(edit.tabId);
       return this.#toGrantSummary(binding, interactiveSupported ? "interact" : "view", true);
@@ -4753,6 +4785,14 @@ export class NativeShareManager {
             }
           }
         }
+        this.#sharedArtifactSummaryCache.set(binding.shareArtifactId, {
+          title: binding.title,
+          revisionStatus: "current",
+          stateRevision: binding.lastKnownStateRevision,
+          dataSnapshotId: binding.lastKnownDataSnapshotId,
+          datasetsUpdateAvailable: false,
+          revisionUpdateAvailable: false,
+        });
         this.#sharedArtifactStore?.save(binding);
         this.deps.onSharedArtifactChanged?.(
           binding.tabId,
@@ -4810,6 +4850,7 @@ export class NativeShareManager {
       case "unpublish": {
         this.#notifyAllGrantedArtifactGuestsRevoked(binding, "artifact-unpublished");
         this.#sharedArtifacts.delete(binding.shareArtifactId);
+        this.#sharedArtifactSummaryCache.delete(binding.shareArtifactId);
         this.#sharedArtifactDirty.delete(binding.shareArtifactId);
         this.#sharedArtifactStore?.delete(binding.shareArtifactId);
         this.#bumpSharedArtifactGrants(binding.tabId);
@@ -4845,13 +4886,12 @@ export class NativeShareManager {
           entry[1] === "view" || entry[1] === "interact",
       );
       if (grantEntries.length === 0) continue;
-      const live = this.#inspectBindingLiveStatus(binding);
       for (const [key, access] of grantEntries) {
         const sep = key.indexOf(":");
         const principal = key.slice(0, sep) === "person" ? "person" : "guest";
         const principalId = key.slice(sep + 1);
         out.push({
-          ...this.#toGrantSummary(binding, access, true, live),
+          ...this.#toGrantSummary(binding, access, true),
           principal,
           principalId,
         });
@@ -5143,6 +5183,15 @@ export class NativeShareManager {
       recordedAtMs: now,
     };
     binding.recentOpReceipts = trimOpReceipts(binding.recentOpReceipts);
+    const prevCached = this.#sharedArtifactSummaryCache.get(binding.shareArtifactId);
+    this.#sharedArtifactSummaryCache.set(binding.shareArtifactId, {
+      title: binding.title,
+      revisionStatus: "current",
+      stateRevision: nextStateRevision,
+      dataSnapshotId: nextSnapshotId,
+      datasetsUpdateAvailable: prevCached?.datasetsUpdateAvailable ?? false,
+      revisionUpdateAvailable: false,
+    });
     this.#queueSharedArtifactSave(binding);
     this.deps.onSharedArtifactChanged?.(
       tabId,
@@ -5172,6 +5221,7 @@ export class NativeShareManager {
     if (this.#sharedArtifacts.size === 0) return;
     if (event.kind === "thumbnail") return;
     if (event.kind === "disabled") {
+      this.#sharedArtifactSummaryCache.clear();
       const affectedTabs = new Set<string>();
       for (const binding of this.#sharedArtifacts.values()) {
         this.#notifyAllGrantedArtifactGuestsRevoked(binding, "library-disabled");
@@ -5198,11 +5248,23 @@ export class NativeShareManager {
     for (const binding of [...this.#sharedArtifacts.values()]) {
       if (binding.shareArtifactId === this.#inFlightPatchShareArtifactId) continue;
       if (targetIds !== null && !targetIds.has(binding.artifactId)) continue;
+      this.#sharedArtifactSummaryCache.delete(binding.shareArtifactId);
       const live = this.#inspectBindingLiveStatus(binding);
       if (live.revisionStatus === "deleted" || live.current === null) {
         this.#handleDeletedLibraryArtifact(binding.artifactId);
         continue;
       }
+      this.#sharedArtifactSummaryCache.set(binding.shareArtifactId, {
+        title: live.current.record.title,
+        revisionStatus: live.revisionStatus,
+        stateRevision: live.stateRevision,
+        dataSnapshotId: live.dataSnapshotId,
+        ...(live.latestRevisionNumber !== undefined
+          ? { latestRevisionNumber: live.latestRevisionNumber }
+          : {}),
+        datasetsUpdateAvailable: live.datasetsUpdateAvailable,
+        revisionUpdateAvailable: live.revisionUpdateAvailable,
+      });
       const { record, snapshot } = live.current;
       let dirty = false;
       if (record.title !== binding.title) {
@@ -5279,6 +5341,7 @@ export class NativeShareManager {
       if (binding.tabId !== tabId) continue;
       this.#notifyAllGrantedArtifactGuestsRevoked(binding, reason);
       this.#sharedArtifacts.delete(binding.shareArtifactId);
+      this.#sharedArtifactSummaryCache.delete(binding.shareArtifactId);
       this.#sharedArtifactDirty.delete(binding.shareArtifactId);
       this.#sharedArtifactStore?.delete(binding.shareArtifactId);
       removed = true;
@@ -5292,6 +5355,7 @@ export class NativeShareManager {
       if (binding.artifactId !== artifactId) continue;
       this.#notifyAllGrantedArtifactGuestsRevoked(binding, "artifact-deleted");
       this.#sharedArtifacts.delete(binding.shareArtifactId);
+      this.#sharedArtifactSummaryCache.delete(binding.shareArtifactId);
       this.#sharedArtifactDirty.delete(binding.shareArtifactId);
       this.#sharedArtifactStore?.delete(binding.shareArtifactId);
       affectedTabs.add(binding.tabId);

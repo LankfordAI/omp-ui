@@ -428,12 +428,17 @@ export function createSharedArtifactsSlice(set: SetState, get: GetState): Shared
     async openSharedArtifact(tabId, shareArtifactId) {
       const seq = (openSeqById.get(shareArtifactId) ?? 0) + 1;
       openSeqById.set(shareArtifactId, seq);
+      let subscribed = false;
       try {
-        const snap = await backend.sharedArtifactOpen(tabId, shareArtifactId);
-        if (!snap || openSeqById.get(shareArtifactId) !== seq) return null;
-        await backend.sharedArtifactSubscribe(tabId, shareArtifactId, true).catch(() => {});
+        // Subscribe BEFORE reading the snapshot so no change committed during open can be missed.
+        await backend.sharedArtifactSubscribe(tabId, shareArtifactId, true);
+        subscribed = true;
         if (openSeqById.get(shareArtifactId) !== seq) {
-          // Closed or superseded while subscribe(true) was in flight — release server subscription.
+          await backend.sharedArtifactSubscribe(tabId, shareArtifactId, false).catch(() => {});
+          return null;
+        }
+        const snap = await backend.sharedArtifactOpen(tabId, shareArtifactId);
+        if (!snap || openSeqById.get(shareArtifactId) !== seq) {
           await backend.sharedArtifactSubscribe(tabId, shareArtifactId, false).catch(() => {});
           return null;
         }
@@ -441,6 +446,10 @@ export function createSharedArtifactsSlice(set: SetState, get: GetState): Shared
         mergeIncomingSnapshot(shareArtifactId, snap);
         return snap;
       } catch (error) {
+        if (subscribed) {
+          subscribedIds.delete(shareArtifactId);
+          await backend.sharedArtifactSubscribe(tabId, shareArtifactId, false).catch(() => {});
+        }
         if (openSeqById.get(shareArtifactId) === seq && isRevocationError(error)) {
           get().handleSharedArtifactRevoked(
             tabId,

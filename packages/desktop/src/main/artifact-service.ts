@@ -607,12 +607,18 @@ export class ArtifactService {
     authorizeCommit: () => void,
   ): ArtifactRecord {
     const store = this.storage();
+    const epoch = this.revision;
+    const owner = this.options.ownerInstanceId();
+    const fullAuthorize = () => {
+      this.assertEnabled();
+      if (this.revision !== epoch || this.options.ownerInstanceId() !== owner) {
+        throw new ArtifactError("conflict", "Artifact authority changed");
+      }
+      authorizeCommit();
+    };
     const value = this.run(
-      () => {
-        this.assertEnabled();
-        authorizeCommit();
-      },
-      () => store.patchUserState({ ...request, authorize: authorizeCommit }),
+      fullAuthorize,
+      () => store.patchUserState({ ...request, authorize: fullAuthorize }),
     );
     this.options.onChanged?.({ epoch: this.revision, artifactIds: [value.artifactId], kind: "changed" });
     return value;

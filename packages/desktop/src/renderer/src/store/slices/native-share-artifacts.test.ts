@@ -229,20 +229,28 @@ describe("SharedArtifactsSlice", () => {
     expect(h.useStore.getState().sharedArtifactLocalById[ART_ID]!.status).not.toBe("revoked");
     expect(h.useStore.getState().sharedArtifactLocalById[ART_ID]!.pendingOp).not.toBeNull();
 
-    // Closing while sharedArtifactOpen is still in-flight must prevent stale subscribe(true)
+    // openSharedArtifact subscribes BEFORE open to prevent missed updates, and releases
+    // subscribe(false) if closed while open is still in-flight.
     vi.clearAllMocks();
+    const callOrder: string[] = [];
     let resolveOpen!: (snap: SharedArtifactSnapshot | null) => void;
-    h.mockBackend.sharedArtifactOpen.mockImplementationOnce(
-      () => new Promise<SharedArtifactSnapshot | null>((resolve) => { resolveOpen = resolve; }),
-    );
-    h.mockBackend.sharedArtifactSubscribe.mockResolvedValue({ ok: true });
+    h.mockBackend.sharedArtifactSubscribe.mockImplementation(async (_t, _id, sub) => {
+      callOrder.push(`sub:${sub}`);
+      return { ok: true as const };
+    });
+    h.mockBackend.sharedArtifactOpen.mockImplementationOnce(() => {
+      callOrder.push("open");
+      return new Promise<SharedArtifactSnapshot | null>((resolve) => { resolveOpen = resolve; });
+    });
 
     const openPromise = h.useStore.getState().openSharedArtifact("tab-1", ART_ID);
+    await Promise.resolve();
     await h.useStore.getState().closeSharedArtifactSubscription("tab-1", ART_ID);
     resolveOpen(makeSnapshot());
     await openPromise;
 
-    expect(h.mockBackend.sharedArtifactSubscribe).toHaveBeenCalledTimes(1);
-    expect(h.mockBackend.sharedArtifactSubscribe).toHaveBeenCalledWith("tab-1", ART_ID, false);
+    expect(callOrder[0]).toBe("sub:true");
+    expect(callOrder[1]).toBe("open");
+    expect(callOrder[callOrder.length - 1]).toBe("sub:false");
   });
 });
