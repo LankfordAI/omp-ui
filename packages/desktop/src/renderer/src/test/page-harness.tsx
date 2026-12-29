@@ -23,6 +23,8 @@ export const backendMock = {
   readLiveAudio: vi.fn(async () => ({ status: "unavailable" as const })),
   // backend.ts copies the bridge at import, so every mock has to be here already.
   getBranchDiffStat: vi.fn(async () => ({ added: 12, removed: 3, uncommittedFiles: 1 })),
+  getProjectOpenAvailability: vi.fn(async () => ({ vscode: false, files: false, terminal: false })),
+  managedShareCheckCloudflared: vi.fn(async () => ({ installed: false, source: "none" as const })),
   hostStats: vi.fn(async () => ({
     cpuUtilization: 0.4,
     cpuCount: 8,

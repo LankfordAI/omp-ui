@@ -29,7 +29,15 @@ export const DESKTOP_CONTENT_MIN_WIDTH = 560;
 export const PANEL_KEYBOARD_STEP = 16;
 
 /** The pages the session card opens inside itself; the main card is the absence of one. */
-export type SessionCardPage = "todos" | "agents" | "jobs" | "plans" | "btw" | "session" | "swarm";
+export type SessionCardPage =
+  | "todos"
+  | "agents"
+  | "jobs"
+  | "plans"
+  | "btw"
+  | "multiplayer"
+  | "session"
+  | "swarm";
 
 export type DesktopPanel = "sidebar" | "sessionCard" | "browserPane" | "devicePane" | "diffPane" | "editorPane";
 

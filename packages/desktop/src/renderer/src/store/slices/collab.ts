@@ -8,8 +8,10 @@
 // "unavailable" rather than silence.
 import type { UiStore } from "../types";
 import type { GetState, SetState } from "./shared";
+import { IS_ELECTRON } from "../../lib/platform";
 import { hasSeenSharePrivacy, markSharePrivacySeen } from "../../lib/share-privacy";
 import { backend } from "../../backend";
+import { findRecord } from "./view";
 
 export type CollabSlice = Pick<
   UiStore,
@@ -33,6 +35,22 @@ export function createCollabSlice(set: SetState, get: GetState): CollabSlice {
     shareLiveConfirmTab: null,
 
     openShareLive(tabId) {
+      const s = get();
+      const tab = s.tabs.find((t) => t.tabId === tabId);
+      const rec = findRecord(s.state, tabId);
+      const canUseSessionCard =
+        IS_ELECTRON &&
+        tab?.mode === "rpc-ui" &&
+        s.state?.guestSession == null &&
+        s.state?.nativeSharingEnabled === true &&
+        rec !== undefined &&
+        !rec.chat &&
+        !rec.private;
+      if (canUseSessionCard) {
+        s.openSessionCard(tabId, "multiplayer");
+        set({ shareLiveTab: null, nativeShareDialogTab: null });
+        return;
+      }
       set({ shareLiveTab: tabId });
     },
 

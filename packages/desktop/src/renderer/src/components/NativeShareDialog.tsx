@@ -41,16 +41,42 @@ export function NativeShareDialog(
 ) {
   const target: NativeShareDialogTarget =
     props.target ?? { kind: "tab", tabId: props.tabId };
-  const isProject = target.kind === "project";
-  const tabId = target.kind === "tab" ? target.tabId : "";
-
   const titleId = useId();
   const close = useStore((s) => s.closeNativeShareDialog);
   const closeShareLive = useStore((s) => s.closeShareLive);
-  const openSettings = useStore((s) => s.openSettings);
   const closeBoth = (): void => {
     closeShareLive();
     close();
+  };
+
+  return (
+    <Modal onClose={closeBoth} labelledBy={titleId} width="w-[38rem]" className="flex flex-col">
+      <NativeSharePanel target={target} surface="modal" titleId={titleId} onClose={closeBoth} />
+    </Modal>
+  );
+}
+
+export function NativeSharePanel({
+  target,
+  surface,
+  titleId,
+  onClose,
+  onJump,
+}: {
+  target: NativeShareDialogTarget;
+  surface: "modal" | "card";
+  titleId?: string;
+  onClose?: () => void;
+  /** Uncovers the transcript/settings when embedded in a floating session card popover or compact sheet. */
+  onJump?: () => void;
+}) {
+  const isCard = surface === "card";
+  const isProject = target.kind === "project";
+  const tabId = target.kind === "tab" ? target.tabId : "";
+  const openSettings = useStore((s) => s.openSettings);
+  const dismissForAction = (): void => {
+    onClose?.();
+    onJump?.();
   };
 
   const remote = useStore((s) => s.remote);
@@ -235,30 +261,23 @@ export function NativeShareDialog(
     }
   };
 
-  return (
-    <Modal onClose={closeBoth} labelledBy={titleId} width="w-[38rem]" className="flex flex-col">
-      <header className="shrink-0 border-b border-line px-5 pb-4 pt-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 id={titleId} className="font-display text-xl font-semibold tracking-tight text-ink">
-            {isProject
-              ? `Multiplayer — ${targetMeta.projectName ?? "project"}`
-              : "Multiplayer"}
-          </h2>
+  const body = (
+    <>
+      {isCard && (
+        <div className="space-y-1">
           {targetMeta.remoteNickname !== null && (
-            <Chip tone="copper">Hosted on {targetMeta.remoteNickname}</Chip>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Chip tone="copper">Hosted on {targetMeta.remoteNickname}</Chip>
+            </div>
           )}
+          <p className="text-xs leading-relaxed text-ink-dim">
+            Coworkers join in any browser over Remote access. Each link carries its own invite secret — treat it like a password.
+            {targetMeta.remoteNickname !== null
+              ? " Guest traffic is proxied through this computer."
+              : ""}
+          </p>
         </div>
-        <p className="mt-1 text-xs leading-relaxed text-ink-dim">
-          {isProject
-            ? "Coworkers can browse host-started native sessions in this project. Private sessions, Chats, and host settings are never shared."
-            : "Coworkers join in any browser over Remote access. Each link carries its own invite secret — treat it like a password."}
-          {targetMeta.remoteNickname !== null
-            ? " Guest traffic is proxied through this computer."
-            : ""}
-        </p>
-      </header>
-
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+      )}
         {targetMeta.isDormant && gateKind === "ready" && (
           <p role="status" className="rounded-md border border-line bg-raised px-3 py-2 text-xs text-ink-mid">
             This session is hibernated. Guests opening the link will wait until you resume it.
@@ -277,7 +296,7 @@ export function NativeShareDialog(
               size="xs"
               variant="ghost"
               onClick={() => {
-                closeBoth();
+                dismissForAction();
                 openSettings("remote");
               }}
             >
@@ -291,14 +310,14 @@ export function NativeShareDialog(
             role="status"
             className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-raised px-3 py-2 text-xs text-ink-mid"
           >
-            <span>
-              Local network / VPN link (<code className="font-mono text-ink">{shareOrigin}</code>) — coworkers outside your LAN or tailnet cannot open this. Configure a Public share URL in Settings → Remote access for off-network sharing.
+            <span className="break-words">
+              Local network / VPN link (<code className="break-all font-mono text-ink">{shareOrigin}</code>) — coworkers outside your LAN or tailnet cannot open this. Configure a Public share URL in Settings → Remote access for off-network sharing.
             </span>
             <Button
               size="xs"
               variant="ghost"
               onClick={() => {
-                closeBoth();
+                dismissForAction();
                 openSettings("remote");
               }}
             >
@@ -312,14 +331,14 @@ export function NativeShareDialog(
             role="alert"
             className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-copper-dim/50 bg-copper-wash px-3 py-2 text-xs text-ink-mid"
           >
-            <span>
-              Unencrypted HTTP origin (<code className="font-mono text-ink">{shareOrigin}</code>) — prefer HTTPS so invite cookies stay encrypted.
+            <span className="break-words">
+              Unencrypted HTTP origin (<code className="break-all font-mono text-ink">{shareOrigin}</code>) — prefer HTTPS so invite cookies stay encrypted.
             </span>
             <Button
               size="xs"
               variant="ghost"
               onClick={() => {
-                closeBoth();
+                dismissForAction();
                 openSettings("remote");
               }}
             >
@@ -329,7 +348,7 @@ export function NativeShareDialog(
         )}
 
         {gateKind === "ready" && shareOrigin !== null && reachability === "public-https" && (
-          <p className="text-xs text-ink-faint">
+          <p className="break-all text-xs text-ink-faint">
             Sharing via <code className="font-mono text-ink-mid">{shareOrigin}</code>
           </p>
         )}
@@ -341,7 +360,9 @@ export function NativeShareDialog(
                 ? "Native session sharing is off. Turn it on in Settings → Experimental."
                 : gateKind === "remote-off"
                   ? managedShare.status === "connecting"
-                    ? "Public HTTPS is still connecting. You can close this dialog and create links once it is reachable."
+                    ? isCard
+                      ? "Public HTTPS is still connecting. You can keep working while it connects and create links once it is reachable."
+                      : "Public HTTPS is still connecting. You can close this dialog and create links once it is reachable."
                     : "Remote access is off. Enable Managed public HTTPS below or turn on Remote access in Settings so coworkers can reach this host."
                   : nativeShareUnavailableReason({ kind: gateKind })}
             </p>
@@ -368,13 +389,31 @@ export function NativeShareDialog(
                         ? `${link.usesCount} / ${link.maxUses} uses`
                         : `${link.usesCount} uses`;
                     const confirming = confirmRevokeId === link.shareId;
+                    const altCopyButton =
+                      link.url !== null && alternateRemoteOrigin
+                        ? (() => {
+                            try {
+                              const parsed = new URL(link.url);
+                              if (parsed.origin === alternateRemoteOrigin) return null;
+                              const altUrl = `${alternateRemoteOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+                              return (
+                                <CopyButton
+                                  text={altUrl}
+                                  label={remote.publicOrigin ? "Copy configured URL" : "Copy local link"}
+                                />
+                              );
+                            } catch {
+                              return null;
+                            }
+                          })()
+                        : null;
                     return (
                       <li
                         key={link.shareId}
                         className="flex flex-col gap-2 rounded-md border border-line bg-raised p-2.5 text-xs"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                             <span className="truncate font-medium text-ink">
                               {link.guestDisplayName || link.label || fallbackLabel}
                             </span>
@@ -385,58 +424,50 @@ export function NativeShareDialog(
                             {link.allowStartSession && <Chip tone="neutral">Start</Chip>}
                             {link.allowResumeSession && <Chip tone="neutral">Resume</Chip>}
                           </div>
-                          <span className="shrink-0 text-ink-faint">
+                          <span className="text-ink-faint">
                             {usesText} · expires {new Date(link.expiresAtMs).toLocaleString()}
                           </span>
                         </div>
 
                         {link.url !== null ? (
-                          <div className="flex items-center gap-1.5">
+                          <div className={isCard ? "flex flex-col gap-1.5" : "flex items-center gap-1.5"}>
                             <input
                               readOnly
                               aria-label="Share link"
                               value={link.url}
-                              className="min-w-0 flex-1 rounded border border-line bg-surface px-2 py-1 font-mono text-xs text-ink"
+                              className={
+                                isCard
+                                  ? "w-full min-w-0 rounded border border-line bg-surface px-2 py-1 font-mono text-xs text-ink"
+                                  : "min-w-0 flex-1 rounded border border-line bg-surface px-2 py-1 font-mono text-xs text-ink"
+                              }
                               onFocus={(e) => e.currentTarget.select()}
                             />
-                            <CopyButton text={link.url} label="Copy link" />
-                            {alternateRemoteOrigin && (() => {
-                              try {
-                                const parsed = new URL(link.url);
-                                if (parsed.origin === alternateRemoteOrigin) return null;
-                                const altUrl = `${alternateRemoteOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
-                                return (
-                                  <CopyButton
-                                    text={altUrl}
-                                    label={remote.publicOrigin ? "Copy configured URL" : "Copy local link"}
-                                  />
-                                );
-                              } catch {
-                                return null;
-                              }
-                            })()}
-                            <Button
-                              size="xs"
-                              variant="ghost"
-                              onClick={() =>
-                                setQrShareId((cur) => (cur === link.shareId ? null : link.shareId))
-                              }
-                            >
-                              {qrShareId === link.shareId ? "Hide QR" : "QR"}
-                            </Button>
-                            {!confirming && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <CopyButton text={link.url} label="Copy link" />
+                              {altCopyButton}
                               <Button
                                 size="xs"
                                 variant="ghost"
-                                tone="rose"
-                                onClick={() => handleRevokeClick(link.shareId)}
+                                onClick={() =>
+                                  setQrShareId((cur) => (cur === link.shareId ? null : link.shareId))
+                                }
                               >
-                                Revoke
+                                {qrShareId === link.shareId ? "Hide QR" : "QR"}
                               </Button>
-                            )}
+                              {!confirming && (
+                                <Button
+                                  size="xs"
+                                  variant="ghost"
+                                  tone="rose"
+                                  onClick={() => handleRevokeClick(link.shareId)}
+                                >
+                                  Revoke
+                                </Button>
+                              )}
+                            </div>
                           </div>
                         ) : (
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-ink-faint">
                               Secret hidden after restart — create a new link to share again.
                             </span>
@@ -529,9 +560,13 @@ export function NativeShareDialog(
                   <ChoiceCapsule
                     label="Guest access"
                     value={role}
+                    className="max-w-full flex-wrap"
                     options={[
                       { value: "viewer", label: "View-only" },
-                      { value: "participant", label: "Collaborate (owner-approved Build)" },
+                      {
+                        value: "participant",
+                        label: isCard ? "Collaborate" : "Collaborate (owner-approved Build)",
+                      },
                     ]}
                     onChange={setRole}
                   />
@@ -631,6 +666,7 @@ export function NativeShareDialog(
                   <ChoiceCapsule
                     label="Link expiry"
                     value={ttl}
+                    className="max-w-full flex-wrap"
                     options={NATIVE_SHARE_TTL_CHOICES.map((c) => ({
                       value: c.label,
                       label: c.label,
@@ -643,13 +679,20 @@ export function NativeShareDialog(
                   <p role="alert" className="text-xs text-rose">{formError}</p>
                 )}
 
-                <div className="flex items-center justify-between gap-2">
+                <div
+                  className={
+                    isCard
+                      ? "flex flex-col gap-2"
+                      : "flex items-center justify-between gap-2"
+                  }
+                >
                   <p className="text-xs text-ink-faint">
                     Each link is single-use and locked to this invitee&apos;s name.
                   </p>
                   <Button
                     disabled={busy || guestName.trim().length === 0}
                     variant="solid"
+                    className={isCard ? "self-end" : undefined}
                     onClick={() => void start()}
                   >
                     {busy ? "Creating…" : "Create share link"}
@@ -706,23 +749,84 @@ export function NativeShareDialog(
               <>
                 <SharedDocsOwnerPanel tabId={tabId} guests={guests} />
                 <SharedArtifactsOwnerPanel tabId={tabId} guests={guests} />
-                <SharedSketchesOwnerPanel tabId={tabId} onOpen={closeBoth} />
+                <SharedSketchesOwnerPanel tabId={tabId} onOpen={dismissForAction} />
               </>
             )}
 
           </>
         )}
+    </>
+  );
+
+  if (isCard) {
+    return (
+      <div className="space-y-3 p-3">
+        {body}
+        {gateKind !== "ready" && gateKind !== "ineligible" && (
+          <div className="flex justify-end pt-1">
+            <Button
+              size="sm"
+              variant={enabled ? "outline" : "solid"}
+              onClick={() => {
+                dismissForAction();
+                if (enabled) openSettings("remote");
+                else openSettings("experimental");
+              }}
+            >
+              {!enabled ? "Open Experimental settings" : "Open Remote access settings"}
+            </Button>
+          </div>
+        )}
+        {gateKind === "ready" && hasAny && (
+          <div className="flex justify-end border-t border-line-soft pt-3">
+            <Button
+              size="sm"
+              variant="outline"
+              tone="rose"
+              onClick={() => void stopNativeShare(tabId)}
+            >
+              Stop all sharing
+            </Button>
+          </div>
+        )}
       </div>
+    );
+  }
+
+  return (
+    <>
+      <header className="shrink-0 border-b border-line px-5 pb-4 pt-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id={titleId} className="font-display text-xl font-semibold tracking-tight text-ink">
+            {isProject
+              ? `Multiplayer — ${targetMeta.projectName ?? "project"}`
+              : "Multiplayer"}
+          </h2>
+          {targetMeta.remoteNickname !== null && (
+            <Chip tone="copper">Hosted on {targetMeta.remoteNickname}</Chip>
+          )}
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-ink-dim">
+          {isProject
+            ? "Coworkers can browse host-started native sessions in this project. Private sessions, Chats, and host settings are never shared."
+            : "Coworkers join in any browser over Remote access. Each link carries its own invite secret — treat it like a password."}
+          {targetMeta.remoteNickname !== null
+            ? " Guest traffic is proxied through this computer."
+            : ""}
+        </p>
+      </header>
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">{body}</div>
 
       <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-line px-5 py-3">
         {gateKind !== "ready" ? (
           <>
-            <Button variant="ghost" onClick={closeBoth}>Close</Button>
+            <Button variant="ghost" onClick={onClose}>Close</Button>
             {gateKind !== "ineligible" && (
               <Button
                 variant={enabled ? "outline" : "solid"}
                 onClick={() => {
-                  closeBoth();
+                  dismissForAction();
                   if (enabled) openSettings("remote");
                   else openSettings("experimental");
                 }}
@@ -733,7 +837,7 @@ export function NativeShareDialog(
           </>
         ) : (
           <>
-            <Button variant="ghost" onClick={closeBoth}>Done</Button>
+            <Button variant="ghost" onClick={onClose}>Done</Button>
             {hasAny && (
               <Button
                 variant="outline"
@@ -750,6 +854,6 @@ export function NativeShareDialog(
           </>
         )}
       </footer>
-    </Modal>
+    </>
   );
 }

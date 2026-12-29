@@ -199,8 +199,8 @@ export function ManagedSharePanel({
     <div
       className={`rounded-lg border border-line bg-raised ${compact ? "p-3.5 space-y-3" : "p-4 space-y-3.5"}`}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <Globe className="size-4 shrink-0 text-ink-dim" aria-hidden />
           <div className="min-w-0">
             <div className="text-sm font-medium text-ink">Managed public HTTPS</div>
@@ -245,7 +245,7 @@ export function ManagedSharePanel({
         <div className="space-y-2 rounded-md border border-signal-dim/50 bg-signal-wash p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate font-mono text-xs text-ink">{managedShare.publicOrigin}</div>
+              <div className="break-all font-mono text-xs text-ink">{managedShare.publicOrigin}</div>
               <div className="mt-0.5 text-xs text-ink-dim">
                 {managedShare.activeProvider === "relay"
                   ? "Self-hosted relay"
@@ -355,6 +355,7 @@ export function ManagedSharePanel({
             <ChoiceCapsule
               label="Managed public HTTPS provider"
               value={provider}
+              className="max-w-full flex-wrap"
               options={[
                 { value: "relay", label: "Self-hosted relay" },
                 { value: "cloudflared", label: "Cloudflare Quick Tunnel" },
@@ -436,7 +437,7 @@ export function ManagedSharePanel({
                 </label>
               )}
 
-              <div className="flex items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <Button
                   size="sm"
                   variant="outline"

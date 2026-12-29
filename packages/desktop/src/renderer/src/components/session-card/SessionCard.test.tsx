@@ -2,7 +2,19 @@
 import { act } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionCardLayout } from "../../lib/panel-layout";
+import type * as PlatformModule from "../../lib/platform";
 import { TAB, backendMock, button, renderPage, runtime, state, useStore } from "../../test/page-harness";
+
+const platformMock = vi.hoisted(() => ({ electron: false }));
+vi.mock("../../lib/platform", async (importOriginal) => {
+  const mod = await importOriginal<typeof PlatformModule>();
+  return {
+    ...mod,
+    get IS_ELECTRON() {
+      return platformMock.electron;
+    },
+  };
+});
 
 const { hostStats } = backendMock;
 const { SessionCard } = await import("./SessionCard");
@@ -40,6 +52,7 @@ async function render(props: Partial<Parameters<typeof SessionCard>[0]> = {}): P
 }
 
 beforeEach(() => {
+  platformMock.electron = false;
   hostStats.mockClear();
   useStore.setState({
     state,
@@ -164,5 +177,37 @@ describe("SessionCard", () => {
     expect(document.querySelector("[data-session-card-badge]")).toBeNull();
     act(() => s().toggleSessionCard(TAB));
     expect(document.querySelector("[data-session-card-badge]")?.textContent).toBe("1");
+  });
+
+  it("opens Multiplayer inline in the session card without a modal and surfaces tunnel status on the button", async () => {
+    platformMock.electron = true;
+    useStore.setState({
+      state: { ...state, nativeSharingEnabled: true },
+      tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/projects/alpha", hidden: false, instanceId: null }],
+      managedShare: {
+        ...s().managedShare,
+        status: "connecting",
+        activeProvider: "cloudflared",
+        phaseDetail: "Waiting for Cloudflare DNS…",
+      },
+    });
+    await render();
+    expect(row("multiplayer")?.textContent).toContain("Connecting");
+
+    act(() => row("multiplayer")!.click());
+    expect(s().sessionCardPage[TAB]).toBe("multiplayer");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(card()!.textContent).toContain("Waiting for Cloudflare DNS…");
+
+    act(() => button("Back to the session card")!.click());
+    expect(s().sessionCardPage[TAB]).toBeUndefined();
+    expect(document.activeElement).toBe(row("multiplayer"));
+
+    // Hiding the card keeps a live connecting indicator on the session card button.
+    act(() => s().toggleSessionCard(TAB));
+    expect(document.querySelector("[data-session-card-dot]")).not.toBeNull();
+    expect(document.querySelector("[data-session-card-button]")?.getAttribute("aria-label")).toContain(
+      "public HTTPS connecting",
+    );
   });
 });

@@ -34,8 +34,9 @@ vi.mock("../lib/use-branch-diff-stat", () => ({
 }));
 
 import { useStore } from "../store";
-import { NativeShareDialog } from "./NativeShareDialog";
+import { NativeShareDialog, NativeSharePanel } from "./NativeShareDialog";
 import { CardHome } from "./session-card/CardHome";
+import { SessionCard } from "./session-card/SessionCard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -175,8 +176,8 @@ describe("Multiplayer invite polish renderer behaviors", () => {
     );
   });
 
-  it("CardHome renders Multiplayer row with live/link hints, opens share live on click, and hides when ineligible", async () => {
-    const openShareLive = vi.fn();
+  it("CardHome renders Multiplayer row with tunnel/live/link hints, opens the card page on click, and SessionCard hides it when ineligible", async () => {
+    const onPage = vi.fn();
     useStore.setState({
       state: makeBaseState({ nativeSharingEnabled: true }),
       nativeShares: [
@@ -200,20 +201,23 @@ describe("Multiplayer invite polish renderer behaviors", () => {
         },
       ],
       nativeSharePresence: {},
-      openShareLive,
+      managedShare: {
+        ...useStore.getState().managedShare,
+        status: "stopped",
+      },
     });
 
-    const renderCard = async () => {
+    const renderCardHome = async () => {
       await act(async () => {
         root!.render(
           <CardHome
             tabId="tab-1"
             onScreen={true}
             compact={false}
-            pages={["todos", "agents", "session"]}
+            pages={["todos", "agents", "multiplayer", "session"]}
             roster={[]}
             seenFailures={new Set()}
-            onPage={() => {}}
+            onPage={onPage}
             onChanges={() => {}}
             onHide={() => {}}
           />,
@@ -221,7 +225,7 @@ describe("Multiplayer invite polish renderer behaviors", () => {
       });
     };
 
-    await renderCard();
+    await renderCardHome();
     let row = container!.querySelector<HTMLButtonElement>('[data-card-row="multiplayer"] button, button[data-card-row="multiplayer"]');
     expect(row).not.toBeNull();
     expect(row!.textContent).toContain("Multiplayer");
@@ -230,7 +234,7 @@ describe("Multiplayer invite polish renderer behaviors", () => {
     await act(async () => {
       row!.click();
     });
-    expect(openShareLive).toHaveBeenCalledWith("tab-1");
+    expect(onPage).toHaveBeenCalledWith("multiplayer", "multiplayer");
 
     // Live guest hint takes precedence over link count
     useStore.setState({
@@ -238,11 +242,24 @@ describe("Multiplayer invite polish renderer behaviors", () => {
         "tab-1": [{ guestId: "g-1", displayName: "Alex", role: "viewer" }],
       },
     });
-    await renderCard();
+    await renderCardHome();
     row = container!.querySelector<HTMLButtonElement>('[data-card-row="multiplayer"] button, button[data-card-row="multiplayer"]');
     expect(row!.textContent).toContain("1 live");
 
-    // Hidden when native sharing disabled, private, chat, or guest
+    // Managed public HTTPS connecting status surfaces immediately on the card row
+    useStore.setState({
+      managedShare: {
+        ...useStore.getState().managedShare,
+        status: "connecting",
+        activeProvider: "cloudflared",
+        phaseDetail: "Waiting for Cloudflare DNS…",
+      },
+    });
+    await renderCardHome();
+    row = container!.querySelector<HTMLButtonElement>('[data-card-row="multiplayer"] button, button[data-card-row="multiplayer"]');
+    expect(row!.textContent).toContain("Connecting");
+
+    // Hidden in SessionCard when native sharing disabled, private, chat, or guest
     for (const patch of [
       { nativeSharingEnabled: false },
       { privateSession: true },
@@ -258,9 +275,57 @@ describe("Multiplayer invite polish renderer behaviors", () => {
         },
       },
     ]) {
-      useStore.setState({ state: makeBaseState(patch) });
-      await renderCard();
+      useStore.setState({ state: makeBaseState(patch), sessionCardPage: {} });
+      await act(async () => {
+        root!.render(
+          <SessionCard
+            tabId="tab-1"
+            active
+            compact={false}
+            docked
+            layout={{ room: true, width: 304, allowedMax: 480 }}
+            onPreviewWidth={() => {}}
+          />,
+        );
+      });
       expect(container!.querySelector('[data-card-row="multiplayer"]')).toBeNull();
     }
+  });
+
+  it("NativeSharePanel renders inline in card surface without a modal while Cloudflare tunnel connects", async () => {
+    useStore.setState({
+      state: makeBaseState({ nativeSharingEnabled: true }),
+      tabs: [{ tabId: "tab-1", instanceId: null, mode: "rpc-ui" } as never],
+      remote: {
+        status: "stopped",
+        enabled: false,
+        bind: "localhost",
+        port: 4676,
+        tlsMode: "off",
+        tlsFingerprint: null,
+        advertiseLan: false,
+        token: "",
+        hasPassword: false,
+        urls: [],
+        tokenUrls: [],
+        webBundleMissing: false,
+        error: null,
+      },
+      managedShare: {
+        ...useStore.getState().managedShare,
+        status: "connecting",
+        activeProvider: "cloudflared",
+        phaseDetail: "Waiting for Cloudflare DNS…",
+        publicOrigin: "https://cool-cat.trycloudflare.com",
+      },
+    });
+
+    await act(async () => {
+      root!.render(<NativeSharePanel target={{ kind: "tab", tabId: "tab-1" }} surface="card" />);
+    });
+
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(container!.textContent).toContain("keep working while it connects");
+    expect(container!.textContent).toContain("Waiting for Cloudflare DNS…");
   });
 });

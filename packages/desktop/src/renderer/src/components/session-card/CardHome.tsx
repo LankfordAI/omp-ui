@@ -56,7 +56,7 @@ export function CardHome({
   /** Uncovers the transcript when the card is over it. */
   onJump?: () => void;
 }) {
-  const { cwd, projectCwd, chat, isPrivate, worktree, registered, instanceId, finishTabId, planCount } = useStore(
+  const { cwd, projectCwd, chat, worktree, registered, instanceId, finishTabId, planCount } = useStore(
     useShallow((s) => {
       const owner = findOwner(s.state, tabId);
       const rec = owner?.record;
@@ -64,7 +64,6 @@ export function CardHome({
         cwd: sessionCwd(rec),
         projectCwd: rec?.projectCwd,
         chat: rec?.chat === true,
-        isPrivate: rec?.private === true,
         worktree: rec?.worktree != null,
         // A chat or an ephemeral workspace has no registered project behind it.
         registered: rec !== undefined && !rec.chat && rec.ephemeralWorkspace == null,
@@ -82,18 +81,25 @@ export function CardHome({
     (s) => cwd !== undefined && !chat && s.branches[projectKey(instanceId, cwd)]?.repoRoot != null,
   );
   const isGuest = useStore((s) => s.state?.guestSession != null);
-  const nativeSharingEnabled = useStore((s) => s.state?.nativeSharingEnabled === true);
   const nativeShareTab = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId) ?? null);
   const nativeShareGuests = useStore((s) => s.nativeSharePresence[tabId]);
-  const openShareLive = useStore((s) => s.openShareLive);
+  const managedShareStatus = useStore((s) => s.managedShare.status);
   const connectedGuests = nativeShareGuests?.length ?? 0;
   const activeLinkCount = nativeShareTab?.links.length ?? 0;
   const multiplayerHint =
-    connectedGuests > 0
-      ? `${connectedGuests} live`
-      : activeLinkCount > 0
-        ? `${activeLinkCount} ${activeLinkCount === 1 ? "link" : "links"}`
-        : undefined;
+    managedShareStatus === "connecting"
+      ? "Connecting"
+      : connectedGuests > 0
+        ? `${connectedGuests} live`
+        : managedShareStatus === "interrupted"
+          ? "Interrupted"
+          : activeLinkCount > 0
+            ? `${activeLinkCount} ${activeLinkCount === 1 ? "link" : "links"}`
+            : managedShareStatus === "reachable"
+              ? "Public"
+              : undefined;
+  const multiplayerHintTone =
+    managedShareStatus === "connecting" || managedShareStatus === "interrupted" ? ("copper" as const) : undefined;
   const stats = useHostStats(instanceId, registered ? (cwd ?? null) : null, onScreen && !isGuest);
   const changes = useBranchDiffStat(tabId, onScreen);
   const machine = instanceId === null ? "This computer" : (nickname ?? instanceId);
@@ -257,15 +263,8 @@ export function CardHome({
           pageRow("swarm", "Swarm", counts.swarmWaiting > 0 ? `${counts.swarmWaiting} waiting` : undefined, "copper")}
         {pages.includes("btw") &&
           pageRow("btw", "Side questions", counts.sideQuestions > 0 ? `${counts.sideQuestions} answered` : undefined)}
-        {IS_ELECTRON && !isGuest && !chat && nativeSharingEnabled && !isPrivate && (
-          <CardRow
-            name="multiplayer"
-            icon="multiplayer"
-            label="Multiplayer"
-            hint={multiplayerHint}
-            onClick={() => openShareLive(tabId)}
-          />
-        )}
+        {pages.includes("multiplayer") &&
+          pageRow("multiplayer", "Multiplayer", multiplayerHint, multiplayerHintTone)}
         {!isGuest && (
           <SessionDetailsRow tabId={tabId} onClick={() => onPage("session", "session")} />
         )}

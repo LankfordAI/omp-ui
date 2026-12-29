@@ -555,7 +555,8 @@ describe("SessionHud title menu (issue #941)", () => {
     const row = menuItem("Multiplayer")!;
     expect(row.getAttribute("data-tip") ?? row.getAttribute("aria-label") ?? row.getAttribute("title") ?? "").toContain("Share this native session with coworkers in any browser");
     act(() => row.click());
-    expect(useStore.getState().shareLiveTab).toBe(TAB);
+    expect(useStore.getState().sessionCardPage[TAB]).toBe("multiplayer");
+    expect(useStore.getState().shareLiveTab).toBeNull();
   });
 
   it("offers Multiplayer in the Share group, opening the Multiplayer dialog", () => {

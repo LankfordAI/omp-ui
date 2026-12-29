@@ -10,7 +10,6 @@ export type CardIconName =
   | "branch"
   | "commit"
   | "changes"
-  | "multiplayer"
   | "widen"
   | "back"
   | "more";

@@ -41,11 +41,11 @@ export function SharedSketchesOwnerPanel({ tabId, onOpen }: { tabId: string; onO
 
   return (
     <div className="flex flex-col gap-2 rounded border border-line bg-raised px-3 py-2.5 text-xs">
-      <Label>Shared sketches</Label>
+      <Label>Shared canvases</Label>
       <p className="text-ink-mid">Everyone in this session can see them. Collaborators can draw.</p>
       {sheets.map(({ sketchId, number }) => (
         <div key={sketchId} className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 text-ink">Sketch {number}</span>
+          <span className="min-w-0 flex-1 text-ink">Canvas {number}</span>
           <Button
             size="xs"
             onClick={() => {
@@ -70,7 +70,7 @@ export function SharedSketchesOwnerPanel({ tabId, onOpen }: { tabId: string; onO
       ))}
       <div className="flex flex-wrap gap-2">
         <Button size="xs" disabled={busy} onClick={() => void run(() => start(null))}>
-          Blank sheet
+          Blank canvas
         </Button>
         <Button size="xs" disabled={busy} onClick={() => file.current?.click()}>
           From image…
@@ -80,7 +80,7 @@ export function SharedSketchesOwnerPanel({ tabId, onOpen }: { tabId: string; onO
           type="file"
           accept="image/*"
           hidden
-          aria-label="Image for a shared sketch"
+          aria-label="Image for a shared canvas"
           onChange={(event) => {
             const files = [...(event.target.files ?? [])];
             event.target.value = "";

@@ -2335,9 +2335,9 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         selected={sketchOpen}
         onClick={() => showSharedSketch(tabId, sketchOpen ? null : sketches.at(-1)!.sketchId)}
         className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
-        title="Toggle shared sketches"
+        title="Toggle shared canvas"
       >
-        Sketches
+        Canvas
       </Button>
     ) : null;
 

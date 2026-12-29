@@ -1,7 +1,8 @@
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../../lib/cn";
+import { IS_ELECTRON } from "../../lib/platform";
 import { selectSessionCardCounts } from "../../lib/session-card-counts";
-import { useStore } from "../../store";
+import { findRecord, useStore } from "../../store";
 import { tipProps } from "../ui";
 import { CardIcon } from "./icons";
 
@@ -16,6 +17,12 @@ export const SESSION_CARD_BUTTON = "[data-session-card-button]";
  */
 export function SessionCardButton({ tabId, compact = false }: { tabId: string; compact?: boolean }) {
   const { waiting, agentsRunning } = useStore(useShallow((s) => selectSessionCardCounts(s, tabId)));
+  const tunnelConnecting = useStore((s) => {
+    if (!IS_ELECTRON || s.state?.guestSession != null || s.state?.nativeSharingEnabled !== true) return false;
+    if (s.managedShare.status !== "connecting") return false;
+    const rec = findRecord(s.state, tabId);
+    return rec !== undefined && !rec.chat && !rec.private;
+  });
   const shown = useStore((s) =>
     compact
       ? s.compactSurface === "session-card"
@@ -30,7 +37,9 @@ export function SessionCardButton({ tabId, compact = false }: { tabId: string; c
       ? `, ${waiting} waiting for you`
       : agentsRunning > 0
         ? `, ${agentsRunning} ${agentsRunning === 1 ? "agent" : "agents"} running`
-        : "";
+        : tunnelConnecting
+          ? ", public HTTPS connecting"
+          : "";
   return (
     <button
       type="button"
@@ -56,7 +65,7 @@ export function SessionCardButton({ tabId, compact = false }: { tabId: string; c
         </span>
       ) : (
         !shown &&
-        agentsRunning > 0 && (
+        (agentsRunning > 0 || tunnelConnecting) && (
           <span
             aria-hidden
             data-session-card-dot=""

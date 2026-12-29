@@ -3,6 +3,7 @@ import { APPROVAL_MODES } from "./approval";
 import {
   isReviewHash,
   isReviewId,
+  parseGuestDisplayName,
   parseShareLabel,
   parseShareMaxUses,
   type GuestUploadRequest,
@@ -2908,7 +2909,14 @@ export const nativeShareCreateOptionsCodec: ArgCodec<NativeShareCreateOptions> =
     if (!isObject(value)) return fail(path, "a NativeShareCreateOptions object");
     exactKeys(
       value,
-      ["label", "maxUses", "allowStartSession", "allowResumeSession", "launchPolicy"],
+      [
+        "label",
+        "guestDisplayName",
+        "maxUses",
+        "allowStartSession",
+        "allowResumeSession",
+        "launchPolicy",
+      ],
       path,
     );
     const out: NativeShareCreateOptions = {};
@@ -2918,6 +2926,16 @@ export const nativeShareCreateOptionsCodec: ArgCodec<NativeShareCreateOptions> =
         return fail(`${path}.label`, "a share label (<= 64 chars, no control chars)");
       }
       out.label = parsedLabel;
+    }
+    if (value.guestDisplayName !== undefined) {
+      const parsedGuestDisplayName = parseGuestDisplayName(value.guestDisplayName);
+      if (parsedGuestDisplayName === null) {
+        return fail(
+          `${path}.guestDisplayName`,
+          "a guest display name (1-48 chars, no control chars)",
+        );
+      }
+      out.guestDisplayName = parsedGuestDisplayName;
     }
     if (value.maxUses !== undefined) {
       const parsedMaxUses = parseShareMaxUses(value.maxUses);

@@ -106,7 +106,7 @@ export function ComposerPlusMenu({
               onSketch();
             })}
           >
-            Draw a sketch
+            Open canvas
           </MenuItem>
           {voiceRow === "dictate" && (
             <MenuItem glyph={<IconMic />} hint={`hold ${holdLabel}`} disabled={dictateDisabled} onSelect={run(onDictate)}>

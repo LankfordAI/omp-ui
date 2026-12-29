@@ -14,6 +14,7 @@ import {
   imageAttachmentCodec,
   lit,
   mcpSetEnabledRequestCodec,
+  nativeShareCreateOptionsCodec,
   nullable,
   num,
   objectOf,
@@ -617,6 +618,31 @@ describe("councilWriteCodec", () => {
           document: { instructions: null, members: [member], trial, trialFullMember: bad },
         }),
       ).toThrow("argument 0.document.trialFullMember");
+    }
+  });
+});
+
+describe("nativeShareCreateOptionsCodec", () => {
+  it("accepts and trims guestDisplayName alongside maxUses", () => {
+    expect(
+      decode(nativeShareCreateOptionsCodec, {
+        guestDisplayName: "  Alex Rivera  ",
+        maxUses: 1,
+      }),
+    ).toEqual({
+      guestDisplayName: "Alex Rivera",
+      maxUses: 1,
+    });
+  });
+
+  it("rejects empty, oversized, control-char, or non-string guestDisplayName", () => {
+    for (const bad of ["", "   ", "a".repeat(49), "Alex\nBob", 123, null]) {
+      expect(() =>
+        decode(nativeShareCreateOptionsCodec, {
+          guestDisplayName: bad,
+          maxUses: 1,
+        }),
+      ).toThrow("argument 0.guestDisplayName");
     }
   });
 });

@@ -63,7 +63,7 @@ export function SharedArtifactsOwnerPanel({
 
   return (
     <div className="flex flex-col gap-2 rounded border border-line bg-raised px-3 py-2.5 text-xs">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <Label>Shared artifacts</Label>
         <Button
           size="xs"

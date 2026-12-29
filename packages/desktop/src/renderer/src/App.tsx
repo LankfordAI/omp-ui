@@ -676,9 +676,9 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                 variant="ghost"
                 selected={sketchOpen}
                 onClick={() => showSharedSketch(activeTabId, sketchOpen ? null : sketches.at(-1)!.sketchId)}
-                title="Shared sketches"
+                title="Shared canvas"
               >
-                Sketches
+                Canvas
               </Button>
             )}
             <Button

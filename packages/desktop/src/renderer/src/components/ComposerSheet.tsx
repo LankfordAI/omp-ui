@@ -138,7 +138,7 @@ export function ComposerSheet({
           />
         </div>
         <Button disabled={unavailable} onClick={onSketch} className="min-h-11 w-full justify-center">
-          Draw a sketch
+          Open canvas
         </Button>
         <Button disabled={unavailable} onClick={onStash} className="min-h-11 w-full justify-center">
           {stash === "pick" ? "Stashed drafts" : "Stash draft"}

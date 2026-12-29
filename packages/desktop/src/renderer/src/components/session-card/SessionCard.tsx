@@ -7,10 +7,12 @@ import {
   type SessionCardLayout,
   type SessionCardPage,
 } from "../../lib/panel-layout";
+import { IS_ELECTRON } from "../../lib/platform";
 import { agentRoster } from "../../lib/subagent-roster";
 import { useDismissal } from "../../lib/use-dismissal";
 import { findOwner, findRecord, useStore } from "../../store";
 import { JobsPane } from "../JobsPane";
+import { NativeSharePanel } from "../NativeShareDialog";
 import { SideQuestionsPane } from "../SideQuestionsPane";
 import { SwarmPane } from "../swarm/SwarmPane";
 import { TodoPanel } from "../TodoPanel";
@@ -30,6 +32,7 @@ const PAGE_TITLE: Record<SessionCardPage, string> = {
   plans: "Plans",
   swarm: "Swarm",
   btw: "Side questions",
+  multiplayer: "Multiplayer",
   session: "Session details",
 };
 const PAGES = Object.keys(PAGE_TITLE) as SessionCardPage[];
@@ -68,6 +71,8 @@ export function SessionCard({
   const closeCompactSurface = useStore((s) => s.closeCompactSurface);
   const openDiffPane = useStore((s) => s.openDiffPane);
   const chat = useStore((s) => findRecord(s.state, tabId)?.chat === true);
+  const isPrivate = useStore((s) => findRecord(s.state, tabId)?.private === true);
+  const nativeSharingEnabled = useStore((s) => s.state?.nativeSharingEnabled === true);
   const hasSwarm = useStore((s) => {
     const owner = findOwner(s.state, tabId);
     if (owner?.record.swarm == null) return false;
@@ -76,9 +81,15 @@ export function SessionCard({
       : s.state?.remoteInstances.find((i) => i.id === owner.instanceId)?.swarmEnabled === true;
   });
   const isGuest = useStore((s) => s.state?.guestSession != null);
+  const canMultiplayer = IS_ELECTRON && !isGuest && !chat && nativeSharingEnabled && !isPrivate;
   const pages = isGuest
     ? PAGES.filter((page) => page === "todos" || page === "agents")
-    : PAGES.filter((page) => (page !== "plans" || !chat) && (page !== "swarm" || hasSwarm));
+    : PAGES.filter(
+        (page) =>
+          (page !== "plans" || !chat) &&
+          (page !== "swarm" || hasSwarm) &&
+          (page !== "multiplayer" || canMultiplayer),
+      );
   const page = storedPage !== null && pages.includes(storedPage) ? storedPage : null;
   const onScreen = active && (docked || popover || sheet);
 
@@ -172,6 +183,7 @@ export function SessionCard({
     jobs: () => <JobsPane tabId={tabId} />,
     plans: () => <PlansPage tabId={tabId} />,
     btw: () => <SideQuestionsPane tabId={tabId} />,
+    multiplayer: () => <NativeSharePanel target={{ kind: "tab", tabId }} surface="card" onJump={closeOverlay} />,
     session: () => <SessionDetailsPage tabId={tabId} onJump={closeOverlay} />,
     swarm: () => <SwarmPane tabId={tabId} onJump={closeOverlay} />,
   };

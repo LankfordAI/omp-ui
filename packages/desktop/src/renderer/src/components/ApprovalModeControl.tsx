@@ -84,7 +84,7 @@ export function ApprovalModeControl({
       title={`Approval mode pinned to ${mode} · change it under session modes`}
       className={cn("h-6", className)}
     >
-      <span className="px-1.5 font-mono text-xs">{mode}</span>
+      <span className="inline-flex items-center px-1.5 font-mono text-xs">{mode}</span>
     </Capsule>
   );
 }

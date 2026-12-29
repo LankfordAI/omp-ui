@@ -1162,7 +1162,7 @@ describe("Composer sketches (issue #1946)", () => {
     attach();
     openPlus();
     act(() => [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-      .find((item) => item.textContent === "Draw a sketch")!.click());
+      .find((item) => item.textContent === "Open canvas")!.click());
     expect(sketchEditor()!.dataset.sketchBase).toBe("blank");
     expect(sketchFocus.atOpen).toBe(plusTrigger());
     act(() => buttonByText("Add to prompt").click());
@@ -1176,7 +1176,7 @@ describe("Composer sketches (issue #1946)", () => {
     seed("ready"); renderComposer();
     act(() => optionsTrigger().focus());
     openOptions();
-    act(() => buttonByText("Draw a sketch").click());
+    act(() => buttonByText("Open canvas").click());
     expect(document.body.querySelector('[role="dialog"][aria-label="Prompt options"]')).toBeNull();
     expect(sketchEditor()!.dataset.sketchBase).toBe("blank");
     expect(sketchFocus.atOpen).toBe(optionsTrigger());
