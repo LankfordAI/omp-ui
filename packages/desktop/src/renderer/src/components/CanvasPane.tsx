@@ -774,7 +774,10 @@ function CanvasPaneBody({
                   disabled={retryingSave}
                   onClick={() => {
                     setRetryingSave(true);
-                    void retrySharedSketchSave(tabId, selected.id).finally(() => setRetryingSave(false));
+                    setFailure(null);
+                    void retrySharedSketchSave(tabId, selected.id)
+                      .catch((err) => setFailure(displayMessage(err)))
+                      .finally(() => setRetryingSave(false));
                   }}
                 >
                   {retryingSave ? "Retrying…" : "Retry save"}

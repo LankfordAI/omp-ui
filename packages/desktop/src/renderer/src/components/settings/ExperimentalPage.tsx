@@ -51,6 +51,8 @@ export function ExperimentalPage() {
   const setAgentsEnabled = useStore((s) => s.setPersistentAgentsEnabled);
   const setNativeSharingEnabled = useStore((s) => s.setNativeSharingEnabled);
   const sharedSketchViews = useStore((s) => s.sharedSketchViews);
+  const finishActiveCanvas = useStore((s) => s.finishActiveCanvas);
+  const clearAllSharedCanvasState = useStore((s) => s.clearAllSharedCanvasState);
   const nativeSharingOn = state?.nativeSharingEnabled === true;
   const [mpBusy, setMpBusy] = useState(false);
   const [mpError, setMpError] = useState<string | null>(null);
@@ -152,6 +154,10 @@ export function ExperimentalPage() {
             onChange={(next) => {
               setMpError(null);
               if (!next) {
+                const { canvasByTab } = useStore.getState();
+                for (const [tabId, cv] of Object.entries(canvasByTab)) {
+                  if (cv?.selected?.kind === "shared") finishActiveCanvas(tabId);
+                }
                 setMpModal("pause");
                 return;
               }
@@ -207,6 +213,26 @@ export function ExperimentalPage() {
               <Button initialFocus disabled={mpBusy} onClick={() => setMpModal(null)}>
                 Cancel
               </Button>
+              {hasQueuedCanvasEdits && (
+                <Button
+                  variant="outline"
+                  tone="rose"
+                  disabled={mpBusy}
+                  onClick={() => {
+                    setMpBusy(true);
+                    setMpError(null);
+                    clearAllSharedCanvasState();
+                    void setNativeSharingEnabled(false)
+                      .then(() => setMpModal(null))
+                      .catch((err) => {
+                        setMpError(err instanceof Error ? err.message : String(err));
+                      })
+                      .finally(() => setMpBusy(false));
+                  }}
+                >
+                  Discard queued &amp; pause
+                </Button>
+              )}
               <Button
                 variant="solid"
                 disabled={mpBusy || hasQueuedCanvasEdits}
