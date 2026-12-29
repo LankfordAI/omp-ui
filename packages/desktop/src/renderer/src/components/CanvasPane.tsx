@@ -125,12 +125,7 @@ function CanvasPaneBody({
 
   const [actual, setActual] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
-  const [shareConfirm, setShareConfirm] = useState<{
-    sheetId: string;
-    doc: SketchDoc;
-    base: ImageAttachment | null;
-    element: HTMLImageElement | null;
-  } | null>(null);
+  const [shareConfirm, setShareConfirm] = useState<{ sheetId: string } | null>(null);
   const [sharing, setSharing] = useState(false);
   const [adding, setAdding] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -379,23 +374,21 @@ function CanvasPaneBody({
 
   const handleOpenShareCopy = (): void => {
     if (selected?.kind !== "private" || !privateSheet || doc === null) return;
-    surfaceRef.current?.finish();
-    const fresh = (useStore.getState().privateSheetsByTab[tabId] ?? []).find((s) => s.id === privateSheet.id);
-    if (!fresh) return;
-    if (fresh.base !== null && picture === null) return;
-    setShareConfirm({
-      sheetId: fresh.id,
-      doc: fresh.session.doc,
-      base: fresh.base,
-      element: picture?.element ?? null,
-    });
+    if (privateSheet.base !== null && picture === null) return;
+    setShareConfirm({ sheetId: privateSheet.id });
   };
 
   const handleConfirmShareCopy = async (): Promise<void> => {
     if (!shareConfirm || sharing) return;
+    surfaceRef.current?.finish();
     const state = useStore.getState();
     if (nativeShareEligibility(state, tabId).kind !== "ready") {
       setFailure("Multiplayer sharing is not ready for this session.");
+      setShareConfirm(null);
+      return;
+    }
+    const fresh = (state.privateSheetsByTab[tabId] ?? []).find((s) => s.id === shareConfirm.sheetId);
+    if (!fresh || (fresh.base !== null && picture === null)) {
       setShareConfirm(null);
       return;
     }
@@ -403,8 +396,8 @@ function CanvasPaneBody({
     setFailure(null);
     try {
       const exported = await exportSketch(
-        { doc: shareConfirm.doc, base: shareConfirm.base },
-        shareConfirm.element,
+        { doc: fresh.session.doc, base: fresh.base },
+        picture?.element ?? null,
       );
       await createSharedSketch(tabId, exported);
       setShareConfirm(null);

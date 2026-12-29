@@ -54,20 +54,23 @@ function renderPreviewToCanvas(
 
 function PrivatePreview({ sheet }: { sheet: PrivateSheet }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [decodedBase, setDecodedBase] = useState<{
+    base: ImageAttachment | null;
+    img: HTMLImageElement | null;
+  }>({ base: null, img: null });
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setFailed(false);
-    const canvas = canvasRef.current;
-    if (!canvas) return;
     if (sheet.base === null) {
-      renderPreviewToCanvas(canvas, sheet.session.doc, null);
-      return;
+      setDecodedBase({ base: null, img: null });
+      return undefined;
     }
-    void loadSketchBase(sheet.base)
+    const targetBase = sheet.base;
+    void loadSketchBase(targetBase)
       .then((img) => {
-        if (!cancelled && canvasRef.current) renderPreviewToCanvas(canvasRef.current, sheet.session.doc, img);
+        if (!cancelled) setDecodedBase({ base: targetBase, img });
       })
       .catch(() => {
         if (!cancelled) setFailed(true);
@@ -75,7 +78,14 @@ function PrivatePreview({ sheet }: { sheet: PrivateSheet }) {
     return () => {
       cancelled = true;
     };
-  }, [sheet.base, sheet.session.doc]);
+  }, [sheet.base]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || failed) return;
+    if (sheet.base !== null && decodedBase.base !== sheet.base) return;
+    renderPreviewToCanvas(canvas, sheet.session.doc, sheet.base === null ? null : decodedBase.img);
+  }, [sheet.base, sheet.session.doc, decodedBase, failed]);
 
   if (failed) {
     return (
