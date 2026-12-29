@@ -21,8 +21,8 @@ export interface CanvasPaneProps {
   placement: "beside" | "narrow" | "focus";
   /** Split width in px when placement === "beside". */
   splitWidth?: number;
-  /** Composer height in px to reserve below when placement === "narrow". */
-  composerInset?: number;
+  /** Composer inset CSS value to reserve below when placement === "narrow". */
+  composerInset?: string;
   /** Explicit guest draw gate from GuestShell (default false for guests). */
   guestCanDraw?: boolean;
   compact?: boolean;
@@ -34,7 +34,7 @@ export function CanvasPane({
   tabId,
   placement,
   splitWidth,
-  composerInset = 0,
+  composerInset = "var(--transcript-bottom-inset, 0px)",
   guestCanDraw = false,
   compact = false,
   suppressed = false,
@@ -72,7 +72,7 @@ interface CanvasPaneBodyProps {
   layout: "beside" | "focus";
   placement: "beside" | "narrow" | "focus";
   splitWidth?: number;
-  composerInset: number;
+  composerInset: string;
   isGuest: boolean;
   canDraw: boolean;
   compact: boolean;
@@ -233,13 +233,17 @@ function CanvasPaneBody({
     onBack: handleBack,
   });
 
-  // Scope Escape to the active canvas (not text editing in composer).
+  // Scope Escape to the active canvas (not text editing in composer or stacked external modals).
   useEffect(() => {
     if (suppressed) return undefined;
     const onKeyDown = (ev: KeyboardEvent): void => {
-      if (ev.key !== "Escape" || ev.isComposing) return;
+      if (ev.key !== "Escape" || ev.isComposing || ev.defaultPrevented) return;
       const root = rootRef.current;
       if (!root) return;
+      const modals = document.querySelectorAll('[aria-modal="true"]');
+      for (const modal of modals) {
+        if (!root.contains(modal)) return;
+      }
       const active = document.activeElement;
       const insideCanvas = active instanceof Node && root.contains(active);
       if (layout === "focus" || insideCanvas) {
@@ -248,8 +252,8 @@ function CanvasPaneBody({
         handleBack();
       }
     };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [suppressed, layout, handleBack]);
 
   const doc: SketchDoc | null =
@@ -428,7 +432,7 @@ function CanvasPaneBody({
     placement === "beside" && splitWidth
       ? { width: `${splitWidth}px` }
       : placement === "narrow"
-        ? { bottom: `${composerInset}px` }
+        ? { bottom: composerInset }
         : undefined;
 
   return (

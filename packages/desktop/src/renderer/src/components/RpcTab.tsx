@@ -869,7 +869,7 @@ export const RpcTab = memo(function RpcTab({
                       : "beside"
                 }
                 splitWidth={resolved.splitFits ? resolved.splitWidth : undefined}
-                composerInset={floatRef.current?.offsetHeight ?? 0}
+                composerInset="var(--transcript-bottom-inset, 0px)"
                 guestCanDraw={guestCanDraw}
                 compact={compact}
                 suppressed={Boolean(
