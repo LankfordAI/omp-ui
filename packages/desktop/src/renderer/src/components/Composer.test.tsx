@@ -3741,6 +3741,214 @@ describe("workspacePolicy defaults (issue #1460)", () => {
     expect(backendMock.convertToWorktree).not.toHaveBeenCalled();
     expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
   });
+
+  it("gates occupied-checkout first send end-to-end until ready-frame boot and worktree publication (#1947)", async () => {
+    const realRpcCommand = useStore.getState().rpcCommand;
+    useStore.setState({
+      rpcCommand: async (_tabId, cmd) => ({
+        type: "response",
+        id: "mock",
+        command: String(cmd.type),
+        success: true,
+        data:
+          cmd.type === "get_state"
+            ? {
+                model: { id: "model-x", name: "Model X", provider: "test", input: ["text", "image"], contextWindow: 1000 },
+                thinkingLevel: "medium",
+                isStreaming: false,
+                isCompacting: false,
+                steeringMode: "all",
+                followUpMode: "all",
+                sessionId: "s-wt",
+                sessionFile: "/s-wt.jsonl",
+                autoCompactionEnabled: false,
+                messageCount: 0,
+                pendingMessageCount: 0,
+              }
+            : cmd.type === "get_available_models"
+              ? { models: [] }
+              : cmd.type === "get_available_commands"
+                ? { commands: [] }
+                : cmd.type === "get_messages"
+                  ? { messages: [] }
+                  : {},
+      }),
+    });
+    try {
+      let resolveConvert!: () => void;
+      backendMock.convertToWorktree.mockImplementationOnce(
+        () => new Promise<void>((resolve) => { resolveConvert = resolve; }),
+      );
+      setupPolicy({ workspacePolicy: "auto", occupied: true });
+      await flush();
+      const box = typeDraft("ship it");
+      act(() => useStore.getState().queueComposerAttachment(TAB, IMAGE_ONE, ""));
+      expect(draftText(box)).toBe("ship it");
+      expect(document.body.querySelectorAll('img[alt^="Attachment "]')).toHaveLength(1);
+
+      await act(async () => { press(box, "Enter"); });
+      await flush();
+      // Repeated Enter while converting must neither re-mint nor prompt early.
+      await act(async () => { press(box, "Enter"); });
+      await flush();
+      expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(draftText(box)).toBe("ship it");
+      expect(document.body.querySelectorAll('img[alt^="Attachment "]')).toHaveLength(1);
+
+      // Conversion IPC settles, but replacement ready-frame boot and worktree record have not arrived.
+      await act(async () => { resolveConvert(); });
+      await flush();
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(draftText(box)).toBe("ship it");
+      expect(document.body.querySelectorAll('img[alt^="Attachment "]')).toHaveLength(1);
+
+      // Publish worktree record + replacement ready frame (without touching readyFrameBooted directly).
+      await act(async () => {
+        const cur = useStore.getState().state!;
+        useStore.setState({
+          state: {
+            ...cur,
+            projects: [{
+              ...cur.projects[0]!,
+              sessions: cur.projects[0]!.sessions.map((s) =>
+                s.tabId === TAB
+                  ? { ...s, worktree: { path: "/wt", branch: "p/main/wt", base: "main" } }
+                  : s,
+              ),
+            }],
+          },
+        });
+        useStore.getState().handleRpcFrame(TAB, { type: "ready" });
+      });
+      await flush();
+      await flush();
+
+      expect(sendPrompt).toHaveBeenCalledTimes(1);
+      expect(sendPrompt).toHaveBeenCalledWith(
+        TAB,
+        "ship it",
+        "prompt",
+        [IMAGE_ONE],
+        [],
+        { annotations: [], references: [], artifactReferences: [], refreshes: [] },
+      );
+      expect(draftText(box)).toBe("");
+      expect(document.body.querySelectorAll('img[alt^="Attachment "]')).toHaveLength(0);
+
+      // Pressing Enter on the cleared draft sends nothing.
+      await act(async () => { press(box, "Enter"); });
+      await flush();
+      expect(sendPrompt).toHaveBeenCalledTimes(1);
+    } finally {
+      useStore.setState({ rpcCommand: realRpcCommand });
+    }
+  });
+
+  it("abandons gated first send when the draft changes mid-conversion (#1947)", async () => {
+    const realRpcCommand = useStore.getState().rpcCommand;
+    useStore.setState({
+      rpcCommand: async (_tabId, cmd) => ({
+        type: "response",
+        id: "mock",
+        command: String(cmd.type),
+        success: true,
+        data: cmd.type === "get_state" ? { isStreaming: false, isCompacting: false, thinkingLevel: "medium" } : {},
+      }),
+    });
+    try {
+      let resolveConvert!: () => void;
+      backendMock.convertToWorktree.mockImplementationOnce(
+        () => new Promise<void>((resolve) => { resolveConvert = resolve; }),
+      );
+      setupPolicy({ workspacePolicy: "auto", occupied: true });
+      await flush();
+      const box = typeDraft("initial draft");
+      act(() => useStore.getState().queueComposerAttachment(TAB, IMAGE_ONE, ""));
+      await act(async () => { press(box, "Enter"); });
+      await flush();
+
+      // Edit draft while conversion is in flight.
+      typeDraft("edited draft");
+      await act(async () => {
+        resolveConvert();
+        const cur = useStore.getState().state!;
+        useStore.setState({
+          state: {
+            ...cur,
+            projects: [{
+              ...cur.projects[0]!,
+              sessions: cur.projects[0]!.sessions.map((s) =>
+                s.tabId === TAB
+                  ? { ...s, worktree: { path: "/wt", branch: "p/main/wt", base: "main" } }
+                  : s,
+              ),
+            }],
+          },
+        });
+        useStore.getState().handleRpcFrame(TAB, { type: "ready" });
+      });
+      await flush();
+      await flush();
+
+      expect(sendPrompt).not.toHaveBeenCalled();
+      expect(draftText(box)).toBe("edited draft");
+      expect(document.body.querySelectorAll('img[alt^="Attachment "]')).toHaveLength(1);
+      expect(document.body.textContent).toContain(
+        "The draft changed while the worktree started. Review it and send again.",
+      );
+    } finally {
+      useStore.setState({ rpcCommand: realRpcCommand });
+    }
+  });
+
+  it("restores text and image once when the first prompt is refused after gated conversion (#1947)", async () => {
+    const realRpcCommand = useStore.getState().rpcCommand;
+    useStore.setState({
+      rpcCommand: async (_tabId, cmd) => ({
+        type: "response",
+        id: "mock",
+        command: String(cmd.type),
+        success: true,
+        data: cmd.type === "get_state" ? { isStreaming: false, isCompacting: false, thinkingLevel: "medium" } : {},
+      }),
+    });
+    sendPrompt.mockResolvedValueOnce(false);
+    try {
+      setupPolicy({ workspacePolicy: "auto", occupied: true });
+      await flush();
+      const box = typeDraft("retry me");
+      act(() => useStore.getState().queueComposerAttachment(TAB, IMAGE_ONE, ""));
+      await act(async () => { press(box, "Enter"); });
+      await flush();
+
+      await act(async () => {
+        const cur = useStore.getState().state!;
+        useStore.setState({
+          state: {
+            ...cur,
+            projects: [{
+              ...cur.projects[0]!,
+              sessions: cur.projects[0]!.sessions.map((s) =>
+                s.tabId === TAB
+                  ? { ...s, worktree: { path: "/wt", branch: "p/main/wt", base: "main" } }
+                  : s,
+              ),
+            }],
+          },
+        });
+        useStore.getState().handleRpcFrame(TAB, { type: "ready" });
+      });
+      await flush();
+      await flush();
+
+      expect(sendPrompt).toHaveBeenCalledTimes(1);
+      expect(draftText(box)).toBe("retry me");
+      expect(document.body.querySelectorAll('img[alt^="Attachment "]')).toHaveLength(1);
+    } finally {
+      useStore.setState({ rpcCommand: realRpcCommand });
+    }
+  });
 });
 
 describe("Composer answers pending questions (desktop, issue #421)", () => {
