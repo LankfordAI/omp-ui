@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import type { RpcTabState } from "../store";
 import { act } from "react";
-import { beforeEach, describe, expect, it } from "vitest";
-import { TAB, backendMock, renderPage, runtime, useStore } from "../test/page-harness";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TAB, backendMock, button, renderPage, runtime, useStore } from "../test/page-harness";
 
 // Dynamic for the same reason as the harness store import.
 const { SideQuestionsPane } = await import("./SideQuestionsPane");
 
 describe("Side questions pane (issue #775)", () => {
-  const topic = (id: string, question: string, status: "complete" | "error" | "cancelled", answer = "") => ({
+  const topic = (id: string, question: string, status: "complete" | "error" | "cancelled" | "running", answer = "") => ({
     id,
     question,
     answer,
@@ -45,7 +45,23 @@ describe("Side questions pane (issue #775)", () => {
     overrideMutation: null,
   });
 
-  beforeEach(() => backendMock.rpcSend.mockReset());
+  /** A real snapshot's running question always has its topic. */
+  const running = (id: string, question: string, answer: string) => ({
+    active: { topicId: id, question, answer },
+    topics: [topic(id, question, "running", answer)],
+  });
+  const askBox = (label = "Ask a side question…"): HTMLTextAreaElement | null =>
+    document.body.querySelector(`textarea[aria-label="${label}"]`);
+  const byText = (text: string): HTMLButtonElement | undefined =>
+    [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
+  const topicRow = (id: string): HTMLButtonElement | null =>
+    document.body.querySelector(`[data-side-question="${id}"]`);
+  const openTopic = (id: string): void => act(() => topicRow(id)!.click());
+
+  beforeEach(() => {
+    backendMock.rpcSend.mockReset();
+    useStore.setState({ sideQuestionsUi: {} });
+  });
 
   it("refreshes on mount", () => {
     useStore.setState({ rpc: { [TAB]: runtime({ capabilities: cap("18.14.0") }) } });
@@ -64,51 +80,198 @@ describe("Side questions pane (issue #775)", () => {
     expect(btwCommands("get_btw_history")).toBe(0);
     expect(btwCommands("btw")).toBe(0);
     expect(
-      document.body.querySelector<HTMLInputElement>(`input[aria-label="${"Ask a side question…"}"]`)?.disabled,
+      askBox()?.disabled,
     ).toBe(true);
   });
 
-  it("renders topics with status chips and expands a row into its answer", () => {
+  it("lists topics with a preview and only unfinished states, and opens one", () => {
     useStore.setState({
       rpc: {
         [TAB]: runtime({
           capabilities: cap("18.14.0"),
           sideQuestions: snapshot({
-            topics: [topic("a", "why is the sky blue?", "complete", "Rayleigh scattering"), topic("b", "broken one", "error")],
+            topics: [topic("a", "why is the sky blue?", "complete", "**Rayleigh**  scattering"), topic("b", "broken one", "error")],
           }),
         }),
       },
     });
     renderPage(<SideQuestionsPane tabId={TAB} />);
     expect(document.body.textContent).toContain("why is the sky blue?");
-    expect(document.body.textContent).toContain("Answered");
-    expect(document.body.textContent).toContain("Error");
-    expect(document.body.textContent).not.toContain("Rayleigh scattering");
-    const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) =>
-      b.textContent?.includes("why is the sky blue?"),
-    )!;
-    act(() => row.click());
-    expect(document.body.textContent).toContain("Rayleigh scattering");
+    expect(topicRow("a")!.textContent).toContain("Rayleigh scattering");
+    expect(topicRow("a")!.textContent).not.toContain("Answered");
+    expect(topicRow("b")!.textContent).toContain("Failed");
+    openTopic("a");
+    expect(topicRow("b")).toBeNull();
+    expect(document.body.textContent).toContain("Rayleigh");
+    expect(askBox("Ask a follow-up…")).not.toBeNull();
   });
 
-  it("shows the running card and Cancel sends the cancel frame; asking is disabled meanwhile", () => {
-    useStore.setState({
-      rpc: {
-        [TAB]: runtime({
-          capabilities: cap("18.14.0"),
-          sideQuestions: snapshot({ active: { topicId: "t", question: "in flight", answer: "partial words" } }),
-        }),
-      },
-    });
+  it("streams in the open topic, stops it, and leaves the finished answer on screen", () => {
+    const seed = (side: ReturnType<typeof snapshot>): void =>
+      useStore.setState({ rpc: { [TAB]: runtime({ capabilities: cap("18.14.0"), sideQuestions: side }) } });
+    useStore.setState({ sideQuestionsUi: { [TAB]: { topicId: "t", drafts: {}, undo: null } } });
+    seed(snapshot(running("t", "in flight", "partial words")));
     renderPage(<SideQuestionsPane tabId={TAB} />);
     expect(document.body.textContent).toContain("in flight");
     expect(document.body.textContent).toContain("partial words");
-    expect(document.body.querySelector<HTMLInputElement>(`input[aria-label="${"Ask a side question…"}"]`)?.disabled).toBe(true);
-    const cancel = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
-      (b) => b.textContent === "Cancel",
-    )!;
-    act(() => cancel.click());
+    expect(askBox("Ask a follow-up…")?.disabled).toBe(false);
+    expect(byText("Ask")).toBeUndefined();
+    act(() => byText("Stop")!.click());
     expect(btwCommands("btw_cancel")).toBe(1);
+    act(() => seed(snapshot({ topics: [topic("t", "in flight", "complete", "partial words, finished")] })));
+    expect(document.body.textContent).toContain("partial words, finished");
+    expect(byText("Ask")).toBeDefined();
+  });
+
+  const press = (init: KeyboardEventInit = {}): void =>
+    act(() => {
+      document.body
+        .querySelector("textarea")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }));
+    });
+  const settle = (): Promise<void> =>
+    act(async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    });
+
+  it("keeps a refused question's text", async () => {
+    useStore.setState({
+      sideQuestionsUi: { [TAB]: { topicId: null, drafts: { "": "one more" }, undo: null } },
+      rpc: { [TAB]: runtime({ capabilities: cap("18.14.0"), sideQuestions: snapshot(running("t", "in flight", "")) }) },
+    });
+    renderPage(<SideQuestionsPane tabId={TAB} />);
+    press();
+    await settle();
+    expect(btwCommands("btw")).toBe(0);
+    expect(document.body.textContent).toContain("wait for it or stop it");
+    expect(askBox()!.value).toBe("one more");
+  });
+
+  it("sends once on a double Enter, skips Shift and IME Enter, and clears only an unchanged draft", async () => {
+    useStore.setState({
+      sideQuestionsUi: { [TAB]: { topicId: null, drafts: { "": "what now?" }, undo: null } },
+      rpc: { [TAB]: runtime({ capabilities: cap("18.14.0"), sideQuestions: snapshot() }) },
+    });
+    renderPage(<SideQuestionsPane tabId={TAB} />);
+    const asks = () =>
+      backendMock.rpcSend.mock.calls.map((call) => call[1] as { id: string; type: string }).filter((c) => c.type === "btw");
+    const ack = (id: string): void =>
+      act(() => useStore.getState().handleRpcFrame(TAB, { type: "response", id, command: "btw", success: true, data: {} }));
+    press({ shiftKey: true });
+    press({ isComposing: true });
+    expect(asks()).toHaveLength(0);
+    press();
+    press();
+    expect(asks()).toHaveLength(1);
+    act(() => useStore.getState().setSideQuestionDraft(TAB, "", "typed since"));
+    ack(asks()[0]!.id);
+    await settle();
+    expect(askBox()!.value).toBe("typed since");
+    press();
+    ack(asks()[1]!.id);
+    await settle();
+    expect(askBox()!.value).toBe("");
+  });
+
+  it("asks a stopped question again in the same topic", () => {
+    useStore.setState({
+      rpc: {
+        [TAB]: runtime({ capabilities: cap("18.14.0"), sideQuestions: snapshot({ topics: [topic("a", "why?", "cancelled")] }) }),
+      },
+    });
+    renderPage(<SideQuestionsPane tabId={TAB} />);
+    openTopic("a");
+    act(() => byText("Ask again")!.click());
+    const asked = backendMock.rpcSend.mock.calls.map((call) => call[1]).find((c) => (c as { type: string }).type === "btw");
+    expect(asked).toMatchObject({ question: "why?", recordId: "a" });
+  });
+
+  describe("scrolling", () => {
+    const seedTopic = (status: "running" | "complete", answer: string, extraTurn = false): void => {
+      const base = topic("t", "q", status, answer);
+      const turns = extraTurn ? [...base.turns, { ...base.turns[0]!, question: "more" }] : base.turns;
+      useStore.setState({
+        sideQuestionsUi: { [TAB]: { topicId: "t", drafts: {}, undo: null } },
+        rpc: { [TAB]: runtime({ capabilities: cap("18.14.0"), sideQuestions: snapshot({ topics: [{ ...base, turns }] }) }) },
+      });
+    };
+    it("follows a growing answer only from the end, and always shows a new turn", () => {
+      seedTopic("running", "a");
+      renderPage(<div data-card-body="self"><SideQuestionsPane tabId={TAB} /></div>);
+      const scroller = document.querySelector<HTMLElement>("[data-card-body]")!;
+      let height = 1000;
+      Object.defineProperty(scroller, "scrollHeight", { get: () => height });
+      Object.defineProperty(scroller, "clientHeight", { get: () => 200 });
+      const scrollTo = (top: number): void => {
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll"));
+      };
+      scrollTo(800);
+      scrollTo(300);
+      height = 1200;
+      act(() => seedTopic("running", "ab"));
+      expect(scroller.scrollTop).toBe(300);
+      scrollTo(1000);
+      height = 1400;
+      act(() => seedTopic("running", "abc"));
+      expect(scroller.scrollTop).toBe(1400);
+      // Our own scroll's event arrives after the content grew again.
+      height = 1700;
+      scroller.dispatchEvent(new Event("scroll"));
+      act(() => seedTopic("running", "abcd"));
+      expect(scroller.scrollTop).toBe(1700);
+      height = 1400;
+      scrollTo(300);
+      act(() => seedTopic("running", "abc", true));
+      expect(scroller.scrollTop).toBe(1400);
+    });
+  });
+
+  describe("deleting (issue #1987)", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      backendMock.deleteSideQuestion.mockClear();
+      useStore.setState({
+        rpc: {
+          [TAB]: runtime({
+            capabilities: cap("18.14.0"),
+            sideQuestions: snapshot({ topics: [topic("a", "first?", "complete", "one"), topic("b", "second?", "complete", "two")] }),
+          }),
+        },
+      });
+      renderPage(<SideQuestionsPane tabId={TAB} />);
+    });
+    afterEach(() => {
+      act(() => vi.runOnlyPendingTimers());
+      vi.useRealTimers();
+    });
+
+    it("hides the topic, focuses Undo, and gives focus back to the restored row", () => {
+      act(() => button("Delete side question")!.click());
+      expect(topicRow("a")).toBeNull();
+      expect(document.activeElement).toBe(byText("Undo"));
+      act(() => byText("Undo")!.click());
+      expect(document.activeElement).toBe(topicRow("a"));
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(backendMock.deleteSideQuestion).not.toHaveBeenCalled();
+    });
+
+    it("moves focus to the ask box when Undo expires", () => {
+      act(() => button("Delete side question")!.click());
+      act(() => vi.advanceTimersByTime(8000));
+      expect(byText("Undo")).toBeUndefined();
+      expect(document.activeElement).toBe(askBox());
+      expect(backendMock.deleteSideQuestion).toHaveBeenCalledWith(TAB, "a");
+    });
+
+    it("cannot delete the running topic", () => {
+      act(() =>
+        useStore.setState({
+          rpc: { [TAB]: runtime({ capabilities: cap("18.14.0"), sideQuestions: snapshot(running("t", "in flight", "")) }) },
+        }),
+      );
+      expect(button("Stop the answer before deleting")!.disabled).toBe(true);
+    });
   });
 
   it("renders the unavailable and busy banners", () => {
@@ -159,18 +322,15 @@ describe("Side questions pane (issue #775)", () => {
       },
     });
     renderPage(<SideQuestionsPane tabId={TAB} />);
-    const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) =>
-      b.textContent?.includes("what is this?"),
-    )!;
-    act(() => row.click());
+    openTopic("a");
     const img = [...document.body.querySelectorAll("img")].find((el) =>
       el.getAttribute("src")?.startsWith("data:image/png;base64,"),
     );
     expect(img).toBeDefined();
   });
 
-  // #1029: omp ≥ 18.16 drafts steering prompts in an <inject> block; the pane
-  // railes them and offers one "inject into main session" send per answer.
+  // #1029: omp ≥ 18.16 drafts steering prompts in an <inject> block; the page
+  // frames them and offers one "inject into main session" send per answer.
   describe("btw inject blocks (issue #1029)", () => {
     const INJECT_ANSWER = "It is looping.\n<inject>Stop retrying the build.</inject>\nThat should do it.";
     type SentFrame = { id?: string; type?: string; message?: string; streamingBehavior?: string };
@@ -201,12 +361,6 @@ describe("Side questions pane (issue #775)", () => {
       [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
         (b) => b.textContent === "Send as steer",
       );
-    function expandTopic(question: string): void {
-      const row = [...document.body.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find(
-        (b) => b.textContent?.includes(question),
-      )!;
-      act(() => row.click());
-    }
     function renderWithTopic(answer: string, ompVersion: string): void {
       useStore.setState({
         // The once-per-answer marks live only in the store; the file's
@@ -220,7 +374,7 @@ describe("Side questions pane (issue #775)", () => {
         },
       });
       renderPage(<SideQuestionsPane tabId={TAB} />);
-      expandTopic("why is it looping?");
+      openTopic("a");
     }
 
     it("sends the block once per answer on the latest completed turn and marks it injected", async () => {
@@ -279,18 +433,17 @@ describe("Side questions pane (issue #775)", () => {
       expect(promptFrames()).toHaveLength(2);
     });
 
-    it("railes the running card's closed block without a send button", () => {
+    it("frames the running answer's closed block without a send button", () => {
       useStore.setState({
         rpc: {
           [TAB]: runtime({
             capabilities: cap("18.16.0"),
-            sideQuestions: snapshot({
-              active: { topicId: "t", question: "in flight", answer: "Looping.\n<inject>Hold off.</inject>" },
-            }),
+            sideQuestions: snapshot(running("t", "in flight", "Looping.\n<inject>Hold off.</inject>")),
           }),
         },
       });
       renderPage(<SideQuestionsPane tabId={TAB} />);
+      openTopic("t");
       expect(document.body.textContent).toContain("Hold off.");
       expect(injectButton()).toBeUndefined();
     });
@@ -319,7 +472,7 @@ describe("Side questions pane (issue #775)", () => {
         },
       });
       renderPage(<SideQuestionsPane tabId={TAB} />);
-      expandTopic("why is it looping?");
+      openTopic("a");
       expect(document.body.textContent).toContain("It is looping.");
       expect(document.body.textContent).toContain("That should do it.");
       expect(document.body.textContent).toContain("Server-parsed steering prompt.");
@@ -359,7 +512,7 @@ describe("Side questions pane (issue #775)", () => {
           },
         });
       });
-      expandTopic("what next?");
+      openTopic("b");
       expect(document.body.textContent).toContain("Just prose without tags.");
       expect(document.body.textContent).toContain("Run tests now.");
       act(() => injectButton()!.click());

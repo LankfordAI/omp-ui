@@ -5443,6 +5443,37 @@ describe("Composer skip & send with a multi-question ask (issue #1234)", () => {
     expect(sendPrompt).not.toHaveBeenCalled();
   });
 
+  it("follows up an aside only while its topic is still in the history (issue #1987)", async () => {
+    seed("running");
+    const topic = { id: "gone", question: "q", answer: "a", status: "complete" as const, updatedAt: 1 };
+    const patch = (rpc: Partial<RpcTabState>): void =>
+      useStore.setState((s) => ({ rpc: { ...s.rpc, [TAB]: { ...s.rpc[TAB]!, ...rpc } } }));
+    patch({
+      capabilities: { ...gateSnapshot([]), ompVersion: "19.8.11" },
+      asideCards: [
+        {
+          id: "aside-1", recordId: "gone", turnIndex: 0, question: "q", answer: "a", injectText: null,
+          status: "complete", delivery: "pending", afterItemId: null, parked: true, folded: true,
+          userExpanded: false, settledAtMs: 1, mainTurnsSinceSettled: 0,
+        },
+      ],
+      sideQuestions: { available: true, active: null, publishedAt: 1, topics: [{ ...topic, turns: [topic] }] },
+    });
+    const ask = vi.fn(async (): Promise<boolean> => true);
+    useStore.setState({
+      askSideQuestion: ask,
+      steeringTargetSettings: { "": "aside", "/project": "aside", [state.projects[0]!.project.path]: "aside" },
+    });
+    renderComposer();
+    press(typeDraft("first aside"), "Enter");
+    await flush();
+    expect(ask).toHaveBeenLastCalledWith(TAB, "first aside", "gone", undefined, { aside: true });
+    act(() => patch({ sideQuestions: { available: true, active: null, publishedAt: 2, topics: [] } }));
+    press(typeDraft("second aside"), "Enter");
+    await flush();
+    expect(ask).toHaveBeenLastCalledWith(TAB, "second aside", undefined, undefined, { aside: true });
+  });
+
   it("sends an image-only draft as a prompt without settling the ask", async () => {
     // Attachments alone are not "the message" upstream skips on; the cancel
     // only rides a plain text draft.

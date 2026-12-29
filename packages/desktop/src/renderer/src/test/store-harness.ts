@@ -337,6 +337,7 @@ const mockBackend = {
       status: "bridge-unavailable",
     }),
   ),
+  deleteSideQuestion: vi.fn(async () => true),
   readPlanFile: vi.fn(
     async (_tabId: string, absPath: string): Promise<string | null> =>
       absPath.endsWith(".html") ? "<h1>Plan</h1>" : "# Plan\n\nstep one\n",

@@ -96,6 +96,29 @@ describe("SessionCard", () => {
     }
   });
 
+  it("goes back from a side question to the list, then to the card (issue #1987)", async () => {
+    const topic = { id: "a", question: "why?", answer: "because", status: "complete" as const, updatedAt: 1 };
+    useStore.setState({
+      sideQuestionsUi: {},
+      rpc: {
+        [TAB]: runtime({
+          sideQuestions: { available: true, active: null, publishedAt: 1, topics: [{ ...topic, turns: [topic] }] },
+        }),
+      },
+    });
+    await render();
+    act(() => row("btw")!.click());
+    act(() => document.querySelector<HTMLButtonElement>('[data-side-question="a"]')!.click());
+    const back = button("Back to all side questions")!;
+    expect(document.activeElement).toBe(back);
+    expect(card()!.querySelector("h2")!.textContent).toBe("Side question");
+    act(() => back.click());
+    expect(document.querySelector('[data-side-question="a"]')).not.toBeNull();
+    expect(document.activeElement).toBe(button("Back to the session card"));
+    act(() => button("Back to the session card")!.click());
+    expect(document.activeElement).toBe(row("btw"));
+  });
+
   it("leaves focus alone when another surface opens a page", async () => {
     await render();
     const composer = document.querySelector("textarea")!;

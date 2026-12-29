@@ -1522,10 +1522,11 @@ export const Composer = memo(function Composer({
         useStore.getState().rpc[tabId]?.sideQuestions?.active == null
       ) {
         editor.current?.focus({ preventScroll: true });
+        const rpc = useStore.getState().rpc[tabId];
+        // Only a topic still in the history: omp refuses a follow-up on a deleted one.
         const existingAsideTopicId =
-          useStore
-            .getState()
-            .rpc[tabId]?.asideCards?.findLast((c) => c.recordId !== null)?.recordId ?? undefined;
+          rpc?.asideCards?.findLast((c) => rpc.sideQuestions?.topics.some((t) => t.id === c.recordId))
+            ?.recordId ?? undefined;
         const ok = await askSideQuestion(tabId, message, existingAsideTopicId, undefined, {
           aside: true,
         });

@@ -18,6 +18,15 @@ export const ICON_STROKE = {
   strokeLinejoin: "round",
 } as const;
 
+/** Bin — delete. */
+export function IconTrash({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={cn("size-3.5", className)} {...ICON_STROKE}>
+      <path d="M3 5h10M6.5 5V3.5h3V5M4.5 5l.6 7.5h5.8L11.5 5M6.8 7.3v3M9.2 7.3v3" />
+    </svg>
+  );
+}
+
 /** Play triangle — the replay affordance (#810). */
 export function IconPlay({ className }: { className?: string }) {
   return (

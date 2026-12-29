@@ -28,6 +28,7 @@ import {
   clearImageScratch,
   createBranch,
   currentWorktreeBranch,
+  deleteSideQuestionFiles,
   detectProjectIcon,
   forkParentLineage,
   formatModelRole,
@@ -1053,8 +1054,9 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   // ---------------------------------------------------------------------------
   // The handler subset: every `this.sessions.*` and `this.routines.*` mapping
   // of backend.ts `handlers()` that needs no window, copied with its argument
-  // shape (plus `models:readChat` and lineage-confined `plan:read`). Omitted by
-  // rule, absent not denied: browserPane*/devicePane* (panes need a window),
+  // shape (plus `models:readChat` and the lineage-confined `plan:read` and
+  // `side-question:delete`). Omitted by rule, absent not denied:
+  // browserPane*/devicePane* (panes need a window),
   // reportStallCap/OS notifications (DesktopNotifier is an injected desktop
   // seam), the auth-bundle pick/import file channels (native dialogs),
   // app/omp update + restartForAppUpdate (electron-updater), project open /
@@ -1606,6 +1608,11 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
         return null;
       }
       return read.text;
+    },
+    [CH.deleteSideQuestion]: async (tabId: string, topicId: string): Promise<boolean> => {
+      const record = input.registry.sessions.find((s) => s.tabId === tabId);
+      if (record === undefined) return false;
+      return deleteSideQuestionFiles(path.resolve(sessionsRoot, record.lineageDir), topicId);
     },
     [CH.swarmWorkerPark]: (tabId: string) => manager.parkSwarmWorker(tabId),
     [CH.swarmWorkerResume]: (tabId: string, initialCommands: RpcFrame[]) =>

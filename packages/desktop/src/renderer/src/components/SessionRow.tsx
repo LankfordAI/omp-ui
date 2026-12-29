@@ -11,7 +11,7 @@ import { canSettle, deriveSidebarSessionState, forkSourceOf, useStore, type Side
 import { SESSION_DRAG_EFFECT, SESSION_DRAG_MIME } from "../lib/session-drag";
 import { useCompactShell } from "../lib/responsive";
 import { useSidebarRowLayout, type RowChipId } from "../lib/sidebar-row-layout";
-import { Button, Chip, IconButton, IconClock, IconFleet, IconInstance, IconLock, IconPin, IconShield, IconSpeaker, Sheet, type Tone } from "./ui";
+import { Button, Chip, IconButton, IconClock, IconFleet, IconInstance, IconLock, IconPin, IconShield, IconSpeaker, IconTrash, Sheet, type Tone } from "./ui";
 import { TONE_DOT } from "./ui/tone";
 import type { SessionHandoff } from "../lib/session-handoffs";
 import type { SessionDispatch } from "../lib/dispatched-sessions";
@@ -148,23 +148,6 @@ function absoluteTime(iso: string | null): string {
   if (Number.isNaN(then)) return "";
   const d = new Date(then);
   return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-}
-
-function IconTrash() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden
-      className="size-3.5"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.4}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M3 5h10M6.5 5V3.5h3V5M4.5 5l.6 7.5h5.8L11.5 5M6.8 7.3v3M9.2 7.3v3" />
-    </svg>
-  );
 }
 
 /** A check — the row's Settle action, "done with this" (issue #980). */

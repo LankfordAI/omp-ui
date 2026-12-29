@@ -1801,6 +1801,11 @@ export const BACKEND_CHANNELS = {
     channel: "plan:read",
     ...request<[tabId: string, absPath: string], string | null>([str(), str()]),
   },
+  /** Deletes one side question's history files; false when none was found. */
+  deleteSideQuestion: {
+    channel: "side-question:delete",
+    ...request<[tabId: string, topicId: string], boolean>([str(), str()]),
+  },
   /**
    * The acknowledged answer for a plan-review gate (issue #312 follow-up).
    * Only this request may settle a tracked HTML gate: main verifies the live
