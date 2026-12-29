@@ -234,6 +234,7 @@ const mockBackend = {
   sharedSketchBase: vi.fn(async () => null),
   sharedSketchEdit: vi.fn(),
   sharedSketchCreate: vi.fn(),
+  sharedSketchRename: vi.fn(async () => {}),
   sharedSketchRemove: vi.fn(async () => {}),
   sharedSketchPointer: vi.fn(),
   onSharedArtifactChanged: vi.fn(),

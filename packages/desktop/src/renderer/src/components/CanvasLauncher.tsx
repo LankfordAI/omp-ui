@@ -1,0 +1,195 @@
+import { useEffect, useRef, useState } from "react";
+import { useStore } from "../store";
+import { CanvasSwitcher, sharedSheetDisplayName } from "./CanvasSwitcher";
+import { Button, Sheet } from "./ui";
+
+export const OPEN_CANVAS_SWITCHER_EVENT = "omp:open-canvas-switcher";
+
+export function requestCanvasSwitcherOpen(tabId: string): void {
+  window.dispatchEvent(new CustomEvent(OPEN_CANVAS_SWITCHER_EVENT, { detail: { tabId } }));
+}
+
+export interface CanvasLauncherProps {
+  tabId: string;
+  compact?: boolean;
+  isGuest?: boolean;
+  blocked?: boolean;
+  onBeforeOpen?: () => void;
+}
+
+export function CanvasLauncher({
+  tabId,
+  compact = false,
+  isGuest = false,
+  blocked = false,
+  onBeforeOpen,
+}: CanvasLauncherProps) {
+  const layout = useStore((s) => s.canvasByTab[tabId]?.layout ?? "hidden");
+  const isOpen = layout !== "hidden";
+  const activities = useStore((s) => s.sharedSketchActivityByTab[tabId]);
+  const sharedSheets = useStore((s) => s.sharedSketchesByTab[tabId]);
+  const openCanvas = useStore((s) => s.openCanvas);
+  const hideCanvas = useStore((s) => s.hideCanvas);
+
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const chevronRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const onRequest = (ev: Event): void => {
+      const detail = (ev as CustomEvent<{ tabId?: string }>).detail;
+      if (detail?.tabId === tabId && !blocked) setSwitcherOpen(true);
+    };
+    window.addEventListener(OPEN_CANVAS_SWITCHER_EVENT, onRequest);
+    return () => window.removeEventListener(OPEN_CANVAS_SWITCHER_EVENT, onRequest);
+  }, [tabId, blocked]);
+
+  useEffect(() => {
+    if (!switcherOpen || compact) return;
+    const onDown = (ev: MouseEvent): void => {
+      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+        setSwitcherOpen(false);
+        chevronRef.current?.focus();
+      }
+    };
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        setSwitcherOpen(false);
+        chevronRef.current?.focus();
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [switcherOpen, compact]);
+
+  const topActivity = activities?.[0];
+  const topActivitySheet = topActivity
+    ? sharedSheets?.find((s) => s.sketchId === topActivity.sketchId)
+    : undefined;
+  const activityLabel =
+    topActivity && topActivitySheet
+      ? `${topActivity.authorName} is ${topActivity.drawing ? "drawing on" : "pointing at"} ${sharedSheetDisplayName(topActivitySheet)}${
+          (activities?.length ?? 0) > 1 ? ` +${activities!.length - 1}` : ""
+        }`
+      : null;
+
+  const handleMainClick = (): void => {
+    if (blocked) return;
+    if (isOpen) {
+      hideCanvas(tabId);
+      return;
+    }
+    onBeforeOpen?.();
+    openCanvas(tabId);
+  };
+
+  return (
+    <div ref={containerRef} className="relative flex shrink-0 items-center gap-1 [app-region:no-drag]">
+      {activityLabel && topActivity && (
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={blocked}
+          onClick={() => {
+            if (blocked) return;
+            onBeforeOpen?.();
+            openCanvas(tabId, { kind: "shared", id: topActivity.sketchId });
+          }}
+          title={activityLabel}
+          className="max-w-48 truncate text-signal"
+        >
+          <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-signal" aria-hidden="true" />
+          <span className="truncate">{activityLabel}</span>
+        </Button>
+      )}
+      <div className="flex shrink-0 items-center rounded border border-line/60 bg-surface/60">
+        <Button
+          size="xs"
+          variant="ghost"
+          selected={isOpen}
+          disabled={blocked}
+          onClick={handleMainClick}
+          aria-label="Canvas"
+          title={isOpen ? "Hide canvas" : "Open canvas"}
+          className="rounded-r-none border-0"
+        >
+          <svg
+            viewBox="0 0 16 16"
+            className="h-3.5 w-3.5 shrink-0"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
+          >
+            <path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z" strokeLinejoin="round" />
+          </svg>
+          {!compact && <span>Canvas</span>}
+        </Button>
+        <button
+          ref={chevronRef}
+          type="button"
+          disabled={blocked}
+          aria-label="Canvas switcher"
+          aria-expanded={switcherOpen}
+          aria-haspopup="dialog"
+          title="Switch or create canvas"
+          onClick={() => {
+            if (!blocked) setSwitcherOpen((v) => !v);
+          }}
+          className="flex h-6 items-center justify-center rounded-r border-l border-line/60 px-1 text-ink-mid hover:bg-raised hover:text-ink disabled:opacity-40"
+        >
+          <span aria-hidden="true" className="text-[10px]">
+            ▾
+          </span>
+        </button>
+      </div>
+
+      {switcherOpen && !compact && (
+        <div className="absolute right-0 top-full z-40 mt-1.5 rounded-lg border border-line bg-surface p-3 shadow-xl">
+          <CanvasSwitcher
+            tabId={tabId}
+            isGuest={isGuest}
+            onClose={() => {
+              setSwitcherOpen(false);
+              chevronRef.current?.focus();
+            }}
+            onSelected={() => {
+              onBeforeOpen?.();
+              setSwitcherOpen(false);
+            }}
+          />
+        </div>
+      )}
+
+      {compact && (
+        <Sheet
+          open={switcherOpen}
+          placement="bottom"
+          label="Canvases"
+          onClose={() => {
+            setSwitcherOpen(false);
+            chevronRef.current?.focus();
+          }}
+        >
+          <CanvasSwitcher
+            tabId={tabId}
+            isGuest={isGuest}
+            onClose={() => {
+              setSwitcherOpen(false);
+              chevronRef.current?.focus();
+            }}
+            onSelected={() => {
+              onBeforeOpen?.();
+              setSwitcherOpen(false);
+            }}
+          />
+        </Sheet>
+      )}
+    </div>
+  );
+}

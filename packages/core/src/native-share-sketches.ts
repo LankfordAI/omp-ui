@@ -29,6 +29,7 @@ export const SHARED_SKETCH_MAX_POINTS = 4_000;
 /** The editor allows 500 characters, and wrapping can add a line break after each. */
 export const SHARED_SKETCH_MAX_TEXT = 1_000;
 export const SHARED_SKETCH_BASE_MAX_BYTES = 5 * 1024 * 1024;
+export const SHARED_SKETCH_TITLE_MAX_LENGTH = 80;
 
 /** `sk_` and 32 hex digits. */
 export type SharedSketchId = string;
@@ -37,11 +38,44 @@ export function isSharedSketchId(value: unknown): value is SharedSketchId {
   return typeof value === "string" && /^sk_[0-9a-f]{32}$/.test(value);
 }
 
+const CONTROL_CHAR_RE = /\p{Cc}/u;
+
+/** Validates a trimmed canvas/sketch title (1–80 UTF-16 units, no control chars or line breaks). */
+export function isSharedSketchTitle(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= SHARED_SKETCH_TITLE_MAX_LENGTH &&
+    value === value.trim() &&
+    !CONTROL_CHAR_RE.test(value)
+  );
+}
+
+export type CanvasTitleValidation =
+  | { readonly ok: true; readonly title: string }
+  | { readonly ok: false; readonly error: string };
+
+/** Trims and validates a user-entered canvas title for both private and shared sheets. */
+export function validateCanvasTitle(raw: string): CanvasTitleValidation {
+  if (CONTROL_CHAR_RE.test(raw)) {
+    return { ok: false, error: "Name cannot contain line breaks or control characters." };
+  }
+  const title = raw.trim();
+  if (title.length === 0) {
+    return { ok: false, error: "Enter a name for this canvas." };
+  }
+  if (title.length > SHARED_SKETCH_TITLE_MAX_LENGTH) {
+    return { ok: false, error: `Name must be ${SHARED_SKETCH_TITLE_MAX_LENGTH} characters or fewer.` };
+  }
+  return { ok: true, title };
+}
+
 export interface SharedSketchSummary {
   readonly sketchId: SharedSketchId;
   readonly tabId: string;
-  /** Shown as "Sketch 1". Unique within the session. */
+  /** Shown as "Canvas 1" when `title` is omitted. Unique within the session. */
   readonly number: number;
+  readonly title?: string;
 }
 
 export interface SharedSketchEdit {

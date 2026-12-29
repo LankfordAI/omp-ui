@@ -41,6 +41,10 @@ import { EditorPane } from "./editor-pane/EditorPane";
 import { EditorPaneSplit } from "./editor-pane/EditorPaneSplit";
 import { SessionCard } from "./session-card/SessionCard";
 import { useDesktopPanelWidths, useSplitSlot } from "./split-slot";
+
+const LazyCanvasPane = lazy(() =>
+  import("./CanvasPane").then((m) => ({ default: m.CanvasPane })),
+);
 import { SwarmStageHeader } from "./swarm/SwarmStageHeader";
 
 const SwarmStage = lazy(() =>
@@ -252,7 +256,15 @@ const BOOT_STALL_MS = 60_000;
  * re-renders it has no props in — the props are primitives, so an `App`
  * re-render stops here. The tab's own store selectors still drive it.
  */
-export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; active: boolean }) {
+export const RpcTab = memo(function RpcTab({
+  tabId,
+  active,
+  guestCanDraw = false,
+}: {
+  tabId: string;
+  active: boolean;
+  guestCanDraw?: boolean;
+}) {
   // Phase 1: `active` is exactly "this tab's DOM is visible" (App's `shown`
   // folds in !t.hidden, the active-tab test, and every full-pane view).
   // Report before paint so a switch-in flushes held batches in the same frame.
@@ -284,9 +296,12 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
         diffFullscreen: r?.diffPane?.fullscreen === true,
         editorOpen: r?.editorPane?.open === true,
         editorFullscreen: r?.editorPane?.fullscreen === true,
+        hasApprovals: r?.approvalPrompt != null,
+        hasActiveDialog: (r?.extensionQueue?.length ?? 0) > 0,
       };
     }),
   );
+  const canvasLayout = useStore((s) => s.canvasByTab[tabId]?.layout ?? "hidden");
   const bootRpcTab = useStore((s) => s.bootRpcTab);
   const flagBootStall = useStore((s) => s.flagBootStall);
   const refreshState = useStore((s) => s.refreshState);
@@ -842,11 +857,36 @@ export const RpcTab = memo(function RpcTab({ tabId, active }: { tabId: string; a
               onPreviewWidth={setCardPreviewWidth}
             />
           )}
+          {canvasLayout !== "hidden" && exitCode === undefined && (
+            <Suspense fallback={null}>
+              <LazyCanvasPane
+                tabId={tabId}
+                placement={
+                  canvasLayout === "focus"
+                    ? "focus"
+                    : compact || !resolved.splitFits
+                      ? "narrow"
+                      : "beside"
+                }
+                splitWidth={resolved.splitFits ? resolved.splitWidth : undefined}
+                composerInset="var(--transcript-bottom-inset, 0px)"
+                guestCanDraw={guestCanDraw}
+                compact={compact}
+                suppressed={Boolean(
+                  viewingSubagent ||
+                    planReviewOpen ||
+                    swarmStage ||
+                    rpc.hasApprovals ||
+                    rpc.hasActiveDialog,
+                )}
+              />
+            </Suspense>
+          )}
           </div>
-          {!remoteSurface && rpc.browserOpen && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
-          {!remoteSurface && !isGuest && rpc.deviceOpen && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
-          {(!remoteSurface || isGuest) && rpc.diffOpen && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
-          {(!remoteSurface || isGuest) && rpc.editorOpen && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
+          {canvasLayout === "hidden" && !remoteSurface && rpc.browserOpen && !paneColumn && !compact && <BrowserPaneSplit tabId={tabId} />}
+          {canvasLayout === "hidden" && !remoteSurface && !isGuest && rpc.deviceOpen && !deviceColumn && !compact && <DevicePaneSplit tabId={tabId} />}
+          {canvasLayout === "hidden" && (!remoteSurface || isGuest) && rpc.diffOpen && !diffColumn && !compact && <DiffPaneSplit tabId={tabId} />}
+          {canvasLayout === "hidden" && (!remoteSurface || isGuest) && rpc.editorOpen && !editorColumn && !compact && <EditorPaneSplit tabId={tabId} />}
         </div>
         {!remoteSurface && !isGuest && <ConsoleDrawer tabId={tabId} />}
         {compact && !remoteSurface && active && (

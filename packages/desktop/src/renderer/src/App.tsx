@@ -13,7 +13,7 @@ import { ManagedShareChip } from "./components/ManagedShareChip";
 import { BackdropLayer } from "./components/BackdropLayer";
 import { SharedDocPane } from "./components/SharedDocPane";
 import { SharedArtifactPane } from "./components/SharedArtifactPane";
-import { SharedSketchPane } from "./components/SharedSketchPane";
+import { CanvasLauncher } from "./components/CanvasLauncher";
 import { AppUpdateCard } from "./components/AppUpdateCard";
 import { CommandPalette } from "./components/CommandPalette";
 import { CornerTools } from "./components/CornerTools";
@@ -397,7 +397,7 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   const sharedArtifactPaneOpenByTab = useStore((s) => s.sharedArtifactPaneOpenByTab);
   const setSharedArtifactPaneOpen = useStore((s) => s.setSharedArtifactPaneOpen);
   const refreshSharedSketches = useStore((s) => s.refreshSharedSketches);
-  const showSharedSketch = useStore((s) => s.showSharedSketch);
+  const hideCanvas = useStore((s) => s.hideCanvas);
 
   const sharedProjects = useMemo(() => {
     if (isMemberScope && guestSession.memberAccess) {
@@ -589,8 +589,6 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
   }, [activeTabId, guestSession.shareId, guestSession.guestId, isProjectScope]);
 
   const showLiveControls = guestRevokedReason === null && activeTabId !== null && !isHibernated;
-  const sketches = useStore((s) => (activeTabId ? s.sharedSketchesByTab[activeTabId] : undefined));
-  const sketchOpen = useStore((s) => activeTabId !== null && s.sharedSketchOpenByTab[activeTabId] !== undefined);
   // A sleeping session answers no reads and sends no events, so ask again when it wakes.
   useEffect(() => {
     if (showLiveControls && activeTabId !== null) void refreshSharedSketches(activeTabId);
@@ -646,7 +644,13 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
               size="xs"
               variant="ghost"
               selected={docsOpen}
-              onClick={() => setDocsOpen((v) => !v)}
+              onClick={() => {
+                setDocsOpen((v) => {
+                  const next = !v;
+                  if (next) hideCanvas(activeTabId);
+                  return next;
+                });
+              }}
               title="Shared documents"
             >
               Docs
@@ -670,17 +674,11 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                 </span>
               )}
             </Button>
-            {sketches !== undefined && sketches.length > 0 && (
-              <Button
-                size="xs"
-                variant="ghost"
-                selected={sketchOpen}
-                onClick={() => showSharedSketch(activeTabId, sketchOpen ? null : sketches.at(-1)!.sketchId)}
-                title="Shared canvas"
-              >
-                Canvas
-              </Button>
-            )}
+            <CanvasLauncher
+              tabId={activeTabId}
+              isGuest
+              onBeforeOpen={() => setDocsOpen(false)}
+            />
             <Button
               size="xs"
               variant="ghost"
@@ -977,7 +975,13 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
               <div className="relative flex min-h-0 flex-1 overflow-hidden">
                 <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
                   <AndroidBackTab.Provider value={activeTabId}>
-                    <Deferred><RpcTab tabId={activeTabId} active /></Deferred>
+                    <Deferred>
+                      <RpcTab
+                        tabId={activeTabId}
+                        active
+                        guestCanDraw={effectiveRole === "participant" && !unpinnedWriteTab}
+                      />
+                    </Deferred>
                   </AndroidBackTab.Provider>
                 </div>
                 {docsOpen && (
@@ -996,9 +1000,6 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                     onClose={() => setSharedArtifactPaneOpen(activeTabId, false)}
                   />
                 )}
-                <AndroidBackTab.Provider value={activeTabId}>
-                  <SharedSketchPane tabId={activeTabId} canDraw={effectiveRole === "participant" && !unpinnedWriteTab} />
-                </AndroidBackTab.Provider>
               </div>
             </>
           )}
@@ -1017,15 +1018,12 @@ function DesktopRpcWithPanes({ tabId, active }: { tabId: string; active: boolean
     (s) => Boolean(s.sharedArtifactPaneOpenByTab[tabId]) && (s.sharedArtifactGrantsByTab[tabId]?.length ?? 0) > 0,
   );
   const setArtifactsOpen = useStore((s) => s.setSharedArtifactPaneOpen);
-  // Turning Multiplayer off deletes every sheet.
-  const sharing = useStore((s) => s.state?.nativeSharingEnabled === true);
   return (
     <div className="relative flex h-full min-h-0 overflow-hidden">
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
         <RpcTab tabId={tabId} active={active} />
       </div>
       {artifactsOpen && <SharedArtifactPane tabId={tabId} onClose={() => setArtifactsOpen(tabId, false)} />}
-      {sharing && <SharedSketchPane tabId={tabId} canDraw />}
     </div>
   );
 }
@@ -1033,15 +1031,27 @@ function DesktopRpcWithPanes({ tabId, active }: { tabId: string; active: boolean
 /** The image viewer, offering markup only while a native session's prompt can take the result. */
 function PromptImageViewer() {
   const tabId = useStore((s) => (s.activeTabId !== null && s.rpc[s.activeTabId] ? s.activeTabId : null));
-  const queueComposerAttachment = useStore((s) => s.queueComposerAttachment);
+  const newPrivateCanvas = useStore((s) => s.newPrivateCanvas);
   const shareable = useStore((s) => tabId !== null && nativeShareEligibility(s, tabId).kind === "ready");
   const createSharedSketch = useStore((s) => s.createSharedSketch);
   const reportError = useStore((s) => s.reportError);
   return (
     <ImageViewerHost
-      onAddToPrompt={tabId === null ? undefined : (image) => queueComposerAttachment(tabId, image, "")}
+      onMarkUp={
+        tabId === null
+          ? undefined
+          : (image) => {
+              const targetTab = tabId;
+              void newPrivateCanvas(targetTab, image).catch(reportError);
+            }
+      }
       onShare={
-        tabId === null || !shareable ? undefined : (image) => void createSharedSketch(tabId, image).catch(reportError)
+        tabId === null || !shareable
+          ? undefined
+          : (image) => {
+              const targetTab = tabId;
+              void createSharedSketch(targetTab, image).catch(reportError);
+            }
       }
     />
   );

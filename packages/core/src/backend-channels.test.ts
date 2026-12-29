@@ -925,6 +925,7 @@ const VALID_ARGS = {
     },
   ],
   sharedSketchCreate: ["tab-1", { width: 1600, height: 1000 }, null],
+  sharedSketchRename: ["tab-1", "sk_" + "a".repeat(32), "Player layout"],
   sharedSketchRemove: ["tab-1", "sk_" + "a".repeat(32)],
   sharedSketchPointer: [
     "tab-1",

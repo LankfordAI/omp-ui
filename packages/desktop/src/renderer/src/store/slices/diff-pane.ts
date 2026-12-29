@@ -43,6 +43,7 @@ export function createDiffPaneSlice(set: SetState, get: GetState): DiffPaneSlice
   const openDiffPane = (tabId: string, opts?: DiffPaneOpenOptions): void => {
     const tab = get().rpc[tabId];
     if (tab === undefined) return;
+    get().hideCanvas(tabId);
     if (tab.browserPane.open) get().closeBrowserPane(tabId);
     if (tab.devicePane.open) get().closeDevicePane(tabId);
     if (tab.editorPane.open) get().closeEditorPane(tabId);
@@ -71,6 +72,12 @@ export function createDiffPaneSlice(set: SetState, get: GetState): DiffPaneSlice
     openDiffPane,
     closeDiffPane,
     toggleDiffPane(tabId, opts) {
+      const canvasLayout = get().canvasByTab[tabId]?.layout;
+      if (canvasLayout !== undefined && canvasLayout !== "hidden") {
+        get().hideCanvas(tabId);
+        if (!get().rpc[tabId]?.diffPane.open) openDiffPane(tabId, opts);
+        return;
+      }
       if (get().rpc[tabId]?.diffPane.open) closeDiffPane(tabId);
       else openDiffPane(tabId, opts);
     },

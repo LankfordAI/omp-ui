@@ -1,4 +1,9 @@
-/** The app's side of shared sketches (ADR-0117): shows edits at once, sends them in order, and catches up after a gap. */
+/**
+ * Unified Canvas state (ADR-0116 addendum + ADR-0117):
+ * - Private sheets live only in this window (`privateSheetsByTab`), never persisted or shared.
+ * - Shared sheets are host-saved (`sharedSketchesByTab`, `sharedSketchViews`, `sharedSketchPointers`).
+ * - Each tab has at most one `CanvasView` (`selected` + `layout: "hidden" | "beside" | "focus"`).
+ */
 import {
   confirmSketchEdit,
   dropSketchEdit,
@@ -15,41 +20,118 @@ import {
   type SketchPointer,
 } from "@omp-ui/core/native-share-sketches";
 import type { DocAuthor } from "@omp-ui/core/native-share-docs";
-import { BLANK_SKETCH, type SketchOp } from "@omp-ui/core/sketch";
+import {
+  BLANK_SKETCH,
+  commitSketch,
+  fitSketchSize,
+  redoSketch,
+  startSketch,
+  undoSketch,
+  type SketchDoc,
+  type SketchOp,
+  type SketchSession,
+} from "@omp-ui/core/sketch";
 import type { ImageAttachment } from "@omp-ui/core/types";
 import { backend, displayMessage } from "../../backend";
 import { randomId } from "../../lib/random-id";
-import { sharedSketchBase } from "../../lib/sketch-image";
+import { loadSketchBase, sharedSketchBase, sketchSourceOf } from "../../lib/sketch-image";
 import { authorFor } from "./native-share-docs";
 import type { GetState, SetState } from "./shared";
 
 /** A pointer that stops moving disappears after this long. */
 const POINTER_LIFE_MS = 5_000;
+export const PRIVATE_CANVAS_MAX_PER_SESSION = 20;
+
+export type CanvasRef =
+  | { readonly kind: "private"; readonly id: string }
+  | { readonly kind: "shared"; readonly id: SharedSketchId };
+
+export type CanvasLayout = "hidden" | "beside" | "focus";
+
+export interface CanvasView {
+  readonly selected: CanvasRef | null;
+  readonly layout: CanvasLayout;
+}
+
+export interface PrivateSheet {
+  readonly id: string;
+  readonly number: number;
+  readonly title: string;
+  readonly base: ImageAttachment | null;
+  readonly session: SketchSession;
+  readonly replace: ImageAttachment | null;
+  readonly savedDoc: SketchDoc;
+}
+
+export interface SharedSketchActivity {
+  readonly sketchId: SharedSketchId;
+  readonly authorKey: string;
+  readonly authorName: string;
+  readonly drawing: boolean;
+  readonly updatedAt: number;
+}
 
 export interface SharedSketchesSlice {
+  canvasByTab: Record<string, CanvasView | undefined>;
+  privateSheetsByTab: Record<string, readonly PrivateSheet[] | undefined>;
   sharedSketchesByTab: Record<string, readonly SharedSketchSummary[] | undefined>;
-  /** The sheet shown beside each session. */
-  sharedSketchOpenByTab: Record<string, SharedSketchId | undefined>;
   sharedSketchViews: Record<SharedSketchId, SharedSketchView | undefined>;
   /** Why the last load or edit of a sheet failed. */
   sharedSketchErrors: Record<SharedSketchId, string | undefined>;
   /** Other people's pointers and unfinished marks, by author key. */
   sharedSketchPointers: Record<SharedSketchId, Readonly<Record<string, SketchPointer>> | undefined>;
+  /** Stable pre-open activity summaries per tab for the Canvas launcher. */
+  sharedSketchActivityByTab: Record<string, readonly SharedSketchActivity[] | undefined>;
+  /** Increments on committed edits so visible previews invalidate even when no view is open. */
+  sharedSketchPreviewTick: Record<SharedSketchId, number | undefined>;
+
+  registerCanvasFinisher(tabId: string, ref: CanvasRef, finish: () => void): () => void;
+  finishActiveCanvas(tabId: string): void;
+
+  openCanvas(tabId: string, target?: CanvasRef): void;
+  hideCanvas(tabId: string): void;
+  setCanvasFocus(tabId: string, on: boolean): void;
+
+  newPrivateCanvas(tabId: string, base: ImageAttachment | null, replace?: ImageAttachment): Promise<PrivateSheet>;
+  editPrivateCanvas(tabId: string, id: string, change: SketchOp | "undo" | "redo"): void;
+  renamePrivateCanvas(tabId: string, id: string, title: string): void;
+  removePrivateCanvas(tabId: string, id: string): void;
+  advancePrivateCanvasSaved(tabId: string, id: string, nextReplace: ImageAttachment | null, savedDoc: SketchDoc): void;
+
   refreshSharedSketches(tabId: string): Promise<void>;
   /** Fetches the sheet and sends edits that are still waiting. */
   loadSharedSketch(tabId: string, sketchId: SharedSketchId): Promise<void>;
-  /** Shows a sheet beside the session, or closes the pane with null. */
-  showSharedSketch(tabId: string, sketchId: SharedSketchId | null): void;
-  /** Starts a sheet, blank or over a picture, and shows it. Throws a message for the user. */
-  createSharedSketch(tabId: string, picture: ImageAttachment | null): Promise<void>;
+  /** Starts a shared sheet, blank or over a picture, and selects it on success. Throws a message for the user. */
+  createSharedSketch(tabId: string, picture: ImageAttachment | null): Promise<SharedSketchSummary>;
+  renameSharedSketch(tabId: string, sketchId: SharedSketchId, title: string): Promise<void>;
+  removeSharedSketch(tabId: string, sketchId: SharedSketchId): Promise<void>;
   editSharedSketch(sketchId: SharedSketchId, change: SketchOp | "undo" | "redo"): void;
-  receiveSharedSketchEdit(sketchId: SharedSketchId, event: SharedSketchEvent): void;
-  receiveSharedSketchPointer(sketchId: SharedSketchId, author: DocAuthor, live: SharedSketchLive | null): void;
+  receiveSharedSketchEdit(tabId: string, sketchId: SharedSketchId, event: SharedSketchEvent): void;
+  receiveSharedSketchPointer(tabId: string, sketchId: SharedSketchId, author: DocAuthor, live: SharedSketchLive | null): void;
   resyncSharedSketches(): Promise<void>;
+
+  clearTabCanvasState(tabIds: readonly string[]): void;
+  clearAllSharedCanvasState(): void;
+  clearTabSharedCanvasState(tabId?: string): void;
 }
 
 function isOffline(error: unknown): boolean {
   return displayMessage(error) === "remote connection lost";
+}
+
+function sameRef(a: CanvasRef | null | undefined, b: CanvasRef | null | undefined): boolean {
+  if (!a || !b) return false;
+  return a.kind === b.kind && a.id === b.id;
+}
+
+function isUntouchedBlank(sheet: PrivateSheet): boolean {
+  return (
+    sheet.base === null &&
+    sheet.replace === null &&
+    sheet.session.doc.items.length === 0 &&
+    sheet.session.undo.length === 0 &&
+    sheet.session.redo.length === 0
+  );
 }
 
 export function createSharedSketchesSlice(set: SetState, get: GetState): SharedSketchesSlice {
@@ -58,10 +140,27 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
   const again = new Set<SharedSketchId>();
   const sending = new Set<SharedSketchId>();
   const pointerTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Monotonically increasing private sheet number per tab. */
+  const nextPrivateNumber = new Map<string, number>();
+  /** Per-tab generation bumped on tab removal or shared-state invalidation. */
+  const tabGeneration = new Map<string, number>();
+  /** Per-tab list refresh request sequence to ignore stale list completions. */
+  const listRequestSeq = new Map<string, number>();
+  /** Tab-and-selection-scoped finish callback registered by the mounted CanvasPane. */
+  const finishers = new Map<string, { ref: CanvasRef; finish: () => void }>();
+
+  const genOf = (tabId: string): number => tabGeneration.get(tabId) ?? 0;
+  const bumpGen = (tabId: string): number => {
+    const next = genOf(tabId) + 1;
+    tabGeneration.set(tabId, next);
+    return next;
+  };
 
   const viewOf = (sketchId: SharedSketchId): SharedSketchView | undefined => get().sharedSketchViews[sketchId];
   const put = (view: SharedSketchView): void =>
     set((s) => ({ sharedSketchViews: { ...s.sharedSketchViews, [view.sketchId]: view } }));
+
   const putPointer = (sketchId: SharedSketchId, key: string, pointer: SketchPointer | undefined): void =>
     set((s) => {
       const { [key]: _previous, ...others } = s.sharedSketchPointers[sketchId] ?? {};
@@ -72,24 +171,133 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         },
       };
     });
+
   const setError = (sketchId: SharedSketchId, message: string | undefined): void => {
     if (get().sharedSketchErrors[sketchId] === message) return;
     set((s) => ({ sharedSketchErrors: { ...s.sharedSketchErrors, [sketchId]: message } }));
   };
+
   const fail = (sketchId: SharedSketchId, error: unknown): void => {
     const message = displayMessage(error);
-    setError(sketchId, message === "Forbidden" ? "You don't have access to this sketch right now." : message);
+    setError(sketchId, message === "Forbidden" ? "You don't have access to this canvas right now." : message);
+  };
+
+  const isSelectionValid = (tabId: string, ref: CanvasRef | null | undefined): ref is CanvasRef => {
+    if (!ref) return false;
+    const s = get();
+    if (ref.kind === "private") {
+      return (s.privateSheetsByTab[tabId] ?? []).some((sheet) => sheet.id === ref.id);
+    }
+    const list = s.sharedSketchesByTab[tabId];
+    if (list !== undefined) return list.some((sheet) => sheet.sketchId === ref.id);
+    return s.sharedSketchViews[ref.id]?.tabId === tabId;
+  };
+
+  const finishActiveCanvas = (tabId: string): void => {
+    const entry = finishers.get(tabId);
+    if (!entry) return;
+    const current = get().canvasByTab[tabId];
+    if (!current || current.layout === "hidden" || !sameRef(current.selected, entry.ref)) return;
+    if (!isSelectionValid(tabId, entry.ref)) return;
+    entry.finish();
+  };
+
+  const allocatePrivateSheet = (
+    tabId: string,
+    base: ImageAttachment | null,
+    session: SketchSession,
+    replace: ImageAttachment | null,
+  ): PrivateSheet => {
+    const number = (nextPrivateNumber.get(tabId) ?? 0) + 1;
+    nextPrivateNumber.set(tabId, number);
+    return {
+      id: randomId(),
+      number,
+      title: `Canvas ${number}`,
+      base,
+      session,
+      replace,
+      savedDoc: session.doc,
+    };
+  };
+
+  const clearActivityForSheet = (tabId: string, sketchId: SharedSketchId): void => {
+    const prefix = `${tabId}\0${sketchId}\0`;
+    for (const [k, timer] of activityTimers) {
+      if (k.startsWith(prefix)) {
+        clearTimeout(timer);
+        activityTimers.delete(k);
+      }
+    }
+    set((s) => {
+      const existing = s.sharedSketchActivityByTab[tabId];
+      if (!existing || !existing.some((a) => a.sketchId === sketchId)) return s;
+      const next = existing.filter((a) => a.sketchId !== sketchId);
+      return {
+        sharedSketchActivityByTab: {
+          ...s.sharedSketchActivityByTab,
+          [tabId]: next.length > 0 ? next : undefined,
+        },
+      };
+    });
+  };
+
+  const upsertActivity = (
+    tabId: string,
+    sketchId: SharedSketchId,
+    author: DocAuthor,
+    drawing: boolean,
+  ): void => {
+    const cur = get().sharedSketchActivityByTab[tabId] ?? [];
+    const existing = cur.find((a) => a.sketchId === sketchId && a.authorKey === author.key);
+    // Avoid rerendering the launcher on every pointer coordinate when summary is unchanged.
+    if (existing && existing.drawing === drawing && existing.authorName === author.name) {
+      return;
+    }
+    const nextEntry: SharedSketchActivity = {
+      sketchId,
+      authorKey: author.key,
+      authorName: author.name,
+      drawing,
+      updatedAt: Date.now(),
+    };
+    const next = [
+      nextEntry,
+      ...cur.filter((a) => !(a.sketchId === sketchId && a.authorKey === author.key)),
+    ];
+    set((s) => ({
+      sharedSketchActivityByTab: { ...s.sharedSketchActivityByTab, [tabId]: next },
+    }));
+  };
+
+  const removeActivity = (tabId: string, sketchId: SharedSketchId, authorKey: string): void => {
+    const cur = get().sharedSketchActivityByTab[tabId];
+    if (!cur || !cur.some((a) => a.sketchId === sketchId && a.authorKey === authorKey)) return;
+    const next = cur.filter((a) => !(a.sketchId === sketchId && a.authorKey === authorKey));
+    set((s) => ({
+      sharedSketchActivityByTab: {
+        ...s.sharedSketchActivityByTab,
+        [tabId]: next.length > 0 ? next : undefined,
+      },
+    }));
   };
 
   async function fetchSheet(tabId: string, sketchId: SharedSketchId): Promise<void> {
+    const gen = genOf(tabId);
     try {
       do {
         again.delete(sketchId);
-        put(openSketchView(await backend.sharedSketchOpen(tabId, sketchId), viewOf(sketchId)));
+        const snapshot = await backend.sharedSketchOpen(tabId, sketchId);
+        if (genOf(tabId) !== gen) return;
+        const list = get().sharedSketchesByTab[tabId];
+        if (list !== undefined && !list.some((sheet) => sheet.sketchId === sketchId)) return;
+        put(openSketchView(snapshot, viewOf(sketchId)));
       } while (again.has(sketchId));
+      if (genOf(tabId) !== gen) return;
       setError(sketchId, undefined);
       void send(sketchId);
     } catch (error) {
+      if (genOf(tabId) !== gen) return;
       if (!isOffline(error)) fail(sketchId, error);
     }
   }
@@ -135,53 +343,343 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
   }
 
   return {
+    canvasByTab: {},
+    privateSheetsByTab: {},
     sharedSketchesByTab: {},
-    sharedSketchOpenByTab: {},
     sharedSketchViews: {},
     sharedSketchErrors: {},
     sharedSketchPointers: {},
+    sharedSketchActivityByTab: {},
+    sharedSketchPreviewTick: {},
 
-    loadSharedSketch: load,
+    registerCanvasFinisher(tabId, ref, finish) {
+      finishers.set(tabId, { ref, finish });
+      return () => {
+        const cur = finishers.get(tabId);
+        if (cur?.finish === finish) finishers.delete(tabId);
+      };
+    },
 
-    async refreshSharedSketches(tabId) {
-      let list: readonly SharedSketchSummary[];
-      try {
-        list = await backend.sharedSketchList(tabId);
-      } catch {
-        return; // Offline, asleep, or sharing is off. The next refresh asks again.
+    finishActiveCanvas,
+
+    openCanvas(tabId, target) {
+      finishActiveCanvas(tabId);
+      const s = get();
+      const cur = s.canvasByTab[tabId];
+      const wasVisible = cur !== undefined && cur.layout !== "hidden";
+      const nextLayout: CanvasLayout = target && wasVisible ? cur.layout : "beside";
+
+      if (target) {
+        set((state) => ({
+          canvasByTab: { ...state.canvasByTab, [tabId]: { selected: target, layout: nextLayout } },
+          sharedArtifactPaneOpenByTab: { ...state.sharedArtifactPaneOpenByTab, [tabId]: false },
+        }));
+        return;
       }
-      const ids = new Set(list.map((sheet) => sheet.sketchId));
+
+      // Reopen last valid selection if present.
+      if (isSelectionValid(tabId, cur?.selected)) {
+        set((state) => ({
+          canvasByTab: { ...state.canvasByTab, [tabId]: { selected: cur!.selected, layout: "beside" } },
+          sharedArtifactPaneOpenByTab: { ...state.sharedArtifactPaneOpenByTab, [tabId]: false },
+        }));
+        return;
+      }
+
+      // Guest: open most recently created shared sheet, or null (empty state).
+      if (s.state?.guestSession != null) {
+        const shared = s.sharedSketchesByTab[tabId] ?? [];
+        const latest = shared.at(-1);
+        const selected: CanvasRef | null = latest ? { kind: "shared", id: latest.sketchId } : null;
+        set((state) => ({
+          canvasByTab: { ...state.canvasByTab, [tabId]: { selected, layout: "beside" } },
+          sharedArtifactPaneOpenByTab: { ...state.sharedArtifactPaneOpenByTab, [tabId]: false },
+        }));
+        return;
+      }
+
+      // Owner: reuse an untouched blank private sheet, or create one synchronously.
+      const existing = s.privateSheetsByTab[tabId] ?? [];
+      const blank = existing.find(isUntouchedBlank);
+      if (blank) {
+        set((state) => ({
+          canvasByTab: {
+            ...state.canvasByTab,
+            [tabId]: { selected: { kind: "private", id: blank.id }, layout: "beside" },
+          },
+          sharedArtifactPaneOpenByTab: { ...state.sharedArtifactPaneOpenByTab, [tabId]: false },
+        }));
+        return;
+      }
+
+      if (existing.length >= PRIVATE_CANVAS_MAX_PER_SESSION) {
+        // Cannot auto-create when full; open with no selection so switcher/UI can explain.
+        set((state) => ({
+          canvasByTab: { ...state.canvasByTab, [tabId]: { selected: null, layout: "beside" } },
+          sharedArtifactPaneOpenByTab: { ...state.sharedArtifactPaneOpenByTab, [tabId]: false },
+        }));
+        return;
+      }
+
+      const sheet = allocatePrivateSheet(tabId, null, startSketch({ ...BLANK_SKETCH, items: [] }), null);
+      set((state) => ({
+        privateSheetsByTab: {
+          ...state.privateSheetsByTab,
+          [tabId]: [...(state.privateSheetsByTab[tabId] ?? []), sheet],
+        },
+        canvasByTab: {
+          ...state.canvasByTab,
+          [tabId]: { selected: { kind: "private", id: sheet.id }, layout: "beside" },
+        },
+        sharedArtifactPaneOpenByTab: { ...state.sharedArtifactPaneOpenByTab, [tabId]: false },
+      }));
+    },
+
+    hideCanvas(tabId) {
+      finishActiveCanvas(tabId);
       set((s) => {
-        const views = { ...s.sharedSketchViews };
-        for (const view of Object.values(views)) {
-          if (view !== undefined && view.tabId === tabId && !ids.has(view.sketchId)) delete views[view.sketchId];
-        }
-        const open = s.sharedSketchOpenByTab[tabId];
+        const cur = s.canvasByTab[tabId];
+        if (!cur || cur.layout === "hidden") return s;
         return {
-          sharedSketchesByTab: { ...s.sharedSketchesByTab, [tabId]: list },
-          sharedSketchViews: views,
-          ...(open !== undefined && !ids.has(open)
-            ? { sharedSketchOpenByTab: { ...s.sharedSketchOpenByTab, [tabId]: undefined } }
+          canvasByTab: {
+            ...s.canvasByTab,
+            [tabId]: { selected: cur.selected, layout: "hidden" },
+          },
+        };
+      });
+    },
+
+    setCanvasFocus(tabId, on) {
+      set((s) => {
+        const cur = s.canvasByTab[tabId];
+        if (!cur || cur.layout === "hidden") return s;
+        const nextLayout: CanvasLayout = on ? "focus" : "beside";
+        if (cur.layout === nextLayout) return s;
+        return {
+          canvasByTab: {
+            ...s.canvasByTab,
+            [tabId]: { selected: cur.selected, layout: nextLayout },
+          },
+        };
+      });
+    },
+
+    async newPrivateCanvas(tabId, base, replace) {
+      finishActiveCanvas(tabId);
+      const gen = genOf(tabId);
+      const existing = get().privateSheetsByTab[tabId] ?? [];
+
+      // Resume existing private edit for the exact same attachment object.
+      if (replace) {
+        const match = existing.find((sheet) => sheet.replace === replace);
+        if (match) {
+          get().openCanvas(tabId, { kind: "private", id: match.id });
+          return match;
+        }
+      }
+
+      // Reuse an untouched blank when requesting a new blank.
+      if (base === null && !replace) {
+        const blank = existing.find(isUntouchedBlank);
+        if (blank) {
+          get().openCanvas(tabId, { kind: "private", id: blank.id });
+          return blank;
+        }
+      }
+
+      if (existing.length >= PRIVATE_CANVAS_MAX_PER_SESSION) {
+        throw new Error(
+          `This session already has ${PRIVATE_CANVAS_MAX_PER_SESSION} private canvases. Remove one from the Canvas switcher first.`,
+        );
+      }
+
+      let resolvedBase = base;
+      let doc: SketchDoc = { ...BLANK_SKETCH, items: [] };
+      if (base !== null) {
+        const source = sketchSourceOf(base);
+        if (source) {
+          resolvedBase = source.base;
+          doc = source.doc;
+        } else {
+          const img = await loadSketchBase(base);
+          if (genOf(tabId) !== gen) {
+            throw new Error("Session closed before image finished loading.");
+          }
+          const size = fitSketchSize(img.naturalWidth, img.naturalHeight);
+          doc = { ...size, items: [] };
+        }
+      }
+
+      const afterExisting = get().privateSheetsByTab[tabId] ?? [];
+      if (afterExisting.length >= PRIVATE_CANVAS_MAX_PER_SESSION) {
+        throw new Error(
+          `This session already has ${PRIVATE_CANVAS_MAX_PER_SESSION} private canvases. Remove one from the Canvas switcher first.`,
+        );
+      }
+
+      const sheet = allocatePrivateSheet(tabId, resolvedBase, startSketch(doc), replace ?? null);
+      const cur = get().canvasByTab[tabId];
+      const nextLayout: CanvasLayout = cur && cur.layout !== "hidden" ? cur.layout : "beside";
+      set((s) => ({
+        privateSheetsByTab: {
+          ...s.privateSheetsByTab,
+          [tabId]: [...(s.privateSheetsByTab[tabId] ?? []), sheet],
+        },
+        canvasByTab: {
+          ...s.canvasByTab,
+          [tabId]: { selected: { kind: "private", id: sheet.id }, layout: nextLayout },
+        },
+        sharedArtifactPaneOpenByTab: { ...s.sharedArtifactPaneOpenByTab, [tabId]: false },
+      }));
+      return sheet;
+    },
+
+    editPrivateCanvas(tabId, id, change) {
+      set((s) => {
+        const list = s.privateSheetsByTab[tabId];
+        if (!list) return s;
+        const idx = list.findIndex((sheet) => sheet.id === id);
+        if (idx === -1) return s;
+        const sheet = list[idx];
+        const nextSession =
+          change === "undo"
+            ? undoSketch(sheet.session)
+            : change === "redo"
+              ? redoSketch(sheet.session)
+              : commitSketch(sheet.session, change);
+        if (nextSession === sheet.session) return s;
+        const nextList = list.slice();
+        nextList[idx] = { ...sheet, session: nextSession };
+        return {
+          privateSheetsByTab: { ...s.privateSheetsByTab, [tabId]: nextList },
+        };
+      });
+    },
+
+    renamePrivateCanvas(tabId, id, title) {
+      set((s) => {
+        const list = s.privateSheetsByTab[tabId];
+        if (!list) return s;
+        const idx = list.findIndex((sheet) => sheet.id === id);
+        if (idx === -1) return s;
+        const nextList = list.slice();
+        nextList[idx] = { ...list[idx], title };
+        return {
+          privateSheetsByTab: { ...s.privateSheetsByTab, [tabId]: nextList },
+        };
+      });
+    },
+
+    removePrivateCanvas(tabId, id) {
+      set((s) => {
+        const list = s.privateSheetsByTab[tabId];
+        if (!list) return s;
+        const nextList = list.filter((sheet) => sheet.id !== id);
+        const cur = s.canvasByTab[tabId];
+        const deletingSelected = cur?.selected?.kind === "private" && cur.selected.id === id;
+        return {
+          privateSheetsByTab: { ...s.privateSheetsByTab, [tabId]: nextList },
+          ...(deletingSelected
+            ? { canvasByTab: { ...s.canvasByTab, [tabId]: { selected: null, layout: "hidden" } } }
             : {}),
         };
       });
     },
 
-    showSharedSketch(tabId, sketchId) {
-      set((s) => ({
-        sharedSketchOpenByTab: { ...s.sharedSketchOpenByTab, [tabId]: sketchId ?? undefined },
-        // One side pane at a time leaves room for the conversation.
-        ...(sketchId === null
-          ? {}
-          : { sharedArtifactPaneOpenByTab: { ...s.sharedArtifactPaneOpenByTab, [tabId]: false } }),
-      }));
+    advancePrivateCanvasSaved(tabId, id, nextReplace, savedDoc) {
+      set((s) => {
+        const list = s.privateSheetsByTab[tabId];
+        if (!list) return s;
+        const idx = list.findIndex((sheet) => sheet.id === id);
+        if (idx === -1) return s;
+        const nextList = list.slice();
+        nextList[idx] = { ...list[idx], replace: nextReplace, savedDoc };
+        return {
+          privateSheetsByTab: { ...s.privateSheetsByTab, [tabId]: nextList },
+        };
+      });
+    },
+
+    loadSharedSketch: load,
+
+    async refreshSharedSketches(tabId) {
+      const gen = genOf(tabId);
+      const seq = (listRequestSeq.get(tabId) ?? 0) + 1;
+      listRequestSeq.set(tabId, seq);
+      let list: readonly SharedSketchSummary[];
+      try {
+        list = await backend.sharedSketchList(tabId);
+      } catch {
+        return; // Offline, asleep, or sharing is off. Distinguish failed refresh from authoritative empty list.
+      }
+      if (genOf(tabId) !== gen || listRequestSeq.get(tabId) !== seq) return;
+      const ids = new Set(list.map((sheet) => sheet.sketchId));
+      set((s) => {
+        const views = { ...s.sharedSketchViews };
+        const pointers = { ...s.sharedSketchPointers };
+        const errors = { ...s.sharedSketchErrors };
+        for (const view of Object.values(views)) {
+          if (view !== undefined && view.tabId === tabId && !ids.has(view.sketchId)) {
+            delete views[view.sketchId];
+            delete pointers[view.sketchId];
+            delete errors[view.sketchId];
+          }
+        }
+        const cur = s.canvasByTab[tabId];
+        const missingSelected = cur?.selected?.kind === "shared" && !ids.has(cur.selected.id);
+        const existingActivity = s.sharedSketchActivityByTab[tabId];
+        const nextActivity = existingActivity?.filter((a) => ids.has(a.sketchId));
+        return {
+          sharedSketchesByTab: { ...s.sharedSketchesByTab, [tabId]: list },
+          sharedSketchViews: views,
+          sharedSketchPointers: pointers,
+          sharedSketchErrors: errors,
+          ...(existingActivity !== undefined
+            ? {
+                sharedSketchActivityByTab: {
+                  ...s.sharedSketchActivityByTab,
+                  [tabId]: nextActivity && nextActivity.length > 0 ? nextActivity : undefined,
+                },
+              }
+            : {}),
+          ...(missingSelected
+            ? { canvasByTab: { ...s.canvasByTab, [tabId]: { selected: null, layout: "hidden" } } }
+            : {}),
+        };
+      });
     },
 
     async createSharedSketch(tabId, picture) {
+      finishActiveCanvas(tabId);
+      const gen = genOf(tabId);
       const { size, base } = picture === null ? { size: BLANK_SKETCH, base: null } : await sharedSketchBase(picture);
-      const { sketchId } = await backend.sharedSketchCreate(tabId, size, base);
+      const summary = await backend.sharedSketchCreate(tabId, size, base);
+      if (genOf(tabId) !== gen) return summary;
+      // Upsert immediately so selection is valid before list refresh completes.
+      set((s) => {
+        const prev = s.sharedSketchesByTab[tabId] ?? [];
+        const has = prev.some((item) => item.sketchId === summary.sketchId);
+        return {
+          sharedSketchesByTab: {
+            ...s.sharedSketchesByTab,
+            [tabId]: has ? prev : [...prev, summary],
+          },
+        };
+      });
+      get().openCanvas(tabId, { kind: "shared", id: summary.sketchId });
+      void get().refreshSharedSketches(tabId);
+      return summary;
+    },
+
+    async renameSharedSketch(tabId, sketchId, title) {
+      await backend.sharedSketchRename(tabId, sketchId, title);
       await get().refreshSharedSketches(tabId);
-      get().showSharedSketch(tabId, sketchId);
+    },
+
+    async removeSharedSketch(tabId, sketchId) {
+      await backend.sharedSketchRemove(tabId, sketchId);
+      clearActivityForSheet(tabId, sketchId);
+      await get().refreshSharedSketches(tabId);
     },
 
     editSharedSketch(sketchId, change) {
@@ -197,15 +695,29 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       if (next === view) return;
       put(next);
       setError(sketchId, undefined);
+      set((s) => ({
+        sharedSketchPreviewTick: {
+          ...s.sharedSketchPreviewTick,
+          [sketchId]: (s.sharedSketchPreviewTick[sketchId] ?? 0) + 1,
+        },
+      }));
       void send(sketchId);
     },
 
-    receiveSharedSketchEdit(sketchId, event) {
+    receiveSharedSketchEdit(tabId, sketchId, event) {
+      // Invalidate visible previews even when no view exists.
+      set((s) => ({
+        sharedSketchPreviewTick: {
+          ...s.sharedSketchPreviewTick,
+          [sketchId]: (s.sharedSketchPreviewTick[sketchId] ?? 0) + 1,
+        },
+      }));
       const view = viewOf(sketchId);
       if (view === undefined) {
         if (loads.has(sketchId)) again.add(sketchId);
         return;
       }
+      if (view.tabId !== tabId) return;
       if (event.op.type === "add") {
         // The finished mark takes over from the live one with the same id.
         const added = new Set(event.op.items.map((item) => item.id));
@@ -218,8 +730,34 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       else if (next !== view) put(next);
     },
 
-    receiveSharedSketchPointer(sketchId, author, live) {
-      if (viewOf(sketchId) === undefined || author.key === authorFor(get).key) return;
+    receiveSharedSketchPointer(tabId, sketchId, author, live) {
+      if (author.key === authorFor(get).key) return;
+      const list = get().sharedSketchesByTab[tabId];
+      const view = viewOf(sketchId);
+      const known =
+        (list !== undefined && list.some((sheet) => sheet.sketchId === sketchId)) ||
+        (view !== undefined && view.tabId === tabId);
+      if (!known) return;
+
+      // Track pre-open activity for known, authorized sheets.
+      const actKey = `${tabId}\0${sketchId}\0${author.key}`;
+      clearTimeout(activityTimers.get(actKey));
+      if (live === null) {
+        activityTimers.delete(actKey);
+        removeActivity(tabId, sketchId, author.key);
+      } else {
+        upsertActivity(tabId, sketchId, author, live.mark !== null);
+        activityTimers.set(
+          actKey,
+          setTimeout(() => {
+            activityTimers.delete(actKey);
+            removeActivity(tabId, sketchId, author.key);
+          }, POINTER_LIFE_MS),
+        );
+      }
+
+      // Full pointer and transient marks are kept for open views only.
+      if (view === undefined || view.tabId !== tabId) return;
       const timer = `${sketchId}\0${author.key}`;
       clearTimeout(pointerTimers.get(timer));
       if (live === null) {
@@ -240,15 +778,157 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
 
     async resyncSharedSketches() {
       const { activeTabId, refreshSharedSketches, ...before } = get();
-      const tabIds = new Set([...Object.keys(before.sharedSketchesByTab), ...Object.keys(before.sharedSketchOpenByTab)]);
+      const tabIds = new Set<string>(Object.keys(before.sharedSketchesByTab));
+      for (const [tabId, cv] of Object.entries(before.canvasByTab)) {
+        if (cv?.selected?.kind === "shared") tabIds.add(tabId);
+      }
       if (activeTabId) tabIds.add(activeTabId);
       await Promise.all([...tabIds].map(refreshSharedSketches));
-      const { sharedSketchViews, sharedSketchOpenByTab } = get();
-      // An open sheet whose first load was cut off has no view yet.
+      const { sharedSketchViews, canvasByTab } = get();
+      // Reload only shared IDs and retained shared views, never private IDs.
       const sheets = new Map<SharedSketchId, string>();
-      for (const [tabId, sketchId] of Object.entries(sharedSketchOpenByTab)) if (sketchId) sheets.set(sketchId, tabId);
-      for (const view of Object.values(sharedSketchViews)) if (view) sheets.set(view.sketchId, view.tabId);
+      for (const [tabId, cv] of Object.entries(canvasByTab)) {
+        if (cv?.selected?.kind === "shared") sheets.set(cv.selected.id, tabId);
+      }
+      for (const view of Object.values(sharedSketchViews)) {
+        if (view) sheets.set(view.sketchId, view.tabId);
+      }
       await Promise.all([...sheets].map(([sketchId, tabId]) => load(tabId, sketchId)));
+    },
+
+    clearTabCanvasState(tabIds) {
+      if (tabIds.length === 0) return;
+      const gone = new Set(tabIds);
+      for (const tabId of gone) {
+        bumpGen(tabId);
+        nextPrivateNumber.delete(tabId);
+        listRequestSeq.delete(tabId);
+        finishers.delete(tabId);
+      }
+      for (const [k, timer] of activityTimers) {
+        const tabId = k.split("\0")[0];
+        if (gone.has(tabId)) {
+          clearTimeout(timer);
+          activityTimers.delete(k);
+        }
+      }
+      set((s) => {
+        const canvasByTab = { ...s.canvasByTab };
+        const privateSheetsByTab = { ...s.privateSheetsByTab };
+        const sharedSketchesByTab = { ...s.sharedSketchesByTab };
+        const sharedSketchActivityByTab = { ...s.sharedSketchActivityByTab };
+        const sharedSketchViews = { ...s.sharedSketchViews };
+        const sharedSketchErrors = { ...s.sharedSketchErrors };
+        const sharedSketchPointers = { ...s.sharedSketchPointers };
+
+        const removedSketchIds = new Set<SharedSketchId>();
+        for (const tabId of gone) {
+          for (const sheet of sharedSketchesByTab[tabId] ?? []) removedSketchIds.add(sheet.sketchId);
+          delete canvasByTab[tabId];
+          delete privateSheetsByTab[tabId];
+          delete sharedSketchesByTab[tabId];
+          delete sharedSketchActivityByTab[tabId];
+        }
+        for (const view of Object.values(sharedSketchViews)) {
+          if (view && gone.has(view.tabId)) removedSketchIds.add(view.sketchId);
+        }
+        for (const sketchId of removedSketchIds) {
+          delete sharedSketchViews[sketchId];
+          delete sharedSketchErrors[sketchId];
+          delete sharedSketchPointers[sketchId];
+          for (const [k, timer] of pointerTimers) {
+            if (k.startsWith(`${sketchId}\0`)) {
+              clearTimeout(timer);
+              pointerTimers.delete(k);
+            }
+          }
+        }
+        return {
+          canvasByTab,
+          privateSheetsByTab,
+          sharedSketchesByTab,
+          sharedSketchActivityByTab,
+          sharedSketchViews,
+          sharedSketchErrors,
+          sharedSketchPointers,
+        };
+      });
+    },
+
+    clearAllSharedCanvasState() {
+      for (const timer of pointerTimers.values()) clearTimeout(timer);
+      pointerTimers.clear();
+      for (const timer of activityTimers.values()) clearTimeout(timer);
+      activityTimers.clear();
+      set((s) => {
+        const canvasByTab = { ...s.canvasByTab };
+        for (const [tabId, cv] of Object.entries(canvasByTab)) {
+          bumpGen(tabId);
+          if (cv?.selected?.kind === "shared") {
+            canvasByTab[tabId] = { selected: null, layout: "hidden" };
+          }
+        }
+        return {
+          canvasByTab,
+          sharedSketchesByTab: {},
+          sharedSketchViews: {},
+          sharedSketchErrors: {},
+          sharedSketchPointers: {},
+          sharedSketchActivityByTab: {},
+        };
+      });
+    },
+
+    clearTabSharedCanvasState(tabId) {
+      if (tabId === undefined) {
+        get().clearAllSharedCanvasState();
+        return;
+      }
+      bumpGen(tabId);
+      for (const [k, timer] of activityTimers) {
+        if (k.startsWith(`${tabId}\0`)) {
+          clearTimeout(timer);
+          activityTimers.delete(k);
+        }
+      }
+      set((s) => {
+        const sharedSketchesByTab = { ...s.sharedSketchesByTab };
+        const sharedSketchActivityByTab = { ...s.sharedSketchActivityByTab };
+        const sharedSketchViews = { ...s.sharedSketchViews };
+        const sharedSketchErrors = { ...s.sharedSketchErrors };
+        const sharedSketchPointers = { ...s.sharedSketchPointers };
+        const canvasByTab = { ...s.canvasByTab };
+
+        const removedIds = new Set<SharedSketchId>();
+        for (const sheet of sharedSketchesByTab[tabId] ?? []) removedIds.add(sheet.sketchId);
+        for (const view of Object.values(sharedSketchViews)) {
+          if (view && view.tabId === tabId) removedIds.add(view.sketchId);
+        }
+        delete sharedSketchesByTab[tabId];
+        delete sharedSketchActivityByTab[tabId];
+        for (const sketchId of removedIds) {
+          delete sharedSketchViews[sketchId];
+          delete sharedSketchErrors[sketchId];
+          delete sharedSketchPointers[sketchId];
+          for (const [k, timer] of pointerTimers) {
+            if (k.startsWith(`${sketchId}\0`)) {
+              clearTimeout(timer);
+              pointerTimers.delete(k);
+            }
+          }
+        }
+        if (canvasByTab[tabId]?.selected?.kind === "shared") {
+          canvasByTab[tabId] = { selected: null, layout: "hidden" };
+        }
+        return {
+          canvasByTab,
+          sharedSketchesByTab,
+          sharedSketchActivityByTab,
+          sharedSketchViews,
+          sharedSketchErrors,
+          sharedSketchPointers,
+        };
+      });
     },
   };
 }

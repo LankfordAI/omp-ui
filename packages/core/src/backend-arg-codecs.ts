@@ -44,6 +44,7 @@ import {
 } from "./native-share-artifacts";
 import {
   isSharedSketchId,
+  isSharedSketchTitle,
   SHARED_SKETCH_BASE_MAX_BYTES,
   SHARED_SKETCH_MAX_MARKS,
   SHARED_SKETCH_MAX_POINTS,
@@ -2717,6 +2718,10 @@ export const sketchDocCodec: ArgCodec<SketchDoc> = objectOf<SketchDoc>({
 });
 
 export const sharedSketchIdCodec = codec<SharedSketchId>("a shared sketch id", isSharedSketchId);
+export const sharedSketchTitleCodec = codec<string>(
+  "a shared sketch title (1-80 characters, no control characters)",
+  isSharedSketchTitle,
+);
 export const sharedSketchBaseCodec: ArgCodec<ImageAttachment> = objectOf<ImageAttachment>({
   type: lit("image"),
   mimeType: oneOf("image/png", "image/jpeg", "image/webp", "image/gif"),

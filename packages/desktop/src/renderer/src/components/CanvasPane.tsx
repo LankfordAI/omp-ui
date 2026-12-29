@@ -1,0 +1,637 @@
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { GUEST_MAX_ATTACHMENT_BYTES } from "@omp-ui/core/native-share";
+import { SHARED_SKETCH_MAX_POINTS } from "@omp-ui/core/native-share-sketches";
+import type { SketchDoc, SketchOp } from "@omp-ui/core/sketch";
+import type { ImageAttachment } from "@omp-ui/core/types";
+import { backend, displayMessage } from "../backend";
+import { useAndroidBack } from "../lib/android-back";
+import { cn } from "../lib/cn";
+import { nativeShareEligibility } from "../lib/native-share-eligibility";
+import { exportSketch, loadSketchBase } from "../lib/sketch-image";
+import { createLiveSender } from "../lib/sketch-live";
+import { useStore } from "../store";
+import type { CanvasRef, PrivateSheet } from "../store/slices/shared-sketches";
+import { CanvasSwitcher, privateSheetDisplayName, sharedSheetDisplayName } from "./CanvasSwitcher";
+import { SketchSurface, type SketchSurfaceHandle } from "./SketchSurface";
+import { Button, Sheet } from "./ui";
+
+export interface CanvasPaneProps {
+  tabId: string;
+  /** Layout placement computed by RpcTab. */
+  placement: "beside" | "narrow" | "focus";
+  /** Split width in px when placement === "beside". */
+  splitWidth?: number;
+  /** Composer inset CSS value to reserve below when placement === "narrow". */
+  composerInset?: string;
+  /** Explicit guest draw gate from GuestShell (default false for guests). */
+  guestCanDraw?: boolean;
+  compact?: boolean;
+  /** Temporarily hidden while a blocking dialog, approval, plan review, or subagent view is active. */
+  suppressed?: boolean;
+}
+
+export function CanvasPane({
+  tabId,
+  placement,
+  splitWidth,
+  composerInset = "var(--transcript-bottom-inset, 0px)",
+  guestCanDraw = false,
+  compact = false,
+  suppressed = false,
+}: CanvasPaneProps) {
+  const canvas = useStore((s) => s.canvasByTab[tabId]);
+  const isGuest = useStore((s) => s.state?.guestSession != null);
+  const hideCanvas = useStore((s) => s.hideCanvas);
+
+  if (!canvas || canvas.layout === "hidden") return null;
+
+  const selected = canvas.selected;
+  const key = selected ? `${tabId}:${selected.kind}:${selected.id}` : `${tabId}:empty`;
+
+  return (
+    <CanvasPaneBody
+      key={key}
+      tabId={tabId}
+      selected={selected}
+      layout={canvas.layout}
+      placement={placement}
+      splitWidth={splitWidth}
+      composerInset={composerInset}
+      isGuest={isGuest}
+      canDraw={isGuest ? guestCanDraw : true}
+      compact={compact}
+      suppressed={suppressed}
+      onHide={() => hideCanvas(tabId)}
+    />
+  );
+}
+
+interface CanvasPaneBodyProps {
+  tabId: string;
+  selected: CanvasRef | null;
+  layout: "beside" | "focus";
+  placement: "beside" | "narrow" | "focus";
+  splitWidth?: number;
+  composerInset: string;
+  isGuest: boolean;
+  canDraw: boolean;
+  compact: boolean;
+  suppressed: boolean;
+  onHide: () => void;
+}
+
+function CanvasPaneBody({
+  tabId,
+  selected,
+  layout,
+  placement,
+  splitWidth,
+  composerInset,
+  isGuest,
+  canDraw,
+  compact,
+  suppressed,
+  onHide,
+}: CanvasPaneBodyProps) {
+  const headingId = useId();
+  const rootRef = useRef<HTMLElement>(null);
+  const surfaceRef = useRef<SketchSurfaceHandle>(null);
+
+  const privateSheet = useStore((s) =>
+    selected?.kind === "private"
+      ? (s.privateSheetsByTab[tabId] ?? []).find((sheet) => sheet.id === selected.id)
+      : undefined,
+  );
+  const sharedSummary = useStore((s) =>
+    selected?.kind === "shared"
+      ? (s.sharedSketchesByTab[tabId] ?? []).find((sheet) => sheet.sketchId === selected.id)
+      : undefined,
+  );
+  const sharedView = useStore((s) =>
+    selected?.kind === "shared" ? s.sharedSketchViews[selected.id] : undefined,
+  );
+  const sharedError = useStore((s) =>
+    selected?.kind === "shared" ? s.sharedSketchErrors[selected.id] : undefined,
+  );
+  const sharedPointers = useStore((s) =>
+    selected?.kind === "shared" ? s.sharedSketchPointers[selected.id] : undefined,
+  );
+  const composerReady = useStore((s) => s.reviewComposerReady[tabId] === true);
+  const eligibilityKind = useStore((s) => nativeShareEligibility(s, tabId).kind);
+
+  const setCanvasFocus = useStore((s) => s.setCanvasFocus);
+  const registerCanvasFinisher = useStore((s) => s.registerCanvasFinisher);
+  const editPrivateCanvas = useStore((s) => s.editPrivateCanvas);
+  const advancePrivateCanvasSaved = useStore((s) => s.advancePrivateCanvasSaved);
+  const loadSharedSketch = useStore((s) => s.loadSharedSketch);
+  const editSharedSketch = useStore((s) => s.editSharedSketch);
+  const createSharedSketch = useStore((s) => s.createSharedSketch);
+  const queueComposerAttachment = useStore((s) => s.queueComposerAttachment);
+  const queueComposerReplacement = useStore((s) => s.queueComposerReplacement);
+
+  const [actual, setActual] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [shareConfirm, setShareConfirm] = useState<{ sheetId: string } | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
+  const [picture, setPicture] = useState<{ base: ImageAttachment; element: HTMLImageElement } | null>(null);
+
+  const others = useMemo(() => Object.values(sharedPointers ?? {}), [sharedPointers]);
+
+  const sharedId = selected?.kind === "shared" ? selected.id : null;
+  const [live] = useState(() =>
+    sharedId
+      ? createLiveSender((update) => backend.sharedSketchPointer(tabId, sharedId, update))
+      : null,
+  );
+
+  // Stop live pointer stream on unmount, role loss, or suppression; flush in-flight edits before hiding.
+  useEffect(() => {
+    if (!canDraw || suppressed) live?.stop();
+    if (suppressed) surfaceRef.current?.finish();
+  }, [canDraw, suppressed, live]);
+  useEffect(() => () => live?.stop(), [live]);
+
+  // Register tab-and-selection-scoped finish callback so voluntary switch/hide/snapshot flushes text/marks.
+  useEffect(() => {
+    if (!selected) return;
+    return registerCanvasFinisher(tabId, selected, () => {
+      surfaceRef.current?.finish();
+    });
+  }, [registerCanvasFinisher, tabId, selected]);
+
+  // Load shared sheet on mount or retry.
+  useEffect(() => {
+    if (!sharedId) return;
+    void loadSharedSketch(tabId, sharedId);
+  }, [loadSharedSketch, tabId, sharedId, tries]);
+
+  // Decode base image for private or shared sheet (only active sheet holds decoded full-size image).
+  const privateBase = privateSheet?.base ?? null;
+  const sharedHasBase = sharedView?.hasBase === true;
+  useEffect(() => {
+    let cancelled = false;
+    setPicture(null);
+    setFailure(null);
+
+    if (selected?.kind === "private") {
+      if (!privateBase) return;
+      void loadSketchBase(privateBase)
+        .then((element) => {
+          if (!cancelled) setPicture({ base: privateBase, element });
+        })
+        .catch((err) => {
+          if (!cancelled) setFailure(displayMessage(err));
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (selected?.kind === "shared" && sharedHasBase) {
+      void backend
+        .sharedSketchBase(tabId, selected.id)
+        .then(async (base) => {
+          if (cancelled || !base) return;
+          const element = await loadSketchBase(base);
+          if (!cancelled) setPicture({ base, element });
+        })
+        .catch((err) => {
+          if (!cancelled) setFailure(displayMessage(err));
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+    return undefined;
+  }, [selected, privateBase, sharedHasBase, tabId, tries]);
+
+  const handleBack = useCallback((): void => {
+    if (switcherOpen) {
+      setSwitcherOpen(false);
+      return;
+    }
+    if (shareConfirm) {
+      setShareConfirm(null);
+      return;
+    }
+    if (surfaceRef.current?.cancel()) return;
+    if (layout === "focus") {
+      setCanvasFocus(tabId, false);
+      return;
+    }
+    onHide();
+  }, [switcherOpen, shareConfirm, layout, setCanvasFocus, tabId, onHide]);
+
+  useAndroidBack({
+    open: !suppressed,
+    refs: rootRef,
+    kind: "overlay",
+    onBack: handleBack,
+  });
+
+  // Scope Escape to the active canvas (not text editing in composer or stacked external modals).
+  useEffect(() => {
+    if (suppressed) return undefined;
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      if (ev.key !== "Escape" || ev.isComposing || ev.defaultPrevented) return;
+      const root = rootRef.current;
+      if (!root) return;
+      const modals = document.querySelectorAll('[aria-modal="true"]');
+      for (const modal of modals) {
+        if (!root.contains(modal)) return;
+      }
+      const active = document.activeElement;
+      const insideCanvas = active instanceof Node && root.contains(active);
+      if (layout === "focus" || insideCanvas) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        handleBack();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [suppressed, layout, handleBack]);
+
+  const doc: SketchDoc | null =
+    selected?.kind === "private"
+      ? privateSheet && (!privateSheet.base || picture !== null)
+        ? privateSheet.session.doc
+        : null
+      : selected?.kind === "shared"
+        ? sharedView && (!sharedHasBase || picture !== null)
+          ? sharedView.session.doc
+          : null
+        : null;
+
+  const canUndo =
+    selected?.kind === "private"
+      ? (privateSheet?.session.undo.length ?? 0) > 0
+      : (sharedView?.session.undo.length ?? 0) > 0;
+  const canRedo =
+    selected?.kind === "private"
+      ? (privateSheet?.session.redo.length ?? 0) > 0
+      : (sharedView?.session.redo.length ?? 0) > 0;
+
+  const title =
+    selected?.kind === "private"
+      ? privateSheet
+        ? privateSheetDisplayName(privateSheet)
+        : "Canvas"
+      : selected?.kind === "shared"
+        ? sharedSummary
+          ? sharedSheetDisplayName(sharedSummary)
+          : sharedView
+            ? sharedSheetDisplayName(sharedView)
+            : "Shared canvas"
+        : "Canvas";
+
+  const isPrivateReplace = selected?.kind === "private" && privateSheet?.replace != null;
+  const isEmptyBlank = doc !== null && doc.items.length === 0 && picture === null;
+  const problem = failure ?? (selected?.kind === "shared" ? sharedError : undefined) ?? null;
+
+  const canSubmitPrompt =
+    canDraw &&
+    composerReady &&
+    doc !== null &&
+    !adding &&
+    !isEmptyBlank &&
+    problem === null;
+
+  const handleEdit = (change: SketchOp | "undo" | "redo"): void => {
+    if (!selected || !canDraw) return;
+    setStatusMessage(null);
+    if (selected.kind === "private") {
+      editPrivateCanvas(tabId, selected.id, change);
+    } else {
+      editSharedSketch(selected.id, change);
+    }
+  };
+
+  const currentDoc = useCallback((): SketchDoc | null => {
+    if (!selected) return null;
+    const s = useStore.getState();
+    if (selected.kind === "private") {
+      const sheet = (s.privateSheetsByTab[tabId] ?? []).find((item) => item.id === selected.id);
+      return sheet?.session.doc ?? null;
+    }
+    return s.sharedSketchViews[selected.id]?.session.doc ?? null;
+  }, [selected, tabId]);
+
+  const handlePromptAction = async (): Promise<void> => {
+    if (!selected || !canDraw || adding) return;
+    surfaceRef.current?.finish();
+    const state = useStore.getState();
+    if (state.reviewComposerReady[tabId] !== true) {
+      setFailure("Composer is not ready right now.");
+      return;
+    }
+
+    const currentSheet: PrivateSheet | undefined =
+      selected.kind === "private"
+        ? (state.privateSheetsByTab[tabId] ?? []).find((s) => s.id === selected.id)
+        : undefined;
+    const currentShared = selected.kind === "shared" ? state.sharedSketchViews[selected.id] : undefined;
+    const latestDoc = selected.kind === "private" ? currentSheet?.session.doc : currentShared?.session.doc;
+    if (!latestDoc) return;
+    if (latestDoc.items.length === 0 && picture === null) return;
+
+    setAdding(true);
+    setFailure(null);
+    setStatusMessage(null);
+    try {
+      const maxBytes = isGuest ? GUEST_MAX_ATTACHMENT_BYTES : undefined;
+      let exported: ImageAttachment;
+      if (isPrivateReplace && currentSheet?.replace && latestDoc.items.length === 0 && currentSheet.base !== null) {
+        // Return original base when all marks are erased.
+        exported = currentSheet.base;
+      } else {
+        exported = await exportSketch(
+          { doc: latestDoc, base: picture?.base ?? null },
+          picture?.element ?? null,
+          maxBytes,
+        );
+      }
+
+      // Recheck composer readiness, access, and selection identity after async export.
+      const after = useStore.getState();
+      if (after.reviewComposerReady[tabId] !== true) {
+        setFailure("Composer became unavailable before the image could be attached.");
+        return;
+      }
+      if (isGuest && after.guestRevokedReason !== null) {
+        setFailure("Access was revoked before the image could be attached.");
+        return;
+      }
+
+      if (isPrivateReplace && currentSheet?.replace) {
+        queueComposerReplacement(tabId, currentSheet.replace, exported);
+        advancePrivateCanvasSaved(tabId, currentSheet.id, exported, latestDoc);
+        if (layout === "focus") setCanvasFocus(tabId, false);
+        setStatusMessage("Saved markup to draft");
+      } else {
+        queueComposerAttachment(tabId, exported, "");
+        if (layout === "focus") setCanvasFocus(tabId, false);
+        setStatusMessage("Added to draft");
+      }
+    } catch (err) {
+      setFailure(displayMessage(err));
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const handleOpenShareCopy = (): void => {
+    if (selected?.kind !== "private" || !privateSheet || doc === null) return;
+    if (privateSheet.base !== null && picture === null) return;
+    setShareConfirm({ sheetId: privateSheet.id });
+  };
+
+  const handleConfirmShareCopy = async (): Promise<void> => {
+    if (!shareConfirm || sharing) return;
+    surfaceRef.current?.finish();
+    const state = useStore.getState();
+    if (nativeShareEligibility(state, tabId).kind !== "ready") {
+      setFailure("Multiplayer sharing is not ready for this session.");
+      setShareConfirm(null);
+      return;
+    }
+    const fresh = (state.privateSheetsByTab[tabId] ?? []).find((s) => s.id === shareConfirm.sheetId);
+    if (!fresh || (fresh.base !== null && picture === null)) {
+      setShareConfirm(null);
+      return;
+    }
+    setSharing(true);
+    setFailure(null);
+    try {
+      const exported = await exportSketch(
+        { doc: fresh.session.doc, base: fresh.base },
+        picture?.element ?? null,
+      );
+      await createSharedSketch(tabId, exported);
+      setShareConfirm(null);
+    } catch (err) {
+      setFailure(displayMessage(err));
+      void useStore.getState().refreshSharedSketches(tabId);
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const containerClass =
+    placement === "focus"
+      ? "absolute inset-0 z-30 flex flex-col bg-surface"
+      : placement === "narrow"
+        ? "absolute inset-x-0 top-0 z-20 flex flex-col border-b border-line bg-surface"
+        : "relative flex h-full shrink-0 flex-col border-l border-line bg-surface";
+
+  const containerStyle =
+    placement === "beside" && splitWidth
+      ? { width: `${splitWidth}px` }
+      : placement === "narrow"
+        ? { bottom: composerInset }
+        : undefined;
+
+  return (
+    <aside
+      ref={rootRef}
+      aria-labelledby={headingId}
+      hidden={suppressed}
+      className={cn(containerClass, suppressed && "hidden")}
+      style={containerStyle}
+      data-canvas-placement={placement}
+    >
+      {/* Top bar */}
+      <header className="flex shrink-0 items-center gap-2 border-b border-line bg-sunken px-3 py-1.5 text-xs">
+        <div className="relative flex min-w-0 items-center gap-1.5">
+          <button
+            id={headingId}
+            type="button"
+            onClick={() => setSwitcherOpen((v) => !v)}
+            className="flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-ink hover:bg-raised"
+            aria-expanded={switcherOpen}
+            aria-haspopup="dialog"
+          >
+            <span className="truncate">{title}</span>
+            <span aria-hidden="true" className="text-[10px] text-ink-mid">
+              ▾
+            </span>
+          </button>
+
+          {switcherOpen && !compact && (
+            <div className="absolute left-0 top-full z-40 mt-1.5 rounded-lg border border-line bg-surface p-3 shadow-xl">
+              <CanvasSwitcher
+                tabId={tabId}
+                isGuest={isGuest}
+                onClose={() => setSwitcherOpen(false)}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Scope indicator */}
+        {selected?.kind === "private" && (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-raised px-1.5 py-0.5 text-[11px] text-ink-mid"
+            title="Only you can see this canvas. Closing the window or removing the tab loses unsent drawings."
+          >
+            <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <rect x="3" y="7" width="10" height="7" rx="1.5" />
+              <path d="M5 7V5a3 3 0 016 0v2" />
+            </svg>
+            <span>Only you · This window</span>
+          </span>
+        )}
+        {selected?.kind === "shared" && (
+          <span
+            className="inline-flex shrink-0 items-center gap-1 rounded bg-signal/15 px-1.5 py-0.5 text-[11px] text-signal"
+            title="Everyone with access to this session can see this canvas."
+          >
+            <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <circle cx="6" cy="5.5" r="2.2" />
+              <path d="M2 13c0-2 1.8-3.5 4-3.5s4 1.5 4 3.5" />
+              <circle cx="11.5" cy="6" r="1.7" />
+              <path d="M10.5 9.8c1.7.3 3 1.4 3 3.2" />
+            </svg>
+            <span>Shared with session</span>
+          </span>
+        )}
+
+        <span className="min-w-0 flex-1" />
+
+        {selected?.kind === "private" && !isGuest && eligibilityKind === "ready" && doc !== null && (
+          <Button size="xs" variant="ghost" onClick={handleOpenShareCopy}>
+            Share a copy…
+          </Button>
+        )}
+
+        {doc !== null && (
+          <Button
+            size="xs"
+            variant="ghost"
+            selected={actual}
+            onClick={() => setActual((v) => !v)}
+            title={actual ? "Fit to pane" : "Actual size (1:1)"}
+          >
+            {actual ? "Actual" : "Fit"}
+          </Button>
+        )}
+
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => setCanvasFocus(tabId, layout !== "focus")}
+          aria-label={layout === "focus" ? "Return to Beside" : "Focus canvas"}
+          title={layout === "focus" ? "Return to Beside (Esc)" : "Focus canvas"}
+        >
+          {layout === "focus" ? "Return to Beside" : "Focus canvas"}
+        </Button>
+
+        <Button size="xs" variant="ghost" onClick={onHide} aria-label="Close canvas" title="Hide canvas">
+          ✕
+        </Button>
+      </header>
+
+      {/* Share a copy confirmation */}
+      {shareConfirm && (
+        <div className="flex flex-col gap-2 border-b border-line bg-raised px-3 py-2.5 text-xs">
+          <p className="font-medium text-ink">Share a copy with this session?</p>
+          <p className="text-ink-mid">
+            Everyone in this session can see this image. Collaborators can draw on it. Your original stays private.
+            Existing marks become part of the picture.
+          </p>
+          <div className="flex justify-end gap-1.5">
+            <Button size="xs" variant="ghost" disabled={sharing} onClick={() => setShareConfirm(null)}>
+              Cancel
+            </Button>
+            <Button size="xs" variant="solid" disabled={sharing} onClick={() => void handleConfirmShareCopy()}>
+              {sharing ? "Sharing…" : "Share copy"}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Main drawing surface or empty/error state */}
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {selected === null ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-ink-mid">
+            <p>{isGuest ? "The host hasn’t shared a canvas yet." : "No canvas selected."}</p>
+          </div>
+        ) : doc === null ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-ink-mid">
+            {problem ? (
+              <>
+                <p role="alert" className="text-rose">
+                  {problem}
+                </p>
+                <Button size="xs" variant="solid" onClick={() => setTries((n) => n + 1)}>
+                  Retry
+                </Button>
+              </>
+            ) : (
+              <p>Loading canvas…</p>
+            )}
+          </div>
+        ) : (
+          <SketchSurface
+            ref={surfaceRef}
+            doc={doc}
+            current={currentDoc}
+            image={picture?.element ?? null}
+            blank={selected.kind === "private" ? privateSheet?.base === null : !sharedHasBase}
+            actual={actual}
+            tools={canDraw}
+            disabled={!canDraw || adding}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            placeholder={null}
+            header={null}
+            footer={null}
+            onEdit={handleEdit}
+            others={selected.kind === "shared" ? others : undefined}
+            onLive={selected.kind === "shared" && canDraw && live ? live.update : undefined}
+            maxPoints={selected.kind === "shared" ? SHARED_SKETCH_MAX_POINTS : undefined}
+            onSubmit={canSubmitPrompt ? () => void handlePromptAction() : undefined}
+          />
+        )}
+      </div>
+
+      {/* Footer */}
+      <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-sunken px-3 py-1.5 text-xs">
+        <div className="min-w-0 flex-1 truncate text-ink-mid">
+          {problem ? (
+            <span role="alert" className="text-rose">
+              {problem}
+            </span>
+          ) : statusMessage ? (
+            <span className="text-signal">{statusMessage}</span>
+          ) : !canDraw && isGuest ? (
+            <span>View only</span>
+          ) : (
+            <span>{selected?.kind === "private" ? "Unsent private canvas" : "Saved to session"}</span>
+          )}
+        </div>
+        {canDraw && selected !== null && (
+          <Button
+            size="xs"
+            variant="solid"
+            disabled={!canSubmitPrompt}
+            onClick={() => void handlePromptAction()}
+            className={cn("shrink-0")}
+          >
+            {adding ? "Exporting…" : isPrivateReplace ? "Save markup" : "Add to prompt"}
+          </Button>
+        )}
+      </footer>
+
+      {compact && (
+        <Sheet open={switcherOpen} placement="bottom" label="Canvases" onClose={() => setSwitcherOpen(false)}>
+          <CanvasSwitcher tabId={tabId} isGuest={isGuest} onClose={() => setSwitcherOpen(false)} />
+        </Sheet>
+      )}
+    </aside>
+  );
+}

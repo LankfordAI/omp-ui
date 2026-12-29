@@ -13,6 +13,9 @@ export const DIFF_PANE_MAX_WIDTH = 1600;
 export const EDITOR_PANE_DEFAULT_WIDTH = 640;
 export const EDITOR_PANE_MIN_WIDTH = 360;
 export const EDITOR_PANE_MAX_WIDTH = 1600;
+export const CANVAS_PANE_DEFAULT_WIDTH = 680;
+export const CANVAS_PANE_MIN_WIDTH = 360;
+export const CANVAS_PANE_MAX_WIDTH = 960;
 export const SESSION_CARD_DEFAULT_WIDTH = 304;
 export const SESSION_CARD_MIN_WIDTH = 304;
 export const SESSION_CARD_MAX_WIDTH = 480;
@@ -39,10 +42,17 @@ export type SessionCardPage =
   | "session"
   | "swarm";
 
-export type DesktopPanel = "sidebar" | "sessionCard" | "browserPane" | "devicePane" | "diffPane" | "editorPane";
+export type DesktopPanel =
+  | "sidebar"
+  | "sessionCard"
+  | "browserPane"
+  | "devicePane"
+  | "diffPane"
+  | "editorPane"
+  | "canvasPane";
 
 /** The panes that can take the split column beside the transcript. */
-export type SplitKind = "browserPane" | "devicePane" | "diffPane" | "editorPane";
+export type SplitKind = "browserPane" | "devicePane" | "diffPane" | "editorPane" | "canvasPane";
 
 /** The pane occupying the split column, at its stored width preference. */
 export interface SplitSlot {
@@ -80,6 +90,11 @@ const PANEL_BOUNDS = {
     defaultWidth: EDITOR_PANE_DEFAULT_WIDTH,
     min: EDITOR_PANE_MIN_WIDTH,
     max: EDITOR_PANE_MAX_WIDTH,
+  },
+  canvasPane: {
+    defaultWidth: CANVAS_PANE_DEFAULT_WIDTH,
+    min: CANVAS_PANE_MIN_WIDTH,
+    max: CANVAS_PANE_MAX_WIDTH,
   },
 } as const;
 

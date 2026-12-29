@@ -503,6 +503,7 @@ import {
   sharedSketchEditCodec,
   sharedSketchIdCodec,
   sharedSketchLiveCodec,
+  sharedSketchTitleCodec,
   sketchSizeCodec,
   shareGrantsPatchCodec,
   shareGroupCreateInputCodec,
@@ -3117,6 +3118,15 @@ export const BACKEND_CHANNELS = {
       [tabId: string, size: Pick<SketchDoc, "width" | "height">, base: ImageAttachment | null],
       SharedSketchSummary
     >([str(), sketchSizeCodec, nullable(sharedSketchBaseCodec)]),
+  },
+  /** Host only. */
+  sharedSketchRename: {
+    channel: "shared-sketch:rename",
+    ...request<[tabId: string, sketchId: SharedSketchId, title: string], void>([
+      str(),
+      sharedSketchIdCodec,
+      sharedSketchTitleCodec,
+    ]),
   },
   /** Host only. */
   sharedSketchRemove: {

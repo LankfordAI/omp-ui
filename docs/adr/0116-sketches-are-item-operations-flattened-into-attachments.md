@@ -49,3 +49,14 @@ keeps the flattened picture and loses the separate marks.
 - Moving a mark later means adding a `change` operation to the same union.
 - Author fields, revisions, item limits, saved drawings, and host channels are
   absent. The phase that needs them adds them.
+
+## Addendum (2026-12-28, #1975): Unified Beside/Focus Canvas pane
+
+Private sketches no longer open in a separate modal dialog (`SketchEditor`).
+Both private (**Only you · This window**) and shared (**Shared with session**)
+sheets now share one `CanvasPane` mounted in `RpcTab` beside the transcript and
+composer, with one-click **Focus** expansion and return to **Beside** without
+remounting the surface. The core `SketchDoc` item-operation model, `WeakMap`
+source tracking for draft attachments, and flattened Attachment snapshots
+remain unchanged; ADR-0117's host ordering, permissions, and retention for
+shared sheets are preserved.

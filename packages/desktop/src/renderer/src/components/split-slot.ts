@@ -1,4 +1,5 @@
 import {
+  CANVAS_PANE_DEFAULT_WIDTH,
   resolveDesktopPanelWidths,
   type DesktopPanelWidths,
   type SplitKind,
@@ -16,6 +17,9 @@ import { useStore } from "../store";
 export function useSplitSlot(tabId: string | null): SplitSlot | null {
   const compact = useCompactShell();
   const kind = useStore((s): SplitKind | null => {
+    const canvasLayout = tabId === null ? undefined : s.canvasByTab[tabId]?.layout;
+    if (canvasLayout === "beside") return "canvasPane";
+    if (canvasLayout === "focus") return null;
     const rpc = tabId === null ? undefined : s.rpc[tabId];
     const browser = rpc?.browserPane;
     if (browser?.open === true) return browser.fullscreen ? null : "browserPane";
@@ -33,13 +37,15 @@ export function useSplitSlot(tabId: string | null): SplitSlot | null {
   const editorPaneWidth = useStore((s) => s.editorPaneWidth);
   if (compact || kind === null) return null;
   const width =
-    kind === "browserPane"
-      ? browserPaneWidth
-      : kind === "devicePane"
-        ? devicePaneWidth
-        : kind === "diffPane"
-          ? diffPaneWidth
-          : editorPaneWidth;
+    kind === "canvasPane"
+      ? CANVAS_PANE_DEFAULT_WIDTH
+      : kind === "browserPane"
+        ? browserPaneWidth
+        : kind === "devicePane"
+          ? devicePaneWidth
+          : kind === "diffPane"
+            ? diffPaneWidth
+            : editorPaneWidth;
   return { kind, width };
 }
 

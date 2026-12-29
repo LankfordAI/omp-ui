@@ -773,13 +773,14 @@ the prompt text as an `<annotations>` block; the user bubble shows the chips,
 not the block. omp's own `/annotate` is TUI-only.
 _Avoid_: citation, highlight, note (a note is a Knowledge vault note)
 
-**Sketch**:
-Marks drawn over an image or a blank sheet, flattened into an Attachment when
-saved (issue #1946, ADR-0116). The marks stay editable only while that
-Attachment is in the draft that made it. Open one from an image thumbnail in
-the composer, from **Draw a sketch** in the `+` menu or prompt options, or from
-**Mark up** in the image viewer.
-_Avoid_: annotation (a quoted selection), canvas, whiteboard
+**Sketch** (UI label: **Canvas**, private scope **Only you · This window**):
+Marks drawn over an image or a blank sheet in the Beside/Focus Canvas pane,
+flattened into an Attachment snapshot when added to a prompt or saved back to a
+draft thumbnail (issues #1946, #1975, ADR-0116). Domain types and wire names
+retain `Sketch`; user-facing UI calls it **Canvas**. Private canvases live only
+in the current window (hiding retains them; closing the window, removing the
+tab, or discarding deletes them).
+_Avoid_: annotation (a quoted selection), whiteboard
 
 **Session reference**:
 Another saved **Session** handed to this session's next prompt (issue #984,
@@ -1727,13 +1728,14 @@ remain script-free static previews in guest browsers (ADR-0082) with live
 read-only state updates.
 _Avoid_: shared library, live HTML guest script, synced artifact session
 
-**Shared sketch**:
-A drawing sheet that everyone in a shared session sees live (issue #1955,
-ADR-0117). Only the host creates and deletes sheets. Participants draw, viewers
-watch. The sheet lives on the host's computer until the host deletes it, the
-session is deleted, or Multiplayer is turned off. **Add to prompt** flattens it
-into an Attachment, like a **Sketch**.
-_Avoid_: whiteboard, canvas, collaborative sketch
+**Shared sketch** (UI label: **Shared with session** canvas):
+A host-saved drawing sheet that everyone in a shared session sees live (issues
+#1955, #1975, ADR-0117). Domain types and wire names retain `SharedSketch`;
+user-facing UI calls it **Canvas** / **Shared with session**. Only the host
+creates, renames, and deletes sheets; participants draw and viewers watch.
+Sharing a copy from a private canvas is one-way. **Add to prompt** flattens a
+snapshot into an Attachment, like a **Sketch**.
+_Avoid_: whiteboard, collaborative sketch
 
 
 **Knowledge vault**:

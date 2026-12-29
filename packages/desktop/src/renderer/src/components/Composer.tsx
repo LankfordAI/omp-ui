@@ -25,7 +25,6 @@ import { parseSwarmSteerInput } from "@omp-ui/core/swarm";
 import { supportsNativeBtwInject } from "../lib/btw-inject";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
-import type { ImageAttachment } from "@omp-ui/core/types";
 import { cn } from "../lib/cn";
 import { strField } from "../lib/fields";
 import { useCompactShell, useRemoteSurface } from "../lib/responsive";
@@ -98,7 +97,6 @@ import { ComposerActions } from "./ComposerActions";
 import { ComposerOptions } from "./ComposerOptions";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { ComposerSheet } from "./ComposerSheet";
-import { SketchEditor } from "./SketchEditor";
 import type { BranchChipExternalRequest } from "./BranchChip";
 import { answerPendingQuestion, freeTextTarget, skipPendingQuestion } from "./ExtensionDialogHost";
 import { MentionPalette, type MentionPaletteHandle, type MentionSession } from "./MentionPalette";
@@ -544,7 +542,10 @@ export const Composer = memo(function Composer({
     dismissError,
   } = useImageDraft();
   /** The open sketch editor: a draft image to mark up, or `base: null` for a blank sheet. */
-  const [sketch, setSketch] = useState<{ base: ImageAttachment | null } | null>(null);
+  const openCanvas = useStore((s) => s.openCanvas);
+  const newPrivateCanvas = useStore((s) => s.newPrivateCanvas);
+  const canvasFocus = useStore((s) => s.canvasByTab[tabId]?.layout === "focus");
+  const reportError = useStore((s) => s.reportError);
   /** Draft characters shimmer only while the box has focus. */
   const [focused, setFocused] = useState(false);
   /**
@@ -1000,6 +1001,9 @@ export const Composer = memo(function Composer({
     const queued = drainComposerQueue(tabId);
     if (queued === null) return;
     addImages(queued.images);
+    for (const rep of queued.replacements ?? []) {
+      replaceImage(rep.current, rep.next);
+    }
     addDocuments(queued.documents ?? []);
     addAnnotations(queued.annotations ?? []);
     addReferences(queued.references ?? []);
@@ -1018,7 +1022,7 @@ export const Composer = memo(function Composer({
       }
     }
     if (active) editor.current?.focus({ preventScroll: true });
-  }, [composerQueue, tabId, active, unavailable, moving, drainComposerQueue, addImages, addDocuments, addAnnotations, addReferences]);
+  }, [composerQueue, tabId, active, unavailable, moving, drainComposerQueue, addImages, replaceImage, addDocuments, addAnnotations, addReferences]);
   useDismissal({
     open: queueMenu,
     refs: queueAnchor,
@@ -1945,14 +1949,14 @@ export const Composer = memo(function Composer({
   };
   // hotkeys.ts folds macOS's Option glyphs (Option+S reports `ß`) back to the key.
   // Window chords reach past the sketch editor, which must not lose its draft.
-  useActionHotkeys(activeHere && !recipient && sketch === null ? { stashDraft: stashKey } : {});
+  useActionHotkeys(activeHere && !recipient && !canvasFocus ? { stashDraft: stashKey } : {});
   const backgroundChord = useKeybinding("sendInBackground");
 
   /** A drained take hands the caret back to the draft. */
   const focusDraft = useCallback(() => editor.current?.focus({ preventScroll: true }), []);
 
   const voice = useDictation({ insert: insertAtCaret, focus: focusDraft });
-  useDictationHotkey(tabId, voice, liveActive || suspended || recipient !== null || sketch !== null);
+  useDictationHotkey(tabId, voice, liveActive || suspended || recipient !== null || canvasFocus);
   const dictationActive = voice.phase === "recording" || voice.phase === "requesting";
   useEffect(() => {
     onDictationActiveChange?.(dictationActive);
@@ -2444,7 +2448,7 @@ export const Composer = memo(function Composer({
                       aria-label={`Mark up attachment ${i + 1}`}
                       {...tipProps("Mark up")}
                       disabled={unavailable}
-                      onClick={() => setSketch({ base: image })}
+                      onClick={() => void newPrivateCanvas(tabId, image, image).catch(reportError)}
                       className="block size-12 rounded"
                     >
                       <img
@@ -2731,7 +2735,7 @@ export const Composer = memo(function Composer({
               liveStartBlocked={voice.phase === "recording" || voice.phase === "requesting"}
               draftEmpty={text === ""}
               onAttach={() => filePicker.current?.click()}
-              onSketch={() => setSketch({ base: null })}
+              onSketch={() => openCanvas(tabId)}
               onDictate={voice.toggle}
               onInsert={insertTrigger}
               stash={draftEmpty ? "pick" : "stash"}
@@ -3062,7 +3066,7 @@ export const Composer = memo(function Composer({
         onSubmit={(route) => void submit(route)}
         onSketch={() => {
           closeCompactSurface();
-          setSketch({ base: null });
+          openCanvas(tabId);
         }}
         stash={draftEmpty ? "pick" : "stash"}
         onStash={() => {
@@ -3071,20 +3075,6 @@ export const Composer = memo(function Composer({
         }}
       />
     </div>
-    {/* Outside the drop area: React events bubble through portals, so a drag
-        inside the editor would otherwise reach the composer's handlers. */}
-    {sketch !== null && (
-      <SketchEditor
-        base={sketch.base}
-        doneLabel={sketch.base === null ? "Add to prompt" : "Save markup"}
-        onClose={() => setSketch(null)}
-        onDone={(image) => {
-          if (sketch.base === null) addImages([image]);
-          else replaceImage(sketch.base, image);
-          setSketch(null);
-        }}
-      />
-    )}
     </>
   );
 });

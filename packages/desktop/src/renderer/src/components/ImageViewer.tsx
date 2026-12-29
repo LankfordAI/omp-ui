@@ -1,8 +1,7 @@
 import type { ImageAttachment } from "@omp-ui/core/types";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn";
 import { attachmentFromDataUri } from "../lib/sketch-image";
-import { SketchEditor } from "./SketchEditor";
 import { Button, Chevron, IconClose, IconButton, Modal } from "./ui";
 
 /** The event every thumbnail dispatches; mirrors PALETTE_EVENT in CommandPalette.tsx. */
@@ -39,62 +38,57 @@ export function openImageViewer(images: ViewerImage[], index: number): void {
 }
 
 /** Listens once and renders the viewer. Mount exactly one, in App. Without
- *  `onAddToPrompt` there is no prompt to add to, so markup is not offered. */
+ *  `onMarkUp` markup is not offered. */
 export function ImageViewerHost({
-  onAddToPrompt,
+  onMarkUp,
   onShare,
 }: {
-  onAddToPrompt?: (image: ImageAttachment) => void;
-  /** Starts a shared sketch over the image. Only for the host of a session that can be shared. */
+  /** Opens a private canvas over the image for the active tab. */
+  onMarkUp?: (image: ImageAttachment) => void;
+  /** Starts a shared canvas over the image. Only for the host of a session that can be shared. */
   onShare?: (image: ImageAttachment) => void;
 }) {
-  const [open, setOpen] = useState<ViewerOpenDetail | null>(null);
-  // Holds the callback from the moment Mark up was pressed: a tab switch while
-  // drawing must not send the result to another session.
-  const [markup, setMarkup] = useState<{
-    base: ImageAttachment;
-    add: (image: ImageAttachment) => void;
+  const latestMarkUp = useRef(onMarkUp);
+  const latestShare = useRef(onShare);
+  latestMarkUp.current = onMarkUp;
+  latestShare.current = onShare;
+
+  const [open, setOpen] = useState<{
+    detail: ViewerOpenDetail;
+    markUp?: (image: ImageAttachment) => void;
+    share?: (image: ImageAttachment) => void;
   } | null>(null);
   useEffect(() => {
     const onOpen = (e: Event): void => {
       const d = (e as CustomEvent<ViewerOpenDetail | undefined>).detail;
-      if (d !== undefined && d.images.length > 0) setOpen(d);
+      if (d !== undefined && d.images.length > 0) {
+        // Capture callbacks when opened so a tab switch while viewing cannot route markup/share to another tab.
+        setOpen({ detail: d, markUp: latestMarkUp.current, share: latestShare.current });
+      }
     };
     window.addEventListener(VIEWER_EVENT, onOpen);
     return () => window.removeEventListener(VIEWER_EVENT, onOpen);
   }, []);
   if (open === null) return null;
-  if (markup !== null) {
-    return (
-      <SketchEditor
-        base={markup.base}
-        doneLabel="Add to prompt"
-        onClose={() => setMarkup(null)}
-        onDone={(image) => {
-          markup.add(image);
-          setMarkup(null);
-          setOpen(null);
-        }}
-      />
-    );
-  }
   return (
     <ImageViewer
-      images={open.images}
-      start={open.index}
+      images={open.detail.images}
+      start={open.detail.index}
       onClose={() => setOpen(null)}
       onMarkUp={
-        onAddToPrompt &&
-        ((base, index) => {
-          setOpen({ images: open.images, index });
-          setMarkup({ base, add: onAddToPrompt });
+        open.markUp &&
+        ((base) => {
+          const run = open.markUp!;
+          setOpen(null);
+          run(base);
         })
       }
       onShare={
-        onShare &&
+        open.share &&
         ((base) => {
+          const run = open.share!;
           setOpen(null);
-          onShare(base);
+          run(base);
         })
       }
     />

@@ -31,12 +31,12 @@ Object.assign(window, { ompBackend: {} });
 
 let root: Root | null = null;
 
-async function mount(onAddToPrompt?: (image: ImageAttachment) => void): Promise<void> {
+async function mount(onMarkUp?: (image: ImageAttachment) => void): Promise<void> {
   const host = document.createElement("div");
   host.id = "root";
   document.body.append(host);
   root = createRoot(host);
-  act(() => root!.render(<ImageViewerHost onAddToPrompt={onAddToPrompt} />));
+  act(() => root!.render(<ImageViewerHost onMarkUp={onMarkUp} />));
   // Drain the rAF useOverlay uses to hand focus to the scroll canvas.
   await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 }
@@ -77,10 +77,6 @@ function decode(): void {
   Object.defineProperty(el, "naturalWidth", { configurable: true, value: 640 });
   Object.defineProperty(el, "naturalHeight", { configurable: true, value: 480 });
   act(() => { el.dispatchEvent(new Event("load")); });
-}
-
-function sketchBase(): string | undefined {
-  return document.body.querySelector<HTMLElement>("[data-sketch-base]")?.dataset.sketchBase;
 }
 
 const PAIR: ViewerImage[] = [
@@ -274,36 +270,16 @@ describe("ImageViewer", () => {
     expect(markUpButton()).toBeDefined();
   });
 
-  it("cancelling the markup editor returns to the same image", async () => {
-    const add = vi.fn();
-    await mount(add);
-    act(() => openImageViewer(PAIR, 0));
-    act(() => button("Next image")!.click());
-    decode();
-    act(() => markUpButton()!.click());
-    expect(sketchBase()).toBe("image/jpeg,BBAC");
-    expect(dialog()).toBeNull();
-
-    act(() => button("Cancel sketch")!.click());
-    expect(sketchBase()).toBeUndefined();
-    expect(img()?.getAttribute("src")).toBe(JPEG);
-    expect(dialog()?.textContent).toContain("Image 2 of 2");
-    expect(add).not.toHaveBeenCalled();
-  });
-
-  it("finishing adds to the prompt that was current when Mark up was pressed", async () => {
-    const pressed = vi.fn();
-    const later = vi.fn();
-    await mount(pressed);
+  it("pressing Mark up targets the tab callback captured when the viewer opened", async () => {
+    const original = vi.fn();
+    const switched = vi.fn();
+    await mount(original);
     act(() => openImageViewer(PAIR, 0));
     decode();
+    act(() => root!.render(<ImageViewerHost onMarkUp={switched} />));
     act(() => markUpButton()!.click());
-    act(() => root!.render(<ImageViewerHost onAddToPrompt={later} />));
-
-    act(() => button("Finish sketch")!.click());
-    expect(pressed).toHaveBeenCalledExactlyOnceWith(SKETCHED);
-    expect(later).not.toHaveBeenCalled();
-    expect(sketchBase()).toBeUndefined();
+    expect(original).toHaveBeenCalledTimes(1);
+    expect(switched).not.toHaveBeenCalled();
     expect(dialog()).toBeNull();
   });
 
