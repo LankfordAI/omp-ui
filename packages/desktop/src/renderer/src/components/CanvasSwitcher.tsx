@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   validateCanvasTitle,
-  type SharedSketchId,
   type SharedSketchSummary,
 } from "@omp-ui/core/native-share-sketches";
 import type { SketchDoc } from "@omp-ui/core/sketch";

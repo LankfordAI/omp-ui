@@ -25,7 +25,6 @@ import { parseSwarmSteerInput } from "@omp-ui/core/swarm";
 import { supportsNativeBtwInject } from "../lib/btw-inject";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
-import type { ImageAttachment } from "@omp-ui/core/types";
 import { cn } from "../lib/cn";
 import { strField } from "../lib/fields";
 import { useCompactShell, useRemoteSurface } from "../lib/responsive";

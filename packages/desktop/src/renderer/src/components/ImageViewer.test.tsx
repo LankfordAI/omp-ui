@@ -79,10 +79,6 @@ function decode(): void {
   act(() => { el.dispatchEvent(new Event("load")); });
 }
 
-function sketchBase(): string | undefined {
-  return document.body.querySelector<HTMLElement>("[data-sketch-base]")?.dataset.sketchBase;
-}
-
 const PAIR: ViewerImage[] = [
   { src: PNG, mimeType: "image/png", label: "1" },
   { src: JPEG, mimeType: "image/jpeg", label: "2" },

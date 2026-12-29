@@ -1127,7 +1127,6 @@ describe("Composer attachment picker", () => {
 });
 
 describe("Composer sketches (issue #1946)", () => {
-  const sketchEditor = (): HTMLElement | null => document.body.querySelector<HTMLElement>("[data-sketch-base]");
   const buttonByText = (text: string): HTMLButtonElement =>
     [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === text)!;
   const attach = (): void => {

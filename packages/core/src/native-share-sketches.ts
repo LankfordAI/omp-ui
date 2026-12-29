@@ -38,7 +38,7 @@ export function isSharedSketchId(value: unknown): value is SharedSketchId {
   return typeof value === "string" && /^sk_[0-9a-f]{32}$/.test(value);
 }
 
-const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]/;
+const CONTROL_CHAR_RE = /\p{Cc}/u;
 
 /** Validates a trimmed canvas/sketch title (1–80 UTF-16 units, no control chars or line breaks). */
 export function isSharedSketchTitle(value: unknown): value is string {

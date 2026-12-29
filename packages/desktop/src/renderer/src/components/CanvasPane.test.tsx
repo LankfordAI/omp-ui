@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { h } from "../test/store-harness";
 import { CanvasPane } from "./CanvasPane";
 import { CanvasLauncher } from "./CanvasLauncher";

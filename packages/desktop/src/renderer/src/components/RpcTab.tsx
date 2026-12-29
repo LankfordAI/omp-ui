@@ -302,7 +302,6 @@ export const RpcTab = memo(function RpcTab({
     }),
   );
   const canvasLayout = useStore((s) => s.canvasByTab[tabId]?.layout ?? "hidden");
-  const hideCanvas = useStore((s) => s.hideCanvas);
   const bootRpcTab = useStore((s) => s.bootRpcTab);
   const flagBootStall = useStore((s) => s.flagBootStall);
   const refreshState = useStore((s) => s.refreshState);
