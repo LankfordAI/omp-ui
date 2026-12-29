@@ -1623,6 +1623,10 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
             json(400, { error: "invalid share preview request" });
             return;
           }
+          if (!checkRedeemBurst(meta.remoteAddress)) {
+            json(429, { error: "Too many preview requests. Try again shortly." }, { "Retry-After": "60" });
+            return;
+          }
           const out = nativeShare.previewShare({ shareId, secret });
           if ("status" in out) {
             if (out.status === 401) shareRedeemThrottle.recordFailure(meta.remoteAddress);

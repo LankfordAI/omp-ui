@@ -1230,5 +1230,21 @@ describe("shared-artifact WebSocket subscription, mutation, and revocation gate 
     expect(redeemOk.status).toBe(200);
     expect(redeemOk.headers.get("set-cookie")).toContain(`${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`);
     expect(await redeemOk.json()).toMatchObject({ guest: { displayName: boundName } });
+
+    // Repeated 401s on POST /share/preview trigger throttling (429)
+    let throttled = false;
+    for (let i = 0; i < 10; i++) {
+      const bad = await fetch(`${base}${NATIVE_SHARE_PREVIEW_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: base },
+        body: JSON.stringify({ shareId: SHARE_ID, secret: "wrong-secret" }),
+      });
+      if (bad.status === 429) {
+        throttled = true;
+        break;
+      }
+      expect(bad.status).toBe(401);
+    }
+    expect(throttled).toBe(true);
   });
 });

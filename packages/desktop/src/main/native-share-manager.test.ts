@@ -875,4 +875,22 @@ describe("NativeShareManager one-time user-bound invite links", () => {
     const redeemed = manager.redeem({ shareId: created.link.shareId, secret, role: "viewer" });
     expect("auth" in redeemed && redeemed.auth.displayName).toBe("Sam");
   });
+
+  it("rejects persisted links with a corrupted guestDisplayName instead of unbinding them", async () => {
+    const storeFile = tempStoreFile();
+    const { manager, deps } = harness({ storeFile });
+    const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+      guestDisplayName: "Alex",
+    });
+    manager.suspendAll();
+
+    const raw = JSON.parse(fs.readFileSync(storeFile, "utf8")) as {
+      links: Array<Record<string, unknown>>;
+    };
+    raw.links[0]!.guestDisplayName = "   ";
+    fs.writeFileSync(storeFile, JSON.stringify(raw));
+
+    const restarted = new NativeShareManager(deps);
+    expect(restarted.lookupShare(created.link.shareId)).toBeNull();
+  });
 });

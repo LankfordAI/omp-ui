@@ -180,8 +180,11 @@ function parsePersistedLink(raw: unknown, nowMs: number): PersistedNativeShareLi
   if (!isValidRole(r.role)) return null;
   const label = parseShareLabel(r.label);
   if (label === null) return null;
-  const parsedGuestDisplayName =
-    r.guestDisplayName !== undefined ? parseGuestDisplayName(r.guestDisplayName) : null;
+  let parsedGuestDisplayName: string | null = null;
+  if (r.guestDisplayName !== undefined) {
+    parsedGuestDisplayName = parseGuestDisplayName(r.guestDisplayName);
+    if (parsedGuestDisplayName === null) return null;
+  }
   if (typeof r.secretHashHex !== "string" || !HEX_64_RE.test(r.secretHashHex)) return null;
   const maxUses = parseShareMaxUses(r.maxUses);
   if (maxUses === "invalid") return null;
