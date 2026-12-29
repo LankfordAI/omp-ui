@@ -159,6 +159,32 @@ export default function (pi: ExtensionApi) {
     return undefined;
   }
 
+  function archiveFramesOf(ctx: BreakdownContext): number | undefined {
+    const manager = ctx.sessionManager;
+    if (manager === null || typeof manager !== "object" || typeof manager.getBranch !== "function") {
+      return undefined;
+    }
+    let entries: unknown[];
+    try {
+      entries = manager.getBranch();
+    } catch {
+      return undefined;
+    }
+    if (!Array.isArray(entries)) return undefined;
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      const entry = asRecord(entries[i]);
+      if (entry === null) continue;
+      if (entry.type === "compaction" || entry.type === "reset_boundary") return undefined;
+      if (entry.type !== "message") continue;
+      const msg = asRecord(entry.message);
+      if (msg === null || msg.role !== "assistant") continue;
+      const snap = asRecord(msg.contextSnapshot);
+      const frames = finite(snap?.archiveFrames);
+      return frames !== null && frames > 0 ? Math.floor(frames) : undefined;
+    }
+    return undefined;
+  }
+
   function publishUnavailable(ui: BreakdownUi | null | undefined, reason: string): void {
     lastPublishAtMs = Date.now();
     ui?.setStatus(STATUS_KEY, JSON.stringify({ available: false, unavailable: reason }));
@@ -209,6 +235,7 @@ export default function (pi: ExtensionApi) {
       const savings = asRecord(breakdown.snapcompact);
       const savedTokens = savings === null ? null : finite(savings.savedTokens);
       const occupancy = serverOccupancyOf(lastFullContext ?? ctx);
+      const archiveFrames = archiveFramesOf(lastFullContext ?? ctx);
       const snapshot: Record<string, unknown> = {
         available: true,
         categories: categoriesOf(breakdown.categories),
@@ -224,6 +251,7 @@ export default function (pi: ExtensionApi) {
         snapshot.occupancySource = occupancy.source;
         if (occupancy.tokens !== undefined) snapshot.serverMeasuredTokens = occupancy.tokens;
       }
+      if (archiveFrames !== undefined) snapshot.archiveFrames = archiveFrames;
       ui.setStatus(STATUS_KEY, JSON.stringify(snapshot));
     } catch (err) {
       publishUnavailable(ui, "context breakdown read failed: " + String(err));
@@ -266,7 +294,7 @@ export default function (pi: ExtensionApi) {
       "session_branch",
       "session.compacting",
       "session_before_compact",
-      "session_after_compact",
+      "session_compact",
     ]) {
       safeOn(event, true);
     }

@@ -987,6 +987,14 @@ export function sessionCwd(
   return rec ? (rec.worktree?.path ?? rec.projectCwd) : undefined;
 }
 
+/** The config directory omp reads for this session: "" for untrusted sessions, else projectCwd (#1926). */
+export function sessionConfigCwd(
+  rec: Pick<OwnedSessionRecord, "projectCwd" | "untrusted"> | undefined,
+): string {
+  if (!rec || rec.untrusted === true) return "";
+  return rec.projectCwd;
+}
+
 /**
  * The tab whose Finish worktree dialog a session's worktree belongs to (issues
  * #385–#389): its own, or its builder's for a linked planner. Undefined when

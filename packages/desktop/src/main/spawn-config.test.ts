@@ -67,6 +67,7 @@ function bridgeWriters(write: (id: (typeof RPC_BRIDGE_IDS)[number]) => string): 
     composerPredictions: () => write("composerPredictions"),
     stepSummaries: () => write("stepSummaries"),
     fleetWake: () => write("fleetWake"),
+    approval: () => write("approval"),
   };
 }
 
@@ -100,6 +101,7 @@ describe("writeRpcExtensions", () => {
         "/composerPredictions.ts",
         "/stepSummaries.ts",
         "/fleetWake.ts",
+        "/approval.ts",
       ],
       loaded: {
         plan: false,
@@ -123,6 +125,7 @@ describe("writeRpcExtensions", () => {
         composerPredictions: true,
         stepSummaries: true,
         fleetWake: true,
+        approval: true,
       },
     });
     expect(warning).toHaveBeenCalledTimes(2);
@@ -412,6 +415,20 @@ describe("writeSessionOverlays — git guard pin (#832)", () => {
     const overlays = writeSessionOverlays(ownedSessionRecord({ worktree }), dir);
     expect(overlays).not.toContain(file);
     expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it("ignores a project bash.gitGuard: false in an untrusted worktree session (#1926)", () => {
+    const { dir } = isolatedAgentDir();
+    const projectDir = tmp();
+    fs.mkdirSync(path.join(projectDir, ".omp"), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, ".omp", "config.yml"), "bash:\n  gitGuard: false\n", "utf8");
+    const file = gitGuardOverlayPath(dir);
+    const overlays = writeSessionOverlays(
+      ownedSessionRecord({ projectCwd: projectDir, worktree, untrusted: true }),
+      dir,
+    );
+    expect(overlays).toContain(file);
+    expect(fs.readFileSync(file, "utf8")).toBe("bash:\n  gitGuard: true\n");
   });
 });
 

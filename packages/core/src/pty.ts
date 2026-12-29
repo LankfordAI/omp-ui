@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as pty from "node-pty";
 import { withoutAppImageRuntime } from "./appimage-env";
 import { addChildEnv, withoutAgentEnv } from "./child-env";
@@ -66,6 +67,8 @@ export function spawnOmp(opts: {
   cwd: string;
   /** Absolute lineage dir (ADR-0003), passed to omp as --session-dir. */
   lineageDir: string;
+  /** True passes `--untrusted-project` and starts omp in `lineageDir` (#1926). */
+  untrustedProject?: boolean;
   ompPath: string;
   resumeSessionId?: string;
   /**
@@ -111,6 +114,7 @@ export function spawnOmp(opts: {
   providerEnv?: NodeJS.ProcessEnv;
 }): PtyHandle {
   const args = ["--cwd", opts.cwd, "--session-dir", opts.lineageDir];
+  if (opts.untrustedProject === true) args.push("--untrusted-project");
   if (opts.restoreSessionId) args.push(`--restore=${opts.restoreSessionId}`);
   else if (opts.resumeSessionId) args.push(`--resume=${opts.resumeSessionId}`);
   if (opts.model) args.push("--model", opts.model);
@@ -125,7 +129,7 @@ export function spawnOmp(opts: {
     name: "xterm-256color",
     cols: opts.cols,
     rows: opts.rows,
-    cwd: opts.cwd,
+    cwd: opts.untrustedProject === true ? opts.lineageDir : opts.cwd,
     env: addChildEnv(ompChildEnv(opts.ompPath), XTERM_ENV, opts.providerEnv, opts.childEnv),
     encoding: null, // raw Buffers, not decoded strings
   });
@@ -170,8 +174,14 @@ export function spawnShell(opts: {
  * `model` is the dev/test spawn gate's selector — this TUI runs real turns, so
  * a gated app instance must not hand off to the frontier model.
  */
-export function ompTuiArgs(cwd: string, model?: string): string[] {
-  return ["--cwd", cwd, "--no-session", ...(model ? ["--model", model] : [])];
+export function ompTuiArgs(cwd: string, model?: string, untrustedProject?: boolean): string[] {
+  return [
+    "--cwd",
+    cwd,
+    "--no-session",
+    ...(untrustedProject === true ? ["--untrusted-project"] : []),
+    ...(model ? ["--model", model] : []),
+  ];
 }
 
 /**
@@ -227,13 +237,15 @@ export function spawnOmpTui(opts: {
   model?: string;
   /** Provider-credential overlay merged onto the sanitized omp child env (finding 9). */
   providerEnv?: NodeJS.ProcessEnv;
+  /** True passes `--untrusted-project` and starts omp in the home directory (#1926). */
+  untrustedProject?: boolean;
 }): PtyHandle {
-  const cmd = withFdSweep(opts.ompPath, ompTuiArgs(opts.cwd, opts.model));
+  const cmd = withFdSweep(opts.ompPath, ompTuiArgs(opts.cwd, opts.model, opts.untrustedProject));
   const proc = pty.spawn(cmd.file, cmd.args, {
     name: "xterm-256color",
     cols: opts.cols,
     rows: opts.rows,
-    cwd: opts.cwd,
+    cwd: opts.untrustedProject === true ? os.homedir() : opts.cwd,
     env: addChildEnv(ompChildEnv(opts.ompPath), XTERM_ENV, opts.providerEnv),
     encoding: null, // raw Buffers, same as spawnOmp
   });

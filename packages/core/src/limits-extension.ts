@@ -286,7 +286,8 @@ export default function (pi: ExtensionApi) {
       const quotaLimited =
         provider === null ? undefined : quotaLimitedOf(reports, provider, modelId, lastFetchAtMs);
       const resetCredits = asRecord(report?.resetCredits);
-      const banked = finiteOrNull(resetCredits?.bankedCount);
+      const banked = finiteOrNull(resetCredits?.availableCount);
+      const credits = asRecord(report?.credits);
       // omp ≥ 19 names the paid plan in metadata.subscriptionPlan
       // (usage.ts's usageSubscriptionPlan reads the same field). It belongs to
       // the selected report only — never another account's, never inferred.
@@ -304,6 +305,18 @@ export default function (pi: ExtensionApi) {
           ...(typeof plan === "string" && plan.trim() !== "" ? { subscriptionPlan: plan.trim() } : {}),
           ...(quotaLimited !== undefined ? { quotaLimited } : {}),
           ...(reportNotes.length > 0 ? { notes: reportNotes } : {}),
+          ...(credits !== null
+            ? {
+                credits: {
+                  balance: typeof credits.balance === "string" ? credits.balance : null,
+                  hasCredits: credits.hasCredits === true,
+                  unlimited: credits.unlimited === true,
+                  capReached:
+                    credits.overageLimitReached === true || credits.spendCapReached === true,
+                  funding: credits.funding,
+                },
+              }
+            : {}),
           fetchedAtMs: lastFetchAtMs,
         }),
       );

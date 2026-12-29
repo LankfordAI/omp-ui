@@ -651,6 +651,11 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // summaries, replacing min(0.8 × reserve, 16384); turn-prefix and
       // remote summaries are unaffected. Plain number row.
       "compaction.summaryMaxTokens",
+      // omp 19.8.16 (issue #1970): after each SnapCompact, reminds the model
+      // it can grep and read earlier tool calls and output at
+      // history://current/archive (default false). Plain boolean row; older
+      // binaries: per-key skip rule.
+      "compaction.snapcompactReminder",
       // omp 18.11 (issue #871): pre-walks the context before the first turn.
       "prewalk.enabled",
       // omp 19.2 (issue #1338): auto-prewalk vocabulary. prewalk.auto is an
@@ -860,6 +865,10 @@ export const OMP_SETTING_GROUPS: ReadonlyArray<OmpSettingGroup> = [
       // when inject is omitted. Plain boolean row; older binaries: per-key
       // skip rule.
       "btw.inject",
+      // omp 19.8.15 (issue #1928): in Tern, /btw and aside answers can open
+      // new blocks, tabs, sessions, and files when asked (default true).
+      // Plain boolean row; older binaries: per-key skip rule.
+      "btw.ternActions",
       // omp 19.8.4 (issue #1843): line count above which pastes save straight
       // to a local:// file instead of opening the large-paste menu (default 2000;
       // 0 disables auto-filing). Plain number row; older binaries: per-key

@@ -50,6 +50,19 @@ export interface QuotaLimitedAccount {
   resetsAtMs: number | null;
 }
 
+export type CreditFunding = "included" | "credits" | "blocked" | "unknown";
+
+/** Purchased provider credits (omp 19.8.16+, Codex). Credit units, not USD; separate from saved resets. */
+export interface PurchasedCredits {
+  /** Exact decimal string from the provider; null when unknown (not zero). */
+  balance: string | null;
+  unlimited: boolean;
+  /** An overage or workspace spend cap stops credits from paying. */
+  capReached: boolean;
+  /** What pays for the account's next request. */
+  funding: CreditFunding;
+}
+
 /** Aggregated retry-after exhaustion across a provider's stored credentials. */
 export interface QuotaLimitedSummary {
   /** Count of stored accounts currently exhausted for the active model/provider. */
@@ -89,6 +102,8 @@ export interface LimitsView {
   quotaLimited?: QuotaLimitedSummary;
   /** Optional report-level notes (e.g. Neuralwatt monthly metered cost & kWh). */
   notes?: string[];
+  /** Purchased provider credits (omp 19.8.16+, Codex). */
+  credits?: PurchasedCredits;
   /** Wall-clock ms of the snapshot; the HUD renders staleness from this. */
   fetchedAtMs: number;
 }
@@ -113,6 +128,7 @@ export function parseLimits(text: string | undefined): LimitsView | null {
   }
   const quotaLimited = parseQuotaLimited(record.quotaLimited);
   const notes = parseNotes(record.notes);
+  const credits = parseCredits(record.credits);
   return {
     available: true,
     provider: typeof record.provider === "string" ? record.provider : null,
@@ -126,11 +142,43 @@ export function parseLimits(text: string | undefined): LimitsView | null {
       : {}),
     ...(quotaLimited !== undefined ? { quotaLimited } : {}),
     ...(notes !== undefined ? { notes } : {}),
+    ...(credits !== undefined ? { credits } : {}),
     fetchedAtMs:
       typeof record.fetchedAtMs === "number" && Number.isFinite(record.fetchedAtMs)
         ? record.fetchedAtMs
         : 0,
   };
+}
+
+const CREDIT_BALANCE_RE = /^-?\d+(?:\.\d+)?$/;
+
+function parseCredits(value: unknown): PurchasedCredits | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const balance =
+    typeof record.balance === "string" && CREDIT_BALANCE_RE.test(record.balance)
+      ? record.balance
+      : null;
+  const unlimited = record.unlimited === true;
+  const capReached = record.capReached === true;
+  const funding: CreditFunding =
+    record.funding === "included" ||
+    record.funding === "credits" ||
+    record.funding === "blocked" ||
+    record.funding === "unknown"
+      ? record.funding
+      : "unknown";
+  const hasNonzeroBalance = balance !== null && /[1-9]/.test(balance);
+  if (
+    record.hasCredits !== true &&
+    !unlimited &&
+    !capReached &&
+    funding !== "credits" &&
+    !hasNonzeroBalance
+  ) {
+    return undefined;
+  }
+  return { balance, unlimited, capReached, funding };
 }
 
 function parseNotes(value: unknown): string[] | undefined {

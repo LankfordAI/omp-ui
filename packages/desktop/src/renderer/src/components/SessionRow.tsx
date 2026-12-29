@@ -11,7 +11,7 @@ import { canSettle, deriveSidebarSessionState, forkSourceOf, useStore, type Side
 import { SESSION_DRAG_EFFECT, SESSION_DRAG_MIME } from "../lib/session-drag";
 import { useCompactShell } from "../lib/responsive";
 import { useSidebarRowLayout, type RowChipId } from "../lib/sidebar-row-layout";
-import { Button, Chip, IconButton, IconClock, IconFleet, IconInstance, IconLock, IconPin, IconSpeaker, Sheet, type Tone } from "./ui";
+import { Button, Chip, IconButton, IconClock, IconFleet, IconInstance, IconLock, IconPin, IconShield, IconSpeaker, Sheet, type Tone } from "./ui";
 import { TONE_DOT } from "./ui/tone";
 import type { SessionHandoff } from "../lib/session-handoffs";
 import type { SessionDispatch } from "../lib/dispatched-sessions";
@@ -409,6 +409,16 @@ export const SessionRow = memo(function SessionRow({
       className="shrink-0 self-center text-ink-faint"
     >
       <IconLock />
+    </span>
+  ) : null;
+  const shieldMark = s.untrusted === true ? (
+    <span
+      role="img"
+      aria-label="Untrusted project — omp ignores project config, instructions, and extensions"
+      title="Untrusted project — omp ignores project config, instructions, and extensions"
+      className="shrink-0 self-center text-copper"
+    >
+      <IconShield />
     </span>
   ) : null;
   // Pinned (#981): an older remote host publishes no pinnedAtMs — absent is unpinned.
@@ -846,6 +856,7 @@ export const SessionRow = memo(function SessionRow({
           {pinMark}
           {clockMark}
           {lockMark}
+          {shieldMark}
           {voiceMark}
         </span>
 

@@ -508,6 +508,11 @@ function guidance(
         `${tools} instead of spawning \`omp\` by hand.`
       );
     }
+    case "untrusted-project":
+      return (
+        "This session was started as untrusted, so omp-ui withholds session dispatch tools from it. " +
+        "The user must start any new session."
+      );
     case "agent-recursion":
       // ADR-0061's no-recursion gate: no toggle opens this. The supported move
       // is to hand the need back up the dispatch chain.

@@ -243,6 +243,7 @@ export function ProjectQuickOpen() {
     action("newSession", "New session", () => void newSession(p, undefined, i));
     action("newTerminal", "New terminal session", () => void newSession(p, "pty", i));
     action("newPrivate", "New private session", () => void newSession(p, undefined, i, { private: true }));
+    action("newUntrusted", "New untrusted session", () => void newSession(p, undefined, i, { untrusted: true }));
     action("newSessionDialog", "New session…", () =>
       openNewSessionDialog({ projectCwd: p, instanceId: i }),
     );

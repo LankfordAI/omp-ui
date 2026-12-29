@@ -531,7 +531,7 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   ): CapabilitySnapshot | null => {
     let best: CapabilitySnapshot | null = null;
     for (const s of input.registry.sessions) {
-      if (s.projectCwd !== projectCwd || s.chat) continue;
+      if (s.projectCwd !== projectCwd || s.chat || s.untrusted === true) continue;
       if (
         expectedMcpDisabledKey !== undefined &&
         manager.sessionMcpDisabledKey(s.tabId) !== expectedMcpDisabledKey
@@ -1008,6 +1008,13 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
   const suggestBranchName = async (projectCwd: string, planContext: string): Promise<string | null> => {
     const ompPath = input.getOmpPath();
     if (!ompPath) return null;
+    if (
+      input.registry.sessions.some(
+        (s) => s.projectCwd === projectCwd && s.settledAtMs === null && s.untrusted === true,
+      )
+    ) {
+      return null;
+    }
     const role = readOmpModelRole(projectCwd, TITLE_MODEL_ROLES);
     try {
       return await generateBranchNameWithOmp({

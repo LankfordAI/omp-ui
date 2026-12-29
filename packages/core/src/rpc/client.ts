@@ -22,6 +22,7 @@ export type RpcSpawnFn = (
   ompPath: string,
   args: string[],
   env: NodeJS.ProcessEnv,
+  cwd?: string,
 ) => RpcChildProcess;
 
 export interface RpcClientOpts {
@@ -30,6 +31,8 @@ export interface RpcClientOpts {
   cwd: string;
   /** Absolute lineage dir (ADR-0003); created if missing, passed to omp as --session-dir. */
   lineageDir: string;
+  /** True passes `--untrusted-project` and starts omp in `lineageDir` (#1926). */
+  untrustedProject?: boolean;
   ompPath: string;
   resumeSessionId?: string;
   /**
@@ -246,6 +249,7 @@ export class RpcClient {
       (msg) => this.#fatal(msg),
     );
     const args = ["--mode=rpc-ui", "--cwd", opts.cwd, "--session-dir", opts.lineageDir];
+    if (opts.untrustedProject === true) args.push("--untrusted-project");
     if (opts.resumeSessionId) args.push(`--resume=${opts.resumeSessionId}`);
     if (opts.model) args.push("--model", opts.model);
     if (opts.thinking) args.push("--thinking", opts.thinking);
@@ -265,7 +269,10 @@ export class RpcClient {
     } else {
       const env = addChildEnv(ompChildEnv(opts.ompPath), opts.providerEnv, opts.childEnv);
       const spawnProcess = opts.spawnProcess ?? defaultSpawn;
-      this.#proc = spawnProcess(opts.ompPath, args, env);
+      this.#proc =
+        opts.untrustedProject === true
+          ? spawnProcess(opts.ompPath, args, env, opts.lineageDir)
+          : spawnProcess(opts.ompPath, args, env);
     }
     // A child that exits immediately after emitting `ready` can close stdin
     // before `#startCommandRail()` writes `negotiate_protocol`; swallow

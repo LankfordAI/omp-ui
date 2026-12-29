@@ -40,6 +40,8 @@ export interface ModelInfo {
   supportsDoses?: boolean;
   /** omp 19.8.13+: named presets resolved from catalog compat.dosePresets. */
   dosePresets?: Record<string, string>;
+  /** omp 19.8.15+: model accepts video references via compat.supportsVideoRead (#1927). */
+  supportsVideoRead?: boolean;
 }
 
 /** Providers whose models reach a priority-serving tier the session setting
@@ -439,6 +441,10 @@ export function parseModelInfo(value: unknown): ModelInfo | null {
   const dosePresets = parseDosePresets(
     dosePresetsRaw !== undefined ? dosePresetsRaw : field(value, "dosePresets"),
   );
+  const supportsVideoRead =
+    compatRaw !== null && typeof compatRaw === "object"
+      ? boolField(compatRaw, "supportsVideoRead")
+      : undefined;
   const rawPricingStatus = strField(value, "pricingStatus");
   const pricingStatus =
     rawPricingStatus !== undefined && Object.hasOwn(NON_FIXED_PRICING_STATUSES, rawPricingStatus)
@@ -463,6 +469,7 @@ export function parseModelInfo(value: unknown): ModelInfo | null {
     serviceTiers: serviceTiers.length > 0 ? serviceTiers : undefined,
     ...(supportsDoses !== undefined ? { supportsDoses } : {}),
     ...(dosePresets !== undefined ? { dosePresets } : {}),
+    ...(supportsVideoRead !== undefined ? { supportsVideoRead } : {}),
   };
 }
 

@@ -835,6 +835,14 @@ export function createLifecycleSlice(
         spawnInstanceId,
       );
       if (finishGuard && !finishGuard.check()) return false;
+      const hostProjects =
+        spawnInstanceId === null
+          ? (state?.projects ?? [])
+          : (state?.remoteInstances.find((inst) => inst.id === spawnInstanceId)?.projects ?? []);
+      const hostSessions = hostProjects.find((p) => p.project.path === spawnProjectCwd)?.sessions ?? [];
+      const untrusted = hostSessions.some(
+        (s) => s.settledAtMs === null && s.untrusted === true,
+      );
       ({ tabId: freshId } = await backendFor(spawnInstanceId).spawnSession({
         origin: "new",
         projectCwd: spawnProjectCwd,
@@ -845,6 +853,7 @@ export function createLifecycleSlice(
         rows: 24,
         planMode: false,
         worktree,
+        ...(untrusted ? { untrusted: true } : {}),
       }));
     } catch (err) {
       get().reportError(err); // the branch chip has no dialog to render it inline
@@ -1190,6 +1199,7 @@ export function createLifecycleSlice(
     // `background` (issue #982) lands the tab without taking focus.
     opts: {
       private?: boolean;
+      untrusted?: boolean;
       planMode?: boolean;
       background?: boolean;
       ephemeral?: boolean;
@@ -1237,6 +1247,7 @@ export function createLifecycleSlice(
         mode: effectiveMode,
         ...(effectiveMode === "rpc-ui" && opts.planMode === true ? { planMode: true } : {}),
         ...(opts.private === true ? { private: true } : {}),
+        ...(opts.untrusted === true ? { untrusted: true } : {}),
         advisor,
         advisorModel,
         cols: 80,
@@ -1258,6 +1269,7 @@ export function createLifecycleSlice(
               rows: 24,
               worktree: null,
               ...(opts.private === true ? { private: true } : {}),
+        ...(opts.untrusted === true ? { untrusted: true } : {}),
             }
           : {
               origin: "new",
@@ -1269,6 +1281,7 @@ export function createLifecycleSlice(
               rows: 24,
               worktree: null,
               ...(opts.private === true ? { private: true } : {}),
+        ...(opts.untrusted === true ? { untrusted: true } : {}),
               ...(opts.planMode === true ? { planMode: true } : {}),
             };
       pending = backendFor(instanceId).spawnSession(request);
@@ -1383,7 +1396,7 @@ export function createLifecycleSlice(
       | { mint: { branch: string; baseRef: string | null; baseBranch: string | null } }
       | { checkout: { branch: string } },
     instanceId: string | null = null,
-    opts: { planMode?: boolean; background?: boolean; private?: boolean; syncBase?: FleetSyncBaseMode } = {},
+    opts: { planMode?: boolean; background?: boolean; private?: boolean; untrusted?: boolean; syncBase?: FleetSyncBaseMode } = {},
   ): Promise<string | null> => {
     const { mode, advisor, advisorModel } =
       await resolveSpawnParams(projectCwd, undefined, instanceId);
@@ -1421,6 +1434,7 @@ export function createLifecycleSlice(
         mode,
         ...(mode === "rpc-ui" && opts.planMode === true ? { planMode: true } : {}),
         ...(opts.private === true ? { private: true } : {}),
+        ...(opts.untrusted === true ? { untrusted: true } : {}),
         advisor,
         advisorModel,
         cols: 80,
@@ -1441,6 +1455,7 @@ export function createLifecycleSlice(
               rows: 24,
               worktree: spec,
               ...(opts.private === true ? { private: true } : {}),
+        ...(opts.untrusted === true ? { untrusted: true } : {}),
             }
           : {
               origin: "new",
@@ -1452,6 +1467,7 @@ export function createLifecycleSlice(
               rows: 24,
               worktree: spec,
               ...(opts.private === true ? { private: true } : {}),
+        ...(opts.untrusted === true ? { untrusted: true } : {}),
               // Issue #1002: the dialog's Plan choice holds for a worktree too.
               ...(opts.planMode === true ? { planMode: true } : {}),
             };
@@ -1518,6 +1534,7 @@ export function createLifecycleSlice(
       /** A private session (issue #852): only the hero's background send
        *  passes it, carrying the privacy of the session it was typed in. */
       private?: boolean;
+      untrusted?: boolean;
       ephemeral?: boolean;
       syncBase?: FleetSyncBaseMode;
       ephemeralBranch?: string | null;
@@ -1529,6 +1546,7 @@ export function createLifecycleSlice(
       planMode: opts.planMode === true,
       background,
       private: opts.private === true,
+      ...(opts.untrusted === true ? { untrusted: true } : {}),
       ...(opts.ephemeral === true ? { ephemeral: true } : {}),
       ...(opts.syncBase !== undefined ? { syncBase: opts.syncBase } : {}),
       ...(opts.ephemeralBranch !== undefined ? { ephemeralBranch: opts.ephemeralBranch } : {}),

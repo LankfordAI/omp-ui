@@ -1178,7 +1178,7 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         try {
           // Never rejects for missing keys — snapshot.error carries omp failures
           // (same contract Settings.tsx relies on when it reads the page).
-          const snapshot = await backend.readOmpSettings(projectCwd);
+          const snapshot = await backend.readOmpSettings(projectCwd || null);
           const value = snapshot.error === null
             ? compactionSettingsFromEntries(snapshot.entries)
             : null;
@@ -1210,10 +1210,8 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       const fetch = (async () => {
         try {
           const snapshot = await backend.readOmpSettings(projectCwd || null);
-          const raw =
-            snapshot.error === null
-              ? snapshot.entries.find((e) => e.key === "steeringTarget")?.value
-              : undefined;
+          if (snapshot.error !== null) return; // absent: a later mount retries
+          const raw = snapshot.entries.find((e) => e.key === "steeringTarget")?.value;
           const target: "steer" | "aside" = raw === "aside" ? "aside" : "steer";
           set((s) =>
             generation !== steeringTargetGeneration || projectCwd in s.steeringTargetSettings

@@ -100,6 +100,7 @@ import {
   findObsidianList,
   getOmpAgentDir,
   linkProjectOmpDir,
+  assertUntrustedSupported,
   isHtmlPlanPath,
   applyWorktreeFiles,
   isEmptyCleanWorktree,
@@ -1883,6 +1884,27 @@ export class SessionManager {
     return askContextText({ sessionId: source.sessionId, summary, transcriptPath: loc.filePath, ompVersion });
   }
 
+  private inheritsUntrusted(req: Extract<SpawnRequest, { origin: "new" }>): boolean {
+    if ("chat" in req && req.chat === true) return false;
+    const sessions = this.deps.registry.sessions;
+    const isUntrustedTab = (tabId: string | undefined): boolean =>
+      tabId !== undefined && sessions.some((s) => s.tabId === tabId && s.untrusted === true);
+    if (isUntrustedTab(req.planImplementationSource?.sourceTabId)) return true;
+    if (req.mode === "rpc-ui") {
+      if (isUntrustedTab(req.planReview?.partnerTabId)) return true;
+      if (isUntrustedTab(req.swarm?.coordinatorTabId)) return true;
+    }
+    const reusePath =
+      req.worktree !== null && "reuse" in req.worktree ? req.worktree.reuse.path : null;
+    if (
+      reusePath !== null &&
+      sessions.some((s) => s.worktree?.path === reusePath && s.untrusted === true)
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   private resolveHostToolsFor(record: OwnedSessionRecord): {
     renderUi: boolean;
     renderHtml: boolean;
@@ -1904,15 +1926,18 @@ export class SessionManager {
     const renderHtml = resolveHostToolEnabled("renderHtml", globalSettings, overrides);
     const requestedByKind = record.fleet?.requestedBy.kind ?? null;
     const swarmMember = record.swarm != null && record.swarm.role !== "coordinator";
+    const untrusted = record.untrusted === true;
     const sessionAccess = sessionToolAccess({
       enabled: resolveHostToolEnabled("sessionTools", globalSettings, overrides),
       requestedByKind,
       swarmMember,
+      untrusted,
     });
     const projectAccess = projectToolAccess({
       enabled: resolveHostToolEnabled("projectTools", globalSettings, overrides),
       requestedByKind,
       swarmMember,
+      untrusted,
     });
     const fleetEnabled = fleetHostToolsRegistered({
       chat: record.chat,
@@ -2263,9 +2288,10 @@ export class SessionManager {
               );
         const worktree = preparedWorktree.worktree;
         mintedWorktree = preparedWorktree.minted;
+        const untrusted = req.untrusted === true || this.inheritsUntrusted(req);
         // Apply allowlisted gitignored files synchronously before spawning the child
         // so config files like `.env*` exist at boot (Slice 3.3).
-        if (mintedWorktree !== null && project?.worktreeSetup != null) {
+        if (!untrusted && mintedWorktree !== null && project?.worktreeSetup != null) {
           await this.applyWorktreeSetupFiles(freshTabId, req.projectCwd, mintedWorktree.path, project.worktreeSetup);
         }
         // The warm-child reservation (perf issue #908): decide BEFORE the
@@ -2278,6 +2304,7 @@ export class SessionManager {
           req.mode === "rpc-ui" &&
           req.worktree === null &&
           req.private !== true &&
+          !untrusted &&
           req.planImplementationSource == null &&
           req.experiment == null &&
           // A fleet dispatch always boots cold (ADR-0061).
@@ -2421,6 +2448,7 @@ export class SessionManager {
           pullRequests: [],
           autoSettleOnMerge: null,
           private: req.private === true || req.fleet?.routine != null,
+          untrusted,
           chat,
           askSource: ask?.source ?? null,
           cachedTitle:
@@ -2497,7 +2525,7 @@ export class SessionManager {
             )
           : await this.spawnPty(record, req, ompPath);
       // Launch optional post-create command asynchronously without blocking tab open.
-      if (mintedWorktree !== null) {
+      if (mintedWorktree !== null && record.untrusted !== true) {
         const cwd = record.projectCwd;
         const setup = this.deps.registry.projects.find((p) => p.path === cwd)?.worktreeSetup ?? null;
         if (setup?.postCreateCommand) {
@@ -2515,7 +2543,7 @@ export class SessionManager {
       }
       // A fleet spawn never consumed a slot (ADR-0061), so it has nothing to
       // refill, and its #956 model choice must not template the pool.
-      if (fresh && mode === "rpc-ui" && !record.chat && record.ephemeralWorkspace == null && (req.origin !== "new" || (req.fleet === undefined && (req.mode !== "rpc-ui" || req.ephemeralProviderEnv === undefined)))) {
+      if (fresh && mode === "rpc-ui" && !record.chat && record.untrusted !== true && record.ephemeralWorkspace == null && (req.origin !== "new" || (req.fleet === undefined && (req.mode !== "rpc-ui" || req.ephemeralProviderEnv === undefined)))) {
         this.warmPool.scheduleRefill({
           planKey: warmPlanKey({
             ompPath,
@@ -2754,12 +2782,11 @@ export class SessionManager {
     ompPath: string,
   ): Promise<{ tabId: string }> {
     const absLineageDir = path.join(this.deps.getSessionsRoot(), record.lineageDir);
-    if (record.worktree !== null) {
+    const ptyOmpVersion = await readInstalledOmpVersionCached(ompPath);
+    if (record.untrusted === true) assertUntrustedSupported(ptyOmpVersion);
+    if (record.worktree !== null && record.untrusted !== true) {
       await linkProjectOmpDir(record.projectCwd, record.worktree.path);
     }
-    // The MCP preferences overlay is written under the layer semantics this
-    // binary applies (union from 19.4.11 — issue #1688).
-    const ptyOmpVersion = await readInstalledOmpVersionCached(ompPath);
     // #843: auto must ride an explicit --thinking boot param: the overlay's
     // defaultThinkingLevel key sits below the model catalog default in omp's
     // resolver and never sets omp's auto flag, so frames would lack
@@ -2772,6 +2799,7 @@ export class SessionManager {
       id: record.tabId,
       cwd: record.worktree?.path ?? record.projectCwd,
       lineageDir: absLineageDir,
+      ...(record.untrusted === true ? { untrustedProject: true } : {}),
       ompPath,
       // #872: a restore request relaunches with --restore so the interrupted
       // turn continues; without a materialized session id there is nothing to
@@ -2823,6 +2851,9 @@ export class SessionManager {
     remoteSwarmInitialBrief?: string,
   ): Promise<{ tabId: string }> {
     const absLineageDir = path.join(this.deps.getSessionsRoot(), record.lineageDir);
+    if (record.untrusted === true) {
+      assertUntrustedSupported(await readInstalledOmpVersionCached(ompPath));
+    }
     const councilEnabled = this.deps.registry.getSetting("councilEnabled");
     const globalCouncil = this.deps.registry.getSetting("councilRoster");
     const projectCouncil = this.deps.registry.projects.find(
@@ -3166,7 +3197,7 @@ export class SessionManager {
     entry.modelHold = modelHold;
     // Stateful admission and tool membership resolve at the actual ready/arm
     // rail, after asynchronous overlay/model and warm adoption work.
-    if (record.worktree !== null) {
+    if (record.worktree !== null && record.untrusted !== true) {
       await linkProjectOmpDir(record.projectCwd, record.worktree.path);
     }
     const mcpPrefs = mcpSpawnPreferencesFor(this.deps.registry, record.projectCwd, record.chat);
@@ -3180,7 +3211,7 @@ export class SessionManager {
       this.deps.registry.getSetting("chatToolOverrides"),
     );
     entry.launchedMcpDisabledKey = computeMcpDisabledKeyForSpawn(
-      record.chat ? null : (record.worktree?.path ?? record.projectCwd),
+      record.chat || record.untrusted === true ? null : (record.worktree?.path ?? record.projectCwd),
       mcpPrefs,
       // Same semantics as the overlays `writeRpcOverlays` just wrote (#1688):
       // the cached version read makes this free.
@@ -3551,6 +3582,7 @@ export class SessionManager {
         // may author a draft, only the user arms it. Same outside-sender
         // exclusion — a routine run, webhook, or MCP sender never mints routines.
         routines: this.deps.registry.getSetting("routinesEnabled") &&
+          !current.untrusted &&
           !isOutsideSenderKind(current.fleet?.requestedBy.kind),
         swarmRole:
           current.swarm?.remoteCoordinator != null
@@ -3601,6 +3633,7 @@ export class SessionManager {
         : new RpcClient({
             cwd: record.worktree?.path ?? record.projectCwd,
             lineageDir: absLineageDir,
+            ...(record.untrusted === true ? { untrustedProject: true } : {}),
             ompPath,
             resumeSessionId: record.sessionId ?? undefined,
             // The dev/test spawn gate keeps winning over the recovery pick,
@@ -3846,6 +3879,7 @@ export class SessionManager {
       console.warn(`[model] ${record.tabId}: omp could not find ${hold.model}; booted on its fallback and held`);
       this.deps.breadcrumb?.record("model-hold", { tabId: record.tabId, detail: "not-found" });
       void this.deps.broadcast();
+      if (record.untrusted === true) return;
       const read = this.deps.readModelSelectorError;
       if (read === undefined) return;
       void read(hold.model, record.worktree?.path ?? record.projectCwd).then(
@@ -4872,7 +4906,9 @@ export class SessionManager {
           : { mint: { branch, baseRef, baseBranch } },
       );
       const setup =
-        this.deps.registry.projects.find((p) => p.path === record.projectCwd)?.worktreeSetup ?? null;
+        record.untrusted === true
+          ? null
+          : (this.deps.registry.projects.find((p) => p.path === record.projectCwd)?.worktreeSetup ?? null);
       if (setup !== null) {
         await this.applyWorktreeSetupFiles(tabId, record.projectCwd, worktree.path, setup);
       }
@@ -5217,7 +5253,8 @@ export class SessionManager {
     rows: number,
     program: ConsoleProgram = "shell",
   ): void {
-    this.shellHost.launch(tabId, cwd, cols, rows, program);
+    const rec = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    this.shellHost.launch(tabId, cwd, cols, rows, program, rec?.untrusted === true);
   }
   shellWrite(tabId: string, data: string): void {
     this.shellHost.write(tabId, data);
@@ -6648,6 +6685,7 @@ export class SessionManager {
       pullRequests: [],
       autoSettleOnMerge: null,
       private: source.private,
+      untrusted: source.untrusted === true,
       // A branch of a chat is a chat sharing its scratch dir.
       chat: source.chat,
       // A branch of an Ask chat keeps its pin; the spawn re-renders the

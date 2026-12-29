@@ -268,6 +268,9 @@ export class SessionHandoff {
     if (!record) return this.#refuse("session not found");
     if (record.movedTo != null) return this.#refuse(`this session was moved to ${record.movedTo.label} — open it there`);
     if (record.chat) return this.#refuse("chats are host-local and cannot be moved");
+    if (record.untrusted === true) {
+      return this.#refuse("untrusted sessions stay on the computer that started them");
+    }
     if (record.sessionId === null) return this.#refuse("no transcript to carry yet");
     const ompRefusal = await this.#requireOmp("source");
     if (ompRefusal !== null) return this.#refuse(ompRefusal);
@@ -368,6 +371,9 @@ export class SessionHandoff {
     if (!record) return this.#refuse("session not found");
     if (record.movedTo != null) return this.#refuse(`this session was moved to ${record.movedTo.label} — open it there`);
     if (record.chat) return this.#refuse("chats are host-local and cannot be moved");
+    if (record.untrusted === true) {
+      return this.#refuse("untrusted sessions stay on the computer that started them");
+    }
     if (record.sessionId === null) return this.#refuse("no transcript to carry yet");
     if (!this.#deps.sessions.isLive(req.tabId)) return { status: "ok", stopped: false };
     const blocker = this.#liveBlocker(record, req.tabId);

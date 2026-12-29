@@ -10,6 +10,7 @@ import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
 import { PRECISE_MAX_CORRECTIONS } from "@omp-ui/core/precise";
 import type { LimitsView, QuotaLimitedSummary } from "@omp-ui/core/limits";
+import { creditsTooltip, describeCredits } from "../lib/purchased-credits";
 import { ContextBreakdownSection, ServerOccupancyChip } from "./ContextBreakdown";
 import type { ContextBreakdownView } from "@omp-ui/core/context-breakdown";
 import type { AutoresearchSnapshot } from "@omp-ui/core/autoresearch";
@@ -34,7 +35,7 @@ import { ProjectMonogram } from "./ProjectMonogram";
 import { effectiveAdvisorEnabled, type ContextUsage, type SubagentInfo, type UsageLimit } from "../lib/rpc-types";
 import { JOB_WIDGET_TONE, backgroundWorkInFlight, freshestWidgetJob, jobWidgetFigure, runningJobCount } from "../lib/async-jobs";
 import type { AsyncJob } from "@omp-ui/core/async-jobs";
-import { canSettle, findInstance, findOwner, findRecord, forkSourceOf, isChatTab, sessionCwd, sessionProjectFace, useStore } from "../store";
+import { canSettle, findInstance, findOwner, findRecord, forkSourceOf, isChatTab, sessionConfigCwd, sessionCwd, sessionProjectFace, useStore } from "../store";
 import type { RpcTabState } from "../store/types";
 import { useDismissal } from "../lib/use-dismissal";
 import { ConsoleToggle } from "./ConsoleDrawer";
@@ -50,7 +51,7 @@ import { WorktreeChip } from "./WorktreeChip";
 import { PullRequestChip } from "./PullRequestChip";
 import { SecretsChip } from "./SecretsChip";
 import { AgentParticipation } from "./agents/AgentParticipation";
-import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, Sheet, Switch, tipProps, type Tone } from "./ui";
+import { Button, Chevron, Chip, ConfirmDialog, CopyButton, Dot, ICON_STROKE, IconButton, IconLock, IconRefresh, IconSessionTree, IconShield, Label, Menu, MenuGroup, MenuItem, MenuSeparator, Meter, Panel, Sheet, Switch, tipProps, type Tone } from "./ui";
 import { TONE_BORDER_OUTLINE_HOVER, TONE_CHIP, TONE_TEXT } from "./ui/tone";
 import { resolveDispatchLinks } from "../lib/dispatched-sessions";
 import {
@@ -766,6 +767,8 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
   // The selected account's paid plan (omp ≥ 19); quiet label beside the
   // windows, absent when the report names none — never inferred (#1237).
   const plan = limits.subscriptionPlan;
+  const creditsDesc = limits.credits !== undefined ? describeCredits(limits.credits) : null;
+  const creditsTip = limits.credits !== undefined ? creditsTooltip(limits.credits) : "";
   const detailLines = [
     `${limits.provider ?? "?"} rate limits, fetched ${limits.fetchedAtMs > 0
       ? formatDuration(Math.max(0, now - limits.fetchedAtMs))
@@ -774,6 +777,7 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
     ...(limits.notes ?? []).map((note) => `  ${note}`),
     ...(quotaLimitedDetails !== "" ? [quotaLimitedDetails] : []),
     ...(plan !== undefined ? [`plan: ${plan}`] : []),
+    ...(creditsTip !== "" ? [`credits: ${creditsTip}`] : []),
   ];
   const details = detailLines.join("\n");
   const nextReset = limits.windows
@@ -797,6 +801,11 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
   const banked = limits.bankedResets > 0 && (
     <Chip mono title={`${limits.bankedResets} saved rate-limit reset(s) — spend with /usage reset`}>
       ×{limits.bankedResets}
+    </Chip>
+  );
+  const creditsNode = creditsDesc !== null && (
+    <Chip tone={creditsDesc.tone} title={creditsTip}>
+      {creditsDesc.amount}
     </Chip>
   );
   const planChip =
@@ -866,6 +875,7 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
         )}
         {planChip !== null && <div className="flex justify-end">{planChip}</div>}
         {banked && <div>{banked}</div>}
+        {creditsNode && <div>{creditsNode}</div>}
       </div>
     );
   }
@@ -903,6 +913,7 @@ function LimitsCluster({ limits, layout = "inline" }: { limits: LimitsView; layo
       )}
       {planChip}
       {banked}
+      {creditsNode}
     </div>
   );
 }
@@ -1983,16 +1994,22 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const showCompactSurface = useStore((s) => s.showCompactSurface);
   const closeCompactSurface = useStore((s) => s.closeCompactSurface);
   const streamStallMs = useStore((s) => s.rpc[tabId]?.streamStallMs);
+  const isUntrusted = useStore((s) => findRecord(s.state, tabId)?.untrusted === true);
+  const compactionCwd = useStore((s) => {
+    const rec = findRecord(s.state, tabId);
+    return rec !== undefined ? sessionConfigCwd(rec) : undefined;
+  });
   const ensureCompactionSettings = useStore((s) => s.ensureCompactionSettings);
   const compactionSettings = useStore((s) =>
-    projectCwd !== undefined ? s.compactionSettings[projectCwd] : undefined,
+    compactionCwd !== undefined ? s.compactionSettings[compactionCwd] : undefined,
   );
 
   // The quota readout renders when the bridge reached a provider that reports
   // rate windows or quota-limited accounts; an unavailable or empty snapshot
   // renders nothing (#673, #1553).
   const limitsReady =
-    limits?.available === true && (limits.windows.length > 0 || limits.quotaLimited !== undefined)
+    limits?.available === true &&
+    (limits.windows.length > 0 || limits.quotaLimited !== undefined || limits.credits !== undefined)
       ? limits
       : null;
   // A split with no categories says nothing: a pre-19.4.7 omp publishes
@@ -2012,6 +2029,18 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
       className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
     />
   );
+  const creditsChipDesc =
+    limitsReady?.credits !== undefined ? describeCredits(limitsReady.credits) : null;
+  const creditsChip =
+    limitsReady?.credits !== undefined && creditsChipDesc?.alert === true && (
+      <Chip
+        tone={creditsChipDesc.tone}
+        className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
+        title={creditsTooltip(limitsReady.credits)}
+      >
+        {creditsChipDesc.amount}
+      </Chip>
+    );
   const quotaChip = quotaEvent != null && (
     <QuotaChip
       event={quotaEvent}
@@ -2031,10 +2060,10 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // Fetch while the entry is absent: on first mount, and again whenever a
   // compaction.* write clears the cache, so the notch moves without a remount.
   // A failed read lands null (not undefined), so no retry loop.
-  const needsCompaction = projectCwd !== undefined && compactionSettings === undefined;
+  const needsCompaction = compactionCwd !== undefined && compactionSettings === undefined;
   useEffect(() => {
-    if (needsCompaction) void ensureCompactionSettings(projectCwd);
-  }, [needsCompaction, projectCwd, ensureCompactionSettings]);
+    if (needsCompaction) void ensureCompactionSettings(compactionCwd);
+  }, [needsCompaction, compactionCwd, ensureCompactionSettings]);
 
   const usage = session?.contextUsage ?? stats?.contextUsage ?? null;
   // The notch renders only when omp will actually auto-compact this session AND
@@ -2175,6 +2204,16 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
       tabId={tabId}
       className={compact ? "shrink-0" : "shrink-0 [app-region:no-drag]"}
     />
+  );
+  const untrustedChip = isUntrusted && (
+    <Chip
+      tone="copper"
+      className={compact ? "shrink-0" : "shrink-0 [app-region:no-drag]"}
+      title="Untrusted project — omp ignores project config, instructions, and extensions"
+    >
+      <IconShield className="mr-1 inline size-3" />
+      Untrusted project
+    </Chip>
   );
   // The project chip (#1159): the session's project in its identity colour,
   // the same seed and icon as its quick-open row and sidebar project line.
@@ -2375,6 +2414,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {fastChip}
           {computerChip}
           {approvalChip}
+          {untrustedChip}
           <span className="min-w-0 flex-1" />
           {usage && <ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} occupancy={breakdownReady ?? undefined} />}
           {!remoteSurface && <ConsoleToggle tabId={tabId} className="size-11" />}
@@ -2392,10 +2432,11 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         <Sheet open={active && surface === "session-actions"} placement="bottom" label="Session actions" onClose={closeCompactSurface}>
           <div className="space-y-4 p-4">
             <TitleField tabId={tabId} title={title ?? "Untitled"} />
-            {(usage || extendedContext || computerActive || breakdownReady || mainSpend || showAdvisor || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate) && (
+            {(usage || extendedContext || computerActive || breakdownReady || mainSpend || showAdvisor || advisorStats?.available === true || notices.length > 0 || worktree || quotaEvent != null || costCap != null || usageLimitChip || limitsCluster || isPrivate || isUntrusted) && (
               <div className="space-y-2 rounded-lg border border-line bg-raised/60 p-3">
                 {worktree && <div className="space-y-1"><div className="flex items-center justify-between gap-3"><Label>worktree</Label><span className="flex items-center gap-1"><Chip mono title={worktree.path}>⎇ {worktree.branch}</Chip><CopyButton text={worktree.branch} label="Copy" doneLabel="copied" /></span></div><div className="flex items-center justify-between gap-2"><span className="min-w-0 truncate font-mono text-xs text-ink-faint" title={worktree.path}>{worktree.path}</span><span className="flex shrink-0 items-center gap-1"><CopyButton text={worktree.path} label="Copy" doneLabel="copied" /><Button variant="ghost" size="xs" onClick={() => { closeCompactSurface(); useStore.getState().openFinishWorktree(planReviewMembership?.role === "planner" ? planReviewMembership.partnerTabId : tabId); }}>Finish worktree…</Button></span></div></div>}
                 {isPrivate && <div className="flex items-center justify-between gap-3"><Label>memory</Label><span className="flex items-center gap-1 text-ink-mid"><IconLock /><span title="Private — this session writes no memories or lessons">write-quiet — this session stores no memories or lessons</span></span></div>}
+                {isUntrusted && <div className="flex items-center justify-between gap-3"><Label>Trust</Label><span className="flex items-center gap-1 text-copper"><IconShield /><span>Untrusted project — project config, instructions, and extensions ignored</span></span></div>}
                 {computerActive && <div className="flex items-center justify-between gap-3"><Label>Computer</Label><Chip tone="signal" title="Computer use is loaded in this session (/computer)">Active</Chip></div>}
                 {usage ? (
                   <div className="flex items-center justify-between gap-3"><Label>context</Label><ContextCluster usage={usage} markerTokens={markerTokens} extendedContext={extendedContext} showExtendedBadge /></div>
@@ -2497,6 +2538,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   if (fastChip) steady.push({ key: "fast", label: "Fast mode", node: fastChip });
   if (computerChip) steady.push({ key: "computer", label: "Computer use", node: computerChip });
   if (approvalChip) steady.push({ key: "approval", label: "Approval", node: approvalChip });
+  if (untrustedChip) steady.push({ key: "untrusted", label: "Untrusted project", node: untrustedChip });
   const fold = steady.length >= 2;
   return (
     <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden px-2 [app-region:drag]">
@@ -2539,6 +2581,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
             (issue #952). */}
         {usageLimitChip}
         {quotaLimitedChip}
+        {creditsChip}
         {quotaChip}
         {costCapChip}
         {pullRequestChip}

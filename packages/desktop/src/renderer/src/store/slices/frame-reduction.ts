@@ -7,6 +7,7 @@ import {
 } from "@omp-ui/core/plan";
 import { parseAdvisorStats, ADVISOR_STATS_KEY } from "@omp-ui/core/advisor-stats";
 import { parseLimits, LIMITS_STATUS_KEY } from "@omp-ui/core/limits";
+import { APPROVAL_BRIDGE_STATUS_KEY, parseLiveApprovalMode } from "@omp-ui/core/approval-bridge";
 import { parseContextBreakdown, CONTEXT_BREAKDOWN_STATUS_KEY } from "@omp-ui/core/context-breakdown";
 import {
   ASYNC_JOBS_STATUS_KEY,
@@ -240,6 +241,9 @@ export function createFrameReductionSlice(
     },
     [LIMITS_STATUS_KEY]: (tabId, text) => {
       m.patchRpc(tabId, { limits: parseLimits(text) });
+    },
+    [APPROVAL_BRIDGE_STATUS_KEY]: (tabId, text) => {
+      m.patchRpc(tabId, { liveApprovalMode: parseLiveApprovalMode(text) });
     },
     [CONTEXT_BREAKDOWN_STATUS_KEY]: (tabId, text) => {
       m.patchRpc(tabId, { contextBreakdown: parseContextBreakdown(text) });

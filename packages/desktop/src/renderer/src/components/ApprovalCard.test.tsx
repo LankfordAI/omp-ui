@@ -509,4 +509,54 @@ describe("ApprovalCard on a Routine run (ADR-0100, issue #1261)", () => {
     expect(card!.getAttribute("data-approval-attached")).toBe("eval-1");
     expect(card!.textContent).toContain("Nested call: bash");
   });
+
+  it("shows Deny with reason… only when bridge is loaded, toolCallId is present, and not restricted/safety/routine (#1971)", () => {
+    const withBridge = () => {
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            commands: [{ name: "omp-ui-approval", description: "" }],
+          },
+        },
+      }));
+    };
+    const basePrompt: ApprovalPrompt = { ...SESSION_PROMPT, toolCallId: "call-1", providerSafety: [] };
+
+    // Shown when all conditions met
+    seed(false);
+    render(basePrompt, SESSION_FRAME);
+    act(() => withBridge());
+    expect(document.body.textContent).toContain("Deny with reason…");
+
+    // Hidden without bridge command
+    seed(false);
+    render(basePrompt, SESSION_FRAME);
+    expect(document.body.textContent).not.toContain("Deny with reason…");
+
+    // Hidden without toolCallId
+    seed(false);
+    render({ ...basePrompt, toolCallId: undefined }, SESSION_FRAME);
+    act(() => withBridge());
+    expect(document.body.textContent).not.toContain("Deny with reason…");
+
+    // Hidden for restrictedFolder
+    seed(false);
+    render({ ...basePrompt, restrictedFolder: "/etc" }, SESSION_FRAME);
+    act(() => withBridge());
+    expect(document.body.textContent).not.toContain("Deny with reason…");
+
+    // Hidden for providerSafety
+    seed(false);
+    render({ ...basePrompt, providerSafety: ["unsafe"] }, SESSION_FRAME);
+    act(() => withBridge());
+    expect(document.body.textContent).not.toContain("Deny with reason…");
+
+    // Hidden for routine runs
+    seed(true);
+    render(basePrompt, SESSION_FRAME);
+    act(() => withBridge());
+    expect(document.body.textContent).not.toContain("Deny with reason…");
+  });
 });

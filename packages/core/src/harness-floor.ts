@@ -9,8 +9,8 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.8.14 is adopted with the omp v19.8.12–v19.8.14 feature ports (#1900,
- * #1901, #1904, #1905): auth-broker/gateway extension settings, the Spotlight
- * split, server-measured context occupancy, and `/dose` presets.
+ * 19.8.16 is adopted with the omp v19.8.15–v19.8.16 feature ports (#1925,
+ * #1967): untrusted sessions, denial reasons, purchased credits, archive
+ * frames, and StepFun plans.
  */
-export const MIN_SUPPORTED_OMP = "19.8.14";
+export const MIN_SUPPORTED_OMP = "19.8.16";

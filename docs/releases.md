@@ -12,7 +12,15 @@ This guide explains what users receive from a release and how maintainers publis
 - Server-reported context occupancy (#1900): the context breakdown now distinguishes omp 19.8.12+ server-measured occupancy from local estimates, showing "Server-reported at last reply" as a separate report beside the RPC gauge on compact and desktop surfaces.
 - Allowlisted `auth.broker.extensions` and `auth.gateway.extensions` (#1901) and `spotlight.experiment.find` (#1904); added the per-agent Spotlight overrides editor (#1904).
 - Capability-gated `/dose` preset picker (#1905) for models advertising neuron-dose support and presets.
-- Raised the minimum supported omp harness to 19.8.14 (#1900, #1901, #1904, #1905).
+- **Untrusted sessions** (#1926): start a session in an untrusted project from the New session dialog or project quick-open (**New untrusted session**); omp ignores project config, instructions, and extensions (`--untrusted-project`), and omp-ui skips project overlays, worktree setup, warm starts, and agent session-dispatch tools.
+- Video attachment awareness (#1927): the composer shows a **Model has no video** chip when a video is attached to a model that does not accept video (honoring `compat.supportsVideoRead` and video-capable APIs).
+- Allowlisted `btw.ternActions` (#1928) and `compaction.snapcompactReminder` (#1970) in **Settings → omp**.
+- Fixed steering target setting reads so a failed read is not cached as `steer` (#1929).
+- Purchased provider credits (#1968): display purchased credit balances and funding state in the Session HUD and Session details, and fixed saved rate-limit resets to read `resetCredits.availableCount`.
+- Added StepFun China and Step Plan provider key entries (`stepfun-cn`, `stepfun-plan`, `stepfun-plan-cn`) (#1969).
+- Context breakdown now shows **Archive frames in last reply** from SnapCompact and refreshes on `session_compact` (#1970).
+- Approval cards now offer **Deny with reason…** to send a user-supplied denial reason back to the model, and the approval mode sheet displays the live approval mode reported by omp (#1971).
+- Raised the minimum supported omp harness to 19.8.16 (#1900, #1901, #1904, #1905, #1925, #1967).
 
 Nothing since [v0.46.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.46.0). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 
@@ -149,7 +157,7 @@ After migration, updates use the supported in-place AppImage path. The skipped b
 
 omp-ui updates its managed `omp` binary separately from the desktop application. It checks the npm registry at launch when that check is enabled, or on demand from `Check for omp updates`. A missing binary offers `Install`; an older binary offers `Update now`.
 
-An optional update never downloads without that click. The one exception is the harness floor: when the installed binary is older than the version omp-ui requires (`MIN_SUPPORTED_OMP`, 19.8.14), the launch check downloads and installs the latest release automatically. **Auto-upgrade** on Settings → Updates opts out, and a binary pinned with `OMP_UI_OMP_PATH` is never touched. omp-ui downloads to a temporary path, verifies that the candidate runs as `omp --version`, and atomically replaces the managed copy. A failure leaves the previous binary in place. Live sessions keep the binary they already started with; only new sessions use the installed version. The omp and omp-ui launch checks have separate switches.
+An optional update never downloads without that click. The one exception is the harness floor: when the installed binary is older than the version omp-ui requires (`MIN_SUPPORTED_OMP`, 19.8.16), the launch check downloads and installs the latest release automatically. **Auto-upgrade** on Settings → Updates opts out, and a binary pinned with `OMP_UI_OMP_PATH` is never touched. omp-ui downloads to a temporary path, verifies that the candidate runs as `omp --version`, and atomically replaces the managed copy. A failure leaves the previous binary in place. Live sessions keep the binary they already started with; only new sessions use the installed version. The omp and omp-ui launch checks have separate switches.
 
 The managed-install root's `manager.json` declares omp-ui ownership so OMP 18.16 and newer refuse their own automatic and manual self-update paths (#1062). Pins are never stamped. An existing manifest naming a different installer, or one that cannot be read or parsed safely, is preserved and reported rather than overwritten. If a fleet download has already replaced the binary, a subsequent stamping failure is a warning on the successful installation; the owning host still refreshes its binary state.
 

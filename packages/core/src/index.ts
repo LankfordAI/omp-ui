@@ -340,6 +340,10 @@ export {
 } from "./advisor-stats-extension";
 export { limitsExtensionPath, writeLimitsExtension } from "./limits-extension";
 export {
+  approvalBridgeExtensionPath,
+  writeApprovalBridgeExtension,
+} from "./approval-bridge-extension";
+export {
   contextBreakdownExtensionPath,
   writeContextBreakdownExtension,
 } from "./context-breakdown-extension";
@@ -443,11 +447,24 @@ export {
   LIMITS_COMMAND,
   LIMITS_STATUS_KEY,
   parseLimits,
+  type CreditFunding,
   type LimitsView,
   type LimitsWindow,
+  type PurchasedCredits,
   type QuotaLimitedAccount,
   type QuotaLimitedSummary,
 } from "./limits";
+export {
+  UNTRUSTED_PROJECT_MIN_OMP,
+  assertUntrustedSupported,
+} from "./untrusted-project";
+export {
+  APPROVAL_BRIDGE_COMMAND,
+  APPROVAL_BRIDGE_STATUS_KEY,
+  DENIAL_REASON_MAX,
+  denyApprovalArgs,
+  parseLiveApprovalMode,
+} from "./approval-bridge";
 export {
   CONTEXT_BREAKDOWN_COMMAND,
   CONTEXT_BREAKDOWN_STATUS_KEY,
