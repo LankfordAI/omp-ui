@@ -278,6 +278,27 @@ describe("desktop view state", () => {
     expect(loadDesktopView(window.localStorage)?.diffViewLayout).toBe("split");
   });
 
+  it("keeps a chosen canvas width and leaves an unchosen or invalid one absent (#1982)", () => {
+    const project = (canvasPaneWidth: number | null) =>
+      projectDesktopView(
+        { tabs: [], exited: {}, activeTabId: null, sidebarWidth: 272, sessionCardWidth: 304, sessionCardPinned: true, browserPaneWidth: 560, devicePaneWidth: 420, canvasPaneWidth, diffViewLayout: "unified" },
+        "1.0.0",
+      );
+    // 680 is the default's floor, but a chosen 680 is still a choice.
+    for (const width of [680, 900]) {
+      expect(saveDesktopView(window.localStorage, project(width))).toBe(true);
+      expect(loadDesktopView(window.localStorage)?.canvasPaneWidth).toBe(width);
+    }
+    expect(project(null)).not.toHaveProperty("canvasPaneWidth");
+
+    const base = { schemaVersion: 1, appVersion: "1.0.0", tabIds: [], activeTabId: null };
+    expect(parseDesktopView(JSON.stringify({ ...base, canvasPaneWidth: 9999 }))?.canvasPaneWidth).toBe(1600);
+    expect(parseDesktopView(JSON.stringify(base))).not.toHaveProperty("canvasPaneWidth");
+    for (const bad of ["wide", null]) {
+      expect(parseDesktopView(JSON.stringify({ ...base, canvasPaneWidth: bad }))).not.toHaveProperty("canvasPaneWidth");
+    }
+  });
+
   it("parses a v1 snapshot written before the split diff view existed as unified (#933)", () => {
     // Absent from pre-#933 blobs: schemaVersion stays 1, nothing is lost.
     const preSplit = JSON.stringify({

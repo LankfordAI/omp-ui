@@ -144,6 +144,8 @@ export interface ViewSlice {
   diffPaneWidth: number;
   /** Split editor pane width preference (issue #1437); persisted beside the other split panes. */
   editorPaneWidth: number;
+  /** Split Canvas width preference; null until the user picks one (issue #1982). */
+  canvasPaneWidth: number | null;
   /** Diff viewer layout preference (issue #933); persisted beside the widths. */
   diffViewLayout: "unified" | "split";
   /** Diff viewer line-wrap preference (#1430). */
@@ -208,6 +210,7 @@ export interface ViewSlice {
   setDevicePaneWidth(width: number): void;
   setDiffPaneWidth(width: number): void;
   setEditorPaneWidth(width: number): void;
+  setCanvasPaneWidth(width: number): void;
   setDiffViewLayout(layout: "unified" | "split"): void;
   setDiffViewWrap(wrap: boolean): void;
   setEditorViewWrap(wrap: boolean): void;
@@ -352,6 +355,7 @@ export async function restoreDesktopView(api: StoreApi<UiStore>): Promise<void> 
       devicePaneWidth: widths.devicePaneWidth,
       diffPaneWidth: widths.diffPaneWidth ?? DIFF_PANE_DEFAULT_WIDTH,
       editorPaneWidth: widths.editorPaneWidth ?? EDITOR_PANE_DEFAULT_WIDTH,
+      canvasPaneWidth: widths.canvasPaneWidth ?? null,
       diffViewLayout: widths.diffViewLayout,
     });
   }
@@ -392,6 +396,7 @@ export function installDesktopViewPersistence(api: StoreApi<UiStore>): void {
       state.devicePaneWidth === previous.devicePaneWidth &&
       state.diffPaneWidth === previous.diffPaneWidth &&
       state.editorPaneWidth === previous.editorPaneWidth &&
+      state.canvasPaneWidth === previous.canvasPaneWidth &&
       state.diffViewLayout === previous.diffViewLayout
     ) {
       return;
@@ -572,6 +577,7 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   devicePaneWidth: DEVICE_PANE_DEFAULT_WIDTH,
   diffPaneWidth: DIFF_PANE_DEFAULT_WIDTH,
   editorPaneWidth: EDITOR_PANE_DEFAULT_WIDTH,
+  canvasPaneWidth: null,
   diffViewLayout: "unified",
   diffViewWrap: false,
   editorViewWrap: false,
@@ -840,6 +846,9 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   },
   setEditorPaneWidth(width) {
     set({ editorPaneWidth: clampPanelWidth("editorPane", width) });
+  },
+  setCanvasPaneWidth(width) {
+    set({ canvasPaneWidth: clampPanelWidth("canvasPane", width) });
   },
   setDiffViewLayout(layout) {
     set({ diffViewLayout: layout });

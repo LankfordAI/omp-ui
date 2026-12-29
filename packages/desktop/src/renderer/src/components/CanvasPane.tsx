@@ -9,13 +9,15 @@ import { backend, displayMessage } from "../backend";
 import { useAndroidBack } from "../lib/android-back";
 import { cn } from "../lib/cn";
 import { nativeShareEligibility } from "../lib/native-share-eligibility";
+import { CANVAS_PANE_MIN_WIDTH, canvasPaneDefaultWidth } from "../lib/panel-layout";
+import { useViewportWidth } from "../lib/responsive";
 import { exportSketch, exportSketchPng, loadSketchBase } from "../lib/sketch-image";
 import { createLiveSender } from "../lib/sketch-live";
 import { useStore } from "../store";
 import type { CanvasRef, PrivateSheet } from "../store/slices/shared-sketches";
 import { CanvasSwitcher, privateSheetDisplayName, sharedSheetDisplayName } from "./CanvasSwitcher";
 import { SketchSurface, type SketchSurfaceHandle } from "./SketchSurface";
-import { Button, Modal, Sheet } from "./ui";
+import { Button, Modal, ResizeHandle, Sheet } from "./ui";
 
 export interface CanvasPaneProps {
   tabId: string;
@@ -23,6 +25,8 @@ export interface CanvasPaneProps {
   placement: "beside" | "narrow" | "focus";
   /** Split width in px when placement === "beside". */
   splitWidth?: number;
+  /** Widest the split may be dragged; absent when the pane has no split. */
+  splitMax?: number;
   /** Composer inset CSS value to reserve below when placement === "narrow". */
   composerInset?: string;
   /** Explicit guest draw gate from GuestShell (default false for guests). */
@@ -36,6 +40,7 @@ export function CanvasPane({
   tabId,
   placement,
   splitWidth,
+  splitMax,
   composerInset = "var(--transcript-bottom-inset, 0px)",
   guestCanDraw = false,
   compact = false,
@@ -58,6 +63,7 @@ export function CanvasPane({
       layout={canvas.layout}
       placement={placement}
       splitWidth={splitWidth}
+      splitMax={splitMax}
       composerInset={composerInset}
       isGuest={isGuest}
       canDraw={isGuest ? guestCanDraw : true}
@@ -74,6 +80,7 @@ interface CanvasPaneBodyProps {
   layout: "beside" | "focus";
   placement: "beside" | "narrow" | "focus";
   splitWidth?: number;
+  splitMax?: number;
   composerInset: string;
   isGuest: boolean;
   canDraw: boolean;
@@ -88,6 +95,7 @@ function CanvasPaneBody({
   layout,
   placement,
   splitWidth,
+  splitMax,
   composerInset,
   isGuest,
   canDraw,
@@ -145,6 +153,15 @@ function CanvasPaneBody({
   const setComposerChatMode = useStore((s) => s.setComposerChatMode);
   const queueComposerAttachment = useStore((s) => s.queueComposerAttachment);
   const queueComposerReplacement = useStore((s) => s.queueComposerReplacement);
+
+  const setCanvasPaneWidth = useStore((s) => s.setCanvasPaneWidth);
+  const viewportWidth = useViewportWidth();
+  const [previewWidth, setPreviewWidth] = useState<number | null>(null);
+  const besideWidth = previewWidth ?? splitWidth;
+  // The handle can unmount mid-drag, as when the window shrinks, and then never commits.
+  useEffect(() => {
+    setPreviewWidth(null);
+  }, [placement, splitWidth]);
 
   const [actual, setActual] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -524,8 +541,8 @@ function CanvasPaneBody({
         : "relative flex h-full shrink-0 flex-col border-l border-line bg-surface";
 
   const containerStyle =
-    placement === "beside" && splitWidth
-      ? { width: `${splitWidth}px` }
+    placement === "beside" && besideWidth
+      ? { width: `${besideWidth}px` }
       : placement === "narrow"
         ? { bottom: composerInset }
         : undefined;
@@ -539,8 +556,24 @@ function CanvasPaneBody({
       style={containerStyle}
       data-canvas-placement={placement}
     >
+      {placement === "beside" && besideWidth !== undefined && splitMax !== undefined && (
+        <ResizeHandle
+          label="Resize canvas"
+          edge="left"
+          value={besideWidth}
+          min={CANVAS_PANE_MIN_WIDTH}
+          max={splitMax}
+          defaultValue={canvasPaneDefaultWidth(viewportWidth)}
+          // A cancelled drag previews its starting width; keep no override then.
+          onPreview={(width) => setPreviewWidth(width === splitWidth ? null : width)}
+          onCommit={(width) => {
+            setCanvasPaneWidth(width);
+            setPreviewWidth(null);
+          }}
+        />
+      )}
       {/* Top bar */}
-      <header className="flex shrink-0 items-center gap-2 border-b border-line bg-sunken px-3 py-1.5 text-xs">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-sunken px-3 py-1.5 text-xs">
         <div className="relative flex min-w-0 items-center gap-1.5">
           <button
             id={headingId}
@@ -595,51 +628,51 @@ function CanvasPaneBody({
           </span>
         )}
 
-        <span className="min-w-0 flex-1" />
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {selected?.kind === "private" && !isGuest && eligibilityKind === "ready" && doc !== null && (
+            <Button size="xs" variant="ghost" onClick={handleOpenShareCopy}>
+              Share a copy…
+            </Button>
+          )}
 
-        {selected?.kind === "private" && !isGuest && eligibilityKind === "ready" && doc !== null && (
-          <Button size="xs" variant="ghost" onClick={handleOpenShareCopy}>
-            Share a copy…
-          </Button>
-        )}
+          {doc !== null && (selected?.kind === "private" || canDraw) && (doc.items.length > 0 || picture !== null) && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={savingImage}
+              onClick={() => void handleSaveImage()}
+              title="Download canvas as PNG"
+            >
+              {savingImage ? "Saving…" : "Save image"}
+            </Button>
+          )}
 
-        {doc !== null && (selected?.kind === "private" || canDraw) && (doc.items.length > 0 || picture !== null) && (
+          {doc !== null && (
+            <Button
+              size="xs"
+              variant="ghost"
+              selected={actual}
+              onClick={() => setActual((v) => !v)}
+              title={actual ? "Fit to pane" : "Actual size (1:1)"}
+            >
+              {actual ? "Actual" : "Fit"}
+            </Button>
+          )}
+
           <Button
             size="xs"
             variant="ghost"
-            disabled={savingImage}
-            onClick={() => void handleSaveImage()}
-            title="Download canvas as PNG"
+            onClick={() => setCanvasFocus(tabId, layout !== "focus")}
+            aria-label={layout === "focus" ? "Return to Beside" : "Focus canvas"}
+            title={layout === "focus" ? "Return to Beside (Esc)" : "Focus canvas"}
           >
-            {savingImage ? "Saving…" : "Save image"}
+            {layout === "focus" ? "Return to Beside" : "Focus canvas"}
           </Button>
-        )}
 
-        {doc !== null && (
-          <Button
-            size="xs"
-            variant="ghost"
-            selected={actual}
-            onClick={() => setActual((v) => !v)}
-            title={actual ? "Fit to pane" : "Actual size (1:1)"}
-          >
-            {actual ? "Actual" : "Fit"}
+          <Button size="xs" variant="ghost" onClick={onHide} aria-label="Close canvas" title="Hide canvas">
+            ✕
           </Button>
-        )}
-
-        <Button
-          size="xs"
-          variant="ghost"
-          onClick={() => setCanvasFocus(tabId, layout !== "focus")}
-          aria-label={layout === "focus" ? "Return to Beside" : "Focus canvas"}
-          title={layout === "focus" ? "Return to Beside (Esc)" : "Focus canvas"}
-        >
-          {layout === "focus" ? "Return to Beside" : "Focus canvas"}
-        </Button>
-
-        <Button size="xs" variant="ghost" onClick={onHide} aria-label="Close canvas" title="Hide canvas">
-          ✕
-        </Button>
+        </div>
       </header>
 
       {/* Share a copy confirmation */}

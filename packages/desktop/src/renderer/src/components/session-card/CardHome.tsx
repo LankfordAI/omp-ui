@@ -7,6 +7,7 @@ import { cn } from "../../lib/cn";
 import { copyFallback } from "../../lib/clipboard";
 import { contextReadout } from "../../lib/context-readout";
 import { formatCompactDuration } from "../../lib/duration";
+import { guestHostLabel } from "../../lib/guest-host";
 import type { SessionCardPage } from "../../lib/panel-layout";
 import { IS_ELECTRON } from "../../lib/platform";
 import { projectKey } from "../../lib/project-key";
@@ -82,6 +83,7 @@ export function CardHome({
     (s) => cwd !== undefined && !chat && s.branches[projectKey(instanceId, cwd)]?.repoRoot != null,
   );
   const isGuest = useStore((s) => s.state?.guestSession != null);
+  const guestHost = useStore((s) => guestHostLabel(s.state, tabId));
   const nativeShareTab = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId) ?? null);
   const nativeShareGuests = useStore((s) => s.nativeSharePresence[tabId]);
   const managedShareStatus = useStore((s) => s.managedShare.status);
@@ -103,7 +105,10 @@ export function CardHome({
     managedShareStatus === "connecting" || managedShareStatus === "interrupted" ? ("copper" as const) : undefined;
   const stats = useHostStats(instanceId, registered ? (cwd ?? null) : null, onScreen && !isGuest);
   const changes = useBranchDiffStat(tabId, onScreen);
-  const machine = instanceId === null ? "This computer" : (nickname ?? instanceId);
+  const machine = guestHost ?? (instanceId === null ? "This computer" : (nickname ?? instanceId));
+  // A guest's project path is blank, so the place stands alone there.
+  const folder = projectCwd?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
+  const place = worktree ? "Worktree" : "Checkout";
 
   const pageRow = (page: SessionCardPage, label: string, hint?: ReactNode, hintTone?: "copper"): ReactNode => (
     <CardRow
@@ -125,15 +130,13 @@ export function CardHome({
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm text-ink">{machine}</span>
             <span className="block truncate text-xs text-ink-dim" title={chat ? undefined : cwd}>
-              {chat
-                ? "Chat"
-                : `${projectCwd?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? ""} · ${worktree ? "worktree" : "checkout"}`}
+              {chat ? "Chat" : folder === "" ? place : `${folder} · ${place.toLowerCase()}`}
             </span>
           </span>
           <CardMenu label="Session card options">
             {(pick) => (
               <>
-                {registered && projectCwd !== undefined && (
+                {!isGuest && registered && projectCwd !== undefined && (
                   <>
                     <MenuItem
                       onSelect={() =>
@@ -170,7 +173,7 @@ export function CardHome({
                     Copy path
                   </MenuItem>
                 )}
-                {!chat && <MenuSeparator />}
+                {!chat && !isGuest && <MenuSeparator />}
                 <MenuItem onSelect={() => pick(onHide)}>Hide session card</MenuItem>
               </>
             )}

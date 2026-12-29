@@ -724,6 +724,22 @@ describe("RpcTab hero slash-command replies", () => {
     expect(document.body.textContent).toContain("Computer use: disabled");
   });
 
+  it("tells a viewer nothing has started, and still greets a participant", () => {
+    const guestSession = {
+      guestId: "g", shareId: "s", tabId: TAB, role: "viewer" as const, displayName: "Alex", hostLabel: "devbox",
+    };
+    seedHero([]);
+    useStore.setState({ state: { ...state, guestSession } });
+    renderTab();
+    expect(document.body.textContent).toContain("Nothing here yet");
+    expect(document.body.textContent).toContain("once it starts on devbox.");
+    expect(document.body.textContent).not.toContain("What's next");
+
+    act(() => useStore.setState({ state: { ...state, guestSession: { ...guestSession, role: "participant" } } }));
+    expect(document.body.textContent).toContain("What's next");
+    expect(document.body.textContent).not.toContain("Nothing here yet");
+  });
+
   // A session whose first input is one of omp's terminal-only /mcp verbs never
   // docks — the refusal lands in the hero footer, which must offer the handoff
   // too or the affordance is unreachable exactly when it is needed.
@@ -774,8 +790,8 @@ describe("RpcTab floating composer (issue #395)", () => {
     vi.spyOn(column, "getBoundingClientRect").mockReturnValue({ bottom: 800 } as DOMRect);
     vi.spyOn(float, "getBoundingClientRect").mockReturnValue({ top: 660 } as DOMRect);
     act(() => fireResize());
-    // The session card sits beside the column and reads the inset too.
-    return { frame: column.parentElement!, float };
+    // The frame holds the column's wrapper and the Canvas, which reads the inset too.
+    return { frame: column.parentElement!.parentElement!, float };
   }
 
   it("floats the composer and reserves its height as the transcript's tail inset", () => {

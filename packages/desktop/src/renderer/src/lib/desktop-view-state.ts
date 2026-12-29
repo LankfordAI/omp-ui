@@ -81,6 +81,8 @@ export interface DesktopViewStateV1 {
    * written before the pane existed; the parser defaults it (#1437).
    */
   editorPaneWidth?: number;
+  /** Split Canvas width in CSS pixels; absent until the user picks one (#1982). */
+  canvasPaneWidth?: number;
   /**
    * Diff viewer layout preference. Absent from snapshots written before the
    * split view existed; the parser defaults it to "unified" (#933) — any
@@ -161,6 +163,10 @@ export function parseDesktopView(raw: string | null): DesktopViewStateV1 | null 
     typeof value.editorPaneWidth === "number" && Number.isFinite(value.editorPaneWidth)
       ? clampPanelWidth("editorPane", value.editorPaneWidth)
       : undefined;
+  const canvasPaneWidth =
+    typeof value.canvasPaneWidth === "number" && Number.isFinite(value.canvasPaneWidth)
+      ? clampPanelWidth("canvasPane", value.canvasPaneWidth)
+      : undefined;
   const diffViewLayout = value.diffViewLayout === "split" ? "split" : "unified";
 
   return {
@@ -175,6 +181,7 @@ export function parseDesktopView(raw: string | null): DesktopViewStateV1 | null 
     devicePaneWidth,
     ...(diffPaneWidth !== undefined ? { diffPaneWidth } : {}),
     ...(editorPaneWidth !== undefined ? { editorPaneWidth } : {}),
+    ...(canvasPaneWidth !== undefined ? { canvasPaneWidth } : {}),
     diffViewLayout,
   };
 }
@@ -255,6 +262,8 @@ export interface ProjectedView {
    * written before the pane existed; the parser defaults it (#1437).
    */
   editorPaneWidth?: number;
+  /** Split Canvas width in CSS pixels; null until the user picks one (#1982). */
+  canvasPaneWidth?: number | null;
   diffViewLayout: "unified" | "split";
 }
 
@@ -290,6 +299,9 @@ export function projectDesktopView(
       : {}),
     ...(view.editorPaneWidth !== undefined && view.editorPaneWidth !== EDITOR_PANE_DEFAULT_WIDTH
       ? { editorPaneWidth: clampPanelWidth("editorPane", view.editorPaneWidth) }
+      : {}),
+    ...(view.canvasPaneWidth != null
+      ? { canvasPaneWidth: clampPanelWidth("canvasPane", view.canvasPaneWidth) }
       : {}),
     diffViewLayout: view.diffViewLayout,
   };
