@@ -560,6 +560,21 @@ export const Composer = memo(function Composer({
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   /** True while the first send is converting the session to a worktree. */
   const [converting, setConverting] = useState(false);
+  /** Synchronous lock across the async first-send workspace decision (#1947). */
+  const firstSendWorkspaceInFlight = useRef(false);
+  /** Tracks draft mutations and unmount during an async first-send conversion (#1947). */
+  const draftRevision = useRef(0);
+  const composerMounted = useRef(true);
+  useLayoutEffect(() => {
+    draftRevision.current += 1;
+  }, [tabId, text, images, documents, annotations, references, artifactReferences, artifactRefreshes]);
+  useLayoutEffect(() => {
+    composerMounted.current = true;
+    return () => {
+      composerMounted.current = false;
+      draftRevision.current += 1;
+    };
+  }, []);
   /** The machine chip's target name while the session moves there (#936). */
   const [moving, setMoving] = useState<string | null>(null);
   const branchInfo = useStore((s) =>
@@ -1053,7 +1068,10 @@ export const Composer = memo(function Composer({
    * chip's popover can close.
    */
   const runWorktreeConversion = useCallback(
-    async (selection: Extract<WorkspaceSelection, { mode: "worktree" }>): Promise<boolean> => {
+    async (
+      selection: Extract<WorkspaceSelection, { mode: "worktree" }>,
+      waitForPromptReady = false,
+    ): Promise<boolean> => {
       if (converting) return false;
       setConverting(true);
       setWorkspaceError(null);
@@ -1062,13 +1080,14 @@ export const Composer = memo(function Composer({
           branch: selection.branch,
           baseRef: selection.baseRef,
           baseBranch: selection.baseBranch,
+          ...(waitForPromptReady ? { waitForPromptReady: true as const } : {}),
         });
       } catch (err) {
         setWorkspaceError(err instanceof Error ? err.message : String(err));
-        setConverting(false);
         return false;
+      } finally {
+        setConverting(false);
       }
-      setConverting(false);
       // The record's new worktree hides the chip via its selector; reset the
       // selection anyway so a stale "worktree" can never gate a send.
       setWorkspace({ mode: "checkout" });
@@ -1079,7 +1098,9 @@ export const Composer = memo(function Composer({
 
   /** The branch chip's create-now action: the same conversion, no prompt. */
   const createWorktreeNow = useCallback((): Promise<boolean> => {
-    if (workspace.mode !== "worktree") return Promise.resolve(false);
+    if (workspace.mode !== "worktree" || firstSendWorkspaceInFlight.current) {
+      return Promise.resolve(false);
+    }
     return runWorktreeConversion(workspace);
   }, [workspace, runWorktreeConversion]);
 
@@ -1340,45 +1361,68 @@ export const Composer = memo(function Composer({
       // Plan mode first prompts stay on the shared checkout unless the user
       // manually selected a worktree (workspaceTouched).
       if (!message.startsWith("/") && unprompted && !hasWorktree && !chat) {
-        if (workspace.mode === "worktree") {
-          if (!(await runWorktreeConversion(workspace))) return;
-        } else if (!planOn && workspacePolicy === "auto" && isGitRepo && !workspaceTouched) {
-          // Host-serialized checkout reservation prevents two blank Build tabs
-          // opened side-by-side from racing onto the shared checkout.
-          let occupied: boolean;
-          try {
-            if (typeof backend.reserveCheckout === "function") {
-              const res = await backend.reserveCheckout(tabId);
-              occupied = res.status === "occupied";
-            } else {
+        if (firstSendWorkspaceInFlight.current) return;
+        const submitRevision = draftRevision.current;
+        firstSendWorkspaceInFlight.current = true;
+        try {
+          if (workspace.mode === "worktree") {
+            if (!(await runWorktreeConversion(workspace, !atReset))) return;
+            if (!composerMounted.current || draftRevision.current !== submitRevision) {
+              if (composerMounted.current) {
+                setWorkspaceError(
+                  "The draft changed while the worktree started. Review it and send again.",
+                );
+              }
+              return;
+            }
+          } else if (!planOn && workspacePolicy === "auto" && isGitRepo && !workspaceTouched) {
+            // Host-serialized checkout reservation prevents two blank Build tabs
+            // opened side-by-side from racing onto the shared checkout.
+            let occupied: boolean;
+            try {
+              if (typeof backend.reserveCheckout === "function") {
+                const res = await backend.reserveCheckout(tabId);
+                occupied = res.status === "occupied";
+              } else {
+                occupied = checkoutOccupant(useStore.getState(), cwd, tabId, instanceId) !== null;
+              }
+            } catch {
+              // Older remote hosts may lack `session:reserve-checkout`; degrade
+              // to renderer-side occupancy check rather than blocking the prompt.
               occupied = checkoutOccupant(useStore.getState(), cwd, tabId, instanceId) !== null;
             }
-          } catch {
-            // Older remote hosts may lack `session:reserve-checkout`; degrade
-            // to renderer-side occupancy check rather than blocking the prompt.
-            occupied = checkoutOccupant(useStore.getState(), cwd, tabId, instanceId) !== null;
+            if (occupied) {
+              const defaultUsable =
+                branchInfo !== undefined &&
+                branchInfo.defaultBranch !== null &&
+                branchInfo.branches.includes(branchInfo.defaultBranch);
+              const baseRef =
+                branchInfo === undefined
+                  ? null
+                  : defaultUsable
+                    ? branchInfo.defaultBranch
+                    : branchInfo.current;
+              const prefix = worktreeBranchPrefix(projectCwd ?? cwd ?? "");
+              const autoSel: Extract<WorkspaceSelection, { mode: "worktree" }> = {
+                mode: "worktree",
+                branch: mintBranchName(prefix, baseRef ?? undefined),
+                baseRef,
+                baseBranch: null,
+                baseTouched: false,
+              };
+              if (!(await runWorktreeConversion(autoSel, !atReset))) return;
+              if (!composerMounted.current || draftRevision.current !== submitRevision) {
+                if (composerMounted.current) {
+                  setWorkspaceError(
+                    "The draft changed while the worktree started. Review it and send again.",
+                  );
+                }
+                return;
+              }
+            }
           }
-          if (occupied) {
-            const defaultUsable =
-              branchInfo !== undefined &&
-              branchInfo.defaultBranch !== null &&
-              branchInfo.branches.includes(branchInfo.defaultBranch);
-            const baseRef =
-              branchInfo === undefined
-                ? null
-                : defaultUsable
-                  ? branchInfo.defaultBranch
-                  : branchInfo.current;
-            const prefix = worktreeBranchPrefix(projectCwd ?? cwd ?? "");
-            const autoSel: Extract<WorkspaceSelection, { mode: "worktree" }> = {
-              mode: "worktree",
-              branch: mintBranchName(prefix, baseRef ?? undefined),
-              baseRef,
-              baseBranch: null,
-              baseTouched: false,
-            };
-            if (!(await runWorktreeConversion(autoSel))) return;
-          }
+        } finally {
+          firstSendWorkspaceInFlight.current = false;
         }
       }
       if (!message.startsWith("/")) onPrompt?.();

@@ -903,7 +903,7 @@ export function createRpcCommandSlice(
       if (opts?.fromReady) get().invalidateReview(tabId);
       // Ready can beat the spawn IPC response. The renderer-only owner must
       // exist synchronously before any command can produce another frame.
-      m.createTabRuntime(tabId);
+      const bootRuntime = m.createTabRuntime(tabId);
       m.patchRuntime(tabId, { pendingNotices });
       if (supportsBashExcludeFromContext !== undefined)
         m.patchRuntime(tabId, { supportsBashExcludeFromContext });
@@ -1087,6 +1087,9 @@ export function createRpcCommandSlice(
         // "running" here came from the snapshot above or a live agent_start
         // that landed mid-boot; the stamp must not erase either. The tab was
         // reset to "starting" at boot entry, so nothing stale can be carried in.
+        if (opts?.fromReady === true) {
+          bootRuntime.readyFrameBooted = true;
+        }
         m.patchRpc(tabId, {
           status: get().rpc[tabId]?.status === "running" ? "running" : "ready",
         });
