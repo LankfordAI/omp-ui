@@ -158,6 +158,10 @@ function CanvasPaneBody({
   const viewportWidth = useViewportWidth();
   const [previewWidth, setPreviewWidth] = useState<number | null>(null);
   const besideWidth = previewWidth ?? splitWidth;
+  // The handle can unmount mid-drag, as when the window shrinks, and then never commits.
+  useEffect(() => {
+    setPreviewWidth(null);
+  }, [placement, splitWidth]);
 
   const [actual, setActual] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);

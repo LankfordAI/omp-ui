@@ -128,6 +128,24 @@ describe("CanvasLauncher & CanvasPane", () => {
     }
   });
 
+  it("forgets a drag whose handle unmounted before it ended", () => {
+    h.useStore.setState({ canvasByTab: { [TAB]: { selected: null, layout: "beside" } } });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const beside = <CanvasPane tabId={TAB} placement="beside" splitWidth={680} splitMax={1200} />;
+    mount(host, beside);
+    const handle = () => host.querySelector<HTMLElement>('[aria-label="Resize canvas"]')!;
+    handle().setPointerCapture = () => {};
+    act(() => void handle().dispatchEvent(new MouseEvent("pointerdown", { clientX: 500, bubbles: true })));
+    act(() => void handle().dispatchEvent(new MouseEvent("pointermove", { clientX: 400, bubbles: true })));
+    expect(handle().getAttribute("aria-valuenow")).toBe("780");
+
+    act(() => root!.render(<CanvasPane tabId={TAB} placement="narrow" />));
+    act(() => root!.render(beside));
+    expect(handle().getAttribute("aria-valuenow")).toBe("680");
+    expect(h.useStore.getState().canvasPaneWidth).toBeNull();
+  });
+
   it("shows guest empty state when no shared canvas exists", () => {
     h.useStore.setState({
       state: { ...(h.useStore.getState().state ?? {}), guestSession: { role: "viewer" } } as never,
