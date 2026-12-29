@@ -46,7 +46,7 @@ export function ApprovalModeControl({
         mode: rec?.approvalMode ?? null,
         isRoutine: rec?.routine != null,
         isPty: rec?.mode === "pty",
-        projectCwd: rec?.projectCwd ?? null,
+        projectCwd: rec?.untrusted === true ? null : (rec?.projectCwd ?? null),
         instanceId: owner?.instanceId ?? null,
       };
     }),
@@ -66,6 +66,7 @@ export function ApprovalModeControl({
   if (layout === "sheet") {
     return (
       <ApprovalSheet
+        tabId={tabId}
         mode={mode}
         isPty={isPty}
         projectCwd={projectCwd}
@@ -90,6 +91,7 @@ export function ApprovalModeControl({
 }
 
 function ApprovalSheet({
+  tabId,
   mode,
   isPty,
   projectCwd,
@@ -98,6 +100,7 @@ function ApprovalSheet({
   className,
   onPick,
 }: {
+  tabId: string;
   mode: ApprovalMode | null;
   isPty: boolean;
   projectCwd: string | null;
@@ -106,6 +109,14 @@ function ApprovalSheet({
   className?: string;
   onPick: (next: ApprovalMode | null) => void;
 }) {
+  const liveApprovalMode = useStore((s) => s.rpc[tabId]?.liveApprovalMode ?? null);
+  const refreshApprovalMode = useStore((s) => s.refreshApprovalMode);
+  useEffect(() => {
+    if (!isPty && mode === null) {
+      void refreshApprovalMode(tabId);
+    }
+  }, [isPty, mode, tabId, refreshApprovalMode]);
+
   // Read on open, never while closed: what omp's own config resolves to when
   // this session inherits (the snapshot's `value` is already layer-resolved).
   // A remote session's global layer cannot be read from here, so it shows no
@@ -128,13 +139,15 @@ function ApprovalSheet({
     };
   }, [mode, projectCwd, instanceId]);
 
+  const resolvedMode = liveApprovalMode ?? effective;
+
   return (
     <div className={cn("mt-2", className)} data-approval-mode-sheet>
       <div className="flex items-center justify-between gap-2">
         <Label>approval mode</Label>
-        {mode === null && effective !== null && (
+        {mode === null && resolvedMode !== null && (
           <span className="font-mono text-xs text-ink-faint">
-            {`omp resolves: ${effective}`}
+            {`omp resolves: ${resolvedMode}`}
           </span>
         )}
       </div>

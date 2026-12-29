@@ -27,6 +27,7 @@ interface PublishedBreakdown {
   contextWindow?: number;
   thresholdTokens?: number;
   snapcompactSavedTokens?: number;
+  archiveFrames?: number;
   occupancySource?: "server" | "estimate";
   serverMeasuredTokens?: number;
   fetchedAtMs?: number;
@@ -459,7 +460,7 @@ describe("server-measured occupancy source (issue #1900)", () => {
     }
     loaded.exports.default!(new Api(handlers));
     expect(handlers.has("turn_end")).toBe(true);
-    expect(handlers.has("session_after_compact")).toBe(true);
+    expect(handlers.has("session_compact")).toBe(true);
   });
 
   it("uses the baked host version when the extension context has no ompVersion", async () => {
@@ -493,7 +494,34 @@ describe("server-measured occupancy source (issue #1900)", () => {
       { rejectEvents: ["session_start", "session_switch", "session_branch"] },
     );
     await h.arm();
-    await h.fireEvent("session_after_compact", { ompVersion: "19.8.11" });
+    await h.fireEvent("session_compact", { ompVersion: "19.8.11" });
     expect(h.latest().available).toBe(true);
+  });
+
+  it("publishes archiveFrames from the newest assistant reply and clears them after compaction", async () => {
+    let branch: unknown[] = [
+      { type: "message", message: { role: "assistant", contextSnapshot: { archiveFrames: 4 } } },
+    ];
+    const h = executableExtension({
+      getContextBreakdown: async () => BREAKDOWN,
+      model: MODEL,
+      ompVersion: "19.8.16",
+      sessionManager: { getBranch: () => branch },
+    });
+    await h.arm();
+    expect(h.latest().archiveFrames).toBe(4);
+
+    branch = [
+      { type: "message", message: { role: "assistant", contextSnapshot: { archiveFrames: 4 } } },
+      { type: "compaction" },
+    ];
+    await h.arm();
+    expect(h.latest().archiveFrames).toBeUndefined();
+
+    branch = [
+      { type: "message", message: { role: "assistant" } },
+    ];
+    await h.arm();
+    expect(h.latest().archiveFrames).toBeUndefined();
   });
 });

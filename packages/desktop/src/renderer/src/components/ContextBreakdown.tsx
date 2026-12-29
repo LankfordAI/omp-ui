@@ -76,6 +76,15 @@ export function ContextBreakdownCluster({
           <span className="text-signal">−{compactNum(breakdown.snapcompactSavedTokens)}</span>
         </div>
       )}
+      {breakdown.archiveFrames !== undefined && breakdown.archiveFrames > 0 && (
+        <div
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2"
+          title="Snapcompact archive images included in the request behind the last reply."
+        >
+          <span className="min-w-0 truncate text-ink-faint">Archive frames in last reply</span>
+          <span className="text-ink-mid">{exactNum(breakdown.archiveFrames)}</span>
+        </div>
+      )}
       {breakdown.occupancySource === "server" && breakdown.serverMeasuredTokens !== undefined && (
         <div
           className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 border-t border-line pt-1"

@@ -6066,7 +6066,7 @@ export class MainBackend {
   private liveRoutineCapabilities(projectCwd: string, expectedMcpDisabledKey?: string): CapabilitySnapshot | null {
     let best: CapabilitySnapshot | null = null;
     for (const s of this.registry.sessions) {
-      if (s.projectCwd !== projectCwd || s.chat) continue;
+      if (s.projectCwd !== projectCwd || s.chat || s.untrusted === true) continue;
       if (
         expectedMcpDisabledKey !== undefined &&
         this.sessions.sessionMcpDisabledKey(s.tabId) !== expectedMcpDisabledKey
@@ -6536,6 +6536,13 @@ export class MainBackend {
     planContext: string,
   ): Promise<string | null> {
     if (!this.ompPath) return null;
+    if (
+      this.registry.sessions.some(
+        (s) => s.projectCwd === projectCwd && s.settledAtMs === null && s.untrusted === true,
+      )
+    ) {
+      return null;
+    }
     const role = readOmpModelRole(projectCwd, TITLE_MODEL_ROLES);
     try {
       return await generateBranchNameWithOmp({

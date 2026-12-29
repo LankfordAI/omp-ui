@@ -201,6 +201,17 @@ describe("splitReadResult", () => {
   it("header-only input produces no rows", () => {
     expect(splitReadResult("[f.txt]")).toEqual({ header: "[f.txt]", rows: [] });
   });
+
+  it("leaves :transcript timestamp lines as plain text (#1927)", () => {
+    const parts = splitReadResult("[00:12.3] hello world\n[00:15.0] second line");
+    expect(parts).toEqual({
+      header: null,
+      rows: [
+        { num: null, text: "[00:12.3] hello world" },
+        { num: null, text: "[00:15.0] second line" },
+      ],
+    });
+  });
 });
 
 describe("ToolCard read-result slab", () => {

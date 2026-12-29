@@ -15,6 +15,7 @@ export {
   IconInstance,
   IconGrip,
   IconLock,
+  IconShield,
   IconMic,
   IconModel,
   IconOpenIn,

@@ -65,6 +65,21 @@ describe("PROVIDER_KEY_SPECS", () => {
     expect(stripped).toEqual({ KEEP_ME: "e" });
   });
 
+  it("catalogues the omp v19.8.16 StepFun China and Step Plan providers for env hygiene", () => {
+    expect(providerSpecById("stepfun")?.env).toBe("STEPFUN_API_KEY");
+    expect(providerSpecById("stepfun-cn")?.env).toBe("STEPFUN_CN_API_KEY");
+    expect(providerSpecById("stepfun-plan")?.env).toBe("STEPFUN_PLAN_API_KEY");
+    expect(providerSpecById("stepfun-plan-cn")?.env).toBe("STEPFUN_PLAN_CN_API_KEY");
+    const stripped = withoutProviderKeys({
+      STEPFUN_API_KEY: "a",
+      STEPFUN_CN_API_KEY: "b",
+      STEPFUN_PLAN_API_KEY: "c",
+      STEPFUN_PLAN_CN_API_KEY: "d",
+      KEEP_ME: "e",
+    });
+    expect(stripped).toEqual({ KEEP_ME: "e" });
+  });
+
   it("catalogues the omp v19.5.1 CoralBricks subscription credential", () => {
     expect(providerSpecById("coralbricks-subscription")).toEqual({
       id: "coralbricks-subscription",

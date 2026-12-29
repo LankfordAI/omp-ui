@@ -543,6 +543,21 @@ export function NewSessionDialog() {
   const remoteSurface = useRemoteSurface();
   const swarmEligible = face === "here" && !isEphemeral && hostSwarmEnabled && !planMode && !remoteSurface;
   const effectiveSwarm = swarmEligible && runAsSwarm;
+  const untrustedScopeKey = `${instanceId ?? "local"}:${projectCwd ?? ""}`;
+  const defaultUntrusted = useMemo(() => {
+    if (!projectCwd) return false;
+    const hostProjects =
+      instanceId === null
+        ? (state?.projects ?? [])
+        : (hostInstance?.projects ?? []);
+    const hostSessions = hostProjects.find((p) => p.project.path === projectCwd)?.sessions ?? [];
+    return hostSessions.some(
+      (s) => s.settledAtMs === null && s.untrusted === true,
+    );
+  }, [instanceId, projectCwd, state?.projects, hostInstance?.projects]);
+  const [untrustedChoice, setUntrustedChoice] = useState<{ key: string; value: boolean } | null>(null);
+  const effectiveUntrusted =
+    untrustedChoice?.key === untrustedScopeKey ? untrustedChoice.value : defaultUntrusted;
   useEffect(() => {
     if (!hostSwarmEnabled || planMode || isEphemeral) setRunAsSwarm(false);
   }, [hostSwarmEnabled, planMode, isEphemeral]);
@@ -641,6 +656,7 @@ export function NewSessionDialog() {
         planMode: effectiveSwarm ? false : planMode,
         worktree,
         background,
+        ...(effectiveUntrusted ? { untrusted: true } : {}),
         ...(isEphemeral
           ? {
               ephemeral: true,
@@ -934,6 +950,24 @@ export function NewSessionDialog() {
                     </div>
                   )}
                 </>
+              )}
+              {face === "here" && (
+                <div className="rounded-md border border-line-soft bg-void/40 px-3 py-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-medium text-ink">Untrusted project</span>
+                      <span className="mt-0.5 block text-xs leading-snug text-ink-faint">
+                        omp ignores this project&apos;s config, instructions, and extensions, and turns off language servers. The agent can still read, edit, and run files here.
+                      </span>
+                    </div>
+                    <Switch
+                      on={effectiveUntrusted}
+                      disabled={busy}
+                      onChange={(next) => setUntrustedChoice({ key: untrustedScopeKey, value: next })}
+                      label="Untrusted project"
+                    />
+                  </div>
+                </div>
               )}
               {swarmEligible && (
                 <div className="space-y-2.5 rounded-md border border-line-soft bg-void/40 px-3 py-2.5">

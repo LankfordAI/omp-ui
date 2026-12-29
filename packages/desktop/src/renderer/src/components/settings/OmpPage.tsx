@@ -191,6 +191,12 @@ export const ROW_HINTS: Partial<Record<string, string>> = {
   // omp 19.8.11 (issue #1891)
   "btw.inject":
     "When on (default), /btw answers can include an actionable steer you can send with Send as steer or Alt+I — a steer while the main session runs, else a new turn. RPC btw follows this setting when inject is omitted. Changes apply to sessions started afterwards.",
+  // omp 19.8.15 (issue #1928)
+  "btw.ternActions":
+    "On by default. In Tern, /btw and aside answers can open new blocks, tabs, sessions, and files when you ask. They never run a command in them, or type into, move, or close blocks. Has no effect outside Tern.",
+  // omp 19.8.16 (issue #1970)
+  "compaction.snapcompactReminder":
+    "Off by default. After each SnapCompact, reminds the model that it can grep and read earlier tool calls and output at history://current/archive.",
   // omp 19.8.10 (issue #1882)
   "providers.fireworksTier":
     "Serving lane for Fireworks and Fireworks Nexus requests: standard (default) or priority (higher reliability at peak traffic, higher price). Models without a Priority lane ignore this. Changes apply to sessions started afterwards.",

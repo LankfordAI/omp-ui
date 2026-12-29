@@ -19,6 +19,7 @@ import { SESSION_SPEND_COMMAND } from "@omp-ui/core/session-spend";
 import { SIDE_COMMANDS_COMMAND } from "@omp-ui/core/side-commands";
 import { COMPOSER_PREDICTIONS_COMMAND } from "@omp-ui/core/composer-predictions";
 import { STEP_SUMMARIES_COMMAND } from "@omp-ui/core/step-summaries";
+import { APPROVAL_BRIDGE_COMMAND } from "@omp-ui/core/approval-bridge";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { isOutsideSenderKind } from "@omp-ui/core/fleet";
 import { parseSwarmSteerInput } from "@omp-ui/core/swarm";
@@ -60,6 +61,7 @@ import {
 } from "@omp-ui/core/native-share";
 import { queueChipCount, queueChipView } from "../lib/queue-chip";
 import type { PromptRoute, SlashCommandInfo } from "../lib/rpc-types";
+import { modelTakesVideo } from "../lib/model-video";
 import { slashCompletion } from "../lib/slash-completion";
 import {
   checkoutOccupant,
@@ -324,6 +326,7 @@ export const Composer = memo(function Composer({
           c.name !== SIDE_COMMANDS_COMMAND &&
           c.name !== COMPOSER_PREDICTIONS_COMMAND &&
           c.name !== STEP_SUMMARIES_COMMAND &&
+          c.name !== APPROVAL_BRIDGE_COMMAND &&
           !owned.has(c.name),
       ),
     ];
@@ -391,8 +394,9 @@ export const Composer = memo(function Composer({
   const supportsAsideInject = useStore((s) =>
     supportsNativeBtwInject(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
   );
+  const recordUntrusted = useStore((s) => findOwner(s.state, tabId)?.record.untrusted === true);
   const ensureSteeringTargetSetting = useStore((s) => s.ensureSteeringTargetSetting);
-  const steeringTargetKey = projectCwd ?? "";
+  const steeringTargetKey = recordUntrusted ? "" : (projectCwd ?? "");
   const steeringTarget = useStore((s) => s.steeringTargetSettings[steeringTargetKey] ?? "steer");
   const askSideQuestion = useStore((s) => s.askSideQuestion);
   useEffect(() => {
@@ -817,6 +821,11 @@ export const Composer = memo(function Composer({
   const hasLoadedModel = useStore((s) => (s.rpc[tabId]?.model ?? null) !== null);
   const audioInput = useStore((s) => s.rpc[tabId]?.model?.input?.includes("audio") ?? false);
   const hasAudioDocument = documents.some((d) => d.mimeType.toLowerCase().startsWith("audio/"));
+  const videoInput = useStore((s) => {
+    const model = s.rpc[tabId]?.model;
+    return model != null ? modelTakesVideo(model) : false;
+  });
+  const hasVideoDocument = documents.some((d) => d.mimeType.toLowerCase().startsWith("video/"));
 
   /**
    * omp's magic keywords ("orchestrate" and friends) each append a hidden
@@ -1717,6 +1726,7 @@ export const Composer = memo(function Composer({
         worktree,
         background: true,
         private: recordPrivate,
+        ...(recordUntrusted ? { untrusted: true } : {}),
       });
     } catch (err) {
       // A worktree spawn throws git's stderr: the composer's inline strip owns it.
@@ -2578,6 +2588,18 @@ export const Composer = memo(function Composer({
                   title="The selected model does not accept audio input — omp will pass metadata only"
                 >
                   Model has no audio
+                </Chip>
+              )}
+              {hasVideoDocument && hasLoadedModel && !videoInput && (
+                <Chip
+                  tone="copper"
+                  title={
+                    vision
+                      ? "The selected model does not accept video. omp will send a preview grid of frames, without sound."
+                      : "The selected model does not accept video or images. omp will pass metadata only."
+                  }
+                >
+                  Model has no video
                 </Chip>
               )}
             </div>

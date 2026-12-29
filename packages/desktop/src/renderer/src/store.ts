@@ -154,6 +154,7 @@ export {
   effectiveWorkspacePolicy,
   sessionProjectFace,
   sessionCwd,
+  sessionConfigCwd,
   viewedClientId,
   worktreeSharers,
 } from "./store/slices/view";

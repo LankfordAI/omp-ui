@@ -107,7 +107,11 @@ export const PROVIDER_KEY_SPECS: readonly ProviderKeySpec[] = [
   { id: "cline", label: "ClinePass", group: "models", env: "CLINE_API_KEY" },
   { id: "command-code", label: "Command Code", group: "models", env: "COMMAND_CODE_API_KEY" },
   { id: "charm-hyper", label: "Charm Hyper", group: "models", env: "CHARM_HYPER_API_KEY" },
-  { id: "stepfun", label: "StepFun", group: "models", env: "STEPFUN_API_KEY" },
+  { id: "stepfun", label: "StepFun", group: "models", env: "STEPFUN_API_KEY", hint: "platform.stepfun.ai" },
+  // omp 19.8.16: China and Step Plan are separate providers with their own keys (#1969).
+  { id: "stepfun-cn", label: "StepFun (China)", group: "models", env: "STEPFUN_CN_API_KEY", hint: "platform.stepfun.com" },
+  { id: "stepfun-plan", label: "StepFun Step Plan", group: "models", env: "STEPFUN_PLAN_API_KEY", hint: "platform.stepfun.ai" },
+  { id: "stepfun-plan-cn", label: "StepFun Step Plan (China)", group: "models", env: "STEPFUN_PLAN_CN_API_KEY", hint: "platform.stepfun.com" },
   { id: "helmcode", label: "Helmcode (EU)", group: "models", env: "HELMCODE_API_KEY" },
   {
     id: "singularityapi-dev",

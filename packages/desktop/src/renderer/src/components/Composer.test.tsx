@@ -2745,6 +2745,90 @@ describe("Composer shell dispatch (issue #678)", () => {
     );
     expect(document.body.textContent).not.toContain("Model has no audio");
   });
+
+  it("shows Model has no video chip for video attachments when model does not take video (#1927)", async () => {
+    seed("ready");
+    useStore.setState((s) => ({
+      rpc: {
+        ...s.rpc,
+        [TAB]: {
+          ...s.rpc[TAB]!,
+          model: { id: "claude-sonnet", name: "Claude Sonnet", provider: "anthropic", input: ["text", "image"] },
+        },
+      },
+    }));
+    renderComposer();
+    act(() =>
+      useStore.getState().queueComposerDocument(
+        TAB,
+        { type: "document", name: "clip.mp4", mimeType: "video/mp4", data: "AAAA" },
+        "",
+      ),
+    );
+    expect(document.body.textContent).toContain("clip.mp4");
+    expect(document.body.textContent).toContain("Model has no video");
+
+    // Gemini video model: chip hidden
+    act(() =>
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            model: {
+              id: "gemini-2.5-pro",
+              name: "Gemini 2.5 Pro",
+              provider: "google",
+              api: "google-generative-ai",
+              input: ["text", "image", "video"],
+            },
+          },
+        },
+      })),
+    );
+    expect(document.body.textContent).not.toContain("Model has no video");
+
+    // Video model on unsupported API: chip shown
+    act(() =>
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            model: {
+              id: "custom-video",
+              name: "Custom Video",
+              provider: "custom",
+              api: "anthropic-messages",
+              input: ["text", "video"],
+            },
+          },
+        },
+      })),
+    );
+    expect(document.body.textContent).toContain("Model has no video");
+
+    // supportsVideoRead model: chip hidden
+    act(() =>
+      useStore.setState((s) => ({
+        rpc: {
+          ...s.rpc,
+          [TAB]: {
+            ...s.rpc[TAB]!,
+            model: {
+              id: "step-5",
+              name: "Step 5",
+              provider: "stepfun",
+              api: "anthropic-messages",
+              input: ["text"],
+              supportsVideoRead: true,
+            },
+          },
+        },
+      })),
+    );
+    expect(document.body.textContent).not.toContain("Model has no video");
+  });
 });
 
 describe("Composer onPrompt", () => {

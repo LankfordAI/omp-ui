@@ -1366,6 +1366,7 @@ function parseRegistryData(raw: unknown): RegistryData | null {
         // above drops records whose present value is not a boolean.
         autoTitled: s.autoTitled === true,
         private: s.private === true,
+        untrusted: s.untrusted !== undefined && s.untrusted !== false,
         chat: s.chat === true,
         snoozed,
         // A deadline without the flag is meaningless: only a snoozed record keeps it.

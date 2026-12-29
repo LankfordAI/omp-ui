@@ -221,6 +221,7 @@ const NEW_KEYS = [
   "experiment",
   "planMode",
   "private",
+  "untrusted",
   "capabilityOverrides",
   "fleet",
   "swarm",
@@ -415,6 +416,7 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
   const advisorModel = optionalNullableString(value, "advisorModel");
   const planMode = optionalBoolean(value, "planMode");
   const priv = optionalBoolean(value, "private");
+  const untrusted = optionalBoolean(value, "untrusted");
   if (mode === "pty" && planMode !== undefined) {
     throw new Error("spawn request.planMode is not valid for pty mode");
   }
@@ -553,6 +555,7 @@ export function parseSpawnRequest(raw: unknown): SpawnRequest {
     ...(source === undefined ? {} : { planImplementationSource: source }),
     ...(experiment === undefined ? {} : { experiment }),
     ...(priv === undefined ? {} : { private: priv }),
+    ...(untrusted === true ? { untrusted: true } : {}),
     ...(capabilityOverrides === undefined ? {} : { capabilityOverrides }),
   };
   return mode === "pty"
@@ -588,6 +591,7 @@ export interface FleetInteractiveSpawnRequest {
   mode?: SessionMode;
   planMode?: boolean;
   private?: boolean;
+  untrusted?: boolean;
   advisor?: boolean;
   advisorModel?: string | null;
   cols: number;
@@ -618,6 +622,7 @@ const FLEET_INTERACTIVE_SPAWN_KEYS = [
   "mode",
   "planMode",
   "private",
+  "untrusted",
   "advisor",
   "advisorModel",
   "cols",
@@ -661,6 +666,7 @@ export function parseFleetInteractiveSpawnRequest(raw: unknown): FleetInteractiv
     throw new Error(`${label}.planMode is not valid for pty mode`);
   }
   const priv = optionalBoolean(value, "private");
+  const untrusted = optionalBoolean(value, "untrusted");
   const advisor = optionalBoolean(value, "advisor");
   const advisorModel = optionalNullableString(value, "advisorModel");
   const cols = finiteNumber(value, "cols");
@@ -700,6 +706,7 @@ export function parseFleetInteractiveSpawnRequest(raw: unknown): FleetInteractiv
     ...(mode === undefined ? {} : { mode }),
     ...(planMode === undefined ? {} : { planMode }),
     ...(priv === undefined ? {} : { private: priv }),
+    ...(untrusted === true ? { untrusted: true } : {}),
     ...(advisor === undefined ? {} : { advisor }),
     ...(advisorModel === undefined ? {} : { advisorModel }),
     ...(worktree === undefined ? {} : { worktree }),

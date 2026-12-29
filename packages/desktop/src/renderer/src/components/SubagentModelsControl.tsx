@@ -88,16 +88,19 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
   // Layer reads run on open, never while the popover is closed. A remote
   // session's project layer rides the proxy; its global layer is refused
   // there, so only the local case reads the settings snapshot.
+  const untrusted = record?.untrusted === true;
   useEffect(() => {
     if (!open || cwd === undefined) return;
     let stale = false;
     const settingsRead =
       instanceId === null
-        ? backendFor(null).readOmpSettings(cwd).then((snap) => snap, () => null)
+        ? backendFor(null).readOmpSettings(untrusted ? null : cwd).then((snap) => snap, () => null)
         : Promise.resolve(null);
-    const projectRead = backendFor(instanceId)
-      .getProjectSubagentModels(cwd)
-      .then((result) => result, () => null);
+    const projectRead = untrusted
+      ? Promise.resolve(null)
+      : backendFor(instanceId)
+          .getProjectSubagentModels(cwd)
+          .then((result) => result, () => null);
     void Promise.all([settingsRead, projectRead]).then(([snap, project]) => {
       if (stale) return;
       const entry = snap?.entries.find((e) => e.key === OMP_SUBAGENT_MODELS_KEY);
@@ -110,7 +113,7 @@ export function SubagentModelsControl({ tabId }: { tabId: string }) {
     return () => {
       stale = true;
     };
-  }, [open, cwd, instanceId]);
+  }, [open, cwd, instanceId, untrusted]);
 
   // Anchored before paint: below the trigger, right-aligned to it, clamped
   // inside the visual viewport. Re-anchored on resize and on any scroll

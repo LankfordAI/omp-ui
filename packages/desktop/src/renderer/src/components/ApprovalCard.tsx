@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { APPROVAL_BRIDGE_COMMAND, DENIAL_REASON_MAX } from "@omp-ui/core/approval-bridge";
 import { useShallow } from "zustand/react/shallow";
 import type { ApprovalDetailLine, ApprovalPrompt } from "@omp-ui/core/approval";
 import { approvalAnchorToolCallId, classifyApprovalDetails } from "@omp-ui/core/approval";
@@ -67,6 +68,10 @@ export function ApprovalCard({
   const isGuest = useStore((s) => s.state?.guestSession != null);
   const held = useStore((s) => (s.state?.guestSession != null ? null : (s.rpc[tabId]?.approvalPrompt ?? null)));
   const answerApprovalPrompt = useStore((s) => s.answerApprovalPrompt);
+  const denyApprovalWithReason = useStore((s) => s.denyApprovalWithReason);
+  const hasApprovalBridge = useStore((s) =>
+    (s.rpc[tabId]?.commands ?? []).some((c) => c.name === APPROVAL_BRIDGE_COMMAND),
+  );
   // A Routine run's card answers once only (ADR-0100, #1252): granting a
   // session-wide approval would widen its compiled tool policy for the rest
   // of an unattended run, so the session option never renders there. In
@@ -91,6 +96,15 @@ export function ApprovalCard({
   // The switch belongs to one held frame: a new approval starts un-remembered
   // without an effect, because the held frame object is stable per hold.
   const [alwaysFrame, setAlwaysFrame] = useState<unknown>(null);
+  const [reasonState, setReasonState] = useState<{
+    frame: unknown;
+    open: boolean;
+    draft: string;
+    sending: boolean;
+  }>({ frame: null, open: false, draft: "", sending: false });
+  const reasonOpen = reasonState.frame === held?.frame && reasonState.open;
+  const reasonDraft = reasonState.frame === held?.frame ? reasonState.draft : "";
+  const reasonSending = reasonState.frame === held?.frame && reasonState.sending;
   const root = useRef<HTMLDivElement>(null);
   useAndroidBack({ open: prompt !== null, refs: root, kind: "blocker", onBack: "block" });
 
@@ -118,13 +132,14 @@ export function ApprovalCard({
         return;
       }
       if (e.key === "Escape") {
+        if (reasonSending) return;
         e.preventDefault();
         answerApprovalPrompt(tabId, "deny");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isGuest, prompt, tabId, answerApprovalPrompt]);
+  }, [isGuest, prompt, tabId, answerApprovalPrompt, reasonSending]);
 
   if (isGuest || prompt === null) return null;
   const always = alwaysFrame === held!.frame;
@@ -136,6 +151,27 @@ export function ApprovalCard({
   const restrictedFolder = prompt.restrictedFolder;
   const anchorCallId = approvalAnchorToolCallId(prompt);
   const inline = variant === "inline";
+  const canDenyWithReason =
+    prompt.toolCallId !== undefined &&
+    restrictedFolder === null &&
+    prompt.providerSafety.length === 0 &&
+    routine === null &&
+    hasApprovalBridge;
+  const sendDenialWithReason = () => {
+    if (reasonSending) return;
+    const trimmed = reasonDraft.trim();
+    if (trimmed === "") {
+      answerApprovalPrompt(tabId, "deny");
+      return;
+    }
+    const frame = held!.frame;
+    setReasonState({ frame, open: true, draft: reasonDraft, sending: true });
+    void denyApprovalWithReason(tabId, trimmed).finally(() => {
+      setReasonState((prev) =>
+        prev.frame === frame ? { ...prev, sending: false } : prev,
+      );
+    });
+  };
   return (
     <div
       ref={root}
@@ -231,15 +267,66 @@ export function ApprovalCard({
           </span>
         </div>
       )}
+      {reasonOpen && canDenyWithReason && (
+        <div className="flex items-center gap-2 border-t border-line px-4 pt-2.5">
+          <input
+            type="text"
+            value={reasonDraft}
+            maxLength={DENIAL_REASON_MAX}
+            disabled={reasonSending}
+            autoFocus
+            aria-label="Denial reason"
+            placeholder="Tell the agent why you denied this call…"
+            onChange={(e) =>
+              setReasonState({
+                frame: held!.frame,
+                open: true,
+                draft: e.target.value,
+                sending: false,
+              })
+            }
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                sendDenialWithReason();
+              } else if (e.key === "Escape" && !reasonSending) {
+                e.preventDefault();
+                setReasonState({ frame: held!.frame, open: false, draft: reasonDraft, sending: false });
+              }
+            }}
+            className="min-w-0 flex-1 rounded-md border border-line-strong bg-void px-2.5 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-signal focus:outline-none disabled:opacity-50"
+          />
+          <Button
+            variant="solid"
+            tone="rose"
+            disabled={reasonSending}
+            onClick={sendDenialWithReason}
+          >
+            {reasonSending ? "Sending…" : "Send denial"}
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3 pt-3">
-        <Button variant="ghost" onClick={() => answerApprovalPrompt(tabId, "deny")}>
+        <Button variant="ghost" disabled={reasonSending} onClick={() => answerApprovalPrompt(tabId, "deny")}>
           Deny
         </Button>
+        {canDenyWithReason && !reasonOpen && (
+          <Button
+            variant="ghost"
+            disabled={reasonSending}
+            onClick={() =>
+              setReasonState({ frame: held!.frame, open: true, draft: reasonDraft, sending: false })
+            }
+          >
+            Deny with reason…
+          </Button>
+        )}
         {routine !== null && policyKey !== "" && (
           <>
             <Button
               variant="outline"
               tone="rose"
+              disabled={reasonSending}
               title={`${prompt.toolName} · ${routine.name}`}
               onClick={() => {
                 answerApprovalPrompt(tabId, "deny");
@@ -250,6 +337,7 @@ export function ApprovalCard({
             </Button>
             <Button
               variant="outline"
+              disabled={reasonSending}
               title={`${prompt.toolName} · ${routine.name}`}
               onClick={() => {
                 answerApprovalPrompt(tabId, "once");
@@ -261,11 +349,11 @@ export function ApprovalCard({
           </>
         )}
         {sessionLabel !== null && (
-          <Button variant="ghost" onClick={() => answerApprovalPrompt(tabId, "session")}>
+          <Button variant="ghost" disabled={reasonSending} onClick={() => answerApprovalPrompt(tabId, "session")}>
             {sessionLabel}
           </Button>
         )}
-        <Button variant="solid" tone="signal" onClick={() => answerApprovalPrompt(tabId, "once")}>
+        <Button variant="solid" tone="signal" disabled={reasonSending} onClick={() => answerApprovalPrompt(tabId, "once")}>
           {hasGrants ? "Allow once" : "Allow"}
         </Button>
       </div>

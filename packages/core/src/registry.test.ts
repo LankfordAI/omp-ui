@@ -52,6 +52,7 @@ function sessionRecord(patch: Partial<OwnedSessionRecord> = {}): OwnedSessionRec
     capabilityOverrides: null,
     autoSettleOnMerge: null,
     private: false,
+    untrusted: false,
     chat: false,
     askSource: null,
     fleet: null,
@@ -2427,6 +2428,14 @@ describe("private session flag (issue #852)", () => {
     const reg = Registry.load(file);
     expect(reg.sessions).toHaveLength(1);
     expect(reg.sessions[0]).toMatchObject({ tabId: "tab-1", private: false });
+  });
+
+  it("normalizes untrusted records fail-closed on damaged values (#1926)", () => {
+    const file = tmpFile();
+    const rec = { ...sessionRecord({ tabId: "tab-u" }), untrusted: "damaged" };
+    fs.writeFileSync(file, JSON.stringify({ schemaVersion: 1, projects: [], sessions: [rec] }));
+    const reg = Registry.load(file);
+    expect(reg.sessions[0]).toMatchObject({ tabId: "tab-u", untrusted: true });
   });
 
   it("drops a session whose present private is not a boolean", () => {

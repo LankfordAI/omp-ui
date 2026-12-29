@@ -662,6 +662,7 @@ export class SessionScheduler {
           rows: req.rows,
           worktree: effectiveWorktree,
           ...(req.private === true ? { private: true } : {}),
+          ...(req.untrusted === true ? { untrusted: true } : {}),
         };
       } else {
         spawn = {
@@ -675,6 +676,7 @@ export class SessionScheduler {
           worktree: effectiveWorktree,
           ...(req.planMode === true ? { planMode: true } : {}),
           ...(req.private === true ? { private: true } : {}),
+          ...(req.untrusted === true ? { untrusted: true } : {}),
           ...(keyPlan.env !== undefined ? { ephemeralProviderEnv: keyPlan.env } : {}),
           ...(keyPlan.preferredModel !== undefined ? { preferredModel: keyPlan.preferredModel } : {}),
         };
@@ -739,6 +741,7 @@ export class SessionScheduler {
         ephemeralWorkspace: staged.ephemeralWorkspace,
         ...(req.planMode === true ? { planMode: true } : {}),
         ...(req.private === true ? { private: true } : {}),
+        ...(req.untrusted === true ? { untrusted: true } : {}),
         ...(keyPlan.env !== undefined ? { ephemeralProviderEnv: keyPlan.env } : {}),
         ...(keyPlan.preferredModel !== undefined ? { preferredModel: keyPlan.preferredModel } : {}),
       };

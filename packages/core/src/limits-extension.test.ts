@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LIMITS_COMMAND, LIMITS_STATUS_KEY } from "./limits";
+import { LIMITS_COMMAND, LIMITS_STATUS_KEY, parseLimits } from "./limits";
 import { limitsExtensionPath, writeLimitsExtension } from "./limits-extension";
 import { transpileGeneratedExtension, typecheckGeneratedExtension } from "./generated-extension-test-utils";
 
@@ -105,7 +105,7 @@ const REPORTS = [
       // Neither a percent nor a reset time: omp's own rule drops it.
       { label: "empty", scope: { windowId: "anthropic:none" } },
     ],
-    resetCredits: { bankedCount: 2 },
+    resetCredits: { availableCount: 2 },
   },
   { provider: "openai", limits: [{ label: "week", bucket: { utilization: 41 } }] },
 ];
@@ -631,5 +631,85 @@ describe("generated limits extension", () => {
     await s2.prompt();
     await zeroLimited.flush();
     expect("quotaLimited" in zeroLimited.latest()).toBe(false);
+  });
+
+  it("publishes purchased credits for paying and capped accounts and omits empty credits", async () => {
+    const paying = executableExtension({
+      model: { provider: "openai-codex" },
+      fetchUsageReports: async () => [
+        {
+          provider: "openai-codex",
+          limits: [],
+          credits: {
+            balance: "42.500",
+            hasCredits: true,
+            unlimited: false,
+            overageLimitReached: false,
+            spendCapReached: false,
+            funding: "credits",
+          },
+        },
+      ],
+    });
+    const s1 = new paying.FakeAgentSession();
+    await paying.arm();
+    await s1.prompt();
+    await paying.flush();
+    expect(parseLimits(JSON.stringify(paying.latest()))?.credits).toEqual({
+      balance: "42.500",
+      unlimited: false,
+      capReached: false,
+      funding: "credits",
+    });
+
+    const capped = executableExtension({
+      model: { provider: "openai-codex" },
+      fetchUsageReports: async () => [
+        {
+          provider: "openai-codex",
+          limits: [],
+          credits: {
+            balance: "bad-value",
+            hasCredits: false,
+            unlimited: false,
+            spendCapReached: true,
+            funding: "bogus",
+          },
+        },
+      ],
+    });
+    const s2 = new capped.FakeAgentSession();
+    await capped.arm();
+    await s2.prompt();
+    await capped.flush();
+    expect(parseLimits(JSON.stringify(capped.latest()))?.credits).toEqual({
+      balance: null,
+      unlimited: false,
+      capReached: true,
+      funding: "unknown",
+    });
+
+    const empty = executableExtension({
+      model: { provider: "openai-codex" },
+      fetchUsageReports: async () => [
+        {
+          provider: "openai-codex",
+          limits: [],
+          credits: {
+            balance: "0.00",
+            hasCredits: false,
+            unlimited: false,
+            overageLimitReached: false,
+            spendCapReached: false,
+            funding: "included",
+          },
+        },
+      ],
+    });
+    const s3 = new empty.FakeAgentSession();
+    await empty.arm();
+    await s3.prompt();
+    await empty.flush();
+    expect(parseLimits(JSON.stringify(empty.latest()))?.credits).toBeUndefined();
   });
 });

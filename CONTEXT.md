@@ -258,6 +258,17 @@ private.
 _Avoid_: incognito, anonymous, ephemeral (the transcript persists normally),
 quiet session
 
+**Untrusted session**:
+An owned session started with `untrusted: true` (#1926, ADR-0118). omp launches
+with `--untrusted-project` outside the project directory so project config,
+instructions, extensions, and language servers are ignored, and omp-ui skips
+project overlays, worktree setup, warm starts, and agent session-dispatch
+tools. The mark is per session, permanent for life, inherited by forks and
+linked/swarm sessions, and refused when the installed omp is older than
+19.8.15 or unknown. Not a sandbox: the agent's own tools still run under the
+session's approval mode.
+_Avoid_: sandboxed session, safe mode
+
 **Chat**:
 An owned session with no **Project**: a native session omp-ui launches in a
 fresh scratch directory under its app-data chats root, for conversation not tied

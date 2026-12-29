@@ -63,6 +63,7 @@ export class ShellHost {
     cols: number,
     rows: number,
     program: ConsoleProgram = "shell",
+    untrustedProject?: boolean,
   ): void {
     if (isOmpLoginProgram(program)) {
       const allowed = this.deps.listTerminalLoginProviderIds?.() ?? [];
@@ -92,6 +93,7 @@ export class ShellHost {
             ompPath: this.requireOmpPath(),
             model: this.deps.getOmpModelArg?.() ?? undefined,
             ...(this.deps.providerEnv !== undefined ? { providerEnv: this.deps.providerEnv() } : {}),
+            ...(untrustedProject === true ? { untrustedProject: true } : {}),
           })
         : spawnShell({ id: tabId, cwd, cols, rows });
     const detachData = handle.onData((data) => this.deps.send(CH.onShellData, tabId, data));

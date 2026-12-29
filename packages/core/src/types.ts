@@ -681,6 +681,8 @@ export interface OwnedSessionRecord {
    *  (learn/retain/manage_skill/memory_edit tools).
    *  Post-dates schema-1: absent normalizes to false. */
   private: boolean;
+  /** True when the session was started in untrusted-project mode (#1926); permanent for life. */
+  untrusted?: boolean;
   /** True for a Chat (CONTEXT.md): an owned session with no Project, run in a
    *  scratch dir under omp-ui's app-data chats root (ADR-0059). projectCwd is
    *  that scratch dir. Post-dates schema-1: absent normalizes to false. */
@@ -1381,6 +1383,8 @@ interface NewSpawnRequestBase {
    *  project state. The flag lives on the record from here on — resume
    *  requests carry no key for it. */
   private?: boolean;
+  /** True spawns an untrusted-project session (#1926): omp ignores project config/instructions/extensions. */
+  untrusted?: boolean;
   /** Per-session capability overrides for a FRESH session (issue #1431);
    *  resume requests carry no key — the record already holds it. Absent =
    *  none (null). */

@@ -26,6 +26,7 @@ import {
   rpcGoalContinuationModes,
   type OwnedSessionRecord,
   writeApprovalOverlay,
+  writeApprovalBridgeExtension,
   writeAdvisorOverlay,
   writeAutoresearchExtension,
   writeStandingGuidanceExtension,
@@ -147,7 +148,7 @@ const GLOB_META = /[*?[\]{}!]/;
  */
 export function resolveSkillOverrides(
   record: OwnedSessionRecord,
-  launchCwd: string,
+  launchCwd: string | null,
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedSkillOverrides | null {
   const overrides = record.capabilityOverrides;
@@ -225,7 +226,7 @@ export function resolveSkillOverrides(
 function writeResolvedSkillOverlay(
   record: OwnedSessionRecord,
   absLineageDir: string,
-  launchCwd: string,
+  launchCwd: string | null,
 ): string | null {
   return writeCapabilityOverridesOverlay(absLineageDir, resolveSkillOverrides(record, launchCwd));
 }
@@ -275,10 +276,11 @@ export function writeSessionOverlays(
   // The launch cwd omp actually resolves project-scope config in — a
   // worktree session's checkout, else the project root (issue #1431).
   const launchCwd = record.worktree?.path ?? record.projectCwd;
+  const configCwd = record.untrusted === true ? null : launchCwd;
   // Session skill overrides (issue #1431): the merged-arrays overlay. A read
   // that failed closed writes nothing; the artifact dies with the lineage.
   try {
-    const overlay = writeResolvedSkillOverlay(record, absLineageDir, launchCwd);
+    const overlay = writeResolvedSkillOverlay(record, absLineageDir, configCwd);
     if (overlay !== null) overlays.push(overlay);
   } catch (err) {
     console.warn("[capability-overrides] could not write the overlay:", err);
@@ -289,7 +291,7 @@ export function writeSessionOverlays(
     try {
       const res = writeMcpPreferencesOverlay(
         absLineageDir,
-        record.chat ? null : launchCwd,
+        record.chat || record.untrusted === true ? null : launchCwd,
         mcpPrefs.globalDisabled,
         mcpPrefs.projectOverrides,
         { ompVersion },
@@ -384,7 +386,7 @@ export function writeSessionOverlays(
     const configured =
       record.worktree === null
         ? undefined
-        : readLayeredConfigScalar(record.projectCwd, "bash", "gitGuard");
+        : readLayeredConfigScalar(record.untrusted === true ? null : record.projectCwd, "bash", "gitGuard");
     const overlay = writeGitGuardOverlay(
       absLineageDir,
       record.worktree !== null && configured === undefined ? true : null,
@@ -528,7 +530,7 @@ export async function writeRpcOverlays(
     chatToolOverrides,
     ompVersion,
   );
-  const projectCwd = record.worktree?.path ?? record.projectCwd;
+  const projectCwd = record.untrusted === true ? null : (record.worktree?.path ?? record.projectCwd);
   // Read concurrently with the compaction probe: omp continues goals only in the
   // modes `goal.continuationModes` lists, and rpc-ui is mode "rpc" (ADR-0046).
   const goalModes = readGoalContinuationModesCached(ompPath, projectCwd).then(
@@ -557,7 +559,7 @@ export async function writeRpcOverlays(
   // never reach here: the TUI defaults it on.
   const outPin =
     supportsOutReplies(ompVersion) &&
-    readLayeredConfigScalar(record.projectCwd, "out", "enabled") === undefined;
+    readLayeredConfigScalar(record.untrusted === true ? null : record.projectCwd, "out", "enabled") === undefined;
   try {
     const overlay = writeOutRepliesOverlay(absLineageDir, outPin ? true : null);
     if (overlay !== null) overlays.push(overlay);
@@ -571,7 +573,7 @@ export async function writeRpcOverlays(
   // theirs) or PI_INTENT_TRACING is exported — the env outranks every layer
   // in omp, so honouring the opt-out here just keeps the lineage honest.
   // Older omp defaults the key on; pinning true there is the status quo.
-  const intentPin = readLayeredConfigScalar(record.projectCwd, "tools", "intentTracing") === undefined
+  const intentPin = readLayeredConfigScalar(record.untrusted === true ? null : record.projectCwd, "tools", "intentTracing") === undefined
     ? process.env.PI_INTENT_TRACING === undefined
     : false;
   try {
@@ -639,6 +641,7 @@ export const RPC_BRIDGE_IDS = [
   "composerPredictions",
   "stepSummaries",
   "fleetWake",
+  "approval",
 ] as const;
 export type RpcBridgeId = (typeof RPC_BRIDGE_IDS)[number];
 export type RpcBridgeWriters = Record<
@@ -668,6 +671,7 @@ const DEFAULT_RPC_BRIDGE_WRITERS: RpcBridgeWriters = {
   composerPredictions: writeComposerPredictionsExtension,
   stepSummaries: writeStepSummariesExtension,
   fleetWake: writeFleetWakeExtension,
+  approval: writeApprovalBridgeExtension,
 };
 
 /** The per-spawn bridge gates (#1052); mirrors the registry flags that arm bridges. */
@@ -714,6 +718,7 @@ const RPC_BRIDGES: ReadonlyArray<{
   { id: "composerPredictions", logId: "composer-predictions", warning: "composer-predictions", enabled: () => true },
   { id: "stepSummaries", logId: "step-summaries", warning: "step-summaries", enabled: () => true },
   { id: "fleetWake", logId: "fleet-wake", warning: "fleet-wake", enabled: () => true },
+  { id: "approval", logId: "approval", warning: "approval-bridge", enabled: () => true },
 ];
 export interface RpcExtensionWriteResult {
   paths: string[];

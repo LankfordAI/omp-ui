@@ -2874,6 +2874,76 @@ describe("reconcilePendingDialogs (issue #555)", () => {
     expect(tab.extensionQueue).toHaveLength(0);
     expect(tab.approvalPrompt).toMatchObject({ frame: appr, prompt: { toolName: "read", grants: grantPrompt.grants } });
   });
+
+  it("denyApprovalWithReason sends the bridge command and returns without fallback when dismissed (#1971)", async () => {
+    const frame = { ...approvalDialog("a1", "bash"), toolCallId: "call-1" };
+    const prompt = { ...emptyPrompt, toolCallId: "call-1" };
+    h.useStore.setState({
+      state: h.backendState,
+      rpc: {
+        [h.TAB]: rpcTabState({
+          commands: [{ name: "omp-ui-approval", description: "" }],
+          approvalPrompt: { prompt, frame },
+        }),
+      },
+    });
+    const pending = h.useStore.getState().denyApprovalWithReason(h.TAB, "use rg instead");
+    await Promise.resolve();
+    // Simulate omp cancelling the dialog after the bridge resolves it.
+    h.useStore.setState((s) => ({
+      rpc: { ...s.rpc, [h.TAB]: { ...s.rpc[h.TAB]!, approvalPrompt: null } },
+    }));
+    await pending;
+    expect(h.sent.some((m) => (m.cmd as { type?: string }).type === "extension_ui_response")).toBe(false);
+    expect(
+      h.sent.some(
+        (m) =>
+          (m.cmd as { type?: string; message?: string }).type === "prompt" &&
+          String((m.cmd as { message?: string }).message).includes("/omp-ui-approval") &&
+          String((m.cmd as { message?: string }).message).includes("use rg instead"),
+      ),
+    ).toBe(true);
+  });
+
+  it("denyApprovalWithReason falls back to plain Deny on timeout, and does not deny a newer approval (#1971)", async () => {
+    vi.useFakeTimers();
+    try {
+      const frame1 = { ...approvalDialog("a1", "bash"), toolCallId: "call-1" };
+      const prompt1 = { ...emptyPrompt, toolCallId: "call-1" };
+      h.useStore.setState({
+        state: h.backendState,
+        rpc: { [h.TAB]: rpcTabState({ approvalPrompt: { prompt: prompt1, frame: frame1 } }) },
+      });
+      const p1 = h.useStore.getState().denyApprovalWithReason(h.TAB, "no");
+      await vi.advanceTimersByTimeAsync(3_100);
+      await p1;
+      expect(h.sent.at(-1)).toMatchObject({
+        tabId: h.TAB,
+        cmd: { type: "extension_ui_response", id: "a1", value: "Deny" },
+      });
+
+      // Second case: a new approval arrives before timeout; must not be denied.
+      h.sent.length = 0;
+      const frame2 = { ...approvalDialog("a2", "bash"), toolCallId: "call-2" };
+      const prompt2 = { ...emptyPrompt, toolCallId: "call-2" };
+      const frame3 = { ...approvalDialog("a3", "bash"), toolCallId: "call-3" };
+      const prompt3 = { ...emptyPrompt, toolCallId: "call-3" };
+      h.useStore.setState({
+        state: h.backendState,
+        rpc: { [h.TAB]: rpcTabState({ approvalPrompt: { prompt: prompt2, frame: frame2 } }) },
+      });
+      const p2 = h.useStore.getState().denyApprovalWithReason(h.TAB, "no");
+      h.useStore.setState((s) => ({
+        rpc: { ...s.rpc, [h.TAB]: { ...s.rpc[h.TAB]!, approvalPrompt: { prompt: prompt3, frame: frame3 } } },
+      }));
+      await vi.advanceTimersByTimeAsync(3_100);
+      await p2;
+      expect(h.sent.some((m) => (m.cmd as { type?: string }).type === "extension_ui_response")).toBe(false);
+      expect(h.useStore.getState().rpc[h.TAB]!.approvalPrompt?.frame).toBe(frame3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("service tier selection (issue #719)", () => {

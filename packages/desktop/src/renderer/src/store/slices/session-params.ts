@@ -8,6 +8,11 @@ import type { ArtifactReference, ArtifactRefreshEntry } from "@omp-ui/core/artif
 import { withArtifactRefreshContext, withArtifactReferenceContext } from "@omp-ui/core/artifact-references";
 import { ADVISOR_STATS_COMMAND } from "@omp-ui/core/advisor-stats";
 import { LIMITS_COMMAND } from "@omp-ui/core/limits";
+import {
+  APPROVAL_BRIDGE_COMMAND,
+  DENIAL_REASON_MAX,
+  denyApprovalArgs,
+} from "@omp-ui/core/approval-bridge";
 import { CONTEXT_BREAKDOWN_COMMAND } from "@omp-ui/core/context-breakdown";
 import { SESSION_SPEND_COMMAND } from "@omp-ui/core/session-spend";
 import {
@@ -172,6 +177,7 @@ export type SessionParamsSlice = Pick<
   | "advisorDefaults"
   | "acceptApprovalPrompt"
   | "answerApprovalPrompt"
+  | "denyApprovalWithReason"
   | "answerProjectRequest"
   | "answerSecretRequestNew"
   | "answerSecretRequestHeld"
@@ -258,6 +264,7 @@ export type SessionParamsSlice = Pick<
   | "refreshStats"
   | "refreshAdvisorStats"
   | "refreshLimits"
+  | "refreshApprovalMode"
   | "refreshContextBreakdown"
   | "refreshSessionSpend"
   | "refreshComposerPredictions"
@@ -1772,7 +1779,7 @@ export function createSessionParamsSlice(
     // `failure` names why a start that never reached omp's answer failed.
     const start = async (): Promise<{ resp: unknown; failure?: string }> => {
       const rec = findRecord(get().state, tabId);
-      const liveSettingsKey = rec?.projectCwd ?? "";
+      const liveSettingsKey = rec?.untrusted === true ? "" : (rec?.projectCwd ?? "");
       const cachedLive = get().liveProviderSettings[liveSettingsKey];
       if (cachedLive?.model === STENCIL_VOICE_MODEL) {
         let hasCodexAuth = false;
@@ -3953,6 +3960,38 @@ export function createSessionParamsSlice(
     await m.runBridgeCommand(tabId, LIMITS_COMMAND, "", { allowDuringBoot: true, quiet: true });
   };
 
+  const refreshApprovalMode = async (tabId: string): Promise<void> => {
+    await m.runBridgeCommand(tabId, APPROVAL_BRIDGE_COMMAND, "", { allowDuringBoot: true, quiet: true });
+  };
+
+  const denyApprovalWithReason = async (tabId: string, reason: string): Promise<void> => {
+    const held = get().rpc[tabId]?.approvalPrompt;
+    if (!held) return;
+    const text = reason.trim().slice(0, DENIAL_REASON_MAX);
+    const callId = held.prompt.toolCallId;
+    if (text === "" || callId === undefined) {
+      get().answerApprovalPrompt(tabId, "deny");
+      return;
+    }
+    const id = strField(held.frame, "id");
+    const stillHeld = (tab: RpcTabState | undefined): boolean =>
+      tab?.approvalPrompt != null && strField(tab.approvalPrompt.frame, "id") === id;
+    void m.runBridgeCommand(tabId, APPROVAL_BRIDGE_COMMAND, denyApprovalArgs(callId, text), {
+      quiet: true,
+    });
+    await m.pollUntil(tabId, (tab) => !stillHeld(tab), 3_000);
+    // Compare ids: the next approval may already be on screen and must not be denied.
+    if (!stillHeld(get().rpc[tabId])) return;
+    get().answerApprovalPrompt(tabId, "deny");
+    m.appendItem(
+      tabId,
+      noticeItem(
+        "Denied, but omp did not accept the reason. Send it as a message if the agent needs it.",
+        "warn",
+      ),
+    );
+  };
+
   const refreshContextBreakdown = async (tabId: string): Promise<void> => {
     // The refreshLimits shape: the bridge answers over setStatus (issue #1611).
     await m.runBridgeCommand(tabId, CONTEXT_BREAKDOWN_COMMAND, "", { allowDuringBoot: true, quiet: true });
@@ -4051,6 +4090,7 @@ export function createSessionParamsSlice(
     answerExtension,
     acceptApprovalPrompt,
     answerApprovalPrompt,
+    denyApprovalWithReason,
     answerProjectRequest: (tabId, promptId, decision, parent) =>
       backend.answerProjectRequest(tabId, promptId, decision, parent).catch((err: unknown) => ({
         ok: false as const,
@@ -4150,6 +4190,7 @@ export function createSessionParamsSlice(
     refreshStats,
     refreshAdvisorStats,
     refreshLimits,
+    refreshApprovalMode,
     refreshContextBreakdown,
     refreshSessionSpend,
     refreshComposerPredictions,

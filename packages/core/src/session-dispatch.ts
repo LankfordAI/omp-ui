@@ -66,7 +66,9 @@ export type SessionToolAccess =
   /** Agent-dispatched or non-coordinator swarm worker: the no-recursion gate withholds the tools whatever the setting says (ADR-0061, ADR-0103). */
   | "agent-recursion"
   /** Webhook-, MCP-, or routine-started: an outside sender never gets them, whatever the setting says (ADR-0075, ADR-0080, ADR-0100). */
-  | "external-sender";
+  | "external-sender"
+  /** Untrusted-project session (#1926): withheld so an untrusted agent cannot start a trusted session. */
+  | "untrusted-project";
 
 export type ProjectToolAccess = SessionToolAccess;
 
@@ -78,6 +80,8 @@ export interface SessionToolAccessInput {
   requestedByKind: FleetRequester["kind"] | null;
   /** True for non-coordinator /swarm workers (ADR-0103): withheld as agent-recursion. */
   swarmMember?: boolean;
+  /** True for untrusted-project sessions (#1926). */
+  untrusted?: boolean;
 }
 
 /**
@@ -90,6 +94,7 @@ export function sessionToolAccess(input: SessionToolAccessInput): SessionToolAcc
   if (input.swarmMember) return "agent-recursion";
   if (input.requestedByKind === "agent") return "agent-recursion";
   if (isOutsideSenderKind(input.requestedByKind)) return "external-sender";
+  if (input.untrusted) return "untrusted-project";
   return input.enabled ? "granted" : "setting-off";
 }
 

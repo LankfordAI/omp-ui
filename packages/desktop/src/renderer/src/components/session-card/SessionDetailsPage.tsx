@@ -5,6 +5,7 @@ import type { CacheWarmingMethod, SpendTotals } from "@omp-ui/core/session-spend
 import { cn } from "../../lib/cn";
 import { contextReadout, percentTone } from "../../lib/context-readout";
 import { editErrorKindLabel } from "../../lib/edit-rejections";
+import { creditsTooltip, describeCredits } from "../../lib/purchased-credits";
 import { compactNum, exactNum, formatCost, relativeTime, sessionSpendTrustworthy } from "../../lib/format";
 import {
   SESSION_BLOCK_MIME,
@@ -24,7 +25,7 @@ import {
   type SpawnedSpendSummary,
   type SpendBucket,
 } from "../../lib/spawned-spend";
-import { findRecord, useStore } from "../../store";
+import { findRecord, sessionConfigCwd, useStore } from "../../store";
 import { ContextBreakdownCluster, ServerOccupancyChip } from "../ContextBreakdown";
 import { ReorderGrip, Section, type SectionGrip } from "../RailSection";
 import { VaultNotesSection } from "../VaultNotesSection";
@@ -555,15 +556,19 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
   const compacting = useStore((s) => s.rpc[tabId]?.compacting !== undefined);
   const compactSession = useStore((s) => s.compactSession);
   const setAutoCompaction = useStore((s) => s.setAutoCompaction);
-  const projectCwd = useStore((s) => findRecord(s.state, tabId)?.projectCwd);
   const ensureCompactionSettings = useStore((s) => s.ensureCompactionSettings);
+  const isUntrusted = useStore((s) => findRecord(s.state, tabId)?.untrusted === true);
+  const compactionCwd = useStore((s) => {
+    const rec = findRecord(s.state, tabId);
+    return rec !== undefined ? sessionConfigCwd(rec) : undefined;
+  });
   const compactionSettings = useStore((s) =>
-    projectCwd !== undefined ? s.compactionSettings[projectCwd] : undefined,
+    compactionCwd !== undefined ? s.compactionSettings[compactionCwd] : undefined,
   );
-  const needsCompaction = projectCwd !== undefined && compactionSettings === undefined;
+  const needsCompaction = compactionCwd !== undefined && compactionSettings === undefined;
   useEffect(() => {
-    if (needsCompaction) void ensureCompactionSettings(projectCwd);
-  }, [needsCompaction, projectCwd, ensureCompactionSettings]);
+    if (needsCompaction) void ensureCompactionSettings(compactionCwd);
+  }, [needsCompaction, compactionCwd, ensureCompactionSettings]);
 
   const markerTokens =
     contextUsage !== null &&
@@ -582,6 +587,8 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
   // The per-category split (issue #1611) is the bridge's authoritative read;
   // null until first observed, `available:false` (omp < 19.4.7) hides it too.
   const contextBreakdown = useStore((s) => s.rpc[tabId]?.contextBreakdown ?? null);
+  const credits = useStore((s) => s.rpc[tabId]?.limits?.credits);
+  const creditsDesc = credits !== undefined ? describeCredits(credits) : null;
   const breakdownReady =
     contextBreakdown?.available === true && contextBreakdown.categories.length > 0
       ? contextBreakdown
@@ -817,6 +824,14 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
                 {/* Provider names are prose, not code: proportional. */}
                 <span className="block truncate">{model?.provider ?? "—"}</span>
               </Row>
+              {credits !== undefined && creditsDesc !== null && (
+                <Row label="Credits">
+                  <span className="block truncate" title={creditsTooltip(credits)}>
+                    {creditsDesc.amount}
+                    {creditsDesc.state !== null ? ` · ${creditsDesc.state}` : ""}
+                  </span>
+                </Row>
+              )}
               <Row label="Thinking">
                 {/* Under the automatic selector the row shows the selector and
                     what this turn resolved to, never the resolved level alone. */}
@@ -862,6 +877,11 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
               {computerActive && (
                 <Row label="Computer">
                   <Chip tone="signal">Active</Chip>
+                </Row>
+              )}
+              {isUntrusted && (
+                <Row label="Project trust">
+                  <Chip tone="copper">Untrusted</Chip>
                 </Row>
               )}
               {sharedLaunch?.startedBy && (

@@ -556,6 +556,8 @@ export interface RpcTabState {
   autoresearch: AutoresearchSnapshot | null;
   /** Rate-window snapshot as the limits bridge published it (issue #673); null until first observed. */
   limits: LimitsView | null;
+  /** Live approval mode reported by the approval bridge extension (#1971). */
+  liveApprovalMode?: ApprovalMode | null;
   /**
    * Per-category context breakdown as the context-breakdown bridge published
    * it (issue #1611, omp ≥ 19.4.7); null until first observed. Display state
@@ -1901,6 +1903,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
      *  configure an interactive remote launch via `fleet:spawnInteractive`. */
     opts?: {
       private?: boolean;
+      untrusted?: boolean;
       planMode?: boolean;
       background?: boolean;
       ephemeral?: boolean;
@@ -1934,6 +1937,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
       planMode?: boolean;
       background?: boolean;
       private?: boolean;
+      untrusted?: boolean;
       syncBase?: FleetSyncBaseMode;
     },
   ): Promise<string | null>;
@@ -1968,6 +1972,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
       /** A private session (issue #852); passed only by the hero's
        *  background send, carrying the privacy of the session it was typed in. */
       private?: boolean;
+      /** True spawns an untrusted-project session (#1926). */
+      untrusted?: boolean;
       /** Stage a disposable ephemeral workspace on the target remote instance. */
       ephemeral?: boolean;
       /** Commit sync mode for remote ephemeral staging or remote worktree minting. */
@@ -2367,6 +2373,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
    *  False when none is held, or when the frame offers no such choice (core's
    *  approvalReply yields null: "session" without a session label, a grant scope it lacks). */
   answerApprovalPrompt(tabId: string, choice: ApprovalChoice): boolean;
+  /** Denies the held approval with a user-supplied reason via the approval bridge (#1971). */
+  denyApprovalWithReason(tabId: string, reason: string): Promise<void>;
   /**
    * Answers the tab's project request card (#1228, ADR-0099). Main owns the
    * held host call and does the work; the summary broadcast clears the card.
@@ -2636,6 +2644,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   refreshStats(tabId: string): Promise<void>;
   refreshAdvisorStats(tabId: string): Promise<void>;
   refreshLimits(tabId: string): Promise<void>;
+  /** Arms the approval bridge and asks it to publish the live approval mode (#1971); quiet. */
+  refreshApprovalMode(tabId: string): Promise<void>;
   /** Arms the context-breakdown bridge and asks it to republish (issue #1611); quiet. */
   refreshContextBreakdown(tabId: string): Promise<void>;
   /** Arms the session-spend bridge and asks it to republish (issue #866); quiet. */

@@ -151,6 +151,15 @@ export function IconLock({ className }: { className?: string }) {
   );
 }
 
+/** Shield — the untrusted-project session badge (issue #1926). */
+export function IconShield({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className={cn("size-3.5", className)} {...ICON_STROKE}>
+      <path d="M8 2.2 13 4.2v3.6c0 3-2.1 5.1-5 6-2.9-.9-5-3-5-6V4.2L8 2.2Z" />
+    </svg>
+  );
+}
+
 /** Clock face — the scheduled-prompt badge (issue #987). */
 export function IconClock({ className }: { className?: string }) {
   return (

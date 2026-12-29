@@ -686,10 +686,11 @@ describe("ProjectQuickOpen identity colours", () => {
     });
     drillIn();
     const labels = rowLabels();
-    expect(labels.slice(0, 4)).toEqual([
+    expect(labels.slice(0, 5)).toEqual([
       "New session",
       "New terminal session",
       "New private session",
+      "New untrusted session",
       "New session…",
     ]);
     expect(labels).toContain("Start on gpu-box");

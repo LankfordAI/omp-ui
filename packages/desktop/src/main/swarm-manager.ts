@@ -1886,6 +1886,7 @@ export class SwarmManager implements FrameObserver {
       rows: 36,
       worktree: spawnWorktree,
       private: coordRecord?.private === true,
+      ...(coordRecord?.untrusted === true ? { untrusted: true } : {}),
       swarm: {
         swarmId: runtime.meta.swarmId,
         memberId,

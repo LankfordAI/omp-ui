@@ -54,6 +54,8 @@ export interface ContextBreakdownView {
   thresholdTokens: number | null;
   /** Estimated snapcompact wire savings; null while the feature is off. */
   snapcompactSavedTokens: number | null;
+  /** Snapcompact archive images included in the request behind the last reply (omp 19.8.16+). */
+  archiveFrames?: number;
   /** "server" when the last reply's usage reports authoritative server-measured
    *  occupancy on omp >= 19.8.12, "estimate" when it explicitly reports a
    *  local estimate, absent when the harness exposes no source information. */
@@ -119,6 +121,12 @@ export function parseContextBreakdown(text: string | undefined): ContextBreakdow
     record.serverMeasuredTokens > 0
       ? Math.floor(record.serverMeasuredTokens)
       : undefined;
+  const archiveFrames =
+    typeof record.archiveFrames === "number" &&
+    Number.isFinite(record.archiveFrames) &&
+    record.archiveFrames > 0
+      ? Math.floor(record.archiveFrames)
+      : undefined;
   return {
     available: true,
     categories,
@@ -136,6 +144,7 @@ export function parseContextBreakdown(text: string | undefined): ContextBreakdow
         : null,
     ...(occupancySource !== undefined ? { occupancySource } : {}),
     ...(occupancySource === "server" && serverMeasuredTokens !== undefined ? { serverMeasuredTokens } : {}),
+    ...(archiveFrames !== undefined ? { archiveFrames } : {}),
     fetchedAtMs: num(record.fetchedAtMs),
   };
 }
