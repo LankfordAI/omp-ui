@@ -785,6 +785,9 @@ const VALID_ARGS = {
   nativeShareStop: ["tab"],
   nativeShareKick: ["guest"],
   nativeShareList: [],
+  nativeShareInventory: [],
+  nativeShareRetrySaves: [],
+  nativeSharePurge: ["rev-1"],
   getAgents: [{ page: "roster", limit: 50 }],
   commandAgent: [{
     requestId: "ab213a0a-0efc-4731-acf0-445da50dbad4", target: null, expectedRevision: 0, intent: { kind: "stopAll" },
@@ -927,6 +930,7 @@ const VALID_ARGS = {
   sharedSketchCreate: ["tab-1", { width: 1600, height: 1000 }, null],
   sharedSketchRename: ["tab-1", "sk_" + "a".repeat(32), "Player layout"],
   sharedSketchRemove: ["tab-1", "sk_" + "a".repeat(32)],
+  sharedSketchRetrySave: ["tab-1", "sk_" + "a".repeat(32)],
   sharedSketchPointer: [
     "tab-1",
     "sk_" + "a".repeat(32),

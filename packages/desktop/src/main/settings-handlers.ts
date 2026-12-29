@@ -141,8 +141,8 @@ interface SettingsHandlerDependencies {
   desktopAgents?: () => Pick<AgentService, "setEnabled">;
   /** Called immediately when Persistent Agents is toggled off to clear session leaf/advice waiters. */
   onAgentsDisabled?: () => void;
-  /** Experimental native sharing disabled: drop all in-memory shares and guest sockets. */
-  onNativeSharingEnabledChanged?: (enabled: boolean) => void;
+  /** Experimental native sharing toggled: pause/disconnect or resume access. */
+  onNativeSharingEnabledChanged?: (enabled: boolean) => void | Promise<void>;
   /** Desktop-local gate for toggling experimental native sharing. */
   desktopNativeSharing?: () => void;
   /** Experimental /swarm gate moved (ADR-0103): pause active swarms and fence timers on disable. */
@@ -247,11 +247,28 @@ export function registerSettingsHandlers(
         throw new Error("Native session sharing can only be changed in the desktop app.");
       }
       deps.desktopNativeSharing();
-      // Persist false BEFORE clearing shares so no concurrent redeem/create
+      // Persist false BEFORE disconnecting so no concurrent redeem/create
       // sees enabled() === true during teardown.
-      deps.registry.setSetting("nativeSharingEnabled", value);
+      if (!value) {
+        deps.registry.setSetting("nativeSharingEnabled", false);
+        try {
+          await deps.onNativeSharingEnabledChanged?.(false);
+        } finally {
+          await deps.broadcast();
+        }
+        return;
+      }
+      deps.registry.setSetting("nativeSharingEnabled", true);
       try {
-        if (!value) deps.onNativeSharingEnabledChanged?.(false);
+        await deps.onNativeSharingEnabledChanged?.(true);
+      } catch (err) {
+        deps.registry.setSetting("nativeSharingEnabled", false);
+        try {
+          await deps.onNativeSharingEnabledChanged?.(false);
+        } catch {
+          // Best-effort disconnect after failed enable; never roll back to enabled.
+        }
+        throw err;
       } finally {
         await deps.broadcast();
       }

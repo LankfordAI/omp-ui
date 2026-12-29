@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   DEFAULT_SHARE_PROJECT_LAUNCH_POLICY,
   MAX_SHARE_LAUNCH_CONCURRENT,
@@ -9,12 +9,38 @@ import {
 } from "@omp-ui/core/share-people";
 import {
   classifyShareOriginReachability,
+  isUsableShareLink,
   NATIVE_SHARE_DISPLAY_NAME_MAX,
   NATIVE_SHARE_TTL_CHOICES,
+  nativeShareDisclosure,
   parseGuestDisplayName,
-  resolveShareOriginFromState,
+  resolveEffectiveShareOrigin,
   type NativeShareRole,
+  type ShareOriginReachability,
 } from "@omp-ui/core/native-share";
+import { sessionAudience } from "../lib/native-share-audience";
+
+function reachabilityLabel(kind: ShareOriginReachability): string {
+  switch (kind) {
+    case "public-https":
+      return "Public HTTPS";
+    case "public-http":
+      return "Unencrypted HTTP";
+    case "lan":
+      return "LAN / VPN";
+    case "loopback":
+      return "This computer";
+  }
+}
+
+function originLabelForUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    return reachabilityLabel(classifyShareOriginReachability(parsed.origin));
+  } catch {
+    return null;
+  }
+}
 import { useStore } from "../store";
 import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
 import { ManagedSharePanel } from "./ManagedSharePanel";
@@ -85,7 +111,7 @@ export function NativeSharePanel({
     managedShare.status === "reachable" && remote.status === "listening"
       ? (remote.publicOrigin?.trim() || remote.urls[0]?.replace(/\/+$/, "") || null)
       : null;
-  const shareOrigin = resolveShareOriginFromState(remote);
+  const shareOrigin = resolveEffectiveShareOrigin(remote, managedShare);
   const reachability = shareOrigin ? classifyShareOriginReachability(shareOrigin) : null;
 
   const shareTab = useStore((s) =>
@@ -103,6 +129,45 @@ export function NativeSharePanel({
   const links = isProject ? (shareProject?.links ?? []) : (shareTab?.links ?? []);
   const guests = isProject ? (shareProject?.guests ?? []) : (shareTab?.guests ?? []);
   const hasAny = links.length > 0 || guests.length > 0;
+  const nowMs = Date.now();
+  const usableLinkCount = links.filter((l) => isUsableShareLink(l, nowMs)).length;
+  const nativeShares = useStore((s) => s.nativeShares);
+  const nativeProjectShares = useStore((s) => s.nativeProjectShares);
+  const sharePeople = useStore((s) => s.sharePeopleState);
+  const replaceSharePeopleState = useStore((s) => s.replaceSharePeopleState);
+  const openNativeProjectShareDialog = useStore((s) => s.openNativeProjectShareDialog);
+  const tabRecord = useStore((s) =>
+    target.kind === "tab" ? (s.tabs.find((t) => t.tabId === target.tabId) ?? null) : null,
+  );
+  const tabProjectCwd = useStore((s) => {
+    if (target.kind !== "tab") return null;
+    const instId = tabRecord?.instanceId ?? null;
+    const groups =
+      instId !== null
+        ? (s.state?.remoteInstances.find((r) => r.id === instId)?.projects ?? [])
+        : (s.state?.projects ?? []);
+    const group = groups.find((g) => g.sessions.some((sess) => sess.tabId === target.tabId));
+    return group?.project.path ?? null;
+  });
+  const tabInstanceId = tabRecord?.instanceId ?? null;
+  const audience = !isProject
+    ? sessionAudience(
+        tabId,
+        tabProjectCwd,
+        tabInstanceId,
+        nativeShares,
+        nativeProjectShares,
+        sharePeople,
+        nowMs,
+      )
+    : null;
+  useEffect(() => {
+    void Promise.resolve(window.ompBackend?.sharePeopleGetState?.())
+      .then((snap) => {
+        if (snap) replaceSharePeopleState(snap);
+      })
+      .catch(() => {});
+  }, [replaceSharePeopleState, target.kind, tabId, isProject ? target.projectCwd : ""]);
 
   const projectName = useStore((s) => {
     if (target.kind !== "project") return null;
@@ -374,7 +439,7 @@ export function NativeSharePanel({
             {links.length > 0 && (
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between gap-2">
-                  <Label>Active links ({links.length})</Label>
+                  <Label>Invite links ({usableLinkCount} usable / {links.length} total)</Label>
                   {!formOpen && (
                     <Button size="xs" variant="ghost" onClick={() => setShowCreate(true)}>
                       + New link
@@ -384,22 +449,26 @@ export function NativeSharePanel({
                 <ul className="flex flex-col gap-2">
                   {links.map((link) => {
                     const fallbackLabel = link.role === "viewer" ? "View-only link" : "Collaborate link";
+                    const spent = link.maxUses !== null && link.usesCount >= link.maxUses;
+                    const matchedGuest = guests.find((g) => g.shareId === link.shareId) ?? null;
                     const usesText =
                       link.maxUses !== null
                         ? `${link.usesCount} / ${link.maxUses} uses`
                         : `${link.usesCount} uses`;
                     const confirming = confirmRevokeId === link.shareId;
+                    const primaryOriginLabel = link.url ? originLabelForUrl(link.url) : null;
                     const altCopyButton =
-                      link.url !== null && alternateRemoteOrigin
+                      !spent && link.url !== null && alternateRemoteOrigin
                         ? (() => {
                             try {
                               const parsed = new URL(link.url);
                               if (parsed.origin === alternateRemoteOrigin) return null;
                               const altUrl = `${alternateRemoteOrigin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+                              const altLabel = originLabelForUrl(altUrl);
                               return (
                                 <CopyButton
                                   text={altUrl}
-                                  label={remote.publicOrigin ? "Copy configured URL" : "Copy local link"}
+                                  label={altLabel ? `Copy ${altLabel}` : "Copy local link"}
                                 />
                               );
                             } catch {
@@ -429,7 +498,25 @@ export function NativeSharePanel({
                           </span>
                         </div>
 
-                        {link.url !== null ? (
+                        {spent ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-ink-mid">
+                              {matchedGuest
+                                ? `Joined as ${matchedGuest.displayName} · ${matchedGuest.connected ? "live" : "offline"}`
+                                : "Used"}
+                            </span>
+                            {!confirming && (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                tone="rose"
+                                onClick={() => handleRevokeClick(link.shareId)}
+                              >
+                                Revoke
+                              </Button>
+                            )}
+                          </div>
+                        ) : link.url !== null ? (
                           <div className={isCard ? "flex flex-col gap-1.5" : "flex items-center gap-1.5"}>
                             <input
                               readOnly
@@ -443,6 +530,9 @@ export function NativeSharePanel({
                               onFocus={(e) => e.currentTarget.select()}
                             />
                             <div className="flex flex-wrap items-center gap-1.5">
+                              {primaryOriginLabel && (
+                                <Chip tone="neutral">{primaryOriginLabel}</Chip>
+                              )}
                               <CopyButton text={link.url} label="Copy link" />
                               {altCopyButton}
                               <Button
@@ -469,7 +559,7 @@ export function NativeSharePanel({
                         ) : (
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="text-ink-faint">
-                              Secret hidden after restart — create a new link to share again.
+                              Link still valid, but its secret cannot be copied again after restart.
                             </span>
                             {!confirming && (
                               <Button
@@ -513,7 +603,7 @@ export function NativeSharePanel({
                           </div>
                         )}
 
-                        {qrShareId === link.shareId && link.url !== null && (
+                        {!spent && qrShareId === link.shareId && link.url !== null && (
                           <PairingQr
                             url={link.url}
                             title={link.label || fallbackLabel}
@@ -679,6 +769,17 @@ export function NativeSharePanel({
                   <p role="alert" className="text-xs text-rose">{formError}</p>
                 )}
 
+                <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-ink-dim">
+                  {nativeShareDisclosure(
+                    isProject ? "project" : "tab",
+                    role,
+                    allowStartSession,
+                    allowResumeSession,
+                  ).map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+
                 <div
                   className={
                     isCard
@@ -687,7 +788,7 @@ export function NativeSharePanel({
                   }
                 >
                   <p className="text-xs text-ink-faint">
-                    Each link is single-use and locked to this invitee&apos;s name.
+                    Anyone with this one-time link can join as {guestName.trim() || "the invitee"}.
                   </p>
                   <Button
                     disabled={busy || guestName.trim().length === 0}
@@ -703,9 +804,9 @@ export function NativeSharePanel({
 
             <div className="flex flex-col gap-1.5">
               <Label>People with access ({guests.length})</Label>
-              {guests.length === 0 ? (
+              {guests.length === 0 && (!audience || !audience.hasInheritedAccess) ? (
                 <p className="text-xs text-ink-faint">No guests have joined yet.</p>
-              ) : (
+              ) : guests.length === 0 ? null : (
                 <ul className="flex flex-col gap-1.5">
                   {guests.map((guest) => (
                     <li
@@ -745,6 +846,62 @@ export function NativeSharePanel({
               )}
             </div>
 
+            {!isProject && audience && audience.hasInheritedAccess && (
+              <div className="flex flex-col gap-2 rounded border border-line bg-raised/50 p-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <Label>Inherited access</Label>
+                  <div className="flex items-center gap-1.5">
+                    {tabProjectCwd && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => {
+                          dismissForAction();
+                          openNativeProjectShareDialog?.(tabProjectCwd, tabInstanceId);
+                        }}
+                      >
+                        Project sharing
+                      </Button>
+                    )}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        dismissForAction();
+                        openSettings("people");
+                      }}
+                    >
+                      People settings
+                    </Button>
+                  </div>
+                </div>
+                {audience.projectGuests.length > 0 && (
+                  <ul className="flex flex-col gap-1">
+                    {audience.projectGuests.map((g) => (
+                      <li key={g.key} className="flex items-center justify-between gap-2">
+                        <span className="truncate text-ink">{g.displayName}</span>
+                        <span className="text-ink-faint">Project guest · {g.status}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {audience.unredeemedProjectInvites.length > 0 && (
+                  <p className="text-ink-faint">
+                    {audience.unredeemedProjectInvites.length} unredeemed project invite(s)
+                  </p>
+                )}
+                {audience.members.length > 0 && (
+                  <ul className="flex flex-col gap-1">
+                    {audience.members.map((m) => (
+                      <li key={m.key} className="flex items-center justify-between gap-2">
+                        <span className="truncate text-ink">{m.displayName}</span>
+                        <span className="text-ink-faint">Member · {m.status}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             {!isProject && (
               <>
                 <SharedDocsOwnerPanel tabId={tabId} guests={guests} />
@@ -790,15 +947,27 @@ export function NativeSharePanel({
           </div>
         )}
         {gateKind === "ready" && hasAny && (
-          <div className="flex justify-end border-t border-line-soft pt-3">
-            <Button
-              size="sm"
-              variant="outline"
-              tone="rose"
-              onClick={() => void stopNativeShare(tabId)}
-            >
-              Stop all sharing
-            </Button>
+          <div className="flex flex-col gap-1.5 border-t border-line-soft pt-3">
+            {!isProject && (
+              <p className="text-[11px] text-ink-faint">
+                Removes direct links and guests and revokes all document/artifact grants for this session.
+                {audience?.hasInheritedAccess ? " Project and member access remains active." : ""}
+              </p>
+            )}
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="outline"
+                tone="rose"
+                onClick={() =>
+                  void (isProject
+                    ? stopNativeProjectShare(target.projectCwd, target.instanceId)
+                    : stopNativeShare(tabId))
+                }
+              >
+                {isProject ? "Stop project sharing" : "Stop direct sharing"}
+              </Button>
+            </div>
           </div>
         )}
       </div>
@@ -860,7 +1029,7 @@ export function NativeSharePanel({
                     : stopNativeShare(tabId))
                 }
               >
-                Stop all sharing
+                {target.kind === "project" ? "Stop project sharing" : "Stop direct sharing"}
               </Button>
             )}
           </>

@@ -91,8 +91,16 @@ export interface SharedSketchAck {
 
 export interface SharedSketchEvent extends SharedSketchAck, SharedSketchEdit {}
 
+export interface SharedSketchSaveState {
+  readonly epoch: string;
+  readonly revision: number;
+  readonly savedRevision: number;
+  readonly failed: boolean;
+}
+
 export interface SharedSketchSnapshot extends SharedSketchSummary, SharedSketchAck, SketchDoc {
   readonly hasBase: boolean;
+  readonly save?: SharedSketchSaveState;
 }
 
 function weightOf(items: readonly SketchItem[]): number {
@@ -112,7 +120,7 @@ export function applySharedSketchOp(doc: SketchDoc, op: SketchOp): SketchDoc {
     next !== doc &&
     (next.items.length > SHARED_SKETCH_MAX_MARKS || weightOf(next.items) > SHARED_SKETCH_MAX_WEIGHT)
   ) {
-    throw new Error("This sketch is full. The host can start a new one.");
+    throw new Error("This canvas is full. The host can start a new one.");
   }
   return next;
 }
@@ -140,7 +148,7 @@ function rebuild(view: SharedSketchView, patch: Partial<SharedSketchView>): Shar
 
 /** Starts a view, or brings an open one up to a fresh snapshot without losing unsent edits. */
 export function openSketchView(snapshot: SharedSketchSnapshot, open?: SharedSketchView): SharedSketchView {
-  const { width, height, items, ...head } = snapshot;
+  const { width, height, items, save: _save, ...head } = snapshot;
   const accepted: SketchDoc = { width, height, items };
   if (open === undefined) return { ...head, accepted, pending: [], session: startSketch(accepted) };
   const sameEpoch = open.epoch === head.epoch;

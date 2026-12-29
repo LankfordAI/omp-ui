@@ -379,12 +379,32 @@ export class SharedArtifactStore {
   }
 
   deleteAll(): void {
-    try {
-      fs.rmSync(this.#dir, { recursive: true, force: true });
-    } catch {
-      // Best-effort cleanup
-    }
+    fs.rmSync(this.#dir, { recursive: true, force: true });
     fs.mkdirSync(this.#dir, { recursive: true, mode: 0o700 });
+  }
+
+  /** Strict directory scan for inventory/purge: throws on unreadable dir or unrecognized files. */
+  inspectDiskEntries(): Array<{ shareArtifactId: SharedArtifactId; size: number; mtimeMs: number }> {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(this.#dir, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+      throw new Error("Shared publications folder could not be read.");
+    }
+    const result: Array<{ shareArtifactId: SharedArtifactId; size: number; mtimeMs: number }> = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) {
+        throw new Error("Shared publications folder contains unrecognized files.");
+      }
+      const shareArtifactId = entry.name.slice(0, -".json".length);
+      if (!isSharedArtifactId(shareArtifactId)) {
+        throw new Error("Shared publications folder contains unrecognized files.");
+      }
+      const stat = fs.statSync(path.join(this.#dir, entry.name));
+      result.push({ shareArtifactId, size: stat.size, mtimeMs: stat.mtimeMs });
+    }
+    return result;
   }
 
   pruneInvalid(eligibleTabIds: ReadonlySet<string>): string[] {

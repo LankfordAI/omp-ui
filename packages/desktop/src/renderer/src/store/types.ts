@@ -1597,6 +1597,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   setShareGroupMembers(groupId: string, memberPersonIds: string[]): Promise<void>;
   setShareGroupGrants(groupId: string, grants: ShareGrantsPatch): Promise<void>;
   replaceNativeSharePresence(tabId: string, guests: NativeSharePresenceEntry[]): void;
+  canvasDraftTargetByTab: Record<string, "agent" | "people-empty" | "people-draft" | undefined>;
   setComposerChatMode(tabId: string, mode: "agent" | "people"): void;
   sendNativeShareChat(tabId: string, text: string): Promise<boolean>;
   replaceNativeShareQueueOwners(tabId: string, owners: NativeShareQueueOwners): void;

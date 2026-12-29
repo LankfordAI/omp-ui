@@ -1846,6 +1846,25 @@ export const Composer = memo(function Composer({
     if (!draftEmpty || unavailable) setStashOpen(false);
   }, [draftEmpty, unavailable]);
 
+  const canvasDraftTarget: "agent" | "people-empty" | "people-draft" = !inPeopleMode
+    ? "agent"
+    : draftEmpty
+      ? "people-empty"
+      : "people-draft";
+  useLayoutEffect(() => {
+    if (!reviewReady) return;
+    useStore.setState((s) => ({
+      canvasDraftTargetByTab: { ...s.canvasDraftTargetByTab, [tabId]: canvasDraftTarget },
+    }));
+    return () => {
+      useStore.setState((s) => {
+        const next = { ...s.canvasDraftTargetByTab };
+        delete next[tabId];
+        return { canvasDraftTargetByTab: next };
+      });
+    };
+  }, [tabId, reviewReady, canvasDraftTarget]);
+
   /**
    * Draft stash (issue #989): a draft moves into the app-wide stash and the
    * composer clears; an empty composer opens the picker instead. A path-only
@@ -2718,6 +2737,16 @@ export const Composer = memo(function Composer({
                 onAbort={() => void abortAgent(tabId)}
               />
             </div>
+          )}
+          {inPeopleMode && (
+            <p className="px-3 pb-1 text-[11px] text-ink-dim" role="note">
+              People messages don&apos;t start a turn. The next agent prompt can include them. Use{" "}
+              <code className="font-mono">@omp</code> or{" "}
+              {typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
+                ? "Cmd+Enter"
+                : "Ctrl+Enter"}{" "}
+              for immediate agent delivery.
+            </p>
           )}
           {!isGuest && !compact && (
           <div className="flex items-center gap-1.5 px-2 pb-1.5 text-xs">

@@ -2,7 +2,6 @@ import { useEffect, useId, useState } from "react";
 import type { CollabAccess } from "@omp-ui/core/collab";
 import { IS_ELECTRON } from "../lib/platform";
 import { useStore } from "../store";
-import { nativeShareEligibility } from "../lib/native-share-eligibility";
 import { NativeShareDialog } from "./NativeShareDialog";
 import { Button, Chip, ChoiceCapsule, CopyButton, Label, Modal } from "./ui";
 import { PairingQr } from "./PairingQr";
@@ -17,16 +16,27 @@ import { PairingQr } from "./PairingQr";
  */
 export function ShareLiveDialog({ tabId }: { tabId: string }) {
   const titleId = useId();
-  const nativeSharingKind = useStore((s) =>
-    IS_ELECTRON ? nativeShareEligibility(s, tabId).kind : ("flag-off" as const),
-  );
+  const close = useStore((s) => s.closeShareLive);
   const isNativeTab = useStore((s) => s.tabs.some((t) => t.tabId === tabId && t.mode === "rpc-ui"));
-  if (
-    nativeSharingKind === "ready" ||
-    nativeSharingKind === "remote-off" ||
-    (nativeSharingKind === "ineligible" && isNativeTab)
-  ) {
-    return <NativeShareDialog tabId={tabId} />;
+  if (isNativeTab) {
+    if (IS_ELECTRON) {
+      return <NativeShareDialog tabId={tabId} />;
+    }
+    return (
+      <Modal onClose={close} labelledBy={titleId} width="w-[30rem]">
+        <div className="border-b border-line px-5 pb-4 pt-5">
+          <h2 id={titleId} className="font-display text-xl font-semibold tracking-tight text-ink">
+            Multiplayer
+          </h2>
+          <p className="mt-1 text-xs leading-relaxed text-ink-dim">
+            Native Multiplayer can only be enabled and managed in the desktop app.
+          </p>
+        </div>
+        <div className="flex justify-end px-5 py-3">
+          <Button variant="ghost" onClick={close}>Close</Button>
+        </div>
+      </Modal>
+    );
   }
   return <PTYShareLiveDialog tabId={tabId} titleId={titleId} />;
 }

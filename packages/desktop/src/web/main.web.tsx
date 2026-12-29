@@ -144,6 +144,7 @@ async function boot(): Promise<void> {
     if (!up) {
       useStore.getState().disconnectReviews();
       useStore.getState().clearAgents();
+      useStore.getState().setSharedSketchOffline(true);
     }
   });
   connection.onRevoked(() => useStore.getState().disconnectReviews(true));

@@ -88,9 +88,11 @@ export function CanvasLauncher({
     openCanvas(tabId);
   };
 
+  const sharedCount = sharedSheets?.length ?? 0;
+
   return (
     <div ref={containerRef} className="relative flex shrink-0 items-center gap-1 [app-region:no-drag]">
-      {activityLabel && topActivity && (
+      {!compact && activityLabel && topActivity && (
         <Button
           size="xs"
           variant="ghost"
@@ -129,6 +131,11 @@ export function CanvasLauncher({
             <path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z" strokeLinejoin="round" />
           </svg>
           {!compact && <span>Canvas</span>}
+          {isGuest && sharedCount > 0 && (
+            <span className="ml-0.5 rounded bg-signal/15 px-1 text-[10px] font-medium text-signal">
+              {sharedCount}
+            </span>
+          )}
         </Button>
         <button
           ref={chevronRef}

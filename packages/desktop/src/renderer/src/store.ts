@@ -934,6 +934,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onSharedSketchPointer?.((tabId, sketchId, author, live) =>
         get().receiveSharedSketchPointer(tabId, sketchId, author, live),
       );
+      backend.onSharedSketchSave?.((tabId, sketchId, state) =>
+        get().receiveSharedSketchSave(tabId, sketchId, state),
+      );
       if (IS_ELECTRON) {
         void backend.managedShareGetState?.()
           .then((ms) => get().replaceManagedShareState(ms))

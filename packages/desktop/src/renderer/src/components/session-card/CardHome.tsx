@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { isUsableShareLink } from "@omp-ui/core/native-share";
 import type { BranchDiffStat, ProjectOpenAvailability, ProjectOpenTarget } from "@omp-ui/core/types";
 import { backend } from "../../backend";
 import { cn } from "../../lib/cn";
@@ -85,7 +86,7 @@ export function CardHome({
   const nativeShareGuests = useStore((s) => s.nativeSharePresence[tabId]);
   const managedShareStatus = useStore((s) => s.managedShare.status);
   const connectedGuests = nativeShareGuests?.length ?? 0;
-  const activeLinkCount = nativeShareTab?.links.length ?? 0;
+  const activeLinkCount = (nativeShareTab?.links ?? []).filter((l) => isUsableShareLink(l, Date.now())).length;
   const multiplayerHint =
     managedShareStatus === "connecting"
       ? "Connecting"

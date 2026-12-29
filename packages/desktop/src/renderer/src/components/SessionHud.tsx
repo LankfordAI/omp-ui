@@ -1,6 +1,6 @@
 import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
 import { CanvasLauncher } from "./CanvasLauncher";
-import type { NativeSharePresenceEntry } from "@omp-ui/core/native-share";
+import { isUsableShareLink, type NativeSharePresenceEntry } from "@omp-ui/core/native-share";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
@@ -1237,8 +1237,9 @@ function TitleMenu({
   const nativeShareEligibilityKind = useStore((s) => nativeShareEligibility(s, tabId).kind);
   const nativeShareTab = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId)) ?? null;
   const nativeShareGuests = useStore((s) => s.nativeSharePresence[tabId]) ?? EMPTY_NATIVE_SHARE_PRESENCE;
+  const usableNativeLinks = (nativeShareTab?.links ?? []).filter((l) => isUsableShareLink(l, Date.now()));
   const nativeShareActive =
-    nativeShareTab !== null && (nativeShareTab.links.length > 0 || nativeShareTab.guests.length > 0);
+    nativeShareTab !== null && (usableNativeLinks.length > 0 || nativeShareTab.guests.length > 0);
   const anonymizeSession = useStore((s) => s.anonymizeSession);
   const openCapabilitiesViewer = useStore((s) => s.openCapabilitiesViewer);
   const consoleOpen = useStore((s) => s.consoleOpen[tabId] === true);
@@ -1355,7 +1356,7 @@ function TitleMenu({
           <span className="min-w-0 truncate">{withTitleCard(title)}</span>
           {nativeShareActive && (
             <span
-              title={`${nativeShareTab.links.length} link(s) · ${nativeShareGuests.length} connected / ${nativeShareTab.guests.length} total guest(s)`}
+              title={`${usableNativeLinks.length} link(s) · ${nativeShareGuests.length} connected / ${nativeShareTab.guests.length} total guest(s)`}
               className="shrink-0"
             >
               <Chip tone="signal">{`shared · ${nativeShareGuests.length}`}</Chip>

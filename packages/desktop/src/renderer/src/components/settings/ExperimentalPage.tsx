@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { NativeShareInventory } from "@omp-ui/core/native-share";
 import type { PlanReviewLoopMode } from "@omp-ui/core/types";
 import {
   PLAN_REVIEW_DEFAULT_MAX_EXCHANGES,
@@ -8,7 +9,7 @@ import {
 import { useStore } from "../../store";
 import { IS_ELECTRON } from "../../lib/platform";
 import { agentCommand } from "../agents/actions";
-import { Button, ChoiceCapsule, Switch } from "../ui";
+import { Button, ChoiceCapsule, Modal, Switch } from "../ui";
 import { Row } from "./rows";
 import { FirefoxSettings } from "./FirefoxSettings";
 
@@ -49,6 +50,13 @@ export function ExperimentalPage() {
   const state = useStore((s) => s.state);
   const setAgentsEnabled = useStore((s) => s.setPersistentAgentsEnabled);
   const setNativeSharingEnabled = useStore((s) => s.setNativeSharingEnabled);
+  const sharedSketchViews = useStore((s) => s.sharedSketchViews);
+  const nativeSharingOn = state?.nativeSharingEnabled === true;
+  const [mpBusy, setMpBusy] = useState(false);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [mpModal, setMpModal] = useState<null | "pause" | "enable" | "purge">(null);
+  const [mpInventory, setMpInventory] = useState<NativeShareInventory | null>(null);
+  const hasQueuedCanvasEdits = Object.values(sharedSketchViews ?? {}).some((v) => (v?.pending.length ?? 0) > 0);
   const features = state?.agentFeatures;
   const agentsOn = features?.override ?? state?.persistentAgentsEnabled === true;
   const [saving, setSaving] = useState(false);
@@ -112,16 +120,228 @@ export function ExperimentalPage() {
         />
       </Row>
       <Row
-        title="Native session sharing"
-        hint="Experimental: share one live native session with coworkers in any browser over Remote access. Guests need no omp-ui install; the share lives only in memory and stops when Remote access or this app stops. Remote access must be enabled for coworkers on the same network or VPN to connect."
+        title="Native Multiplayer"
+        hint="Experimental: share native sessions, projects, and canvases with teammates in a browser. Turning this off pauses access and disconnects guests without deleting saved shared work."
       >
-        <Switch
-          label="Native session sharing"
-          on={state?.nativeSharingEnabled === true}
-          disabled={!IS_ELECTRON}
-          onChange={(next) => void setNativeSharingEnabled(next)}
-        />
+        <div className="flex items-center gap-2">
+          {IS_ELECTRON && !nativeSharingOn && (
+            <Button
+              size="sm"
+              disabled={mpBusy}
+              onClick={() => {
+                setMpError(null);
+                setMpBusy(true);
+                void Promise.resolve(window.ompBackend?.nativeShareInventory?.())
+                  .then((inv) => {
+                    setMpInventory(inv ?? null);
+                    setMpModal("purge");
+                  })
+                  .catch((err) => {
+                    setMpError(err instanceof Error ? err.message : String(err));
+                  })
+                  .finally(() => setMpBusy(false));
+              }}
+            >
+              Delete shared work…
+            </Button>
+          )}
+          <Switch
+            label="Native Multiplayer"
+            on={nativeSharingOn}
+            disabled={!IS_ELECTRON || mpBusy}
+            onChange={(next) => {
+              setMpError(null);
+              if (!next) {
+                setMpModal("pause");
+                return;
+              }
+              setMpBusy(true);
+              void Promise.resolve(window.ompBackend?.nativeShareInventory?.())
+                .then(async (inv) => {
+                  const hasPriorAccess =
+                    inv != null &&
+                    (inv.usableLinks > 0 || inv.temporaryGuests > 0 || inv.activeMembers > 0);
+                  if (hasPriorAccess) {
+                    setMpInventory(inv);
+                    setMpModal("enable");
+                    return;
+                  }
+                  await setNativeSharingEnabled(true);
+                })
+                .catch((err) => {
+                  setMpError(err instanceof Error ? err.message : String(err));
+                })
+                .finally(() => setMpBusy(false));
+            }}
+          />
+        </div>
       </Row>
+      {mpError && (
+        <p className="text-xs text-danger mt-1" role="alert">
+          {mpError}
+        </p>
+      )}
+      {mpModal === "pause" && (
+        <Modal onClose={() => { if (!mpBusy) setMpModal(null); }} width="w-[28rem]">
+          <div className="space-y-3 p-5 text-xs text-ink-mid">
+            <h3 className="text-sm font-semibold text-ink">Pause Multiplayer?</h3>
+            <p>
+              Pause Multiplayer? Guests will disconnect. Saved work stays here. Unsent edits on other
+              devices may be lost.
+            </p>
+            <p>
+              Expiration clocks keep running on temporary links and guest access, and in-memory
+              People discussion is cleared when pausing.
+            </p>
+            {hasQueuedCanvasEdits && (
+              <p className="text-rose" role="alert">
+                This window has queued shared canvas edits. Finish syncing or use Save image in
+                Canvas before pausing.
+              </p>
+            )}
+            {mpError && (
+              <p className="text-rose" role="alert">
+                {mpError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button initialFocus disabled={mpBusy} onClick={() => setMpModal(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="solid"
+                disabled={mpBusy || hasQueuedCanvasEdits}
+                onClick={() => {
+                  setMpBusy(true);
+                  setMpError(null);
+                  void setNativeSharingEnabled(false)
+                    .then(() => setMpModal(null))
+                    .catch((err) => {
+                      setMpError(err instanceof Error ? err.message : String(err));
+                    })
+                    .finally(() => setMpBusy(false));
+                }}
+              >
+                Pause Multiplayer
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {mpModal === "enable" && mpInventory && (
+        <Modal onClose={() => { if (!mpBusy) setMpModal(null); }} width="w-[28rem]">
+          <div className="space-y-3 p-5 text-xs text-ink-mid">
+            <h3 className="text-sm font-semibold text-ink">Resume Native Multiplayer?</h3>
+            <p>Unexpired invitations, guests and members may regain access.</p>
+            <ul className="list-disc pl-4 space-y-0.5">
+              <li>Usable invitations: {mpInventory.usableLinks}</li>
+              <li>Temporary guests: {mpInventory.temporaryGuests}</li>
+              <li>Active named members: {mpInventory.activeMembers}</li>
+            </ul>
+            {mpError && (
+              <p className="text-rose" role="alert">
+                {mpError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button initialFocus disabled={mpBusy} onClick={() => setMpModal(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="solid"
+                disabled={mpBusy}
+                onClick={() => {
+                  setMpBusy(true);
+                  setMpError(null);
+                  void setNativeSharingEnabled(true)
+                    .then(() => setMpModal(null))
+                    .catch((err) => {
+                      setMpError(err instanceof Error ? err.message : String(err));
+                    })
+                    .finally(() => setMpBusy(false));
+                }}
+              >
+                Enable Multiplayer
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {mpModal === "purge" && mpInventory && (
+        <Modal onClose={() => { if (!mpBusy) setMpModal(null); }} width="w-[30rem]">
+          <div className="space-y-3 p-5 text-xs text-ink-mid">
+            <h3 className="text-sm font-semibold text-ink">Delete shared work permanently?</h3>
+            <p>This permanently deletes host-saved shared work and cannot be undone:</p>
+            <ul className="list-disc pl-4 space-y-0.5">
+              <li>Shared canvases: {mpInventory.canvases}</li>
+              <li>Shared documents: {mpInventory.documents}</li>
+              <li>Artifact publications: {mpInventory.publications}</li>
+              <li>Usable temporary links: {mpInventory.usableLinks}</li>
+              <li>Temporary guests: {mpInventory.temporaryGuests}</li>
+            </ul>
+            {mpInventory.unsaved > 0 && (
+              <p className="text-rose" role="alert">
+                {mpInventory.unsaved} unsaved shared item(s) could not be written to disk. Retry
+                saves before deleting.
+              </p>
+            )}
+            <p>
+              Retained: private canvases, session transcripts, library originals, named people,
+              groups, their devices, and membership policies ({mpInventory.activeMembers} active
+              member(s)).
+            </p>
+            {mpError && (
+              <p className="text-rose" role="alert">
+                {mpError}
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button initialFocus disabled={mpBusy} onClick={() => setMpModal(null)}>
+                Cancel
+              </Button>
+              {mpInventory.unsaved > 0 && (
+                <Button
+                  disabled={mpBusy}
+                  onClick={() => {
+                    setMpBusy(true);
+                    setMpError(null);
+                    void Promise.resolve(window.ompBackend?.nativeShareRetrySaves?.())
+                      .then((nextInv) => {
+                        if (nextInv) setMpInventory(nextInv);
+                      })
+                      .catch((err) => {
+                        setMpError(err instanceof Error ? err.message : String(err));
+                      })
+                      .finally(() => setMpBusy(false));
+                  }}
+                >
+                  Retry saves
+                </Button>
+              )}
+              <Button
+                variant="solid"
+                tone="rose"
+                disabled={mpBusy || mpInventory.unsaved > 0}
+                onClick={() => {
+                  setMpBusy(true);
+                  setMpError(null);
+                  void Promise.resolve(window.ompBackend?.nativeSharePurge?.(mpInventory.revision))
+                    .then(() => setMpModal(null))
+                    .catch((err) => {
+                      setMpError(err instanceof Error ? err.message : String(err));
+                      void Promise.resolve(window.ompBackend?.nativeShareInventory?.())
+                        .then((fresh) => { if (fresh) setMpInventory(fresh); })
+                        .catch(() => {});
+                    })
+                    .finally(() => setMpBusy(false));
+                }}
+              >
+                Delete permanently
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
       <div className="space-y-1 text-xs text-ink-mid" role="status">
         {!local && <p>Change this setting in the local desktop app.</p>}
         {features?.override != null && <p>Boot override: locked {features.override ? "on" : "off"}.</p>}

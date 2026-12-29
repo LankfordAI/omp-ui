@@ -163,6 +163,7 @@ import type {
   NativeShareChatMessage,
   NativeShareCreateOptions,
   NativeShareCreateResult,
+  NativeShareInventory,
   NativeSharePresenceEntry,
   NativeShareProjectSummary,
   NativeShareQueueOwners,
@@ -183,6 +184,7 @@ import type {
   SharedSketchEvent,
   SharedSketchId,
   SharedSketchLive,
+  SharedSketchSaveState,
   SharedSketchSnapshot,
   SharedSketchSummary,
 } from "./native-share-sketches";
@@ -2773,6 +2775,21 @@ export const BACKEND_CHANNELS = {
     channel: "native-share:list",
     ...request<[], NativeShareTabSummary[]>([]),
   },
+  /** Desktop-only: counts of retained shared work and active access records. */
+  nativeShareInventory: {
+    channel: "native-share:inventory",
+    ...request<[], NativeShareInventory>([]),
+  },
+  /** Desktop-only: retries flushing dirty shared records and returns a fresh inventory. */
+  nativeShareRetrySaves: {
+    channel: "native-share:retrySaves",
+    ...request<[], NativeShareInventory>([]),
+  },
+  /** Desktop-only: permanently deletes shared work while Multiplayer is paused. */
+  nativeSharePurge: {
+    channel: "native-share:purge",
+    ...request<[revision: string], void>([str()]),
+  },
   /** Active share summaries changed; owner only. */
   onNativeShareState: {
     channel: "native-share:state",
@@ -3133,6 +3150,11 @@ export const BACKEND_CHANNELS = {
     channel: "shared-sketch:remove",
     ...request<[tabId: string, sketchId: SharedSketchId], void>([str(), sharedSketchIdCodec]),
   },
+  /** Host only: retries writing a dirty/failed shared canvas to disk. */
+  sharedSketchRetrySave: {
+    channel: "shared-sketch:retrySave",
+    ...request<[tabId: string, sketchId: SharedSketchId], SharedSketchSaveState>([str(), sharedSketchIdCodec]),
+  },
   sharedSketchPointer: {
     channel: "shared-sketch:pointer",
     ...notify<[tabId: string, sketchId: SharedSketchId, live: SharedSketchLive | null]>([
@@ -3152,6 +3174,10 @@ export const BACKEND_CHANNELS = {
   onSharedSketchPointer: {
     channel: "shared-sketch:pointerMoved",
     ...event<[tabId: string, sketchId: SharedSketchId, author: DocAuthor, live: SharedSketchLive | null]>(),
+  },
+  onSharedSketchSave: {
+    channel: "shared-sketch:save",
+    ...event<[tabId: string, sketchId: SharedSketchId, state: SharedSketchSaveState]>(),
   },
   // ── Named Membership & Groups (desktop owner only) ──────────────────────
   sharePeopleGetState: {

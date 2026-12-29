@@ -77,6 +77,7 @@ export type NativeShareSlice = NativeReviewSlice & Pick<
   | "setShareGroupMembers"
   | "setShareGroupGrants"
   | "replaceNativeSharePresence"
+  | "canvasDraftTargetByTab"
   | "setComposerChatMode"
   | "sendNativeShareChat"
   | "replaceNativeShareQueueOwners"
@@ -477,6 +478,7 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
       });
     },
 
+    canvasDraftTargetByTab: {},
     setComposerChatMode(tabId: string, mode: "agent" | "people") {
       set((s) => ({ composerChatMode: { ...s.composerChatMode, [tabId]: mode } }));
     },

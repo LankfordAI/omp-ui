@@ -88,7 +88,7 @@ describe("ShareLiveDialog", () => {
       tabs: [{ tabId: TAB, mode: "rpc-ui", projectCwd: "/p", hidden: false, instanceId: null }],
     });
     await render();
-    expect(text()).toContain("native sessions");
+    expect(text()).toContain("Open Experimental settings");
     expect(text()).not.toContain("Start sharing");
   });
 
@@ -304,12 +304,12 @@ describe("ShareLiveDialog native share routing", () => {
       nativeShareDialogTab: TAB,
     });
     await render();
-    expect(text()).toContain("Active links (2)");
+    expect(text()).toContain("Invite links (2 usable / 2 total)");
     expect(text()).toContain("Design review");
     expect(text()).toContain("1 / 5 uses");
-    expect(text()).toContain("Secret hidden after restart");
+    expect(text()).toContain("cannot be copied again after restart");
     expect(text()).toContain("People with access (1)");
     expect(text()).toContain("Alex");
-    expect(text()).toContain("Stop all sharing");
+    expect(text()).toContain("Stop direct sharing");
   });
 });

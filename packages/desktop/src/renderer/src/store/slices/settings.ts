@@ -575,6 +575,7 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
         await backend.setNativeSharingEnabled(on);
       } catch (err) {
         get().reportError(err);
+        throw err;
       }
     },
     async setAutoresearchEnabled(on) {
