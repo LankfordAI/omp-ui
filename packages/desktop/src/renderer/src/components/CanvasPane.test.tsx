@@ -269,5 +269,31 @@ describe("CanvasLauncher & CanvasPane", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(host.textContent).toContain("Image");
+    expect(h.mockBackend.sharedSketchBase).toHaveBeenCalledTimes(1);
+
+    // Subsequent preview ticks reuse the cached unavailable result instead of re-fetching.
+    act(() => {
+      h.useStore.setState({ sharedSketchPreviewTick: { [SHARED_ID]: 2 } });
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(host.textContent).toContain("Image");
+    expect(h.mockBackend.sharedSketchBase).toHaveBeenCalledTimes(1);
+    expect(h.mockBackend.sharedSketchOpen).toHaveBeenCalledTimes(1);
+
+    // Even when a live view arrives for the same sheet with hasBase: true, keep the cached failure.
+    act(() => {
+      h.useStore.setState({
+        sharedSketchViews: { [SHARED_ID]: { ...blankView, hasBase: true } },
+        sharedSketchPreviewTick: { [SHARED_ID]: 3 },
+      });
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(host.textContent).toContain("Image");
+    expect(h.mockBackend.sharedSketchBase).toHaveBeenCalledTimes(1);
   });
 });

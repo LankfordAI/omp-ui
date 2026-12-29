@@ -271,7 +271,7 @@ export function SketchSurface({
     const marks = [...others.map((other) => other.mark), unfinished()].filter((mark) => mark !== null);
     if (marks.length === 0) return;
     ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
-    paintSketchItems(ctx, size, marks, !blank);
+    paintSketchItems(ctx, size, marks, blank);
   };
   // A frame asked for before a render must paint what that render brought.
   const paintLatest = useRef(paintMarks);

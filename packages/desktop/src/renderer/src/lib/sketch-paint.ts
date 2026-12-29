@@ -77,7 +77,7 @@ export function paintSketch(
     ctx.drawImage(base, 0, 0, doc.width, doc.height);
   }
   ctx.restore();
-  paintSketchItems(ctx, doc, doc.items, base !== null);
+  paintSketchItems(ctx, doc, doc.items, base === null);
 }
 
 /** Draws items only; also used for the unfinished-stroke layer. */
@@ -85,9 +85,9 @@ export function paintSketchItems(
   ctx: CanvasRenderingContext2D,
   size: SketchSize,
   items: readonly SketchItem[],
-  outlined: boolean,
+  blank: boolean,
 ): void {
-  const palette = sketchPalette(!outlined);
+  const palette = sketchPalette(blank);
   const unit = sketchUnit(size);
   ctx.save();
   ctx.lineCap = "round";
@@ -95,7 +95,7 @@ export function paintSketchItems(
   ctx.textBaseline = "top";
   for (const item of items) {
     const color = palette[item.color];
-    const outline = outlined ? palette[item.color === "white" ? "ink" : "white"] : null;
+    const outline = blank ? null : palette[item.color === "white" ? "ink" : "white"];
     if (item.kind === "text") paintText(ctx, size, item, unit, color, outline);
     else paintShape(ctx, item, unit, color, outline);
   }
