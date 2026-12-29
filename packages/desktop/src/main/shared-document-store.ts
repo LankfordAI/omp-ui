@@ -192,12 +192,32 @@ export class SharedDocumentStore {
   }
 
   deleteAll(): void {
-    try {
-      fs.rmSync(this.#dir, { recursive: true, force: true });
-    } catch {
-      // Best-effort cleanup on shutdown.
-    }
+    fs.rmSync(this.#dir, { recursive: true, force: true });
     fs.mkdirSync(this.#dir, { recursive: true, mode: 0o700 });
+  }
+
+  /** Strict directory scan for inventory/purge: throws on unreadable dir or unrecognized files. */
+  inspectDiskEntries(): Array<{ docId: SharedDocId; size: number; mtimeMs: number }> {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(this.#dir, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+      throw new Error("Shared documents folder could not be read.", { cause: err });
+    }
+    const result: Array<{ docId: SharedDocId; size: number; mtimeMs: number }> = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(".json")) {
+        throw new Error("Shared documents folder contains unrecognized files.");
+      }
+      const docId = entry.name.slice(0, -".json".length);
+      if (!isSharedDocId(docId)) {
+        throw new Error("Shared documents folder contains unrecognized files.");
+      }
+      const stat = fs.statSync(path.join(this.#dir, entry.name));
+      result.push({ docId, size: stat.size, mtimeMs: stat.mtimeMs });
+    }
+    return result;
   }
 
   /** Removes files whose hash, id, or tabId fails validation or is no longer eligible. */

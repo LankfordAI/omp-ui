@@ -1,4 +1,5 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { NativeShareInventory } from "@omp-ui/core/native-share";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -556,6 +557,72 @@ export class MainBackend {
   /** Experimental linked plan-to-build review loop orchestrator (issue #1690). */
   private readonly planReviews: PlanReviewManager;
   private readonly sharedSketches: SharedSketches;
+  #nativeShareTransitionInFlight = false;
+
+  #computeNativeShareInventory(): NativeShareInventory {
+    const mgr = this.nativeShare.inspectInventory();
+    const sketches = this.sharedSketches.inspectInventory();
+    const hash = createHash("sha256");
+    hash.update(JSON.stringify({ mgr: mgr.tokens, sketches: sketches.tokens }));
+    return {
+      canvases: sketches.count,
+      documents: mgr.documents,
+      publications: mgr.publications,
+      usableLinks: mgr.usableLinks,
+      temporaryGuests: mgr.temporaryGuests,
+      activeMembers: mgr.activeMembers,
+      unsaved: mgr.unsaved + sketches.unsaved,
+      revision: hash.digest("hex").slice(0, 24),
+    };
+  }
+
+  #purgeNativeShare(expectedRevision: string): void {
+    if (this.#nativeShareTransitionInFlight) {
+      throw new Error("Another Multiplayer state change is already in progress.");
+    }
+    this.#nativeShareTransitionInFlight = true;
+    try {
+      if (this.registry.getSetting("nativeSharingEnabled")) {
+        throw new Error("Pause Native Multiplayer before deleting shared work.");
+      }
+      const current = this.#computeNativeShareInventory();
+      if (current.unsaved > 0) {
+        throw new Error("Unsaved shared changes remain. Retry saves before deleting.");
+      }
+      if (current.revision !== expectedRevision) {
+        throw new Error("Shared work changed since the preview was opened. Review the updated counts and confirm again.");
+      }
+      const errors: unknown[] = [];
+      try {
+        this.nativeShare.clearAll();
+      } catch (err) {
+        errors.push(err);
+      }
+      try {
+        this.sharedSketches.clear();
+      } catch (err) {
+        errors.push(err);
+      }
+      if (errors.length > 0) {
+        const first = errors[0];
+        throw new Error(
+          `Incomplete deletion: ${first instanceof Error ? first.message : String(first)}`,
+        );
+      }
+      const after = this.#computeNativeShareInventory();
+      if (
+        after.canvases > 0 ||
+        after.documents > 0 ||
+        after.publications > 0 ||
+        after.usableLinks > 0 ||
+        after.temporaryGuests > 0
+      ) {
+        throw new Error("Incomplete deletion: some shared records still remain on disk.");
+      }
+    } finally {
+      this.#nativeShareTransitionInFlight = false;
+    }
+  }
   /** Joined remote instances (issue #416): their sockets, credentials, and merged registries. */
   private readonly remoteInstances: RemoteInstanceManager;
   /** Fleet host inventory and remote host management (issue #1629, ADR-0107). */
@@ -1520,7 +1587,7 @@ export class MainBackend {
           if (this.managedShare?.getState().status !== "reachable") {
             this.nativeShare.suspendAll();
           }
-        } else {
+        } else if (this.registry.getSetting("nativeSharingEnabled")) {
           this.nativeShare.resumeAll();
         }
         // The remote port joins the browser pane's denied loopback ports (#531).
@@ -1557,6 +1624,8 @@ export class MainBackend {
       onListChanged: (tabId) => this.send(CH.onSharedSketchList, tabId),
       onPointer: (tabId, sketchId, author, live) =>
         this.send(CH.onSharedSketchPointer, tabId, sketchId, author, live),
+      onSave: (tabId, sketchId, state) =>
+        this.send(CH.onSharedSketchSave, tabId, sketchId, state),
     });
     this.managedShare = new ManagedShareController({
       dataDir: path.dirname(registryFile),
@@ -1568,7 +1637,9 @@ export class MainBackend {
       log: (line) => appendMainLog(this.logDir, "main.log", line),
       onStateChanged: (state) => {
         if (state.status === "reachable") {
-          this.nativeShare.resumeAll();
+          if (this.registry.getSetting("nativeSharingEnabled")) {
+            this.nativeShare.resumeAll();
+          }
         } else if (state.status === "stopped" && this.remote.state.status !== "listening") {
           this.nativeShare.suspendAll();
         }
@@ -2789,11 +2860,40 @@ export class MainBackend {
             this.routines.onEnabledChanged(enabled);
             this.agents.routinesChanged();
           },
-          onNativeSharingEnabledChanged: (on) => {
-            if (!on) {
-              this.nativeShare.clearAll();
-              this.sharedSketches.clear();
-              void this.managedShare.stop();
+          onNativeSharingEnabledChanged: async (on) => {
+            if (this.#nativeShareTransitionInFlight) {
+              throw new Error("Another Multiplayer state change is already in progress.");
+            }
+            this.#nativeShareTransitionInFlight = true;
+            try {
+              if (!on) {
+                let firstError: unknown = null;
+                try {
+                  this.nativeShare.pauseSharing();
+                } catch (err) {
+                  firstError ??= err;
+                }
+                try {
+                  this.sharedSketches.flush();
+                } catch (err) {
+                  firstError ??= err;
+                }
+                try {
+                  await this.managedShare.stop();
+                } catch (err) {
+                  firstError ??= err;
+                }
+                if (firstError !== null) {
+                  console.error(
+                    `[native-share] pause cleanup error: ${firstError instanceof Error ? firstError.message : String(firstError)}`,
+                  );
+                  throw firstError;
+                }
+              } else {
+                this.nativeShare.resumeAll();
+              }
+            } finally {
+              this.#nativeShareTransitionInFlight = false;
             }
           },
           desktopNativeSharing: () => {
@@ -3534,7 +3634,12 @@ export class MainBackend {
         [CH.managedShareGetState]: () => this.managedShare.getState(),
         [CH.managedShareConfigureRelay]: (input: ManagedShareRelayConfigureInput) =>
           this.managedShare.configureRelay(input),
-        [CH.managedShareStart]: (input: ManagedShareStartInput) => this.managedShare.start(input),
+        [CH.managedShareStart]: (input: ManagedShareStartInput) => {
+          if (!this.registry.getSetting("nativeSharingEnabled")) {
+            throw new Error("Enable Native Multiplayer in Settings → Experimental first.");
+          }
+          return this.managedShare.start(input);
+        },
         [CH.managedShareStop]: () => this.managedShare.stop(),
         [CH.managedShareCheckCloudflared]: () => this.managedShare.checkCloudflared(),
         [CH.remoteTailscaleInfo]: () =>
@@ -3916,6 +4021,26 @@ export class MainBackend {
         [CH.nativeShareStop]: (tabId: string) => this.nativeShare.stopShare(tabId),
         [CH.nativeShareKick]: (guestId: string) => this.nativeShare.kickGuest(guestId),
         [CH.nativeShareList]: () => this.nativeShare.list(),
+        [CH.nativeShareInventory]: () => {
+          if (scope !== "desktop" || currentRemoteAuth() !== null) {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          }
+          return this.#computeNativeShareInventory();
+        },
+        [CH.nativeShareRetrySaves]: () => {
+          if (scope !== "desktop" || currentRemoteAuth() !== null) {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          }
+          this.nativeShare.retryDirtySaves();
+          this.sharedSketches.flush();
+          return this.#computeNativeShareInventory();
+        },
+        [CH.nativeSharePurge]: (revision: string) => {
+          if (scope !== "desktop" || currentRemoteAuth() !== null) {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          }
+          return this.#purgeNativeShare(revision);
+        },
         [CH.nativeShareCreateProject]: (
           projectCwd: string,
           instanceId: string | null,
@@ -4048,6 +4173,8 @@ export class MainBackend {
           this.sharedSketches.rename(currentRemoteAuth(), tabId, sketchId, title),
         [CH.sharedSketchRemove]: (tabId, sketchId) =>
           this.sharedSketches.remove(currentRemoteAuth(), tabId, sketchId),
+        [CH.sharedSketchRetrySave]: (tabId, sketchId) =>
+          this.sharedSketches.retrySave(currentRemoteAuth(), tabId, sketchId),
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
         [CH.nativeShareStartSession]: async (
           projectHandle: string,
@@ -4751,6 +4878,15 @@ export class MainBackend {
             throw new Error("Native session sharing can only be managed in the desktop app.");
           },
           [CH.nativeShareList]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareInventory]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeShareRetrySaves]: () => {
+            throw new Error("Native session sharing can only be managed in the desktop app.");
+          },
+          [CH.nativeSharePurge]: () => {
             throw new Error("Native session sharing can only be managed in the desktop app.");
           },
           [CH.sharePeopleGetState]: () => {

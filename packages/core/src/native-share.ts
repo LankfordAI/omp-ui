@@ -107,6 +107,72 @@ export function resolveShareOriginFromState(
   return nonLoopback ?? parsedOrigins[0]!;
 }
 
+/**
+ * Picks the primary share origin across Managed Share (preferred when reachable
+ * with a public HTTPS origin) and Remote access (`resolveShareOriginFromState`).
+ */
+export function resolveEffectiveShareOrigin(
+  remoteState: Pick<RemoteState, "status" | "urls" | "publicOrigin"> | null | undefined,
+  managedShare?: { status: string; publicOrigin: string | null } | null,
+): string | null {
+  if (managedShare?.status === "reachable" && managedShare.publicOrigin) {
+    const parsed = parsePublicShareOrigin(managedShare.publicOrigin);
+    if (parsed !== null && parsed !== "invalid") return parsed;
+  }
+  return remoteState ? resolveShareOriginFromState(remoteState) : null;
+}
+
+/** True when a share link is unexpired and either unlimited or below its use cap. */
+export function isUsableShareLink(
+  link: Pick<NativeShareLinkSummary, "expiresAtMs" | "maxUses" | "usesCount">,
+  nowMs: number,
+): boolean {
+  if (link.expiresAtMs <= nowMs) return false;
+  return link.maxUses === null || link.usesCount < link.maxUses;
+}
+
+/**
+ * Single source of truth for the permission disclosure shown to both the host
+ * creating an invite and the guest before clicking Join.
+ */
+export function nativeShareDisclosure(
+  scope: "tab" | "project",
+  role: NativeShareRole,
+  start: boolean,
+  resume: boolean,
+): string[] {
+  const lines: string[] = [];
+  if (scope === "project") {
+    lines.push(
+      "Scope: eligible current and future sessions in this project — including transcript, plans, read-only Files and Changes within the project/worktree, browser view where available, and all shared canvases.",
+    );
+  } else {
+    lines.push(
+      "Scope: this session — including transcript, plans, read-only Files and Changes within the project/worktree, browser view where available, and all shared canvases.",
+    );
+  }
+  lines.push("Shared documents and artifact publications require separate grants from the host.");
+  if (role === "participant") {
+    lines.push(
+      "Collaborate: can send prompts, steer, interrupt, post People messages, and draw on shared canvases when allowed. The host still answers tool approvals.",
+    );
+  } else {
+    lines.push("View only: can read and follow along, but cannot prompt, message, or draw.");
+  }
+  if (scope === "project") {
+    if (start && resume) {
+      lines.push("Project sessions: can start new sessions and resume hibernated sessions.");
+    } else if (start) {
+      lines.push("Project sessions: can start new sessions, but cannot resume hibernated sessions.");
+    } else if (resume) {
+      lines.push("Project sessions: can resume hibernated sessions, but cannot start new sessions.");
+    } else {
+      lines.push("Project sessions: cannot start new sessions or resume hibernated sessions.");
+    }
+  }
+  return lines;
+}
+
 function parseIpv4Octets(host: string): [number, number, number, number] | null {
   const parts = host.split(".");
   if (parts.length !== 4) return null;
@@ -389,6 +455,18 @@ export interface NativeShareCreateResult {
   url: string;
 }
 
+/** Host-side inventory of retained shared work and active access records. */
+export interface NativeShareInventory {
+  canvases: number;
+  documents: number;
+  publications: number;
+  usableLinks: number;
+  temporaryGuests: number;
+  activeMembers: number;
+  unsaved: number;
+  revision: string;
+}
+
 export interface NativeSharePresenceEntry {
   guestId: string;
   displayName: string;
@@ -518,6 +596,7 @@ export const GUEST_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "shared-sketch:edited",
   "shared-sketch:listChanged",
   "shared-sketch:pointerMoved",
+  "shared-sketch:save",
 ]);
 
 export const REVIEW_PROSE = "Please address the selected review feedback.";

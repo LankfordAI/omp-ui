@@ -28,9 +28,10 @@ keeps access while Remote access is off.
 
 **(d) Sheets live on the host's computer.**
 `native-shared-sketches/` holds one JSON file per sheet and one file for the
-picture under it. Sheets survive a restart and a settled session. They go when
-the host deletes them, when the session is deleted, or when Multiplayer is
-turned off. A sheet of a joined machine's session stays while that machine is
+picture under it. Sheets survive a restart, a settled session, and pausing
+Native Multiplayer. They are removed when the host deletes a sheet, when the
+session is deleted, or when the host explicitly confirms **Delete shared work…**
+while paused. A sheet of a joined machine's session stays while that machine is
 offline.
 
 **(e) Pointers and unfinished strokes are never saved.**

@@ -8,6 +8,7 @@ import {
   NATIVE_SHARE_REDEEM_PATH,
   NATIVE_SHARE_SIGNIN_BEGIN_PATH,
   NATIVE_SHARE_SIGNIN_FINISH_PATH,
+  nativeShareDisclosure,
 } from "@omp-ui/core/native-share";
 
 /** Serializes JSON safely for embedding inside an HTML `<script>` element. */
@@ -122,14 +123,27 @@ export function sharePage(
     hostLabel: string;
     sessionTitle: string;
     role: "viewer" | "participant";
+    scopeKind?: "tab" | "project" | "member";
+    allowStartSession?: boolean;
+    allowResumeSession?: boolean;
     alreadySignedInAsHost?: boolean;
     hasBoundDisplayName?: boolean;
   },
   nonce: string,
 ): string {
-  const title = escapeHtml(info.sessionTitle || "Shared session");
+  const scope: "tab" | "project" =
+    info.scopeKind === "project" || info.scopeKind === "member" ? "project" : "tab";
+  const title = escapeHtml(info.sessionTitle || (scope === "project" ? "Shared project" : "Shared session"));
   const host = escapeHtml(info.hostLabel);
   const badge = info.role === "participant" ? "Collaborate" : "View-only";
+  const joinLabel = scope === "project" ? "Join project" : "Join session";
+  const disclosureLines = nativeShareDisclosure(
+    scope,
+    info.role,
+    info.allowStartSession === true,
+    info.allowResumeSession === true,
+  );
+  const disclosureHtml = `<ul class="disclosure">\n${disclosureLines.map((line) => `    <li>${escapeHtml(line)}</li>`).join("\n")}\n  </ul>`;
   const shareId = safeScriptJson(info.shareId);
   const role = safeScriptJson(info.role);
   const previewPath = safeScriptJson(NATIVE_SHARE_PREVIEW_PATH);
@@ -141,14 +155,15 @@ export function sharePage(
   const isBound = info.hasBoundDisplayName === true;
   const formHtml = isBound
     ? `  <p class="status" id="status">Checking invite…</p>
+  <button id="retry" type="button" hidden>Retry</button>
   <form id="join" hidden>
     <p class="identity" id="identity"></p>
-    <button id="submit" type="submit">Join session</button>
+    <button id="submit" type="submit">${joinLabel}</button>
   </form>`
     : `  <form id="join">
     <label for="name">Your display name</label>
     <input id="name" name="displayName" type="text" maxlength="48" required autofocus autocomplete="nickname" placeholder="Alex">
-    <button id="submit" type="submit">Join session</button>
+    <button id="submit" type="submit">${joinLabel}</button>
   </form>`;
   const scriptHtml = isBound
     ? `(function () {
@@ -158,33 +173,48 @@ export function sharePage(
   }
   var form = document.getElementById("join");
   var statusEl = document.getElementById("status");
+  var retryBtn = document.getElementById("retry");
   var identityEl = document.getElementById("identity");
   var err = document.getElementById("err");
   var submit = document.getElementById("submit");
   if (!secret) {
     statusEl.hidden = true;
-    err.textContent = "This invite link is incomplete or missing its secret.";
+    err.textContent = "This invite link is missing its secret. Reopen the full original link from the host.";
     return;
   }
-  fetch(${previewPath}, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      shareId: ${shareId},
-      secret: secret
-    })
-  }).then(function (res) {
-    return res.json().then(function (body) {
-      if (!res.ok) throw new Error(body.error || "This share link is invalid or expired.");
+  function loadPreview() {
+    err.textContent = "";
+    statusEl.hidden = false;
+    retryBtn.hidden = true;
+    fetch(${previewPath}, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shareId: ${shareId},
+        secret: secret
+      })
+    }).then(function (res) {
+      return res.json().then(function (body) {
+        if (!res.ok) {
+          var invalidErr = new Error(body.error || "This share link is invalid or expired.");
+          invalidErr.terminal = true;
+          throw invalidErr;
+        }
+        statusEl.hidden = true;
+        identityEl.textContent = body.guestDisplayName
+          ? "Anyone with this one-time link can join as " + body.guestDisplayName + "."
+          : "Ready to join";
+        form.hidden = false;
+      });
+    }).catch(function (e) {
       statusEl.hidden = true;
-      identityEl.textContent = body.guestDisplayName ? "Joining as " + body.guestDisplayName : "Ready to join";
-      form.hidden = false;
+      err.textContent = e && e.message ? e.message : "Could not check this invite link.";
+      if (!e || !e.terminal) retryBtn.hidden = false;
     });
-  }).catch(function (e) {
-    statusEl.hidden = true;
-    err.textContent = e && e.message ? e.message : "This share link is invalid or expired.";
-  });
+  }
+  retryBtn.addEventListener("click", loadPreview);
+  loadPreview();
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     err.textContent = "";
@@ -269,6 +299,9 @@ export function sharePage(
     padding:1px 8px; font-size:11px; color:#8b95a3; margin-bottom:12px; }
   .notice { margin-bottom:16px; padding:10px 12px; border:1px solid #4a3f28; border-radius:6px;
     background:#1c1912; color:#e5cfa0; font-size:12px; line-height:1.45; }
+  .disclosure { margin:0 0 16px; padding:10px 12px 10px 26px; border:1px solid #232830; border-radius:6px;
+    background:#111418; color:#a9b3c1; font-size:12px; line-height:1.45; }
+  .disclosure li + li { margin-top:4px; }
   .err { margin-top:10px; color:#f87171; font-size:12px; min-height:1.25rem; }
   .hint { margin-top:8px; font-size:11px; color:#8b95a3; }
 </style>
@@ -278,6 +311,7 @@ export function sharePage(
   <span class="badge">${badge}</span>
   <h1>${title}</h1>
   <p class="sub">Shared by ${host} in Multiplayer</p>${hostNotice}
+  ${disclosureHtml}
 ${formHtml}
   <p class="err" id="err" role="alert"></p>
   <p class="hint">Your name is visible to the host and other guests.</p>

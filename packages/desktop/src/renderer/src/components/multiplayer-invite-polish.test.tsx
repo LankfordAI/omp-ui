@@ -150,7 +150,7 @@ describe("Multiplayer invite polish renderer behaviors", () => {
     const input = document.body.querySelector<HTMLInputElement>('input[aria-label="Invitee name"]');
     expect(input).not.toBeNull();
     expect(document.body.textContent).not.toContain("Unlimited");
-    expect(document.body.textContent).toContain("single-use");
+    expect(document.body.textContent).toContain("one-time");
 
     const createBtn = Array.from(document.body.querySelectorAll("button")).find((b) =>
       b.textContent?.includes("Create share link"),

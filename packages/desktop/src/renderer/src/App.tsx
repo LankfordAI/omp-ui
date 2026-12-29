@@ -27,7 +27,7 @@ import { SettleToast } from "./components/SettleToast";
 import { GpuCrashCard } from "./components/GpuCrashCard";
 import { BackgroundSeedToast } from "./components/BackgroundSeedToast";
 import { Sidebar } from "./components/Sidebar";
-import { Button, Chevron, Chip, Dot, IconButton, IconPlus, TooltipLayer, UpdateCard } from "./components/ui";
+import { Button, Chevron, Chip, Dot, IconButton, IconPlus, Sheet, TooltipLayer, UpdateCard } from "./components/ui";
 import { cn } from "./lib/cn";
 import { AndroidBackTab, useAndroidBack } from "./lib/android-back";
 import { formatHotkey } from "./lib/hotkeys";
@@ -372,8 +372,11 @@ function guestRevokedMessage(reason: string): string {
 }
 
 /** Chrome-minimal shell for a browser guest viewing one shared native session or project. */
-function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.getState>["state"]>["guestSession"] }) {
+export function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.getState>["state"]>["guestSession"] }) {
   const guestSession = guest!;
+  const compact = useCompactShell();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [rosterExpanded, setRosterExpanded] = useState(false);
   const isMemberScope = guestSession.scopeKind === "member";
   const isProjectScope = guestSession.scopeKind === "project" || isMemberScope;
   const allProjects = useStore((s) => s.state?.projects ?? EMPTY_PROJECTS);
@@ -676,38 +679,154 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
             </Button>
             <CanvasLauncher
               tabId={activeTabId}
+              compact={compact}
               isGuest
               onBeforeOpen={() => setDocsOpen(false)}
             />
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => {
-                const store = useStore.getState();
-                if (window.matchMedia("(max-width: 899px)").matches) {
-                  if (store.compactSurface === "session-card") store.closeCompactSurface();
-                  else store.showCompactSurface("session-card");
-                } else {
-                  store.toggleSessionCard(activeTabId);
-                }
-              }}
-              title="Toggle session card"
-            >
-              Session
-            </Button>
+            {!compact && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  const store = useStore.getState();
+                  if (window.matchMedia("(max-width: 899px)").matches) {
+                    if (store.compactSurface === "session-card") store.closeCompactSurface();
+                    else store.showCompactSurface("session-card");
+                  } else {
+                    store.toggleSessionCard(activeTabId);
+                  }
+                }}
+                title="Toggle session card"
+              >
+                Session
+              </Button>
+            )}
           </div>
         )}
         <span className="min-w-0 flex-1" />
         {guestRevokedReason === null && (
           <div className="flex items-center gap-1.5">
-            {presence.map((p) => (
-              <Chip key={p.guestId} mono title={`${p.displayName} (${p.role})`}>{p.displayName}</Chip>
-            ))}
+            {compact ? (
+              <>
+                <Chip mono title={`${presence.length} connected`}>{presence.length}</Chip>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-expanded={moreOpen}
+                  onClick={() => setMoreOpen(true)}
+                >
+                  More
+                </Button>
+              </>
+            ) : presence.length > 3 && !rosterExpanded ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => setRosterExpanded(true)}
+                title="Show connected people"
+              >
+                {presence.length} connected
+              </Button>
+            ) : (
+              <>
+                {presence.map((p) => (
+                  <Chip key={p.guestId} mono title={`${p.displayName} (${p.role})`}>{p.displayName}</Chip>
+                ))}
+                {presence.length > 3 && (
+                  <Button size="xs" variant="ghost" onClick={() => setRosterExpanded(false)}>
+                    Collapse
+                  </Button>
+                )}
+              </>
+            )}
           </div>
         )}
       </header>
+      {compact && (
+        <Sheet
+          open={moreOpen}
+          placement="bottom"
+          label="Session navigation"
+          onClose={() => setMoreOpen(false)}
+        >
+          <div className="space-y-3 p-3 text-xs">
+            <div className="space-y-0.5 text-ink-mid">
+              <div className="font-medium text-ink">{guestSession.displayName}</div>
+              <div>Host: {guestSession.hostLabel}</div>
+            </div>
+            {presence.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {presence.map((p) => (
+                  <Chip key={p.guestId} mono>{p.displayName} ({p.role})</Chip>
+                ))}
+              </div>
+            )}
+            {activeTabId && (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setDocsOpen((v) => !v);
+                  }}
+                >
+                  Docs
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setSharedArtifactPaneOpen(activeTabId, !sharedArtifactPaneOpenByTab[activeTabId]);
+                  }}
+                >
+                  Artifacts
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    const store = useStore.getState();
+                    if (store.compactSurface === "session-card") store.closeCompactSurface();
+                    else store.showCompactSurface("session-card");
+                  }}
+                >
+                  Session
+                </Button>
+              </div>
+            )}
+            {isProjectScope && sharedProjects.length > 0 && (
+              <div className="space-y-2 border-t border-line pt-2">
+                {sharedProjects.map((proj) => (
+                  <div key={proj.projectHandle} className="space-y-1">
+                    <div className="font-medium text-ink">{proj.projectName}</div>
+                    <ul className="space-y-1">
+                      {proj.sessions.map((session) => (
+                        <li key={session.tabId}>
+                          <Button
+                            size="xs"
+                            variant={session.tabId === activeTabId ? "solid" : "ghost"}
+                            onClick={() => {
+                              setSelectedTabId(session.tabId);
+                              setMoreOpen(false);
+                            }}
+                          >
+                            {session.title || "Session"}
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Sheet>
+      )}
       <div className="relative flex min-h-0 flex-1">
-        {isProjectScope && sidebarOpen && guestRevokedReason === null && (
+        {!compact && isProjectScope && sidebarOpen && guestRevokedReason === null && (
           <aside
             aria-label="Shared project sessions"
             className="flex w-64 shrink-0 flex-col border-r border-line chrome-void"
@@ -979,26 +1098,36 @@ function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof useStore.g
                       <RpcTab
                         tabId={activeTabId}
                         active
-                        guestCanDraw={effectiveRole === "participant" && !unpinnedWriteTab}
+                        guestCanDraw={
+                          effectiveRole === "participant" &&
+                          !unpinnedWriteTab &&
+                          guestRevokedReason === null &&
+                          (!isMemberScope ||
+                            (guestSession.memberAccess?.sessions[activeTabId]?.capabilities.includes("edit_shared_content") ?? false))
+                        }
                       />
                     </Deferred>
                   </AndroidBackTab.Provider>
                 </div>
                 {docsOpen && (
-                  <SharedDocPane
-                    tabId={activeTabId}
-                    authorKey={guestSession.principalKind === "member" && guestSession.personId
-                      ? `person:${guestSession.personId}`
-                      : `guest:${guestSession.guestId}`}
-                    displayName={guestSession.displayName}
-                    onClose={() => setDocsOpen(false)}
-                  />
+                  <div className={compact ? "absolute inset-0 z-30 flex bg-surface" : "flex"}>
+                    <SharedDocPane
+                      tabId={activeTabId}
+                      authorKey={guestSession.principalKind === "member" && guestSession.personId
+                        ? `person:${guestSession.personId}`
+                        : `guest:${guestSession.guestId}`}
+                      displayName={guestSession.displayName}
+                      onClose={() => setDocsOpen(false)}
+                    />
+                  </div>
                 )}
                 {Boolean(sharedArtifactPaneOpenByTab[activeTabId]) && (
-                  <SharedArtifactPane
-                    tabId={activeTabId}
-                    onClose={() => setSharedArtifactPaneOpen(activeTabId, false)}
-                  />
+                  <div className={compact ? "absolute inset-0 z-30 flex bg-surface" : "flex"}>
+                    <SharedArtifactPane
+                      tabId={activeTabId}
+                      onClose={() => setSharedArtifactPaneOpen(activeTabId, false)}
+                    />
+                  </div>
                 )}
               </div>
             </>

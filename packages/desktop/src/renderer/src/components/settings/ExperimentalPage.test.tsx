@@ -25,7 +25,7 @@ it("locks web and boot overrides, routes stop locally and clears sensitive statu
   const features = { hostId: "local", isolation: "blocked", reason: "Private runtime unavailable", override: null, pendingStops: 2 } as const;
   const submitAgent = vi.fn(async () => ({ status: "blocked" as const, reason: "Restricted operation", id: "stop", itemId: null, revision: 0 }));
   const toggle = () => el.querySelector<HTMLButtonElement>('[aria-label="Persistent Agents"]')!;
-  const shareToggle = () => el.querySelector<HTMLButtonElement>('[aria-label="Native session sharing"]')!;
+  const shareToggle = () => el.querySelector<HTMLButtonElement>('[aria-label="Native Multiplayer"]')!;
   const off = backendState({ persistentAgentsEnabled: false, agentFeatures: features });
   try {
     useStore.setState({ state: off, submitAgent });

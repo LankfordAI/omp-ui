@@ -985,7 +985,7 @@ function HumanChatBubble({ item, first }: { item: HumanChatItem; first: boolean 
         <span className="font-medium text-ink-2">{item.senderName}</span>
         <Chip tone="signal">Chat</Chip>
         <span className="text-ink-3/80">
-          {item.deliveredToAgent ? "shared with agent" : "not sent to agent"}
+          {item.deliveredToAgent ? "Shared with agent" : "Pending agent context"}
         </span>
       </div>
       <div

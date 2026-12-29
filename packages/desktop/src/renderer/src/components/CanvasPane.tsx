@@ -1,19 +1,21 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { GUEST_MAX_ATTACHMENT_BYTES } from "@omp-ui/core/native-share";
-import { SHARED_SKETCH_MAX_POINTS } from "@omp-ui/core/native-share-sketches";
+import { effectiveGuestViewRole, GUEST_MAX_ATTACHMENT_BYTES } from "@omp-ui/core/native-share";
+import { SHARED_SKETCH_MAX_POINTS, type SharedSketchSummary } from "@omp-ui/core/native-share-sketches";
+
+const EMPTY_SHARED_LIST: readonly SharedSketchSummary[] = [];
 import type { SketchDoc, SketchOp } from "@omp-ui/core/sketch";
 import type { ImageAttachment } from "@omp-ui/core/types";
 import { backend, displayMessage } from "../backend";
 import { useAndroidBack } from "../lib/android-back";
 import { cn } from "../lib/cn";
 import { nativeShareEligibility } from "../lib/native-share-eligibility";
-import { exportSketch, loadSketchBase } from "../lib/sketch-image";
+import { exportSketch, exportSketchPng, loadSketchBase } from "../lib/sketch-image";
 import { createLiveSender } from "../lib/sketch-live";
 import { useStore } from "../store";
 import type { CanvasRef, PrivateSheet } from "../store/slices/shared-sketches";
 import { CanvasSwitcher, privateSheetDisplayName, sharedSheetDisplayName } from "./CanvasSwitcher";
 import { SketchSurface, type SketchSurfaceHandle } from "./SketchSurface";
-import { Button, Sheet } from "./ui";
+import { Button, Modal, Sheet } from "./ui";
 
 export interface CanvasPaneProps {
   tabId: string;
@@ -116,16 +118,31 @@ function CanvasPaneBody({
   const sharedPointers = useStore((s) =>
     selected?.kind === "shared" ? s.sharedSketchPointers[selected.id] : undefined,
   );
+  const sharedSave = useStore((s) =>
+    selected?.kind === "shared" ? s.sharedSketchSaveById[selected.id] : undefined,
+  );
+  const sharedOffline = useStore((s) => s.sharedSketchOffline);
+  const sharedRefreshing = useStore((s) =>
+    selected?.kind === "shared" ? s.sharedSketchRefreshingById[selected.id] === true : false,
+  );
+  const sharedList = useStore((s) => s.sharedSketchesByTab[tabId] ?? EMPTY_SHARED_LIST);
+  const sharedListStatus = useStore((s) => s.sharedSketchListStatusByTab[tabId] ?? "idle");
+  const sharedListError = useStore((s) => s.sharedSketchListErrorByTab[tabId]);
   const composerReady = useStore((s) => s.reviewComposerReady[tabId] === true);
+  const draftTarget = useStore((s) => s.canvasDraftTargetByTab[tabId]);
   const eligibilityKind = useStore((s) => nativeShareEligibility(s, tabId).kind);
 
   const setCanvasFocus = useStore((s) => s.setCanvasFocus);
   const registerCanvasFinisher = useStore((s) => s.registerCanvasFinisher);
   const editPrivateCanvas = useStore((s) => s.editPrivateCanvas);
   const advancePrivateCanvasSaved = useStore((s) => s.advancePrivateCanvasSaved);
+  const openCanvas = useStore((s) => s.openCanvas);
+  const refreshSharedSketches = useStore((s) => s.refreshSharedSketches);
   const loadSharedSketch = useStore((s) => s.loadSharedSketch);
   const editSharedSketch = useStore((s) => s.editSharedSketch);
   const createSharedSketch = useStore((s) => s.createSharedSketch);
+  const retrySharedSketchSave = useStore((s) => s.retrySharedSketchSave);
+  const setComposerChatMode = useStore((s) => s.setComposerChatMode);
   const queueComposerAttachment = useStore((s) => s.queueComposerAttachment);
   const queueComposerReplacement = useStore((s) => s.queueComposerReplacement);
 
@@ -134,6 +151,15 @@ function CanvasPaneBody({
   const [shareConfirm, setShareConfirm] = useState<{ sheetId: string } | null>(null);
   const [sharing, setSharing] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [retryingSave, setRetryingSave] = useState(false);
+  const [savingImage, setSavingImage] = useState(false);
+  const [pendingHandoff, setPendingHandoff] = useState<{
+    exported: ImageAttachment;
+    latestDoc: SketchDoc;
+    replace: ImageAttachment | null;
+    privateSheetId: string | null;
+    expectedTarget: "people-draft";
+  } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
@@ -356,17 +382,35 @@ function CanvasPaneBody({
         );
       }
 
-      // Recheck composer readiness, access, and selection identity after async export.
+      // Recheck composer readiness, access, target, and selection identity after async export.
       const after = useStore.getState();
       if (after.reviewComposerReady[tabId] !== true) {
         setFailure("Composer became unavailable before the image could be attached.");
         return;
       }
-      if (isGuest && after.guestRevokedReason !== null) {
-        setFailure("Access was revoked before the image could be attached.");
+      if (isGuest) {
+        const stillParticipant =
+          after.guestRevokedReason === null &&
+          effectiveGuestViewRole(after.state?.guestSession, tabId) === "participant";
+        if (!stillParticipant) {
+          setFailure("Access changed before the image could be attached.");
+          return;
+        }
+      }
+      const afterTarget = after.canvasDraftTargetByTab[tabId];
+      if (afterTarget === "people-draft") {
+        setPendingHandoff({
+          exported,
+          latestDoc,
+          replace: isPrivateReplace && currentSheet?.replace ? currentSheet.replace : null,
+          privateSheetId: isPrivateReplace && currentSheet ? currentSheet.id : null,
+          expectedTarget: "people-draft",
+        });
         return;
       }
-
+      if (afterTarget === "people-empty") {
+        setComposerChatMode(tabId, "agent");
+      }
       if (isPrivateReplace && currentSheet?.replace) {
         queueComposerReplacement(tabId, currentSheet.replace, exported);
         advancePrivateCanvasSaved(tabId, currentSheet.id, exported, latestDoc);
@@ -381,6 +425,57 @@ function CanvasPaneBody({
       setFailure(displayMessage(err));
     } finally {
       setAdding(false);
+    }
+  };
+
+  const confirmPeopleHandoff = (): void => {
+    if (!pendingHandoff) return;
+    const after = useStore.getState();
+    if (
+      after.reviewComposerReady[tabId] !== true ||
+      after.canvasDraftTargetByTab[tabId] !== pendingHandoff.expectedTarget
+    ) {
+      setPendingHandoff(null);
+      setFailure("Draft changed before transfer. Please try again.");
+      return;
+    }
+    setComposerChatMode(tabId, "agent");
+    if (pendingHandoff.replace && pendingHandoff.privateSheetId) {
+      queueComposerReplacement(tabId, pendingHandoff.replace, pendingHandoff.exported);
+      advancePrivateCanvasSaved(tabId, pendingHandoff.privateSheetId, pendingHandoff.exported, pendingHandoff.latestDoc);
+      setStatusMessage("Saved markup to agent draft");
+    } else {
+      queueComposerAttachment(tabId, pendingHandoff.exported, "");
+      setStatusMessage("Added to agent draft");
+    }
+    setPendingHandoff(null);
+    if (layout === "focus") setCanvasFocus(tabId, false);
+  };
+
+  const handleSaveImage = async (): Promise<void> => {
+    if (!selected || savingImage) return;
+    if (selected.kind === "shared" && !canDraw) return;
+    surfaceRef.current?.finish();
+    const latestDoc = currentDoc();
+    if (!latestDoc || (latestDoc.items.length === 0 && picture === null)) return;
+    setSavingImage(true);
+    setFailure(null);
+    try {
+      const blob = await exportSketchPng(latestDoc, picture?.element ?? null);
+      const num =
+        selected.kind === "private"
+          ? (privateSheet?.number ?? 1)
+          : (sharedSummary?.number ?? sharedView?.number ?? 1);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `canvas-${num}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    } catch (err) {
+      setFailure(displayMessage(err));
+    } finally {
+      setSavingImage(false);
     }
   };
 
@@ -508,6 +603,18 @@ function CanvasPaneBody({
           </Button>
         )}
 
+        {doc !== null && (selected?.kind === "private" || canDraw) && (doc.items.length > 0 || picture !== null) && (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={savingImage}
+            onClick={() => void handleSaveImage()}
+            title="Download canvas as PNG"
+          >
+            {savingImage ? "Saving…" : "Save image"}
+          </Button>
+        )}
+
         {doc !== null && (
           <Button
             size="xs"
@@ -558,7 +665,36 @@ function CanvasPaneBody({
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {selected === null ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-ink-mid">
-            <p>{isGuest ? "The host hasn’t shared a canvas yet." : "No canvas selected."}</p>
+            {isGuest && sharedListStatus === "error" && sharedList.length === 0 ? (
+              <>
+                <p role="alert" className="text-rose">
+                  {sharedListError || "Could not load shared canvases."}
+                </p>
+                <Button size="xs" variant="solid" onClick={() => void refreshSharedSketches(tabId)}>
+                  Retry
+                </Button>
+              </>
+            ) : isGuest && sharedListStatus === "loading" && sharedList.length === 0 ? (
+              <p>Loading canvases…</p>
+            ) : isGuest && sharedList.length > 0 ? (
+              <div className="flex flex-col items-center gap-2" aria-live="polite">
+                <p>The host shared {sharedSheetDisplayName(sharedList[sharedList.length - 1]!)}</p>
+                <Button
+                  size="xs"
+                  variant="solid"
+                  onClick={() =>
+                    openCanvas(tabId, {
+                      kind: "shared",
+                      id: sharedList[sharedList.length - 1]!.sketchId,
+                    })
+                  }
+                >
+                  Open canvas
+                </Button>
+              </div>
+            ) : (
+              <p>{isGuest ? "The host hasn’t shared a canvas yet." : "No canvas selected."}</p>
+            )}
           </div>
         ) : doc === null ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-ink-mid">
@@ -599,19 +735,78 @@ function CanvasPaneBody({
         )}
       </div>
 
+      {pendingHandoff && (
+        <Modal onClose={() => setPendingHandoff(null)} width="w-[26rem]">
+          <div className="space-y-3 p-5 text-xs text-ink-mid">
+            <h3 className="text-sm font-semibold text-ink">Switch this entire draft to Agent?</h3>
+            <p>
+              Switch this entire draft to Agent? Your existing text and attachments will move with it.
+              Nothing will be sent.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button initialFocus onClick={() => setPendingHandoff(null)}>
+                Cancel
+              </Button>
+              <Button variant="solid" onClick={confirmPeopleHandoff}>
+                Switch to Agent draft
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* Footer */}
       <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-sunken px-3 py-1.5 text-xs">
-        <div className="min-w-0 flex-1 truncate text-ink-mid">
+        <div className="flex min-w-0 flex-1 items-center gap-2 truncate text-ink-mid">
           {problem ? (
             <span role="alert" className="text-rose">
               {problem}
             </span>
+          ) : selected?.kind === "shared" && sharedSave?.failed ? (
+            <>
+              <span role="alert" className="text-rose">
+                Not saved on host{sharedOffline ? " · Disconnected" : ""}
+              </span>
+              {!isGuest ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={retryingSave}
+                  onClick={() => {
+                    setRetryingSave(true);
+                    setFailure(null);
+                    void retrySharedSketchSave(tabId, selected.id)
+                      .catch((err) => setFailure(displayMessage(err)))
+                      .finally(() => setRetryingSave(false));
+                  }}
+                >
+                  {retryingSave ? "Retrying…" : "Retry save"}
+                </Button>
+              ) : (
+                <span className="text-ink-faint">Ask the host to retry.</span>
+              )}
+            </>
+          ) : selected?.kind === "shared" && (sharedOffline || sharedRefreshing || (sharedView?.pending.length ?? 0) > 0) ? (
+            <span>
+              {sharedOffline
+                ? `Waiting to reconnect${(sharedView?.pending.length ?? 0) > 0 ? ` · ${sharedView!.pending.length} pending` : ""}`
+                : "Syncing…"}
+            </span>
           ) : statusMessage ? (
             <span className="text-signal">{statusMessage}</span>
-          ) : !canDraw && isGuest ? (
-            <span>View only</span>
+          ) : selected === null ? null : selected.kind === "private" ? (
+            <span>Unsent private canvas</span>
+          ) : sharedSave &&
+            sharedView &&
+            sharedSave.epoch === sharedView.epoch &&
+            sharedSave.savedRevision === sharedView.revision &&
+            sharedView.pending.length === 0 ? (
+            <span>Saved on host</span>
           ) : (
-            <span>{selected?.kind === "private" ? "Unsent private canvas" : "Saved to session"}</span>
+            <span>Synced to host</span>
+          )}
+          {!canDraw && isGuest && selected !== null && (
+            <span className="shrink-0 text-ink-faint">· View only</span>
           )}
         </div>
         {canDraw && selected !== null && (
@@ -622,7 +817,15 @@ function CanvasPaneBody({
             onClick={() => void handlePromptAction()}
             className={cn("shrink-0")}
           >
-            {adding ? "Exporting…" : isPrivateReplace ? "Save markup" : "Add to prompt"}
+            {adding
+              ? "Exporting…"
+              : draftTarget === "people-empty" || draftTarget === "people-draft"
+                ? isPrivateReplace
+                  ? "Save markup to agent draft"
+                  : "Add to agent draft"
+                : isPrivateReplace
+                  ? "Save markup"
+                  : "Add to prompt"}
           </Button>
         )}
       </footer>

@@ -15,6 +15,7 @@ import {
   type SharedSketchEvent,
   type SharedSketchId,
   type SharedSketchLive,
+  type SharedSketchSaveState,
   type SharedSketchSummary,
   type SharedSketchView,
   type SketchPointer,
@@ -84,6 +85,15 @@ export interface SharedSketchesSlice {
   sharedSketchActivityByTab: Record<string, readonly SharedSketchActivity[] | undefined>;
   /** Increments on committed edits so visible previews invalidate even when no view is open. */
   sharedSketchPreviewTick: Record<SharedSketchId, number | undefined>;
+  /** Last known host save state per shared sheet. */
+  sharedSketchSaveById: Record<SharedSketchId, SharedSketchSaveState | undefined>;
+  /** True while the reliable transport is disconnected (web/remote). */
+  sharedSketchOffline: boolean;
+  /** True for retained shared sheets awaiting a fresh snapshot after reconnect. */
+  sharedSketchRefreshingById: Record<SharedSketchId, boolean | undefined>;
+  /** Per-tab list fetch status so failed reads stay distinct from authoritative empty lists. */
+  sharedSketchListStatusByTab: Record<string, "idle" | "loading" | "ready" | "error" | undefined>;
+  sharedSketchListErrorByTab: Record<string, string | undefined>;
 
   registerCanvasFinisher(tabId: string, ref: CanvasRef, finish: () => void): () => void;
   finishActiveCanvas(tabId: string): void;
@@ -108,6 +118,9 @@ export interface SharedSketchesSlice {
   editSharedSketch(sketchId: SharedSketchId, change: SketchOp | "undo" | "redo"): void;
   receiveSharedSketchEdit(tabId: string, sketchId: SharedSketchId, event: SharedSketchEvent): void;
   receiveSharedSketchPointer(tabId: string, sketchId: SharedSketchId, author: DocAuthor, live: SharedSketchLive | null): void;
+  receiveSharedSketchSave(tabId: string, sketchId: SharedSketchId, state: SharedSketchSaveState): void;
+  retrySharedSketchSave(tabId: string, sketchId: SharedSketchId): Promise<void>;
+  setSharedSketchOffline(offline: boolean): void;
   resyncSharedSketches(): Promise<void>;
 
   clearTabCanvasState(tabIds: readonly string[]): void;
@@ -282,6 +295,31 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
     }));
   };
 
+  function mergeSaveState(
+    prev: SharedSketchSaveState | undefined,
+    incoming: SharedSketchSaveState,
+  ): SharedSketchSaveState {
+    if (!prev || prev.epoch !== incoming.epoch) return incoming;
+    // Same epoch: never let an older snapshot regress a newer watermark or reassert a cleared failure.
+    if (incoming.savedRevision < prev.savedRevision) {
+      return {
+        epoch: prev.epoch,
+        revision: Math.max(prev.revision, incoming.revision),
+        savedRevision: prev.savedRevision,
+        failed: prev.failed,
+      };
+    }
+    if (incoming.savedRevision === prev.savedRevision && incoming.revision < prev.revision) {
+      return {
+        epoch: prev.epoch,
+        revision: prev.revision,
+        savedRevision: prev.savedRevision,
+        failed: prev.failed,
+      };
+    }
+    return incoming;
+  }
+
   async function fetchSheet(tabId: string, sketchId: SharedSketchId): Promise<void> {
     const gen = genOf(tabId);
     try {
@@ -291,13 +329,33 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         if (genOf(tabId) !== gen) return;
         const list = get().sharedSketchesByTab[tabId];
         if (list !== undefined && !list.some((sheet) => sheet.sketchId === sketchId)) return;
-        put(openSketchView(snapshot, viewOf(sketchId)));
+        const prevView = viewOf(sketchId);
+        put(openSketchView(snapshot, prevView));
+        set((s) => {
+          const nextSave = { ...s.sharedSketchSaveById };
+          if (snapshot.save) {
+            nextSave[sketchId] = mergeSaveState(nextSave[sketchId], snapshot.save);
+          } else if (prevView && prevView.epoch !== snapshot.epoch) {
+            delete nextSave[sketchId];
+          }
+          const nextRefreshing = { ...s.sharedSketchRefreshingById };
+          delete nextRefreshing[sketchId];
+          return {
+            sharedSketchSaveById: nextSave,
+            sharedSketchRefreshingById: nextRefreshing,
+          };
+        });
       } while (again.has(sketchId));
       if (genOf(tabId) !== gen) return;
       setError(sketchId, undefined);
       void send(sketchId);
     } catch (error) {
       if (genOf(tabId) !== gen) return;
+      set((s) => {
+        const nextRefreshing = { ...s.sharedSketchRefreshingById };
+        delete nextRefreshing[sketchId];
+        return { sharedSketchRefreshingById: nextRefreshing };
+      });
       if (!isOffline(error)) fail(sketchId, error);
     }
   }
@@ -351,6 +409,11 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
     sharedSketchPointers: {},
     sharedSketchActivityByTab: {},
     sharedSketchPreviewTick: {},
+    sharedSketchSaveById: {},
+    sharedSketchOffline: false,
+    sharedSketchRefreshingById: {},
+    sharedSketchListStatusByTab: {},
+    sharedSketchListErrorByTab: {},
 
     registerCanvasFinisher(tabId, ref, finish) {
       finishers.set(tabId, { ref, finish });
@@ -606,11 +669,23 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       const gen = genOf(tabId);
       const seq = (listRequestSeq.get(tabId) ?? 0) + 1;
       listRequestSeq.set(tabId, seq);
+      set((s) => ({
+        sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "loading" },
+        sharedSketchListErrorByTab: { ...s.sharedSketchListErrorByTab, [tabId]: undefined },
+      }));
       let list: readonly SharedSketchSummary[];
       try {
         list = await backend.sharedSketchList(tabId);
-      } catch {
-        return; // Offline, asleep, or sharing is off. Distinguish failed refresh from authoritative empty list.
+      } catch (error) {
+        if (genOf(tabId) !== gen || listRequestSeq.get(tabId) !== seq) return;
+        set((s) => ({
+          sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "error" },
+          sharedSketchListErrorByTab: {
+            ...s.sharedSketchListErrorByTab,
+            [tabId]: displayMessage(error),
+          },
+        }));
+        return; // Offline, asleep, or sharing is off. Keep last good list.
       }
       if (genOf(tabId) !== gen || listRequestSeq.get(tabId) !== seq) return;
       const ids = new Set(list.map((sheet) => sheet.sketchId));
@@ -618,11 +693,15 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         const views = { ...s.sharedSketchViews };
         const pointers = { ...s.sharedSketchPointers };
         const errors = { ...s.sharedSketchErrors };
+        const saves = { ...s.sharedSketchSaveById };
+        const refreshing = { ...s.sharedSketchRefreshingById };
         for (const view of Object.values(views)) {
           if (view !== undefined && view.tabId === tabId && !ids.has(view.sketchId)) {
             delete views[view.sketchId];
             delete pointers[view.sketchId];
             delete errors[view.sketchId];
+            delete saves[view.sketchId];
+            delete refreshing[view.sketchId];
           }
         }
         const cur = s.canvasByTab[tabId];
@@ -631,9 +710,13 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         const nextActivity = existingActivity?.filter((a) => ids.has(a.sketchId));
         return {
           sharedSketchesByTab: { ...s.sharedSketchesByTab, [tabId]: list },
+          sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "ready" },
+          sharedSketchListErrorByTab: { ...s.sharedSketchListErrorByTab, [tabId]: undefined },
           sharedSketchViews: views,
           sharedSketchPointers: pointers,
           sharedSketchErrors: errors,
+          sharedSketchSaveById: saves,
+          sharedSketchRefreshingById: refreshing,
           ...(existingActivity !== undefined
             ? {
                 sharedSketchActivityByTab: {
@@ -776,6 +859,44 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       );
     },
 
+    receiveSharedSketchSave(tabId, sketchId, state) {
+      const view = viewOf(sketchId);
+      if (view && view.tabId !== tabId) return;
+      if (!view) {
+        const list = get().sharedSketchesByTab[tabId];
+        if (!list?.some((item) => item.sketchId === sketchId)) return;
+      }
+      if (view && (view.epoch !== state.epoch || state.revision > view.revision)) {
+        // Unknown epoch or ahead-of-view revision: resnapshot.
+        void load(tabId, sketchId);
+      }
+      set((s) => ({
+        sharedSketchSaveById: {
+          ...s.sharedSketchSaveById,
+          [sketchId]: mergeSaveState(s.sharedSketchSaveById[sketchId], state),
+        },
+      }));
+    },
+
+    async retrySharedSketchSave(tabId, sketchId) {
+      const gen = genOf(tabId);
+      const state = await backend.sharedSketchRetrySave(tabId, sketchId);
+      if (genOf(tabId) !== gen) return;
+      set((s) => ({
+        sharedSketchSaveById: {
+          ...s.sharedSketchSaveById,
+          [sketchId]: mergeSaveState(s.sharedSketchSaveById[sketchId], state),
+        },
+      }));
+    },
+
+    setSharedSketchOffline(offline) {
+      set((s) => {
+        if (s.sharedSketchOffline === offline) return s;
+        return { sharedSketchOffline: offline };
+      });
+    },
+
     async resyncSharedSketches() {
       const { activeTabId, refreshSharedSketches, ...before } = get();
       const tabIds = new Set<string>(Object.keys(before.sharedSketchesByTab));
@@ -783,6 +904,16 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         if (cv?.selected?.kind === "shared") tabIds.add(tabId);
       }
       if (activeTabId) tabIds.add(activeTabId);
+      // Mark retained shared views refreshing until their fresh snapshots return.
+      const refreshingInit: Record<SharedSketchId, boolean> = {};
+      for (const view of Object.values(before.sharedSketchViews)) {
+        if (view) refreshingInit[view.sketchId] = true;
+      }
+      if (Object.keys(refreshingInit).length > 0) {
+        set((s) => ({
+          sharedSketchRefreshingById: { ...s.sharedSketchRefreshingById, ...refreshingInit },
+        }));
+      }
       await Promise.all([...tabIds].map(refreshSharedSketches));
       const { sharedSketchViews, canvasByTab } = get();
       // Reload only shared IDs and retained shared views, never private IDs.
@@ -794,6 +925,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         if (view) sheets.set(view.sketchId, view.tabId);
       }
       await Promise.all([...sheets].map(([sketchId, tabId]) => load(tabId, sketchId)));
+      set({ sharedSketchOffline: false });
     },
 
     clearTabCanvasState(tabIds) {
@@ -873,6 +1005,10 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
           sharedSketchesByTab: {},
           sharedSketchViews: {},
           sharedSketchErrors: {},
+          sharedSketchSaveById: {},
+          sharedSketchRefreshingById: {},
+          sharedSketchListStatusByTab: {},
+          sharedSketchListErrorByTab: {},
           sharedSketchPointers: {},
           sharedSketchActivityByTab: {},
         };

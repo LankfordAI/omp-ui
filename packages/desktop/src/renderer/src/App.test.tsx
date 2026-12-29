@@ -969,6 +969,7 @@ describe("guest shell (experimental native sharing)", () => {
   };
 
   it("hides sidebar and admin chrome and shows the host and role", async () => {
+    compact = false;
     useStore.setState({
       state: backendState({ guestSession: guest }),
       nativeSharePresence: { rpc: [{ guestId: "guest-1", displayName: "Alex", role: "viewer" }] },

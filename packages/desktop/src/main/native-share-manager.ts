@@ -35,6 +35,7 @@ import {
   NATIVE_SHARE_TOKEN_PREFIX,
   effectiveTabCapabilities,
   formatChatDigest,
+  isUsableShareLink,
   parseGuestDisplayName,
   parseShareLabel,
   parseShareMaxUses,
@@ -623,10 +624,13 @@ export class NativeShareManager {
     this.#scheduleExpiryTimer();
   }
 
-  #persist(force = false): void {
+  #persist(force = false, throwOnError = false): void {
     const file = this.deps.storeFile;
     if (!file) return;
     if (this.#loadUnreadable && !force) {
+      if (throwOnError) {
+        throw new Error("Native sharing access file could not be read.");
+      }
       return;
     }
     const links: PersistedNativeShareLink[] = [];
@@ -697,6 +701,7 @@ export class NativeShareManager {
       console.error(
         `[native-share] failed to persist ${file}: ${err instanceof Error ? err.message : String(err)}`,
       );
+      if (throwOnError) throw err;
     }
   }
 
@@ -872,6 +877,8 @@ export class NativeShareManager {
         role: link.role,
         scopeKind: "project",
         hasBoundDisplayName: Boolean(link.guestDisplayName),
+        allowStartSession: Boolean(link.allowStartSession),
+        allowResumeSession: Boolean(link.allowResumeSession),
       };
     }
     const status = this.deps.sessionStatus(link.tabId);
@@ -1024,6 +1031,9 @@ export class NativeShareManager {
         : {}),
     };
     link.usesCount += 1;
+    if (link.maxUses !== null && link.usesCount >= link.maxUses) {
+      this.#liveSecrets.delete(link.shareId);
+    }
     this.#guests.set(guestId, guest);
     this.#tokens.set(tokenHash.toString("hex"), guestId);
     this.#persist();
@@ -1951,10 +1961,7 @@ export class NativeShareManager {
    * disconnects guest sockets with 1001 going-away, cancels timers, and
    * preserves persisted links/guests on disk.
    */
-  suspendAll(): void {
-    this.#flushSharedDocSaves();
-    this.#flushSharedArtifactSaves();
-    this.#clearExpiryTimer();
+  #markAllDisconnected(): boolean {
     let hadConnected = false;
     for (const guest of this.#guests.values()) {
       if (guest.connected) {
@@ -1962,64 +1969,226 @@ export class NativeShareManager {
         hadConnected = true;
       }
     }
+    if (this.#connectedMemberDevices.size > 0) {
+      this.#connectedMemberDevices.clear();
+      hadConnected = true;
+    }
+    return hadConnected;
+  }
+
+  suspendAll(): void {
+    this.#flushSharedDocSaves();
+    this.#flushSharedArtifactSaves();
+    this.#clearExpiryTimer();
+    const hadConnected = this.#markAllDisconnected();
     this.deps.disconnectAllGuests("going-away");
     if (hadConnected || this.#publishedPresenceTabs.size > 0) {
       this.publishAll();
     }
   }
 
-  /** Called when Remote access transitions back to listening. */
+  /**
+   * Reversible pause when the user turns Native Multiplayer off in Settings → Experimental.
+   * Disconnects guests on both transports and clears transient state while preserving
+   * saved documents, publications, memberships, grants, and temporary access records.
+   */
+  pauseSharing(): void {
+    this.#globalGeneration += 1;
+    this.#clearExpiryTimer();
+    this.deps.disconnectAllGuests("sharing-disabled");
+    const hadConnected = this.#markAllDisconnected();
+    this.#pendingApprovals.clear();
+    this.#webauthnChallenges.clear();
+    this.#sharedDocPresence.clear();
+    this.#reviewReads.clear();
+    for (const tabId of [...this.#reviews.keys()]) this.#dropReview(tabId);
+    for (const tabId of new Set([...this.#chatByTab.keys(), ...this.#uploadsByTab.keys()])) {
+      this.#clearTabEphemeral(tabId);
+    }
+    clearAllGuestUploads();
+    this.#flushSharedDocSaves();
+    this.#flushSharedArtifactSaves();
+    if (hadConnected || this.#publishedPresenceTabs.size > 0) {
+      this.publishAll();
+    }
+    this.publishPeopleState();
+  }
+
+  /** Called when Remote access or Managed Share becomes reachable, or when Multiplayer is re-enabled. */
   resumeAll(): void {
+    if (!this.deps.enabled()) return;
     this.#flushSharedDocSaves();
     this.#flushSharedArtifactSaves();
     this.#pruneExpired();
     this.revokeIneligible();
     this.#scheduleExpiryTimer();
     this.publishAll();
+    this.publishPeopleState();
   }
 
-  /** Called only when the user disables Native session sharing in Settings → Experimental. */
+  /** Retries flushing dirty shared documents and publications independently. */
+  retryDirtySaves(): void {
+    this.#flushSharedDocSaves();
+    this.#flushSharedArtifactSaves();
+  }
+
+  /** Strict inventory of manager-owned shared work and access records for purge preview. */
+  inspectInventory(): {
+    documents: number;
+    publications: number;
+    usableLinks: number;
+    temporaryGuests: number;
+    activeMembers: number;
+    unsaved: number;
+    tokens: string[];
+  } {
+    if (this.#loadUnreadable) {
+      throw new Error("Native sharing access file could not be read.");
+    }
+    const now = this.now();
+    const docEntries = this.#sharedDocStore?.inspectDiskEntries() ?? [];
+    const artEntries = this.#sharedArtifactStore?.inspectDiskEntries() ?? [];
+
+    const docIds = new Set<string>(docEntries.map((e) => e.docId));
+    for (const docId of this.#sharedDocDirty) docIds.add(docId);
+
+    const artIds = new Set<string>(artEntries.map((e) => e.shareArtifactId));
+    for (const artId of this.#sharedArtifactDirty) artIds.add(artId);
+
+    let usableLinks = 0;
+    const tokens: string[] = [`gen:${this.#globalGeneration}`];
+    for (const l of this.#links.values()) {
+      if (isUsableShareLink(l, now)) {
+        usableLinks += 1;
+        tokens.push(`link:${l.shareId}:${l.usesCount}:${l.expiresAtMs}`);
+      }
+    }
+    let temporaryGuests = 0;
+    for (const g of this.#guests.values()) {
+      if (g.expiresAtMs > now) {
+        temporaryGuests += 1;
+        tokens.push(`guest:${g.guestId}:${g.expiresAtMs}`);
+      }
+    }
+    let activeMembers = 0;
+    for (const p of this.#people.values()) {
+      const expired = p.expiresAtMs !== null && p.expiresAtMs <= now;
+      if (p.status === "active" && !expired) {
+        activeMembers += 1;
+      }
+    }
+    for (const e of docEntries) {
+      tokens.push(`doc:${e.docId}:${e.size}:${Math.trunc(e.mtimeMs)}`);
+    }
+    for (const docId of this.#sharedDocDirty) {
+      const doc = this.#sharedDocs.get(docId);
+      tokens.push(`doc-dirty:${docId}:${doc?.revision ?? 0}`);
+    }
+    for (const e of artEntries) {
+      tokens.push(`art:${e.shareArtifactId}:${e.size}:${Math.trunc(e.mtimeMs)}`);
+    }
+    for (const artId of this.#sharedArtifactDirty) {
+      const art = this.#sharedArtifacts.get(artId);
+      tokens.push(`art-dirty:${artId}:${art?.lastKnownStateRevision ?? 0}`);
+    }
+    tokens.sort();
+    return {
+      documents: docIds.size,
+      publications: artIds.size,
+      usableLinks,
+      temporaryGuests,
+      activeMembers,
+      unsaved: this.#sharedDocDirty.size + this.#sharedArtifactDirty.size,
+      tokens,
+    };
+  }
+
+  /** Permanent purge: deletes temporary links/guests, shared documents and publications. Preserves people/groups. */
   clearAll(): void {
     clearTimeout(this.#sharedDocSaveTimer);
     this.#sharedDocSaveTimer = undefined;
-    this.#sharedDocDirty.clear();
-    this.#sharedDocs.clear();
-    this.#sharedDocPresence.clear();
-    this.#sharedDocReceipts.clear();
-    this.#sharedDocUndo.clear();
-    this.#sharedDocStore?.deleteAll();
     clearTimeout(this.#sharedArtifactSaveTimer);
     this.#sharedArtifactSaveTimer = undefined;
-    this.#sharedArtifactDirty.clear();
-    for (const binding of this.#sharedArtifacts.values()) {
-      this.#notifyAllGrantedArtifactGuestsRevoked(binding, "sharing-disabled");
-    }
-    this.#sharedArtifacts.clear();
-    this.#sharedArtifactSummaryCache.clear();
-    this.#sharedArtifactStore?.deleteAll();
-    this.#reviewReads.clear();
-    for (const tabId of this.#reviews.keys()) this.#dropReview(tabId);
     this.#globalGeneration += 1;
     this.#clearExpiryTimer();
-    const hadAny =
-      this.#links.size > 0 ||
-      this.#guests.size > 0 ||
-      this.#publishedPresenceTabs.size > 0;
+    this.deps.disconnectAllGuests("sharing-disabled");
+    this.#connectedMemberDevices.clear();
+    this.#pendingApprovals.clear();
+    this.#webauthnChallenges.clear();
+    this.#sharedDocPresence.clear();
+    this.#reviewReads.clear();
+    for (const tabId of [...this.#reviews.keys()]) this.#dropReview(tabId);
     for (const tabId of new Set([...this.#chatByTab.keys(), ...this.#uploadsByTab.keys()])) {
       this.#clearTabEphemeral(tabId);
     }
     clearAllGuestUploads();
+
+    const errors: unknown[] = [];
+    try {
+      this.#sharedDocStore?.deleteAll();
+      this.#sharedDocDirty.clear();
+      this.#sharedDocs.clear();
+      this.#sharedDocReceipts.clear();
+      this.#sharedDocUndo.clear();
+    } catch (err) {
+      errors.push(err);
+      this.#sharedDocDirty.clear();
+      this.#sharedDocs.clear();
+      if (this.#sharedDocStore) {
+        for (const doc of this.#sharedDocStore.loadAll()) {
+          this.#sharedDocs.set(doc.docId, doc);
+        }
+      }
+    }
+
+    for (const binding of this.#sharedArtifacts.values()) {
+      this.#notifyAllGrantedArtifactGuestsRevoked(binding, "sharing-disabled");
+    }
+    try {
+      this.#sharedArtifactStore?.deleteAll();
+      this.#sharedArtifactDirty.clear();
+      this.#sharedArtifacts.clear();
+      this.#sharedArtifactSummaryCache.clear();
+    } catch (err) {
+      errors.push(err);
+      this.#sharedArtifactDirty.clear();
+      this.#sharedArtifacts.clear();
+      this.#sharedArtifactSummaryCache.clear();
+      if (this.#sharedArtifactStore) {
+        for (const binding of this.#sharedArtifactStore.loadAll()) {
+          this.#sharedArtifacts.set(binding.shareArtifactId, binding);
+        }
+      }
+    }
+
+    const hadAny =
+      this.#links.size > 0 ||
+      this.#guests.size > 0 ||
+      this.#publishedPresenceTabs.size > 0;
+    const prevLinks = new Map(this.#links);
+    const prevLiveSecrets = new Map(this.#liveSecrets);
+    const prevGuests = new Map(this.#guests);
+    const prevTokens = new Map(this.#tokens);
     this.#links.clear();
     this.#liveSecrets.clear();
     this.#guests.clear();
     this.#tokens.clear();
-    this.#connectedMemberDevices.clear();
-    this.#pendingApprovals.clear();
-    this.#webauthnChallenges.clear();
-    this.#persist(true);
-    this.deps.disconnectAllGuests("sharing-disabled");
+    try {
+      this.#persist(false, true);
+    } catch (err) {
+      for (const [k, v] of prevLinks) this.#links.set(k, v);
+      for (const [k, v] of prevLiveSecrets) this.#liveSecrets.set(k, v);
+      for (const [k, v] of prevGuests) this.#guests.set(k, v);
+      for (const [k, v] of prevTokens) this.#tokens.set(k, v);
+      errors.push(err);
+    }
+
     if (hadAny) this.publishAll();
     this.publishPeopleState();
+    if (errors.length > 0) {
+      const first = errors[0];
+      throw first instanceof Error ? first : new Error(String(first));
+    }
   }
 
   /** Re-evaluates all tabs and projects against live/dormant/ineligible status and approval posture. */
@@ -4193,11 +4362,21 @@ export class NativeShareManager {
     this.#sharedDocSaveTimer = undefined;
     const store = this.#sharedDocStore;
     if (store === null) return;
-    for (const docId of this.#sharedDocDirty) {
+    for (const docId of [...this.#sharedDocDirty]) {
       const doc = this.#sharedDocs.get(docId);
-      if (doc) store.save(doc);
+      if (!doc) {
+        this.#sharedDocDirty.delete(docId);
+        continue;
+      }
+      try {
+        store.save(doc);
+        this.#sharedDocDirty.delete(docId);
+      } catch (err) {
+        console.error(
+          `[native-share] failed to save shared document ${docId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
-    this.#sharedDocDirty.clear();
   }
 
   setSharedDocPresence(
@@ -5596,11 +5775,21 @@ export class NativeShareManager {
     this.#sharedArtifactSaveTimer = undefined;
     const store = this.#sharedArtifactStore;
     if (store === null) return;
-    for (const shareArtifactId of this.#sharedArtifactDirty) {
+    for (const shareArtifactId of [...this.#sharedArtifactDirty]) {
       const binding = this.#sharedArtifacts.get(shareArtifactId);
-      if (binding) store.save(binding);
+      if (!binding) {
+        this.#sharedArtifactDirty.delete(shareArtifactId);
+        continue;
+      }
+      try {
+        store.save(binding);
+        this.#sharedArtifactDirty.delete(shareArtifactId);
+      } catch (err) {
+        console.error(
+          `[native-share] failed to save shared artifact ${shareArtifactId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
     }
-    this.#sharedArtifactDirty.clear();
   }
 }
 

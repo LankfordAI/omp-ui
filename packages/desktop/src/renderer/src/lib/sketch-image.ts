@@ -47,13 +47,10 @@ export async function loadSketchBase(image: ImageAttachment): Promise<HTMLImageE
   return element;
 }
 
-/** Flattens a drawing to one image and remembers its source, so it can be edited again. */
-export async function exportSketch(
-  source: SketchSource,
+async function rasterizeSketch(
+  doc: SketchDoc,
   base: HTMLImageElement | null,
-  maxBytes = MAX_IMAGE_BYTES,
-): Promise<ImageAttachment> {
-  const { doc } = source;
+): Promise<HTMLCanvasElement> {
   await loadTextFonts(doc);
   const canvas = document.createElement("canvas");
   canvas.width = doc.width;
@@ -61,6 +58,25 @@ export async function exportSketch(
   const ctx = canvas.getContext("2d");
   if (ctx === null) throw new Error(SAVE_FAILED);
   paintSketch(ctx, doc, base);
+  return canvas;
+}
+
+/** Exports a drawing as a lossless PNG Blob without attachment byte limits or base64 encoding. */
+export async function exportSketchPng(
+  doc: SketchDoc,
+  base: HTMLImageElement | null,
+): Promise<Blob> {
+  const canvas = await rasterizeSketch(doc, base);
+  return encode(canvas, "image/png");
+}
+
+/** Flattens a drawing to one image and remembers its source, so it can be edited again. */
+export async function exportSketch(
+  source: SketchSource,
+  base: HTMLImageElement | null,
+  maxBytes = MAX_IMAGE_BYTES,
+): Promise<ImageAttachment> {
+  const canvas = await rasterizeSketch(source.doc, base);
 
   let blob: Blob;
   if (source.base?.mimeType === "image/jpeg") {

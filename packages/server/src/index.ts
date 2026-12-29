@@ -171,6 +171,8 @@ export type NativeShareLookupInfo =
       role: NativeShareRole;
       scopeKind?: NativeShareScopeKind;
       hasBoundDisplayName?: boolean;
+      allowStartSession?: boolean;
+      allowResumeSession?: boolean;
     }
   | {
       status: "paused";
@@ -2594,6 +2596,9 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
         // is not an operator session, even if the machine has Fleet grants.
         if (frame.ch === CH.setPersistentAgentsEnabled ||
             frame.ch === CH.setNativeSharingEnabled ||
+            frame.ch === CH.nativeShareInventory ||
+            frame.ch === CH.nativeShareRetrySaves ||
+            frame.ch === CH.nativeSharePurge ||
             ((frame.ch === CH.getAgents || frame.ch === CH.commandAgent) && authContext?.kind !== "shared")) {
           reply(ws, makeServerResponseErr(id, `unknown channel ${frame.ch}`));
           return;

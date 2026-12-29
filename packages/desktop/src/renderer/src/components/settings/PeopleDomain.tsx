@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  isUsableShareLink,
   MEMBER_ACCESS_TTL_CHOICES,
   MEMBER_INVITE_TTL_CHOICES,
 } from "@omp-ui/core/native-share";
@@ -190,7 +191,7 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                     Project: {ps.projectName}
                   </div>
                   <div className="text-[11px] text-[var(--color-ink-muted)]">
-                    {ps.links.length} link(s) · {ps.guests.filter((g) => g.connected).length} connected
+                    {ps.links.filter((l) => isUsableShareLink(l, Date.now())).length} link(s) · {ps.guests.filter((g) => g.connected).length} connected
                   </div>
                 </div>
                 <button
@@ -198,7 +199,7 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                   onClick={() => void stopNativeProjectShare(ps.projectCwd, ps.instanceId)}
                   className="rounded border border-[var(--color-border)] px-2 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
                 >
-                  Stop project share
+                  Stop project sharing
                 </button>
               </div>
             ))}
@@ -212,7 +213,7 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                     Session: {ts.tabId}
                   </div>
                   <div className="text-[11px] text-[var(--color-ink-muted)]">
-                    {ts.links.length} link(s) · {ts.guests.filter((g) => g.connected).length} connected
+                    {ts.links.filter((l) => isUsableShareLink(l, Date.now())).length} link(s) · {ts.guests.filter((g) => g.connected).length} connected
                   </div>
                 </div>
                 <button
@@ -220,7 +221,7 @@ export function PeopleDomain({ ctx }: { ctx: DomainViewContext }) {
                   onClick={() => void stopNativeShare(ts.tabId)}
                   className="rounded border border-[var(--color-border)] px-2 py-1 text-xs text-rose-400 hover:bg-rose-500/10"
                 >
-                  Stop share
+                  Stop direct sharing
                 </button>
               </div>
             ))}
