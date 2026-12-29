@@ -1140,20 +1140,19 @@ describe("Composer sketches (issue #1946)", () => {
     expect(sendPrompt).toHaveBeenCalledExactlyOnceWith(TAB, "look here", "prompt", images, [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
   };
 
-  it("saving a marked-up thumbnail replaces that image in the sent prompt", async () => {
+  it("saving a marked-up thumbnail via queueComposerReplacement replaces that image in the sent prompt", async () => {
     seed("ready"); renderComposer();
     attach();
-    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="Mark up attachment 1"]')!.click());
-    expect(sketchEditor()!.dataset.sketchBase).toBe("one");
-    act(() => buttonByText("Save markup").click());
-    expect(sketchEditor()).toBeNull();
+    act(() => {
+      useStore.getState().queueComposerReplacement(TAB, IMAGE_ONE, SKETCHED);
+    });
 
     typeDraft("look here");
     await act(async () => buttonByText("Send").click());
     sentWith([SKETCHED, IMAGE_TWO]);
   });
 
-  it("appends a blank sketch from the + menu, opened with focus on the menu's trigger", async () => {
+  it("opens the unified canvas from the + menu without toggling off", async () => {
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
@@ -1163,35 +1162,23 @@ describe("Composer sketches (issue #1946)", () => {
     openPlus();
     act(() => [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
       .find((item) => item.textContent === "Open canvas")!.click());
-    expect(sketchEditor()!.dataset.sketchBase).toBe("blank");
-    expect(sketchFocus.atOpen).toBe(plusTrigger());
-    act(() => buttonByText("Add to prompt").click());
+    expect(useStore.getState().canvasByTab[TAB]?.layout).toBe("beside");
+    act(() => {
+      useStore.getState().queueComposerAttachment(TAB, SKETCHED, "");
+    });
 
     const input = typeDraft("look here");
     await act(async () => { press(input, "Enter"); });
     sentWith([IMAGE_ONE, IMAGE_TWO, SKETCHED]);
   });
 
-  it("opens from the compact options sheet with focus back on the sheet's trigger", () => {
+  it("opens the unified canvas from the compact options sheet and dismisses the sheet", () => {
     seed("ready"); renderComposer();
     act(() => optionsTrigger().focus());
     openOptions();
     act(() => buttonByText("Open canvas").click());
     expect(document.body.querySelector('[role="dialog"][aria-label="Prompt options"]')).toBeNull();
-    expect(sketchEditor()!.dataset.sketchBase).toBe("blank");
-    expect(sketchFocus.atOpen).toBe(optionsTrigger());
-  });
-
-  it("does not attach files dropped inside the editor", async () => {
-    seed("ready"); renderComposer();
-    attach();
-    act(() => document.body.querySelector<HTMLButtonElement>('button[aria-label="Mark up attachment 1"]')!.click());
-    const drop = new Event("drop", { bubbles: true, cancelable: true });
-    Object.assign(drop, {
-      dataTransfer: { types: ["Files"], files: [new File(["x"], "x.png", { type: "image/png" })], getData: () => "" },
-    });
-    await act(async () => { sketchEditor()!.dispatchEvent(drop); });
-    expect(clipboardImageMock.readImageFiles).not.toHaveBeenCalled();
+    expect(useStore.getState().canvasByTab[TAB]?.layout).toBe("beside");
   });
 });
 

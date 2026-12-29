@@ -1,4 +1,5 @@
 import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
+import { CanvasLauncher } from "./CanvasLauncher";
 import type { NativeSharePresenceEntry } from "@omp-ui/core/native-share";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -2320,26 +2321,23 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
     const { kind } = nativeShareEligibility(s, tabId);
     return kind === "ready" || kind === "remote-off";
   });
-  const sketches = useStore((s) => s.sharedSketchesByTab[tabId]);
-  const sketchOpen = useStore((s) => s.sharedSketchOpenByTab[tabId] !== undefined);
-  const showSharedSketch = useStore((s) => s.showSharedSketch);
   const refreshSharedSketches = useStore((s) => s.refreshSharedSketches);
+  const canvasBlocked = useStore((s) => {
+    const rpc = s.rpc[tabId];
+    if (s.exited[tabId]) return true;
+    if (!rpc) return false;
+    if (rpc.selectedSubagent != null) return true;
+    if (rpc.planReview != null && rpc.planDeferred !== true) return true;
+    if (rpc.approvalPrompt != null) return true;
+    if ((rpc.extensionQueue?.length ?? 0) > 0) return true;
+    return false;
+  });
   useEffect(() => {
     if (!isGuestSession && canHoldSketches) void refreshSharedSketches(tabId);
   }, [isGuestSession, canHoldSketches, tabId, refreshSharedSketches]);
-  const sharedSketchesChip =
-    !isGuestSession && canHoldSketches && sketches !== undefined && sketches.length > 0 ? (
-      <Button
-        size="xs"
-        variant="ghost"
-        selected={sketchOpen}
-        onClick={() => showSharedSketch(tabId, sketchOpen ? null : sketches.at(-1)!.sketchId)}
-        className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
-        title="Toggle shared canvas"
-      >
-        Canvas
-      </Button>
-    ) : null;
+  const canvasLauncher = !isGuestSession ? (
+    <CanvasLauncher tabId={tabId} compact={compact} blocked={canvasBlocked} />
+  ) : null;
 
   const refresh = () => {
     void refreshState(tabId);
@@ -2366,7 +2364,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {secretsChip}
           {agentParticipationChip}
           {sharedArtifactsToggleChip}
-          {sharedSketchesChip}
+          {canvasLauncher}
           {goalChip}
           {loopChip}
           {vibeChip}
@@ -2546,7 +2544,6 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {secretsChip}
         {agentParticipationChip}
         {sharedArtifactsToggleChip}
-        {sharedSketchesChip}
         {!goalSteady && goalChip}
         {loopChip}
         {/* Remote sessions retain the informational and finish-capable
@@ -2554,6 +2551,9 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {/* key: an open popover closes when the HUD switches to another tab. */}
         {fold ? <ActiveChip key={`active:${tabId}`} items={steady} /> : steady.map((s) => <Fragment key={s.key}>{s.node}</Fragment>)}
       </div>
+      {canvasLauncher && (
+        <div className="ml-2 flex shrink-0 items-center [app-region:no-drag]">{canvasLauncher}</div>
+      )}
       <span className="min-w-0 flex-1" />
     </div>
   );

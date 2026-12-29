@@ -407,6 +407,7 @@ export interface RpcTabState {
    */
   composerQueue?: {
     images: ImageAttachment[];
+    replacements?: { current: ImageAttachment; next: ImageAttachment }[];
     documents?: DocumentAttachment[];
     /** Quoted selections with comments (issue #983): the transcript's Comment action and restored drafts. */
     annotations?: Annotation[];
@@ -1812,6 +1813,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   handleDevicePaneState(tabId: string, state: DevicePaneState): void;
   noteDevicePaneFrame(tabId: string, header: DevicePaneFrameHeader): void;
   queueComposerAttachment(tabId: string, image: ImageAttachment, text: string): void;
+  queueComposerReplacement(tabId: string, current: ImageAttachment, next: ImageAttachment): void;
   queueComposerDocument(tabId: string, document: DocumentAttachment, text: string): void;
   /** Queues prose with no image — the rewind's edit-and-resend prefill
    *  (issue #680); the composer drains it like an attachment hand-back. */
@@ -1823,6 +1825,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   /** Takes the queued attachments; null when nothing is queued. */
   drainComposerQueue(tabId: string): {
     images: ImageAttachment[];
+    replacements?: { current: ImageAttachment; next: ImageAttachment }[];
     documents?: DocumentAttachment[];
     annotations?: Annotation[];
     references?: DraftSessionReference[];

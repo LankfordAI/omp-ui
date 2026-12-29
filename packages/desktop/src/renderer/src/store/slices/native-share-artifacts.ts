@@ -333,10 +333,10 @@ export function createSharedArtifactsSlice(set: SetState, get: GetState): Shared
     setSharedArtifactPaneOpen(tabId, open) {
       const s = get();
       if (Boolean(s.sharedArtifactPaneOpenByTab[tabId]) === open) return;
-      set({
-        sharedArtifactPaneOpenByTab: { ...s.sharedArtifactPaneOpenByTab, [tabId]: open },
-        ...(open ? { sharedSketchOpenByTab: { ...s.sharedSketchOpenByTab, [tabId]: undefined } } : {}),
-      });
+      if (open) get().hideCanvas(tabId);
+      set((state) => ({
+        sharedArtifactPaneOpenByTab: { ...state.sharedArtifactPaneOpenByTab, [tabId]: open },
+      }));
     },
 
     async refreshSharedArtifactList(tabId) {

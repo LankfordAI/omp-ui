@@ -119,8 +119,6 @@ export interface SketchSurfaceProps {
   onTyping?: (hasText: boolean) => void;
   /** Mod+Enter. */
   onSubmit?: () => void;
-  /** Inside a dialog, focus must never fall back to the page. */
-  modal?: boolean;
   /** Other people's pointers and unfinished marks. */
   others?: readonly SketchPointer[];
   /** This person's pointer and unfinished mark. Null when the pointer leaves. */
@@ -188,7 +186,6 @@ export function SketchSurface({
   onEdit,
   onTyping,
   onSubmit,
-  modal = false,
   others = NOBODY,
   onLive,
   maxPoints = Infinity,
@@ -324,8 +321,7 @@ export function SketchSurface({
     const host = surface.current;
     const active = document.activeElement;
     if (host === null) return;
-    const lost = modal && (active === null || active === document.body);
-    if (lost || (host.contains(active) && active?.matches(":disabled"))) host.focus({ preventScroll: true });
+    if (host.contains(active) && active?.matches(":disabled")) host.focus({ preventScroll: true });
   };
   useLayoutEffect(keepFocus);
 
@@ -390,6 +386,15 @@ export function SketchSurface({
   }));
 
   const onKeyDown = (event: ReactKeyboardEvent): void => {
+    const target = event.target;
+    if (
+      typing.current === null &&
+      (target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable))
+    ) {
+      return;
+    }
     const key = event.nativeEvent;
     const pressed = (combo: string): boolean => matchesHotkey(key, combo);
     if (onSubmit !== undefined && pressed("mod+enter")) {
@@ -474,7 +479,6 @@ export function SketchSurface({
     <div
       ref={surface}
       tabIndex={-1}
-      data-modal-initial-focus={modal ? "" : undefined}
       data-focus-ring="none"
       className="flex min-h-0 flex-1 flex-col"
       onKeyDown={onKeyDown}

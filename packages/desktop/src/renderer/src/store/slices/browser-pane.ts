@@ -19,6 +19,7 @@ export type BrowserPaneSlice = Pick<
   | "handleBrowserPaneState"
   | "noteBrowserPaneFrame"
   | "queueComposerAttachment"
+  | "queueComposerReplacement"
   | "queueComposerDocument"
   | "queueComposerText"
   | "queueComposerAnnotations"
@@ -139,6 +140,7 @@ export function createBrowserPaneSlice(
     // Every call that reaches here is a user action (palette, HUD globe,
     // toggle), so the pane leaves agent custody — a later detach must not
     // auto-close what the user opened deliberately.
+    get().hideCanvas(tabId);
     openPane(tabId, false);
   };
 
@@ -162,6 +164,12 @@ export function createBrowserPaneSlice(
     closeBrowserPane,
     ensureBrowserPane,
     toggleBrowserPane(tabId) {
+      const canvasLayout = get().canvasByTab[tabId]?.layout;
+      if (canvasLayout !== undefined && canvasLayout !== "hidden") {
+        get().hideCanvas(tabId);
+        if (!get().rpc[tabId]?.browserPane.open) openBrowserPane(tabId);
+        return;
+      }
       if (get().rpc[tabId]?.browserPane.open) closeBrowserPane(tabId);
       else openBrowserPane(tabId);
     },
@@ -272,6 +280,25 @@ export function createBrowserPaneSlice(
                 ...queue,
                 images: [...queue.images, image],
                 text: text === "" ? queue.text : [...queue.text, text],
+              },
+            },
+          },
+        };
+      });
+    },
+    queueComposerReplacement(tabId, current, next) {
+      set((s) => {
+        const tab = s.rpc[tabId];
+        if (!tab) return s;
+        const queue = tab.composerQueue ?? { images: [], text: [] };
+        return {
+          rpc: {
+            ...s.rpc,
+            [tabId]: {
+              ...tab,
+              composerQueue: {
+                ...queue,
+                replacements: [...(queue.replacements ?? []), { current, next }],
               },
             },
           },

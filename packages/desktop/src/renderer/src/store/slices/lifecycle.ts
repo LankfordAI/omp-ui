@@ -323,6 +323,7 @@ export function createLifecycleSlice(
     // to another tab (#1323).
     const snoozeRec = hibernated ? findRecord(get().state, tabId) : undefined;
     if (hibernated && snoozeRec?.snoozed === true && snoozeRec.sessionId !== null) {
+      get().clearTabCanvasState([tabId]);
       set((s) => {
         const rpc = { ...s.rpc };
         delete rpc[tabId];
@@ -420,6 +421,7 @@ export function createLifecycleSlice(
       disposeTabRuntime(id, reason, deps, m, get().clearReview);
       forgetPlanOwner(id);
     }
+    get().clearTabCanvasState(gone);
     set((s) => {
       const rpc = { ...s.rpc };
       const tabs = s.tabs.filter((t) => !gone.includes(t.tabId));

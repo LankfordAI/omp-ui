@@ -31,12 +31,12 @@ Object.assign(window, { ompBackend: {} });
 
 let root: Root | null = null;
 
-async function mount(onAddToPrompt?: (image: ImageAttachment) => void): Promise<void> {
+async function mount(onMarkUp?: (image: ImageAttachment) => void): Promise<void> {
   const host = document.createElement("div");
   host.id = "root";
   document.body.append(host);
   root = createRoot(host);
-  act(() => root!.render(<ImageViewerHost onAddToPrompt={onAddToPrompt} />));
+  act(() => root!.render(<ImageViewerHost onMarkUp={onMarkUp} />));
   // Drain the rAF useOverlay uses to hand focus to the scroll canvas.
   await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 }
@@ -274,36 +274,13 @@ describe("ImageViewer", () => {
     expect(markUpButton()).toBeDefined();
   });
 
-  it("cancelling the markup editor returns to the same image", async () => {
-    const add = vi.fn();
-    await mount(add);
-    act(() => openImageViewer(PAIR, 0));
-    act(() => button("Next image")!.click());
-    decode();
-    act(() => markUpButton()!.click());
-    expect(sketchBase()).toBe("image/jpeg,BBAC");
-    expect(dialog()).toBeNull();
-
-    act(() => button("Cancel sketch")!.click());
-    expect(sketchBase()).toBeUndefined();
-    expect(img()?.getAttribute("src")).toBe(JPEG);
-    expect(dialog()?.textContent).toContain("Image 2 of 2");
-    expect(add).not.toHaveBeenCalled();
-  });
-
-  it("finishing adds to the prompt that was current when Mark up was pressed", async () => {
-    const pressed = vi.fn();
-    const later = vi.fn();
-    await mount(pressed);
+  it("pressing Mark up closes the viewer and hands the image to onMarkUp", async () => {
+    const onMarkUp = vi.fn();
+    await mount(onMarkUp);
     act(() => openImageViewer(PAIR, 0));
     decode();
     act(() => markUpButton()!.click());
-    act(() => root!.render(<ImageViewerHost onAddToPrompt={later} />));
-
-    act(() => button("Finish sketch")!.click());
-    expect(pressed).toHaveBeenCalledExactlyOnceWith(SKETCHED);
-    expect(later).not.toHaveBeenCalled();
-    expect(sketchBase()).toBeUndefined();
+    expect(onMarkUp).toHaveBeenCalledTimes(1);
     expect(dialog()).toBeNull();
   });
 

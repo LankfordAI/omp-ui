@@ -556,6 +556,9 @@ export const useStore = create<UiStore>()((set, get, api) => {
     get().reconcileReviews(previous, reconnect);
     get().reconcileSharedDocs(previous, reconnect);
     get().reconcileSharedArtifacts(previous, reconnect);
+    if (previous?.nativeSharingEnabled !== false && state.nativeSharingEnabled === false) {
+      get().clearAllSharedCanvasState();
+    }
     for (const tabId of reboot) void get().bootRpcTab(tabId);
     for (const tabId of reloadSwarm) void get().loadSwarm(tabId);
     // Raise a single unread mark on the planner when a linked plan review concludes (approved or needs-human).
@@ -926,10 +929,10 @@ export const useStore = create<UiStore>()((set, get, api) => {
         sharedArtifactSyncTimers.delete(shareArtifactId);
         get().handleSharedArtifactRevoked(tabId, shareArtifactId, reason);
       });
-      backend.onSharedSketchEdited?.((_tabId, sketchId, event) => get().receiveSharedSketchEdit(sketchId, event));
+      backend.onSharedSketchEdited?.((tabId, sketchId, event) => get().receiveSharedSketchEdit(tabId, sketchId, event));
       backend.onSharedSketchList?.((tabId) => void get().refreshSharedSketches(tabId));
-      backend.onSharedSketchPointer?.((_tabId, sketchId, author, live) =>
-        get().receiveSharedSketchPointer(sketchId, author, live),
+      backend.onSharedSketchPointer?.((tabId, sketchId, author, live) =>
+        get().receiveSharedSketchPointer(tabId, sketchId, author, live),
       );
       if (IS_ELECTRON) {
         void backend.managedShareGetState?.()

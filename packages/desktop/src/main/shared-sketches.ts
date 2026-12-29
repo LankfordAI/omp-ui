@@ -6,7 +6,17 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { lit, nullable, objectOf, sharedSketchIdCodec, sketchDocCodec, str, wholeNumberCodec } from "@omp-ui/core";
+import {
+  lit,
+  nullable,
+  objectOf,
+  optional,
+  sharedSketchIdCodec,
+  sharedSketchTitleCodec,
+  sketchDocCodec,
+  str,
+  wholeNumberCodec,
+} from "@omp-ui/core";
 import { writeTextAtomic } from "@omp-ui/core/atomic-write";
 import type { DocAuthor } from "@omp-ui/core/native-share-docs";
 import {
@@ -52,6 +62,7 @@ interface SheetFile {
   readonly tabId: string;
   readonly instanceId: string | null;
   readonly number: number;
+  readonly title?: string;
   readonly revision: number;
   readonly baseMimeType: string | null;
   readonly doc: SketchDoc;
@@ -63,6 +74,7 @@ const sheetFileCodec = objectOf<SheetFile>({
   tabId: str(),
   instanceId: nullable(str()),
   number: wholeNumberCodec,
+  title: optional(sharedSketchTitleCodec),
   revision: wholeNumberCodec,
   baseMimeType: nullable(str()),
   doc: sketchDocCodec,
@@ -85,14 +97,25 @@ export class SharedSketches {
 
   list(auth: RemoteAuthContext | null, tabId: string): SharedSketchSummary[] {
     this.deps.authorize(auth, tabId, "read");
-    return this.#ofTab(tabId).map(({ sketchId, number }) => ({ sketchId, tabId, number }));
+    return this.#ofTab(tabId).map(({ sketchId, number, title }) =>
+      title === undefined ? { sketchId, tabId, number } : { sketchId, tabId, number, title },
+    );
   }
 
   open(auth: RemoteAuthContext | null, tabId: string, sketchId: SharedSketchId): SharedSketchSnapshot {
     this.deps.authorize(auth, tabId, "read");
     const { file, epoch } = this.#sheet(tabId, sketchId);
-    const { number, revision, baseMimeType, doc } = file;
-    return { sketchId, tabId, number, epoch, revision, hasBase: baseMimeType !== null, ...doc };
+    const { number, title, revision, baseMimeType, doc } = file;
+    return {
+      sketchId,
+      tabId,
+      number,
+      ...(title === undefined ? {} : { title }),
+      epoch,
+      revision,
+      hasBase: baseMimeType !== null,
+      ...doc,
+    };
   }
 
   base(auth: RemoteAuthContext | null, tabId: string, sketchId: SharedSketchId): ImageAttachment | null {
@@ -131,6 +154,16 @@ export class SharedSketches {
     this.#all().set(sketchId, { file, epoch: randomUUID(), receipts: new Map() });
     this.deps.onListChanged(tabId);
     return { sketchId, tabId, number };
+  }
+
+  rename(auth: RemoteAuthContext | null, tabId: string, sketchId: SharedSketchId, title: string): void {
+    this.deps.authorize(auth, tabId, "host");
+    const sheet = this.#sheet(tabId, sketchId);
+    const nextFile: SheetFile = { ...sheet.file, title };
+    this.#save(nextFile);
+    this.#dirty.delete(sheet);
+    sheet.file = nextFile;
+    this.deps.onListChanged(tabId);
   }
 
   remove(auth: RemoteAuthContext | null, tabId: string, sketchId: SharedSketchId): void {

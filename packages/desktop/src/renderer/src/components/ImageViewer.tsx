@@ -2,7 +2,6 @@ import type { ImageAttachment } from "@omp-ui/core/types";
 import { useEffect, useId, useMemo, useState } from "react";
 import { cn } from "../lib/cn";
 import { attachmentFromDataUri } from "../lib/sketch-image";
-import { SketchEditor } from "./SketchEditor";
 import { Button, Chevron, IconClose, IconButton, Modal } from "./ui";
 
 /** The event every thumbnail dispatches; mirrors PALETTE_EVENT in CommandPalette.tsx. */
@@ -39,22 +38,17 @@ export function openImageViewer(images: ViewerImage[], index: number): void {
 }
 
 /** Listens once and renders the viewer. Mount exactly one, in App. Without
- *  `onAddToPrompt` there is no prompt to add to, so markup is not offered. */
+ *  `onMarkUp` markup is not offered. */
 export function ImageViewerHost({
-  onAddToPrompt,
+  onMarkUp,
   onShare,
 }: {
-  onAddToPrompt?: (image: ImageAttachment) => void;
-  /** Starts a shared sketch over the image. Only for the host of a session that can be shared. */
+  /** Opens a private canvas over the image for the active tab. */
+  onMarkUp?: (image: ImageAttachment) => void;
+  /** Starts a shared canvas over the image. Only for the host of a session that can be shared. */
   onShare?: (image: ImageAttachment) => void;
 }) {
   const [open, setOpen] = useState<ViewerOpenDetail | null>(null);
-  // Holds the callback from the moment Mark up was pressed: a tab switch while
-  // drawing must not send the result to another session.
-  const [markup, setMarkup] = useState<{
-    base: ImageAttachment;
-    add: (image: ImageAttachment) => void;
-  } | null>(null);
   useEffect(() => {
     const onOpen = (e: Event): void => {
       const d = (e as CustomEvent<ViewerOpenDetail | undefined>).detail;
@@ -64,30 +58,16 @@ export function ImageViewerHost({
     return () => window.removeEventListener(VIEWER_EVENT, onOpen);
   }, []);
   if (open === null) return null;
-  if (markup !== null) {
-    return (
-      <SketchEditor
-        base={markup.base}
-        doneLabel="Add to prompt"
-        onClose={() => setMarkup(null)}
-        onDone={(image) => {
-          markup.add(image);
-          setMarkup(null);
-          setOpen(null);
-        }}
-      />
-    );
-  }
   return (
     <ImageViewer
       images={open.images}
       start={open.index}
       onClose={() => setOpen(null)}
       onMarkUp={
-        onAddToPrompt &&
-        ((base, index) => {
-          setOpen({ images: open.images, index });
-          setMarkup({ base, add: onAddToPrompt });
+        onMarkUp &&
+        ((base) => {
+          setOpen(null);
+          onMarkUp(base);
         })
       }
       onShare={

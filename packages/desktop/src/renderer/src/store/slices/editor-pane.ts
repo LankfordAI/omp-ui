@@ -56,6 +56,7 @@ export function createEditorPaneSlice(set: SetState, get: GetState): EditorPaneS
   const openEditorPane = (tabId: string, opts?: EditorPaneOpenOptions): void => {
     const tab = get().rpc[tabId];
     if (tab === undefined) return;
+    get().hideCanvas(tabId);
     if (tab.browserPane.open) get().closeBrowserPane(tabId);
     if (tab.devicePane.open) get().closeDevicePane(tabId);
     if (tab.diffPane.open) get().closeDiffPane(tabId);
@@ -93,6 +94,12 @@ export function createEditorPaneSlice(set: SetState, get: GetState): EditorPaneS
     openEditorPane,
     closeEditorPane,
     toggleEditorPane(tabId, opts) {
+      const canvasLayout = get().canvasByTab[tabId]?.layout;
+      if (canvasLayout !== undefined && canvasLayout !== "hidden") {
+        get().hideCanvas(tabId);
+        if (!get().rpc[tabId]?.editorPane.open) openEditorPane(tabId, opts);
+        return;
+      }
       if (get().rpc[tabId]?.editorPane.open) closeEditorPane(tabId);
       else openEditorPane(tabId, opts);
     },

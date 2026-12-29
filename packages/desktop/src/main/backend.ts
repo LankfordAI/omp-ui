@@ -4044,6 +4044,8 @@ export class MainBackend {
           this.sharedSketches.edit(currentRemoteAuth(), tabId, sketchId, edit),
         [CH.sharedSketchCreate]: (tabId, size, base) =>
           this.sharedSketches.create(currentRemoteAuth(), tabId, size, base),
+        [CH.sharedSketchRename]: (tabId, sketchId, title) =>
+          this.sharedSketches.rename(currentRemoteAuth(), tabId, sketchId, title),
         [CH.sharedSketchRemove]: (tabId, sketchId) =>
           this.sharedSketches.remove(currentRemoteAuth(), tabId, sketchId),
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),

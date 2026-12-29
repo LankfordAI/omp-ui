@@ -191,6 +191,7 @@ export function createDevicePaneSlice(
   const openDevicePane = (tabId: string): void => {
     const tab = get().rpc[tabId];
     if (tab === undefined) return;
+    get().hideCanvas(tabId);
     if (tab.browserPane.open) get().closeBrowserPane(tabId);
     if (tab.diffPane.open) get().closeDiffPane(tabId);
     if (tab.editorPane.open) get().closeEditorPane(tabId);
@@ -211,6 +212,12 @@ export function createDevicePaneSlice(
     closeDevicePane,
     ensureDevicePane,
     toggleDevicePane(tabId) {
+      const canvasLayout = get().canvasByTab[tabId]?.layout;
+      if (canvasLayout !== undefined && canvasLayout !== "hidden") {
+        get().hideCanvas(tabId);
+        if (!get().rpc[tabId]?.devicePane.open) openDevicePane(tabId);
+        return;
+      }
       if (get().rpc[tabId]?.devicePane.open) closeDevicePane(tabId);
       else openDevicePane(tabId);
     },
