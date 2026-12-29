@@ -2740,12 +2740,11 @@ export const Composer = memo(function Composer({
           )}
           {inPeopleMode && (
             <p className="px-3 pb-1 text-[11px] text-ink-dim" role="note">
-              People messages don&apos;t start a turn. The next agent prompt can include them. Use{" "}
-              <code className="font-mono">@omp</code> or{" "}
-              {typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
-                ? "Cmd+Enter"
-                : "Ctrl+Enter"}{" "}
-              for immediate agent delivery.
+              {`People messages don't start a turn. The next agent prompt can include them. Use @omp or ${
+                typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
+                  ? "Cmd+Enter"
+                  : "Ctrl+Enter"
+              } for immediate agent delivery.`}
             </p>
           )}
           {!isGuest && !compact && (

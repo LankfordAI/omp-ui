@@ -186,8 +186,7 @@ export function ExperimentalPage() {
           <div className="space-y-3 p-5 text-xs text-ink-mid">
             <h3 className="text-sm font-semibold text-ink">Pause Multiplayer?</h3>
             <p>
-              Pause Multiplayer? Guests will disconnect. Saved work stays here. Unsent edits on other
-              devices may be lost.
+              {"Pause Multiplayer? Guests will disconnect. Saved work stays here. Unsent edits on other devices may be lost."}
             </p>
             <p>
               Expiration clocks keep running on temporary links and guest access, and in-memory
@@ -281,8 +280,7 @@ export function ExperimentalPage() {
             </ul>
             {mpInventory.unsaved > 0 && (
               <p className="text-rose" role="alert">
-                {mpInventory.unsaved} unsaved shared item(s) could not be written to disk. Retry
-                saves before deleting.
+                {`${mpInventory.unsaved} unsaved shared item(s) could not be written to disk. Retry saves before deleting.`}
               </p>
             )}
             <p>
