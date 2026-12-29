@@ -60,3 +60,21 @@ remounting the surface. The core `SketchDoc` item-operation model, `WeakMap`
 source tracking for draft attachments, and flattened Attachment snapshots
 remain unchanged; ADR-0117's host ordering, permissions, and retention for
 shared sheets are preserved.
+
+## Addendum (2026-12-29): Dark dot paper for blank sheets
+
+This supersedes only the white-sheet sentence in decision (c). A drawing with
+no base image now has charcoal `#191b20` paper with subtle dot guides behind a
+transparent sheet bitmap, and soft white `#ecebe5` as the default `ink` pen. A
+drawing over an image keeps the white underpaint, the original six-colour
+palette, and near-black `ink`; `ink` is resolved by presence of a base image,
+never by item count, pixel colour, or theme. Previously saved `white` items
+remain hidden from the blank-sheet palette, but paint as pure white on dark
+paper, so shared drawings from older clients stay legible.
+
+The dot guides are a CSS background on the editor sheet and its switcher
+thumbnail, never painted by `paintSketch` into a bitmap. Snapshots of blank
+sheets are opaque charcoal with only the marks; on-screen blank repaints clear
+the transparent sheet to reveal the guides. One painter and ADR-0117's sharing
+rules remain in force, and no persistence, protocol, or permission changes were
+introduced.

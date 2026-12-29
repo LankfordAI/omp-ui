@@ -14,7 +14,7 @@ import {
  * both use it, so what the agent receives is what was on screen.
  */
 
-/** Fixed in every theme: the sheet is always white with near-black ink. */
+/** Fixed in every theme: dark paper with soft white ink, and a white sheet with near-black ink over an image. */
 export const SKETCH_HEX: Record<SketchColor, string> = {
   ink: "#16181d",
   white: "#ffffff",
@@ -23,6 +23,29 @@ export const SKETCH_HEX: Record<SketchColor, string> = {
   green: "#12924f",
   blue: "#1f6feb",
 };
+
+const SKETCH_PAPER_HEX: Readonly<Record<SketchColor, string>> = {
+  ink: "#ecebe5",
+  white: "#ffffff",
+  red: "#ff8089",
+  orange: "#ffb66e",
+  green: "#82d9a4",
+  blue: "#8cbcff",
+};
+
+const SKETCH_CHARCOAL = "#191b20";
+const DOT = "#41454d";
+
+/** Editor guide layer only: the dots are never painted into an exported bitmap. */
+export const SKETCH_PAPER_BACKGROUND =
+  `${SKETCH_CHARCOAL} radial-gradient(circle, ${DOT} 1px, transparent 1.25px) 0 0 / 20px 20px repeat`;
+export const SKETCH_PREVIEW_BACKGROUND =
+  `${SKETCH_CHARCOAL} radial-gradient(circle, ${DOT} 0.6px, transparent 0.9px) 0 0 / 8px 8px repeat`;
+
+/** Palette for a blank sheet (`blank`) or an image-backed sheet (`!blank`). */
+export function sketchPalette(blank: boolean): Readonly<Record<SketchColor, string>> {
+  return blank ? SKETCH_PAPER_HEX : SKETCH_HEX;
+}
 
 /** How far the contrasting outline reaches past a mark on each side, before `sketchUnit`. */
 const OUTLINE = 2;
@@ -35,12 +58,21 @@ export function paintSketch(
   ctx: CanvasRenderingContext2D,
   doc: SketchDoc,
   base: HTMLImageElement | null,
+  target: "screen" | "snapshot" = "snapshot",
 ): void {
   ctx.save();
-  // White under the base too: JPEG has no alpha, so transparent areas would turn black.
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, doc.width, doc.height);
-  if (base !== null) {
+  if (base === null) {
+    if (target === "screen") {
+      // Reveal the CSS dot paper and clear stale marks on undo or erase.
+      ctx.clearRect(0, 0, doc.width, doc.height);
+    } else {
+      ctx.fillStyle = SKETCH_CHARCOAL;
+      ctx.fillRect(0, 0, doc.width, doc.height);
+    }
+  } else {
+    // White under the base too: JPEG has no alpha, so transparent areas would turn black.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, doc.width, doc.height);
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(base, 0, 0, doc.width, doc.height);
   }
@@ -55,14 +87,15 @@ export function paintSketchItems(
   items: readonly SketchItem[],
   outlined: boolean,
 ): void {
+  const palette = sketchPalette(!outlined);
   const unit = sketchUnit(size);
   ctx.save();
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   ctx.textBaseline = "top";
   for (const item of items) {
-    const color = SKETCH_HEX[item.color];
-    const outline = outlined ? SKETCH_HEX[item.color === "white" ? "ink" : "white"] : null;
+    const color = palette[item.color];
+    const outline = outlined ? palette[item.color === "white" ? "ink" : "white"] : null;
     if (item.kind === "text") paintText(ctx, size, item, unit, color, outline);
     else paintShape(ctx, item, unit, color, outline);
   }

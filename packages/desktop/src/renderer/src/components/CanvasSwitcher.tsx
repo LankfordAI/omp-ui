@@ -9,7 +9,7 @@ import { backend, displayMessage } from "../backend";
 import { readImageFiles } from "../lib/clipboard-image";
 import { nativeShareEligibility } from "../lib/native-share-eligibility";
 import { loadSketchBase } from "../lib/sketch-image";
-import { paintSketch } from "../lib/sketch-paint";
+import { paintSketch, SKETCH_PREVIEW_BACKGROUND } from "../lib/sketch-paint";
 import { useStore } from "../store";
 import type { CanvasRef, PrivateSheet, SharedSketchActivity } from "../store/slices/shared-sketches";
 import { Button, Label } from "./ui";
@@ -37,18 +37,17 @@ function renderPreviewToCanvas(
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(PREVIEW_W * dpr);
   canvas.height = Math.round(PREVIEW_H * dpr);
+  canvas.style.background = base === null ? SKETCH_PREVIEW_BACKGROUND : "#ffffff";
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.save();
   ctx.scale(dpr, dpr);
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, PREVIEW_W, PREVIEW_H);
   const scale = Math.min(PREVIEW_W / Math.max(1, doc.width), PREVIEW_H / Math.max(1, doc.height));
   const dw = doc.width * scale;
   const dh = doc.height * scale;
   ctx.translate((PREVIEW_W - dw) / 2, (PREVIEW_H - dh) / 2);
   ctx.scale(scale, scale);
-  paintSketch(ctx, doc, base);
+  paintSketch(ctx, doc, base, "screen");
   ctx.restore();
 }
 
@@ -101,7 +100,7 @@ function PrivatePreview({ sheet }: { sheet: PrivateSheet }) {
     <canvas
       ref={canvasRef}
       style={{ width: PREVIEW_W, height: PREVIEW_H }}
-      className="h-10 w-16 shrink-0 rounded border border-line bg-white"
+      className="h-10 w-16 shrink-0 rounded border border-line bg-sunken"
       aria-hidden="true"
     />
   );
@@ -156,8 +155,10 @@ function SharedPreview({ tabId, sheet }: { tabId: string; sheet: SharedSketchSum
       }
       const base = await backend.sharedSketchBase(tabId, sheet.sketchId);
       if (cancelled) return null;
-      const img = base ? await loadSketchBase(base) : null;
-      if (!cancelled) baseCacheRef.current = { key: cacheKey, img, loaded: true };
+      if (base === null) throw new Error("The shared canvas image is unavailable.");
+      const img = await loadSketchBase(base);
+      if (cancelled) return null;
+      baseCacheRef.current = { key: cacheKey, img, loaded: true };
       return img;
     };
 
@@ -219,7 +220,7 @@ function SharedPreview({ tabId, sheet }: { tabId: string; sheet: SharedSketchSum
         <canvas
           ref={canvasRef}
           style={{ width: PREVIEW_W, height: PREVIEW_H }}
-          className="h-10 w-16 rounded border border-line bg-white"
+          className="h-10 w-16 rounded border border-line bg-sunken"
           aria-hidden="true"
         />
       )}
