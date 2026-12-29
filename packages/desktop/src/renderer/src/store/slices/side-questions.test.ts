@@ -3,11 +3,12 @@
 // responses land as snapshots. omp ≥ 18.6.3 owns the run; below the floor the
 // slice dispatches nothing. A `side: true` file slash command (issue #955)
 // renders through the side-commands bridge and asks the same native btw.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
 import {
   BTW_QUESTION_CHAR_LIMIT,
   type BtwSnapshot,
+  type BtwTopic,
 } from "@omp-ui/core/side-questions";
 import {
   SIDE_COMMANDS_COMMAND,
@@ -19,6 +20,7 @@ import {
 import type { SlashCommandInfo } from "../../lib/rpc-types";
 import { rpcTabState, tabInfo } from "../../test/fixtures";
 import { h } from "../../test/store-harness";
+import { SIDE_QUESTION_UNDO_MS } from "./side-questions";
 
 function capabilities(ompVersion: string | null): CapabilitySnapshot {
   return {
@@ -215,6 +217,117 @@ describe("native /btw (issue #775)", () => {
     await asking;
     // The frames carry the truth; the slice invented nothing.
     expect(h.useStore.getState().rpc[h.TAB]?.sideQuestions).toBeNull();
+  });
+});
+
+// The page's view state and the delete with Undo (issue #1987).
+describe("topic view and delete (issue #1987)", () => {
+  const topic = (id: string, updatedAt: number): BtwTopic => {
+    const turn = { question: `${id}?`, answer: "yes", status: "complete" as const, updatedAt };
+    return { id, ...turn, turns: [turn] };
+  };
+  const st = () => h.useStore.getState();
+  const ids = () => st().rpc[h.TAB]?.sideQuestions?.topics.map((t) => t.id);
+  const ui = () => st().sideQuestionsUi[h.TAB];
+  const remove = () => h.mockBackend.deleteSideQuestion;
+  const answerHistory = (records: unknown[]): void => {
+    for (const { tabId, cmd } of h.sent.splice(0))
+      if (cmd.type === "get_btw_history") h.respond(tabId, cmd, { records }, true);
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    remove().mockReset().mockResolvedValue(true);
+    setup("rpc-ui", snapshot({ topics: [topic("c", 3), topic("b", 2), topic("a", 1)] }));
+    h.useStore.setState({ sideQuestionsUi: {} });
+  });
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it("hides the topic at once and removes its files only when Undo expires", async () => {
+    st().deleteSideQuestion(h.TAB, "b");
+    expect(ids()).toEqual(["c", "a"]);
+    await vi.advanceTimersByTimeAsync(SIDE_QUESTION_UNDO_MS - 1);
+    expect(remove()).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(remove()).toHaveBeenCalledExactlyOnceWith(h.TAB, "b");
+    expect(ui()?.undo).toBeNull();
+  });
+
+  it("Undo restores the order and the open topic", async () => {
+    st().openSideQuestion(h.TAB, "b");
+    st().deleteSideQuestion(h.TAB, "b");
+    expect(ui()?.topicId).toBeNull();
+    st().undoDeleteSideQuestion(h.TAB);
+    expect(ids()).toEqual(["c", "b", "a"]);
+    expect(ui()).toMatchObject({ topicId: "b", undo: null });
+    await vi.advanceTimersByTimeAsync(SIDE_QUESTION_UNDO_MS);
+    expect(remove()).not.toHaveBeenCalled();
+  });
+
+  it("a second delete makes the first final and Undo covers the second", () => {
+    st().deleteSideQuestion(h.TAB, "a");
+    st().deleteSideQuestion(h.TAB, "b");
+    expect(remove()).toHaveBeenCalledExactlyOnceWith(h.TAB, "a");
+    st().undoDeleteSideQuestion(h.TAB);
+    expect(ids()).toEqual(["c", "b"]);
+  });
+
+  it("a refresh does not bring a deleted topic back", async () => {
+    st().deleteSideQuestion(h.TAB, "a");
+    const refreshing = st().refreshSideQuestions(h.TAB);
+    answerHistory([record("a"), record("b")]);
+    await refreshing;
+    expect(ids()).toEqual(["b"]);
+  });
+
+  it("a failed delete brings the topic back with a message", async () => {
+    remove().mockRejectedValueOnce(new Error("EACCES"));
+    st().deleteSideQuestion(h.TAB, "a");
+    await vi.advanceTimersByTimeAsync(SIDE_QUESTION_UNDO_MS);
+    answerHistory([record("a")]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ids()).toEqual(["a"]);
+    expect(st().rpc[h.TAB]?.sideQuestions?.busy).toBe("That side question could not be deleted.");
+  });
+
+  it("refuses to delete the running topic", () => {
+    setup("rpc-ui", snapshot({ active: { topicId: "a", question: "a?", answer: "" }, topics: [topic("a", 1)] }));
+    st().deleteSideQuestion(h.TAB, "a");
+    expect(ids()).toEqual(["a"]);
+    expect(ui()?.undo ?? null).toBeNull();
+  });
+
+  it("keeps a topic another client continued during Undo, also after it finished", async () => {
+    st().deleteSideQuestion(h.TAB, "a");
+    st().handleRpcFrame(h.TAB, { type: "btw_record", record: record("a", { status: "running", updatedAt: 9 }) });
+    st().handleRpcFrame(h.TAB, { type: "btw_record", record: record("a", { updatedAt: 10 }) });
+    const refreshing = st().refreshSideQuestions(h.TAB);
+    answerHistory([record("a", { updatedAt: 10 })]);
+    await refreshing;
+    expect(ids()).toEqual(["a"]);
+    await vi.advanceTimersByTimeAsync(SIDE_QUESTION_UNDO_MS);
+    expect(remove()).not.toHaveBeenCalled();
+    expect(ids()).toEqual(["a"]);
+  });
+
+  it("an ask opens its topic, an aside does not, and bare /btw returns to the list", async () => {
+    const ask = async (id: string, aside: boolean): Promise<void> => {
+      const asking = st().askSideQuestion(h.TAB, `${id}?`, undefined, undefined, { aside });
+      const { tabId, cmd } = h.sent.splice(0).at(-1)!;
+      h.respond(tabId, cmd, { record: record(id) }, true);
+      await asking;
+    };
+    await ask("new", false);
+    expect(ui()?.topicId).toBe("new");
+    await ask("mid", true);
+    expect(ui()?.topicId).toBe("new");
+    const listing = st().runSideQuestionCommand(h.TAB, "/btw");
+    answerHistory([]);
+    await listing;
+    expect(ui()?.topicId).toBeNull();
   });
 });
 

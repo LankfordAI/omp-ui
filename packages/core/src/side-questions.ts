@@ -3,8 +3,10 @@
 // subpath, exactly like goal.ts and session-tree.ts. The channel is omp's own
 // native rpc-ui commands — `btw`, `btw_cancel`, `get_btw_history` (omp ≥ 18.6.3,
 // upstream #14110; issue #775) — and the `btw_delta` / `btw_record` frames they
-// stream. omp owns `btw-history/` as reader and writer, so the snapshot below
-// is built from those frames and records here, never parsed from a publish.
+// stream. omp alone writes `btw-history/`, so the snapshot below is built from
+// those frames and records here, never parsed from a publish. omp has no
+// delete command: the session's host removes a deleted topic's files itself
+// (side-question-delete.ts).
 // omp's `/btw` slash entry is still `handleTui`-only, which is why the
 // composer intercepts the line and dispatches the command itself.
 //
@@ -101,7 +103,7 @@ export interface BtwSnapshot {
 /** Epoch-ms bound omp's history schema enforces. */
 const MAX_TIMESTAMP = 8_640_000_000_000_000;
 
-const ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
+export const BTW_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
 
 /** One turn as a history file stores it (root turn and follow-ups share the shape). */
 export interface BtwRecordTurn {
@@ -206,7 +208,7 @@ export function parseBtwRecord(json: string): BtwRecord | null {
   const record = asRecord(raw);
   if (record === null) return null;
   const { id, leafId, followUps } = record;
-  if (typeof id !== "string" || id.length === 0 || !ID_PATTERN.test(id))
+  if (typeof id !== "string" || id.length === 0 || !BTW_ID_PATTERN.test(id))
     return null;
   if (leafId !== null && typeof leafId !== "string") return null;
   const root = readTurn(record, RECORD_KEYS);

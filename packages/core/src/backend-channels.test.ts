@@ -259,6 +259,7 @@ const VALID_ARGS = {
   previewDiagnosticsBundle: [],
   readOmpSettings: [null],
   readPlanFile: ["tab-1", "/tmp/plan.html"],
+  deleteSideQuestion: ["tab-1", "123"],
   readProviderKeys: [null],
   readProviderOAuth: [],
   readJudgeModels: [],

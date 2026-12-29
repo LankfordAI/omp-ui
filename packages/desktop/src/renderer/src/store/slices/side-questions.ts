@@ -5,7 +5,9 @@
 // `btw_delta`/`btw_record` frames frame-reduction applies — never the ack — so
 // the transcript gets no row and the busy sweep no strobe (the goal/tree
 // precedent, issue #680). Below the version floor the pane shows itself
-// unavailable and nothing is dispatched. A `side: true` file slash command
+// unavailable and nothing is dispatched. omp has no delete command, so a
+// deleted topic is hidden here first and its files are removed by the
+// session's host once Undo expires. A `side: true` file slash command
 // (issue #955) is rendered by the side-commands bridge through a hidden prompt,
 // then asked through the same native `btw`, titled by the typed command.
 import {
@@ -22,6 +24,7 @@ import {
   sideCommandRenderMessage,
   sideCommandTitle,
 } from "@omp-ui/core/side-commands";
+import { backend } from "../../backend";
 import { supportsNativeBtwInject } from "../../lib/btw-inject";
 import { field } from "../../lib/fields";
 import { NATIVE_BTW_MIN_OMP, supportsNativeBtw } from "../../lib/native-btw";
@@ -31,12 +34,16 @@ import {
   rememberSideQuestionTitle,
 } from "../../lib/side-question-titles";
 import { isNewerSnapshot } from "../snapshot-acceptance";
-import type { UiStore } from "../types";
+import type { SideQuestionsUi, UiStore } from "../types";
 import type { GetState, SetState, StoreMachinery } from "./shared";
 import { respData } from "./shared";
 
 export const ASIDE_STALE_TURNS = 4;
 export const ASIDE_STALE_MS = 2 * 60_000;
+
+/** How long a deleted topic can be restored before its files are removed. */
+export const SIDE_QUESTION_UNDO_MS = 8000;
+export const EMPTY_SIDE_QUESTIONS_UI: SideQuestionsUi = { topicId: null, drafts: {}, undo: null };
 
 export type SideQuestionsSlice = Pick<
   UiStore,
@@ -55,6 +62,11 @@ export type SideQuestionsSlice = Pick<
   | "retireHeldAside"
   | "noteMainTurnEndForAsides"
   | "sendAsideSteer"
+  | "sideQuestionsUi"
+  | "openSideQuestion"
+  | "setSideQuestionDraft"
+  | "deleteSideQuestion"
+  | "undoDeleteSideQuestion"
 >;
 
 /** Whole native commands ride quiet dispatch: allowed while booting, no command row. */
@@ -137,6 +149,86 @@ export function createSideQuestionsSlice(
   get: GetState,
   m: StoreMachinery,
 ): SideQuestionsSlice {
+  /** Ids get_btw_history must not bring back: omp answers from a cache during a run. */
+  const deleted = new Map<string, Set<string>>();
+  const undoTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const uiOf = (tabId: string): SideQuestionsUi =>
+    get().sideQuestionsUi[tabId] ?? EMPTY_SIDE_QUESTIONS_UI;
+  const patchUi = (tabId: string, patch: Partial<SideQuestionsUi>): void =>
+    set({ sideQuestionsUi: { ...get().sideQuestionsUi, [tabId]: { ...uiOf(tabId), ...patch } } });
+
+  const openSideQuestion = (tabId: string, topicId: string | null): void =>
+    patchUi(tabId, { topicId });
+
+  const setSideQuestionDraft = (tabId: string, key: string, text: string): void =>
+    patchUi(tabId, { drafts: { ...uiOf(tabId).drafts, [key]: text } });
+
+  const finishDeletion = (tabId: string): void => {
+    clearTimeout(undoTimers.get(tabId));
+    undoTimers.delete(tabId);
+    const undo = uiOf(tabId).undo;
+    if (undo === null) return;
+    patchUi(tabId, { undo: null });
+    const id = undo.topic.id;
+    // Back in the snapshot: another client asked a follow-up, so keep it.
+    if (get().rpc[tabId]?.sideQuestions?.topics.some((t) => t.id === id)) {
+      deleted.get(tabId)?.delete(id);
+      return;
+    }
+    void (async () => {
+      if (await backend.deleteSideQuestion(tabId, id).catch(() => false)) return;
+      deleted.get(tabId)?.delete(id);
+      if (get().rpc[tabId] === undefined) return;
+      await refreshSideQuestions(tabId);
+      if (get().rpc[tabId]?.sideQuestions?.topics.some((t) => t.id === id))
+        refuseSideQuestion(tabId, "That side question could not be deleted.", get, m);
+    })();
+  };
+
+  const deleteSideQuestion = (tabId: string, topicId: string): void => {
+    finishDeletion(tabId);
+    const side = get().rpc[tabId]?.sideQuestions;
+    const topic = side?.topics.find((t) => t.id === topicId);
+    if (side == null || topic === undefined || side.active?.topicId === topicId) return;
+    deleted.set(tabId, (deleted.get(tabId) ?? new Set()).add(topicId));
+    m.patchRpc(tabId, {
+      sideQuestions: { ...side, topics: side.topics.filter((t) => t.id !== topicId) },
+    });
+    const reopen = uiOf(tabId).topicId === topicId;
+    patchUi(tabId, { undo: { topic, reopen }, ...(reopen ? { topicId: null } : {}) });
+    undoTimers.set(
+      tabId,
+      setTimeout(() => {
+        // The tab was dropped during Undo: nothing was removed, so if it comes
+        // back its history must show the topic again.
+        if (uiOf(tabId).undo === null) deleted.get(tabId)?.delete(topicId);
+        finishDeletion(tabId);
+      }, SIDE_QUESTION_UNDO_MS),
+    );
+  };
+
+  const undoDeleteSideQuestion = (tabId: string): void => {
+    const undo = uiOf(tabId).undo;
+    if (undo === null) return;
+    clearTimeout(undoTimers.get(tabId));
+    undoTimers.delete(tabId);
+    deleted.get(tabId)?.delete(undo.topic.id);
+    patchUi(tabId, { undo: null, ...(undo.reopen ? { topicId: undo.topic.id } : {}) });
+    const side = get().rpc[tabId]?.sideQuestions;
+    if (side == null) {
+      void refreshSideQuestions(tabId);
+      return;
+    }
+    if (side.topics.some((t) => t.id === undo.topic.id)) return;
+    m.patchRpc(tabId, {
+      sideQuestions: {
+        ...side,
+        topics: [...side.topics, undo.topic].sort((a, b) => b.updatedAt - a.updatedAt),
+      },
+    });
+  };
+
   const askSideQuestion = async (
     tabId: string,
     question: string,
@@ -164,7 +256,7 @@ export function createSideQuestionsSlice(
     // One at a time, no queue: refused locally for instant feedback; omp
     // enforces the same rule as the truth (its refusal surfaces as sendFailed).
     if (get().rpc[tabId]?.sideQuestions?.active != null) {
-      refuseSideQuestion(tabId, "A side question is still running — wait for it or cancel it.", get, m);
+      refuseSideQuestion(tabId, "A side question is still running — wait for it or stop it.", get, m);
       return false;
     }
     // omp ≥ 19.4.3 (upstream #21389, issue #1578): pass `inject: true` so omp
@@ -250,6 +342,8 @@ export function createSideQuestionsSlice(
         ),
         ...(patchedCards !== undefined ? { asideCards: patchedCards } : {}),
       });
+      // An aside answers in the transcript; it must not move the page.
+      if (!isAside) patchUi(tabId, { topicId: parsed.id });
     }
     // The ack arrived: omp owns the run (frames carry its truth from here).
     return true;
@@ -279,12 +373,24 @@ export function createSideQuestionsSlice(
     }
     const records = field(respData(resp), "records");
     if (!Array.isArray(records)) return;
+    const previous = get().rpc[tabId]?.sideQuestions ?? null;
+    const next = btwSnapshotFromRecords(records, Date.now(), previous);
+    const gone = deleted.get(tabId);
     m.patchRpc(tabId, {
-      sideQuestions: btwSnapshotFromRecords(
-        records,
-        Date.now(),
-        get().rpc[tabId]?.sideQuestions ?? null,
-      ),
+      sideQuestions:
+        gone === undefined || gone.size === 0
+          ? next
+          : {
+              ...next,
+              // A deleted topic that runs, or that a live frame already brought
+              // back, was continued by another client.
+              topics: next.topics.filter(
+                (t) =>
+                  !gone.has(t.id) ||
+                  next.active?.topicId === t.id ||
+                  previous?.topics.some((p) => p.id === t.id) === true,
+              ),
+            },
     });
   };
   const runSideQuestionCommand = async (
@@ -296,6 +402,7 @@ export function createSideQuestionsSlice(
     // page opens first so the answer streams into a visible card.
     get().openSessionCard(tabId, "btw");
     if (question === "") {
+      openSideQuestion(tabId, null);
       await refreshSideQuestions(tabId);
       return;
     }
@@ -359,7 +466,7 @@ export function createSideQuestionsSlice(
     )
       return;
     if (get().rpc[tabId]?.sideQuestions?.active != null) {
-      refuseSideQuestion(tabId, "A side question is still running — wait for it or cancel it.", get, m);
+      refuseSideQuestion(tabId, "A side question is still running — wait for it or stop it.", get, m);
       return;
     }
     const requestId = randomId();
@@ -559,6 +666,11 @@ export function createSideQuestionsSlice(
   return {
     sideQuestionTitles: loadSideQuestionTitles(),
     sideQuestionInjects: {},
+    sideQuestionsUi: {},
+    openSideQuestion,
+    setSideQuestionDraft,
+    deleteSideQuestion,
+    undoDeleteSideQuestion,
     runSideQuestionCommand,
     submitSideQuestionDraft,
     askSideQuestion,

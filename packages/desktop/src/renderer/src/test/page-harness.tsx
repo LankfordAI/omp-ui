@@ -15,6 +15,7 @@ HTMLElement.prototype.setPointerCapture = vi.fn();
 export const backendMock = {
   rpcSend: vi.fn(),
   dismissProposedPlan: vi.fn(async (): Promise<void> => {}),
+  deleteSideQuestion: vi.fn(async () => true),
   // The subagent models popover reads the settings layers when it opens.
   readOmpSettings: vi.fn(async () => null),
   getProjectSubagentModels: vi.fn(async () => null),

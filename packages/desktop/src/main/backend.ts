@@ -176,6 +176,7 @@ import {
   resolveRepositoryKey,
   previewProjectCopy,
   readProjectCopyFiles,
+  deleteSideQuestionFiles,
   detectProjectIcon,
   projectIconDataUrl,
   createCachedCapabilitiesProbe,
@@ -3152,6 +3153,11 @@ export class MainBackend {
         [CH.getAdvisorDefaults]: (projectCwd: string): AdvisorDefaults =>
           this.advisorDefaults(projectCwd),
         [CH.readPlanFile]: (tabId: string, absPath: string) => this.readPlanFile(tabId, absPath),
+        [CH.deleteSideQuestion]: async (tabId: string, topicId: string): Promise<boolean> => {
+          const record = this.registry.sessions.find((s) => s.tabId === tabId);
+          if (record === undefined) return false;
+          return deleteSideQuestionFiles(path.resolve(this.sessionsRoot, record.lineageDir), topicId);
+        },
         [CH.answerPlanReview]: (
           tabId: string,
           frameId: string,

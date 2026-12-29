@@ -32,6 +32,7 @@ export {
   IconSearch,
   IconSessionTree,
   IconThinking,
+  IconTrash,
   IconTune,
   StarIcon,
 } from "./icons";

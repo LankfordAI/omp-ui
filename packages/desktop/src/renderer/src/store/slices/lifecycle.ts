@@ -431,11 +431,13 @@ export function createLifecycleSlice(
           : s.activeTabId;
       const sessionCardPage = { ...s.sessionCardPage };
       const sessionCardRoom = { ...s.sessionCardRoom };
+      const sideQuestionsUi = { ...s.sideQuestionsUi };
       const commitRequests = { ...s.commitRequests };
       for (const id of gone) {
         delete rpc[id];
         delete sessionCardPage[id];
         delete sessionCardRoom[id];
+        delete sideQuestionsUi[id];
         delete commitRequests[id];
       }
       return {
@@ -444,6 +446,7 @@ export function createLifecycleSlice(
         activeTabId,
         sessionCardPage,
         sessionCardRoom,
+        sideQuestionsUi,
         commitRequests,
         ...(s.sessionCardPopover !== null && gone.includes(s.sessionCardPopover)
           ? { sessionCardPopover: null }

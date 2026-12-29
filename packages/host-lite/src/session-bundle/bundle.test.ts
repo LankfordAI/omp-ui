@@ -335,7 +335,7 @@ describe("session bundle", () => {
     );
   });
 
-  it("registers the 9 routines:* channels, models:readChat, and plan:read, while keeping settings:setRoutines* absent (#1368, #1449)", async () => {
+  it("registers the 9 routines:* channels, models:readChat, plan:read, and side-question:delete, while keeping settings:setRoutines* absent (#1368, #1449)", async () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-lite-routines-ch-"));
     try {
       const { deps, registry } = fakeDeps(bundle, base);
@@ -354,6 +354,7 @@ describe("session bundle", () => {
         "listRoutineToolCatalog",
         "readChatModels",
         "readPlanFile",
+        "deleteSideQuestion",
       ]) {
         expect(lite.handlers[CH[ch] as string], ch).toBeTypeOf("function");
       }

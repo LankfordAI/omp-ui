@@ -437,6 +437,7 @@ export * from "./async-jobs";
 export * from "./async-notify";
 export * from "./session-tree";
 export * from "./side-questions";
+export { deleteSideQuestionFiles } from "./side-question-delete";
 export {
   ADVISOR_STATS_COMMAND,
   ADVISOR_STATS_KEY,

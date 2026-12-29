@@ -16,7 +16,7 @@ import { NativeSharePanel } from "../NativeShareDialog";
 import { SideQuestionsPane } from "../SideQuestionsPane";
 import { SwarmPane } from "../swarm/SwarmPane";
 import { TodoPanel } from "../TodoPanel";
-import { IconButton, IconClose, MenuItem, ResizeHandle, Sheet } from "../ui";
+import { IconButton, IconClose, IconTrash, MenuItem, ResizeHandle, Sheet } from "../ui";
 import { AgentsPage } from "./AgentsPage";
 import { CardHome } from "./CardHome";
 import { CardMenu } from "./CardRow";
@@ -92,6 +92,16 @@ export function SessionCard({
       );
   const page = storedPage !== null && pages.includes(storedPage) ? storedPage : null;
   const onScreen = active && (docked || popover || sheet);
+  /** The side question open on its page, which the header then speaks for. */
+  const openTopic = useStore((s) => {
+    const id = page === "btw" ? (s.sideQuestionsUi[tabId]?.topicId ?? null) : null;
+    return s.rpc[tabId]?.sideQuestions?.topics.some((topic) => topic.id === id) === true ? id : null;
+  });
+  const openTopicRunning = useStore(
+    (s) => openTopic !== null && s.rpc[tabId]?.sideQuestions?.active?.topicId === openTopic,
+  );
+  const openSideQuestion = useStore((s) => s.openSideQuestion);
+  const deleteSideQuestion = useStore((s) => s.deleteSideQuestion);
 
   // Buffer keys, not buffers: a streaming agent must not re-render the card.
   const subagents = useStore((s) => s.rpc[tabId]?.subagents);
@@ -124,8 +134,9 @@ export function SessionCard({
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (body === null) return;
-    // The sheet scrolls its own container around the body.
-    (sheet ? body.parentElement : body)!.scrollTop = 0;
+    // The sheet scrolls its own container around the body. An open side
+    // question already placed its own scroll: child effects run first.
+    if (openTopic === null) (sheet ? body.parentElement : body)!.scrollTop = 0;
     // Only a click inside the card moves focus; a page another surface opened
     // leaves it where the user is typing.
     const next = focusNext.current;
@@ -136,7 +147,7 @@ export function SessionCard({
         name === null ? null : body.querySelector<HTMLElement>(`button[data-card-row="${name}"]`);
       (row(openedFrom.current) ?? body.querySelector<HTMLElement>("button"))?.focus();
     }
-  }, [page, sheet]);
+  }, [page, sheet, openTopic]);
 
   const openPage = (next: SessionCardPage, row: string): void => {
     if (next === page) return;
@@ -145,6 +156,10 @@ export function SessionCard({
     setPage(tabId, next);
   };
   const goBack = (): void => {
+    if (openTopic !== null) {
+      openSideQuestion(tabId, null);
+      return;
+    }
     openedFrom.current ??= page;
     focusNext.current = "row";
     setPage(tabId, null);
@@ -212,13 +227,25 @@ export function SessionCard({
           <button
             type="button"
             data-card-back=""
-            aria-label="Back to the session card"
+            aria-label={openTopic !== null ? "Back to all side questions" : "Back to the session card"}
             onClick={goBack}
             className="grid size-7 shrink-0 place-items-center rounded-md text-ink-dim transition-colors hover:bg-hover hover:text-ink"
           >
             <CardIcon name="back" />
           </button>
-          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{PAGE_TITLE[page]}</h2>
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
+            {openTopic !== null ? "Side question" : PAGE_TITLE[page]}
+          </h2>
+          {openTopic !== null && (
+            <IconButton
+              tone="rose"
+              label={openTopicRunning ? "Stop the answer before deleting" : "Delete side question"}
+              disabled={openTopicRunning}
+              onClick={() => deleteSideQuestion(tabId, openTopic)}
+            >
+              <IconTrash />
+            </IconButton>
+          )}
           {!compact && layout.allowedMax > SESSION_CARD_MIN_WIDTH && (
             <IconButton
               label={layout.width >= layout.allowedMax ? "Narrow the session card" : "Widen the session card"}
@@ -273,7 +300,7 @@ export function SessionCard({
   if (compact) {
     return (
       <Sheet open placement="right" label="Session card" onClose={closeCompactSurface}>
-        <div ref={bodyRef}>{body}</div>
+        <div ref={bodyRef} data-card-body="parent">{body}</div>
       </Sheet>
     );
   }
@@ -315,7 +342,11 @@ export function SessionCard({
           onPreviewWidth(null);
         }}
       />
-      <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg">
+      <div
+        ref={bodyRef}
+        data-card-body="self"
+        className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain rounded-lg"
+      >
         {body}
       </div>
     </section>

@@ -2,7 +2,13 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { RpcClient, compareVersions, readInstalledOmpVersion, resolveOmpBinary } from "@omp-ui/core";
+import {
+  RpcClient,
+  compareVersions,
+  deleteSideQuestionFiles,
+  readInstalledOmpVersion,
+  resolveOmpBinary,
+} from "@omp-ui/core";
 import { parseBtwRecord } from "@omp-ui/core/side-questions";
 import { LiveExitTracker, closeAwareSpawn, waitForOrExit } from "./test/live-exit";
 
@@ -11,8 +17,9 @@ import { LiveExitTracker, closeAwareSpawn, waitForOrExit } from "./test/live-exi
  * REAL `omp --mode=rpc-ui`: `get_btw_history` answers `{records: []}` (the
  * verb is native, not an unknown-command error), `btw` starts a running turn
  * that answers through `btw_record`/`btw_delta` frames, `btw_cancel` cancels
- * it, and none of it touches the transcript. omp owns `btw-history/` as
- * reader and writer, so no generated bridge is loaded.
+ * it, and none of it touches the transcript. omp owns `btw-history/`, so no
+ * generated bridge is loaded; omp-ui's one write there is removing a deleted
+ * topic's files, which the running omp must notice and survive.
  *
  * A hermetic HOME whose models.yml points `kwprobe/inert` at port 9 (discard)
  * hangs the ephemeral turn so the cancel path is deterministic. The full
@@ -54,6 +61,7 @@ interface Frame {
   recordId?: string;
   delta?: string;
   message?: { role?: string; content?: unknown };
+  source?: string;
 }
 
 interface Scope {
@@ -241,6 +249,63 @@ describe.skipIf(ompPath === null)("omp's native btw commands on the real runtime
 
     // The side question never entered the transcript.
     expect(transcriptCarrying(scope, question)).toEqual([]);
+  }, 180_000);
+
+  it("drops a side question whose files omp-ui deleted, and keeps recording", async (ctx) => {
+    needsNativeBtw(ctx);
+    const scope = spawnScope(hermeticBase().env);
+    scopes.push(scope);
+    await ready(scope);
+    const lineage = path.join(scope.base, "lin");
+
+    const ask = async (question: string): Promise<string> => {
+      const asked = await request(scope, { type: "btw", question });
+      expect(asked.success).toBe(true);
+      const running = parseBtwRecord(JSON.stringify(asked.data?.record ?? null));
+      if (running === null) throw new Error("btw answered without a well-formed running record");
+      return running.id;
+    };
+    const cancel = async (id: string): Promise<void> => {
+      const cancelled = await request(scope, { type: "btw_cancel" });
+      expect(cancelled.data?.cancelled).toBe(true);
+      await pollUntil(
+        () =>
+          scope.frames.some(
+            (f) => f.type === "btw_record" && f.record?.id === id && f.record.status === "cancelled",
+          ) || undefined,
+        30_000,
+        "the cancelled btw_record",
+      );
+    };
+    // omp may still be writing the record when the frame arrives.
+    const remove = (id: string): Promise<true> =>
+      pollUntil(
+        async () => (await deleteSideQuestionFiles(lineage, id)) || undefined,
+        30_000,
+        `the files of side question ${id}`,
+      );
+    const listed = async (): Promise<unknown[]> => {
+      const history = await request(scope, { type: "get_btw_history" });
+      expect(history.success).toBe(true);
+      return ((history.data?.records ?? []) as Record<string, unknown>[]).map((r) => r.id);
+    };
+
+    const a = await ask("side question A");
+    await cancel(a);
+    const b = await ask("side question B");
+    await cancel(b);
+    await remove(a);
+    expect(await listed()).toEqual([b]);
+
+    // Deleted under a running side question: omp must not write B back.
+    const c = await ask("side question C");
+    await remove(b);
+    await cancel(c);
+    expect(await listed()).toEqual([c]);
+
+    // The store still accepts writes and reported no trouble.
+    await ask("side question D");
+    expect(scope.frames.filter((f) => f.type === "notice" && f.source === "btw-history")).toEqual([]);
   }, 180_000);
 
   it("answers a side question end to end (needs a live model)", async (ctx) => {

@@ -179,7 +179,7 @@ import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import type { PreciseSnapshot } from "@omp-ui/core/precise";
 import type { WebhookInput, WebhookPatch, WebhookSecretReveal, WebhooksState } from "@omp-ui/core/webhook";
 import type { McpClientInput, McpClientPatch, McpEndpointState, McpTokenReveal } from "@omp-ui/core/mcp-endpoint";
-import type { BtwSnapshot } from "@omp-ui/core/side-questions";
+import type { BtwSnapshot, BtwTopic } from "@omp-ui/core/side-questions";
 import type { SideCommandsSnapshot } from "@omp-ui/core/side-commands";
 import type {
   LiveAudioEntry,
@@ -1463,6 +1463,16 @@ export interface PromptAttachments {
   guestAttachmentIds?: string[];
 }
 
+/** What one tab's Side questions page shows and holds. */
+export interface SideQuestionsUi {
+  /** The open topic; null = the list. */
+  topicId: string | null;
+  /** Unsent text by topic id; "" = a new question. */
+  drafts: Readonly<Record<string, string>>;
+  /** The latest deleted topic while it can still be restored. */
+  undo: { topic: BtwTopic; reopen: boolean } | null;
+}
+
 export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, AgentParticipationSlice, SwarmSlice, CustomizationsSlice, NativeReviewSlice, SharedDocsSlice, SharedArtifactsSlice, SharedSketchesSlice {
   /** Resolves a saved session and adds its reference chip to the target composer. */
   referenceSession(targetTabId: string, sourceTabId: string): Promise<void>;
@@ -2620,6 +2630,16 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   cancelSideQuestion(tabId: string): Promise<void>;
   /** Asks the bridge to re-read `btw-history/` and republish. */
   refreshSideQuestions(tabId: string): Promise<void>;
+  /** What each tab's Side questions page shows and holds. */
+  sideQuestionsUi: Readonly<Record<string, SideQuestionsUi>>;
+  /** Opens one topic on the page; null shows the topic list. */
+  openSideQuestion(tabId: string, topicId: string | null): void;
+  /** Keeps the ask box's unsent text; `key` is a topic id, or "" for a new question. */
+  setSideQuestionDraft(tabId: string, key: string, text: string): void;
+  /** Hides a topic now and removes its files once Undo expires. No-op on the running topic. */
+  deleteSideQuestion(tabId: string, topicId: string): void;
+  /** Restores the latest deleted topic while its Undo is still offered. */
+  undoDeleteSideQuestion(tabId: string): void;
   /** omp-ui-side btw `<inject>` send marks, per tab by `topicId:turnIndex` (omp-ui state only; omp keeps no send state over rpc — issue #1029). */
   sideQuestionInjects: Readonly<Record<string, Readonly<Record<string, "sending" | "injected">>>>;
   /** Send a `<inject>` block's text to the tab's main session once: steer while running, else a new turn. False when already sent/in flight, refused, or the send failed (retry by calling again). */

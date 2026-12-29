@@ -1,9 +1,11 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
-  type FormEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   formatBtwInjectText,
@@ -17,77 +19,52 @@ import { cn } from "../lib/cn";
 import { supportsBtwInject } from "../lib/btw-inject";
 import { NATIVE_BTW_MIN_OMP, supportsNativeBtw } from "../lib/native-btw";
 import { useStore } from "../store";
+import { EMPTY_SIDE_QUESTIONS_UI } from "../store/slices/side-questions";
 import { openImageViewer } from "./ImageViewer";
 import { Markdown } from "./Markdown";
-import { Button, Chip, Empty, IconButton, IconRefresh, type Tone } from "./ui";
+import { Button, Empty, IconButton, IconTrash } from "./ui";
 
 /**
  * The Side questions page (issue #682, native since #775): the `/btw`
  * exchanges asked against this session's context, none of which enter the
- * transcript. omp's native `btw` commands and the `btw_delta`/`btw_record`
- * frames build the snapshot; this pane only asks, cancels, and displays. A
- * file slash command whose frontmatter sets `side: true` opens here too,
- * titled by the command as typed (#955), and turns show their attached images.
- * Below the native-command version floor it renders itself unavailable and
- * dispatches nothing. On omp ≥ 18.16 an answer may draft a steering prompt
- * inside an `<inject>` block: the pane shows it as a railed mono block, and on
- * the topic's latest completed turn it offers one "inject into main session"
- * send per answer (issue #1029).
+ * transcript. It shows either the topic list or one topic as a conversation,
+ * over one ask box that serves both (#1987). omp's native `btw` commands and
+ * the `btw_delta`/`btw_record` frames build the snapshot; this page asks,
+ * stops, deletes and displays. A file slash command whose frontmatter sets
+ * `side: true` opens here too, titled by the command as typed (#955), and
+ * turns show their attached images. Below the native-command version floor it
+ * renders itself unavailable and dispatches nothing. On omp ≥ 18.16 an answer
+ * may draft a steering prompt inside an `<inject>` block: the page frames it,
+ * and on the topic's latest completed turn it offers one send per answer
+ * (issue #1029).
  */
 
-const STATUS_TONE: Record<BtwTurnStatus, Tone> = {
-  running: "copper",
-  complete: "signal",
-  cancelled: "neutral",
-  error: "rose",
-  interrupted: "neutral",
-};
-
-const STATUS_LABEL: Record<BtwTurnStatus, string> = {
-  running: "Running",
+const STATUS_TEXT: Record<BtwTurnStatus, string> = {
+  running: "Answering…",
   complete: "Answered",
-  cancelled: "Cancelled",
-  error: "Error",
+  cancelled: "Stopped",
+  error: "Failed",
   interrupted: "Interrupted",
 };
 
-const ANSWER_CLASS = "text-xs leading-relaxed text-ink-mid";
+const STATUS_CLASS: Record<BtwTurnStatus, string> = {
+  running: "text-copper",
+  complete: "",
+  cancelled: "text-ink-dim",
+  error: "text-rose",
+  interrupted: "text-ink-dim",
+};
 
-function AskBox({
-  placeholder,
-  buttonLabel,
-  disabled,
-  onSubmit,
-}: {
-  placeholder: string;
-  buttonLabel: string;
-  disabled: boolean;
-  onSubmit: (question: string) => void;
-}) {
-  const [draft, setDraft] = useState("");
-  const submit = (event: FormEvent): void => {
-    event.preventDefault();
-    const question = draft.trim();
-    if (disabled || question === "") return;
-    onSubmit(question);
-    setDraft("");
-  };
-  return (
-    <form onSubmit={submit} className="flex items-center gap-1.5">
-      <input
-        type="text"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        disabled={disabled}
-        className="min-w-0 flex-1 rounded-md border border-line bg-raised px-2 py-1 text-xs text-ink placeholder:text-ink-faint focus:border-ink-mid disabled:opacity-50"
-      />
-      <Button type="submit" size="xs" variant="outline" disabled={disabled || draft.trim() === ""}>
-        {buttonLabel}
-      </Button>
-    </form>
-  );
+const ANSWER_CLASS = "text-sm leading-relaxed text-ink-mid";
+/** The ask box grows to this many px, then scrolls. */
+const ASK_BOX_MAX_HEIGHT = 140;
+/** Clears the card's sticky header; also how near the end still counts as at the end. */
+const SCROLL_MARGIN = 40;
+
+/** The element that scrolls the page; SessionCard owns it. */
+function cardScroller(el: HTMLElement | null): HTMLElement | null {
+  const body = el?.closest<HTMLElement>("[data-card-body]") ?? null;
+  return body?.dataset.cardBody === "parent" ? body.parentElement : body;
 }
 
 function TurnImages({ images }: { images: readonly BtwImage[] }) {
@@ -125,7 +102,7 @@ function TurnImages({ images }: { images: readonly BtwImage[] }) {
 }
 
 /**
- * The railed display of one answer's `<inject>` block (issue #1029). The
+ * The framed display of one answer's `<inject>` block (issue #1029). The
  * store mark drives the label row so remounts keep the sent state; a failed
  * send returns the block to pending with a local retry notice. Only the
  * latest completed turn is sendable (`sendable`); running/earlier turns show
@@ -152,44 +129,37 @@ function InjectBlock({
     setFailed(false);
     void injectSideQuestion(tabId, turnKey, text).then((ok) => {
       if (ok) return;
-      // A refusal with no mark left by anyone else (another send or a blank
+      // A refusal is a failure only when no other send left its mark.
       if (useStore.getState().sideQuestionInjects[tabId]?.[turnKey] === undefined)
         setFailed(true);
     });
   };
   return (
-    <div className="space-y-1">
-      <div
-        className={cn(
-          "rounded-r border-l-2 bg-sunken px-2 py-1.5 font-mono text-xs leading-relaxed",
-          mark === "injected" ? "border-signal-dim text-ink-mid" : "border-copper-dim/60 text-ink-mid",
-        )}
-      >
-        {text.split("\n").map((line, index) => (
-          <p key={index} className="whitespace-pre-wrap break-words">
-            {line === "" ? "\u00a0" : line}
-          </p>
-        ))}
-      </div>
-      {(mark !== undefined || (sendable && text !== "")) && (
-        <div className="space-y-0.5">
-          {mark === "injected" ? (
-            <span className="text-xs text-signal">{`\u2197 Sent to main`}</span>
-          ) : mark === "sending" ? (
-            <Button size="xs" variant="outline" disabled>
-              Sending…
-            </Button>
-          ) : (
-            <Button size="xs" variant="outline" onClick={send} title="Alt+I">
-              Send as steer
-            </Button>
-          )}
-          {failed && (
-            <p role="alert" className="text-xs text-rose">
-              The steering prompt was not sent — try again.
-            </p>
-          )}
-        </div>
+    <div
+      className={cn(
+        "space-y-1.5 rounded-r-md border border-l-[3px] border-line bg-surface px-2.5 py-2",
+        mark === "injected" ? "border-l-signal-dim" : "border-l-iris-dim",
+      )}
+    >
+      <p className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ink-mid">{text}</p>
+      {mark === "injected" ? (
+        <span className="block text-xs text-signal">{`\u2197 Sent to main`}</span>
+      ) : mark === "sending" ? (
+        <Button size="xs" variant="outline" disabled>
+          Sending…
+        </Button>
+      ) : (
+        sendable &&
+        text !== "" && (
+          <Button size="xs" variant="outline" onClick={send} title="Alt+I">
+            Send as steer
+          </Button>
+        )
+      )}
+      {failed && (
+        <p role="alert" className="text-xs text-rose">
+          The steering prompt was not sent — try again.
+        </p>
       )}
     </div>
   );
@@ -233,130 +203,331 @@ function renderAnswer(answer: string, ctx: AnswerContext): ReactNode {
       const after = parts.after.trim() !== "";
       return (
         <>
-          {before && <Markdown text={parts.before} className={ANSWER_CLASS} />}
+          {before && <Markdown text={parts.before} className={ANSWER_CLASS} streaming={ctx.running} />}
           <InjectBlock tabId={ctx.tabId} turnKey={ctx.turnKey} text={structured} sendable={ctx.sendable} />
-          {after && <Markdown text={parts.after} className={ANSWER_CLASS} />}
+          {after && <Markdown text={parts.after} className={ANSWER_CLASS} streaming={ctx.running} />}
         </>
       );
     }
     return (
       <>
-        {answer.trim() !== "" && <Markdown text={answer} className={ANSWER_CLASS} />}
+        {answer.trim() !== "" && <Markdown text={answer} className={ANSWER_CLASS} streaming={ctx.running} />}
         <InjectBlock tabId={ctx.tabId} turnKey={ctx.turnKey} text={structured} sendable={ctx.sendable} />
       </>
     );
   }
   if (parts === undefined || (!parts.closed && !ctx.running)) {
-    return <Markdown text={answer} className={ANSWER_CLASS} />;
+    return <Markdown text={answer} className={ANSWER_CLASS} streaming={ctx.running} />;
   }
   const before = parts.before.trim() !== "";
   const after = parts.after.trim() !== "";
   return (
     <>
-      {before && <Markdown text={parts.before} className={ANSWER_CLASS} />}
+      {before && <Markdown text={parts.before} className={ANSWER_CLASS} streaming={ctx.running} />}
       <InjectBlock
         tabId={ctx.tabId}
         turnKey={ctx.turnKey}
         text={formatBtwInjectText(parts.inject)}
         sendable={ctx.sendable && parts.closed}
       />
-      {after && <Markdown text={parts.after} className={ANSWER_CLASS} />}
+      {after && <Markdown text={parts.after} className={ANSWER_CLASS} streaming={ctx.running} />}
     </>
   );
 }
-function TopicCard({
+
+/** The latest answer as one plain line for the topic list. */
+function answerPreview(answer: string): string {
+  const parts = splitBtwInject(answer);
+  const prose = parts?.closed === true ? `${parts.before} ${parts.after}` : answer;
+  return prose.slice(0, 240).replace(/`|\*\*/g, "").replace(/\s+/g, " ").trim();
+}
+
+function TopicList({
+  tabId,
+  topics,
+  titles,
+  runningId,
+  onOpen,
+}: {
+  tabId: string;
+  topics: readonly BtwTopic[];
+  titles: Readonly<Record<string, string>>;
+  runningId: string | undefined;
+  onOpen: (topicId: string) => void;
+}) {
+  const deleteSideQuestion = useStore((s) => s.deleteSideQuestion);
+  return (
+    <div>
+      {topics.map((topic) => {
+        const running = topic.id === runningId;
+        const preview = answerPreview(topic.answer);
+        return (
+          <div
+            key={topic.id}
+            className="group flex items-start border-b border-line-soft pr-1.5 last:border-b-0 hover:bg-hover"
+          >
+            <button
+              type="button"
+              data-side-question={topic.id}
+              onClick={() => onOpen(topic.id)}
+              className="flex min-w-0 flex-1 flex-col gap-0.5 px-3 py-2 text-left"
+            >
+              <span className="line-clamp-2 break-words text-sm font-medium text-ink">
+                {titles[topic.id] ?? topic.question}
+              </span>
+              {preview !== "" && <span className="w-full truncate text-xs text-ink-dim">{preview}</span>}
+              <span className="flex flex-wrap items-center gap-x-2 text-xs text-ink-faint">
+                {topic.status !== "complete" && (
+                  <span className={STATUS_CLASS[topic.status]}>{STATUS_TEXT[topic.status]}</span>
+                )}
+                <span>{relativeTime(new Date(topic.updatedAt).toISOString())}</span>
+                {topic.turns.length > 1 && <span>{`${topic.turns.length} questions`}</span>}
+              </span>
+            </button>
+            <IconButton
+              tone="rose"
+              label={running ? "Stop the answer before deleting" : "Delete side question"}
+              disabled={running}
+              onClick={() => deleteSideQuestion(tabId, topic.id)}
+              className="mt-1.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 any-pointer-coarse:opacity-100"
+            >
+              <IconTrash />
+            </IconButton>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TopicView({
+  tabId,
   topic,
   title,
-  expanded,
-  onToggle,
-  followUpDisabled,
-  onFollowUp,
-  tabId,
   injectGate,
+  askDisabled,
 }: {
-  topic: BtwTopic;
-  title?: string;
-  expanded: boolean;
-  onToggle: () => void;
-  followUpDisabled: boolean;
-  onFollowUp: (question: string) => void;
   tabId: string;
+  topic: BtwTopic;
+  title: string | undefined;
   injectGate: boolean;
+  askDisabled: boolean;
 }) {
-  const label = STATUS_LABEL[topic.status];
+  const askSideQuestion = useStore((s) => s.askSideQuestion);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const latestRef = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(false);
+  /** Turns already placed on screen; 0 until the first layout. */
+  const placedTurns = useRef(0);
+  const last = topic.turns.length - 1;
+
+  useEffect(() => {
+    const scroller = cardScroller(rootRef.current);
+    if (scroller === null) return;
+    let top = scroller.scrollTop;
+    const track = (): void => {
+      const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < SCROLL_MARGIN;
+      // Content that grew since our own scroll also leaves the end far away;
+      // only moving up means the reader left it.
+      if (near) atEnd.current = true;
+      else if (scroller.scrollTop < top) atEnd.current = false;
+      top = scroller.scrollTop;
+    };
+    track();
+    scroller.addEventListener("scroll", track, { passive: true });
+    return () => scroller.removeEventListener("scroll", track);
+  }, []);
+
+  useLayoutEffect(() => {
+    const scroller = cardScroller(rootRef.current);
+    const placed = placedTurns.current;
+    placedTurns.current = topic.turns.length;
+    if (scroller === null) return;
+    if (placed === 0 && topic.status !== "running") {
+      // Open on the latest question, just under the card's sticky header.
+      scroller.scrollTop +=
+        latestRef.current!.getBoundingClientRect().top - scroller.getBoundingClientRect().top - SCROLL_MARGIN;
+      return;
+    }
+    // A new turn always shows; a growing answer follows only a reader at the end.
+    if (placed < topic.turns.length || atEnd.current) {
+      scroller.scrollTop = scroller.scrollHeight;
+      // The scroll event lands a frame later, when more text may have arrived.
+      atEnd.current = true;
+    }
+  }, [topic]);
+
   return (
-    <div className="overflow-hidden rounded-md border border-line bg-raised">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        className="flex w-full flex-col gap-1 px-2 py-1.5 text-left hover:bg-hover"
-      >
-        <span className="text-xs leading-snug text-ink">{title ?? topic.question}</span>
-        <span className="flex flex-wrap items-center gap-1.5">
-          <Chip tone={STATUS_TONE[topic.status]}>{label}</Chip>
-          <span className="text-xs text-ink-faint">
-            {relativeTime(new Date(topic.updatedAt).toISOString())}
-          </span>
-          {topic.turns.length > 1 && (
-            <span className="text-xs text-ink-faint">
-              {`${topic.turns.length} turns`}
-            </span>
+    <div ref={rootRef} className="relative space-y-4 px-3 py-2.5">
+      <p aria-live="polite" className="sr-only">
+        {STATUS_TEXT[topic.status]}
+      </p>
+      {topic.turns.map((turn, index) => (
+        <div key={index} ref={index === last ? latestRef : undefined} className="space-y-1.5">
+          <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-sm font-semibold text-ink">
+            {title !== undefined && turn.question === topic.question ? title : turn.question}
+          </p>
+          {turn.images !== undefined && turn.images.length > 0 && <TurnImages images={turn.images} />}
+          {(turn.answer !== "" || (injectGate && turn.inject !== undefined)) &&
+            renderAnswer(turn.answer, {
+              tabId,
+              injectGate,
+              frameInject: turn.inject,
+              running: turn.status === "running",
+              // Matches upstream getBtwTurnKey; only the latest completed
+              // turn gets the send (issue #1029).
+              turnKey: `${topic.id}:${index}`,
+              sendable: index === last && turn.status === "complete",
+            })}
+          {turn.status === "running" && turn.answer === "" && (
+            <p className="text-sm text-ink-faint">Answering…</p>
           )}
-        </span>
-      </button>
-      {expanded && (
-        <div className="space-y-2.5 border-t border-line-soft px-2 py-2">
-          {topic.turns.map((turn, index) => (
-            <div key={index} className="space-y-1">
-              {index > 0 && <p className="text-xs font-medium leading-snug text-ink">{turn.question}</p>}
-              {turn.images !== undefined && turn.images.length > 0 && <TurnImages images={turn.images} />}
-              {(turn.answer !== "" || (injectGate && turn.inject !== undefined)) &&
-                renderAnswer(turn.answer, {
-                  tabId,
-                  injectGate,
-                  frameInject: turn.inject,
-                  running: turn.status === "running",
-                  // Matches upstream getBtwTurnKey; only the latest completed
-                  // turn gets the send (issue #1029).
-                  turnKey: `${topic.id}:${index}`,
-                  sendable: index === topic.turns.length - 1 && turn.status === "complete",
-                })}
-              {turn.status === "running" && turn.answer === "" && (
-                <p className="text-xs text-ink-faint">Answering…</p>
+          {turn.error !== undefined && (
+            <p role="alert" className="break-words text-xs text-rose">
+              {turn.error}
+            </p>
+          )}
+          {turn.status !== "running" && turn.status !== "complete" && (
+            <div className="flex items-center gap-2 text-xs">
+              {turn.error === undefined && (
+                <span className={STATUS_CLASS[turn.status]}>{STATUS_TEXT[turn.status]}</span>
               )}
-              {turn.error !== undefined && (
-                <p role="alert" className="text-xs text-rose">
-                  {turn.error}
-                </p>
+              {/* omp has no retry command: the question goes out again as a follow-up. */}
+              {index === last && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={askDisabled}
+                  onClick={() => void askSideQuestion(tabId, turn.question, topic.id)}
+                >
+                  Ask again
+                </Button>
               )}
             </div>
-          ))}
-          <AskBox
-            placeholder="Ask a follow-up…"
-            buttonLabel="follow up"
-            disabled={followUpDisabled || topic.status === "running"}
-            onSubmit={onFollowUp}
-          />
+          )}
         </div>
-      )}
+      ))}
     </div>
+  );
+}
+
+function UndoRow({ onUndo, focused }: { onUndo: () => void; focused: RefObject<boolean> }) {
+  return (
+    <div
+      role="status"
+      data-side-question-undo=""
+      onFocus={() => {
+        focused.current = true;
+      }}
+      onBlur={(event) => {
+        // Switching windows blurs the button but keeps it the active element.
+        focused.current = document.activeElement === event.target;
+      }}
+      className="flex items-center gap-2 border-b border-line-soft px-3 py-1.5 text-xs text-ink-mid"
+    >
+      <span className="min-w-0 flex-1">Side question deleted</span>
+      <Button size="xs" variant="outline" onClick={onUndo}>
+        Undo
+      </Button>
+    </div>
+  );
+}
+
+function AskBox({
+  tabId,
+  topicId,
+  running,
+  disabled,
+  inputRef,
+}: {
+  tabId: string;
+  topicId: string | null;
+  running: boolean;
+  disabled: boolean;
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+}) {
+  const key = topicId ?? "";
+  const draft = useStore((s) => s.sideQuestionsUi[tabId]?.drafts[key] ?? "");
+  const setDraft = useStore((s) => s.setSideQuestionDraft);
+  const askSideQuestion = useStore((s) => s.askSideQuestion);
+  const cancelSideQuestion = useStore((s) => s.cancelSideQuestion);
+  const sending = useRef(false);
+  const label = topicId === null ? "Ask a side question…" : "Ask a follow-up…";
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (input === null) return;
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, ASK_BOX_MAX_HEIGHT)}px`;
+  }, [draft, inputRef]);
+
+  const submit = async (): Promise<void> => {
+    if (disabled || sending.current || draft.trim() === "") return;
+    sending.current = true;
+    try {
+      const sent = await askSideQuestion(tabId, draft, topicId ?? undefined);
+      // A refused question stays, and so does anything typed since.
+      if (sent && useStore.getState().sideQuestionsUi[tabId]?.drafts[key] === draft)
+        setDraft(tabId, key, "");
+    } finally {
+      sending.current = false;
+    }
+  };
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+      className="flex items-end gap-1.5 px-3 py-2"
+    >
+      <div className="flex min-w-0 flex-1 rounded-md border border-line bg-surface focus-within:border-ink-mid">
+        <textarea
+          ref={inputRef}
+          rows={1}
+          value={draft}
+          onChange={(event) => setDraft(tabId, key, event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            void submit();
+          }}
+          placeholder={label}
+          aria-label={label}
+          disabled={disabled}
+          data-focus-ring="none"
+          className="min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-sm text-ink placeholder:text-ink-faint disabled:opacity-50"
+        />
+      </div>
+      {running ? (
+        <Button variant="outline" tone="rose" onClick={() => void cancelSideQuestion(tabId)}>
+          Stop
+        </Button>
+      ) : (
+        <Button type="submit" variant="outline" disabled={disabled || draft.trim() === ""}>
+          Ask
+        </Button>
+      )}
+    </form>
   );
 }
 
 export function SideQuestionsPane({ tabId }: { tabId: string }) {
   const snapshot = useStore((s) => s.rpc[tabId]?.sideQuestions) ?? null;
+  const ui = useStore((s) => s.sideQuestionsUi[tabId]) ?? EMPTY_SIDE_QUESTIONS_UI;
   const native = useStore((s) =>
     supportsNativeBtw(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
   );
   const injectGate = useStore((s) =>
     supportsBtwInject(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
   );
-  const askSideQuestion = useStore((s) => s.askSideQuestion);
-  const cancelSideQuestion = useStore((s) => s.cancelSideQuestion);
   const refreshSideQuestions = useStore((s) => s.refreshSideQuestions);
+  const openSideQuestion = useStore((s) => s.openSideQuestion);
+  const undoDeleteSideQuestion = useStore((s) => s.undoDeleteSideQuestion);
   const titles = useStore((s) => s.sideQuestionTitles);
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const askRef = useRef<HTMLTextAreaElement>(null);
 
   // Opening the pane re-reads the history files: topics from before a
   // hibernation, or written by omp's own TUI, appear without a new question.
@@ -364,101 +535,119 @@ export function SideQuestionsPane({ tabId }: { tabId: string }) {
     if (native) void refreshSideQuestions(tabId);
   }, [tabId, native, refreshSideQuestions]);
 
-  const active = snapshot?.active ?? null;
   const topics = snapshot?.topics ?? [];
-  const unavailable =
-    !native || (snapshot !== null && !snapshot.available);
-  const busy = active !== null;
-  // A typed side command titles its topic; the running card shows the title
-  // only while it is the topic's root turn, a follow-up shows its own question.
-  const activeTopic = active === null ? undefined : topics.find((topic) => topic.id === active.topicId);
-  const activeTitle =
-    active === null
-      ? undefined
-      : activeTopic === undefined || activeTopic.turns.length <= 1
-        ? titles[active.topicId]
-        : undefined;
+  const active = snapshot?.active ?? null;
+  const unavailable = !native || (snapshot !== null && !snapshot.available);
+  const open = topics.find((topic) => topic.id === ui.topicId);
+  const openId = open?.id;
+
+  // Only actions taken on this page move focus: a topic opened from the
+  // composer, or an Undo already pending on mount, leaves it where it is.
+  const focusBack = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusBack.current) return;
+    focusBack.current = false;
+    rootRef.current
+      ?.closest("[data-card-body]")
+      ?.querySelector<HTMLElement>("[data-card-back]")
+      ?.focus({ preventScroll: true });
+  }, [openId]);
+
+  const shownUndo = useRef(ui.undo);
+  /** The topic whose Undo was just pressed. */
+  const restored = useRef<string | null>(null);
+  /** Undo holds focus; still true just after its row was removed, as React mutes that blur. */
+  const undoFocused = useRef(false);
+  useLayoutEffect(() => {
+    const previous = shownUndo.current;
+    shownUndo.current = ui.undo;
+    if (ui.undo === previous) return;
+    if (ui.undo !== null) {
+      rootRef.current
+        ?.querySelector<HTMLElement>("[data-side-question-undo] button")
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    const id = restored.current;
+    const hadFocus = undoFocused.current;
+    restored.current = null;
+    undoFocused.current = false;
+    if (id === null) {
+      if (hadFocus) askRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const row = [...(rootRef.current?.querySelectorAll<HTMLElement>("[data-side-question]") ?? [])].find(
+      (el) => el.dataset.sideQuestion === id,
+    );
+    (row ?? askRef.current)?.focus();
+  }, [ui.undo]);
 
   return (
-    <div className="space-y-2.5 px-3 py-2.5">
-      <div className="flex items-start gap-1.5">
-        <div className="min-w-0 flex-1">
-          <AskBox
-            placeholder="Ask a side question…"
-            buttonLabel="Ask"
-            disabled={busy || unavailable}
-            onSubmit={(question) => void askSideQuestion(tabId, question)}
-          />
-        </div>
-        <IconButton label="Reload side questions" onClick={() => void refreshSideQuestions(tabId)}>
-          <IconRefresh />
-        </IconButton>
-      </div>
-
+    <div ref={rootRef}>
       {unavailable && (
-        <p role="status" className="rounded-md border border-line bg-raised px-2 py-1.5 text-xs text-ink-mid">
-          {/* A runtime-reported reason outranks everything; with the version
-              gate closed the message names the required version, otherwise
-              the generic line. */}
-          {snapshot?.unavailableReason ??
-            (native
-              ? "This omp cannot answer side questions natively."
-              : `this omp has no side questions — update omp to ${NATIVE_BTW_MIN_OMP} or later`)}
-        </p>
-      )}
-      {snapshot?.busy !== undefined && (
-        <p role="status" className="rounded-md border border-copper-dim/50 bg-copper-wash px-2 py-1.5 text-xs text-copper">
-          {snapshot.busy}
-        </p>
-      )}
-
-      {active !== null && (
-        <div className="space-y-1.5 rounded-md border border-copper-dim/50 bg-raised px-2 py-1.5" aria-live="polite">
-          <div className="flex items-start gap-1.5">
-            <span className="min-w-0 flex-1 text-xs leading-snug text-ink">{activeTitle ?? active.question}</span>
-            <Button size="xs" variant="outline" tone="rose" onClick={() => void cancelSideQuestion(tabId)}>
-              Cancel
-            </Button>
-          </div>
-          {active.answer === "" ? (
-            <p className="text-xs text-ink-faint">Answering…</p>
-          ) : (
-            renderAnswer(active.answer, {
-              tabId,
-              injectGate,
-              running: true,
-              // The running turn is the topic's latest; it is never sendable —
-              // a steering block only goes out once its answer is complete.
-              turnKey: `${active.topicId}:${(activeTopic?.turns.length ?? 1) - 1}`,
-              sendable: false,
-            })
-          )}
+        <div className="px-3 pt-2.5">
+          <p role="status" className="rounded-md border border-line bg-raised px-2 py-1.5 text-xs text-ink-mid">
+            {/* A runtime-reported reason outranks everything; with the version
+                gate closed the message names the required version, otherwise
+                the generic line. */}
+            {snapshot?.unavailableReason ??
+              (native
+                ? "This omp cannot answer side questions natively."
+                : `this omp has no side questions — update omp to ${NATIVE_BTW_MIN_OMP} or later`)}
+          </p>
         </div>
       )}
-
-      {topics.length === 0 && active === null ? (
-        !unavailable && <Empty title="No side questions yet" hint="Ask one above or type /btw followed by your question. Answers never enter the transcript." />
+      {open !== undefined ? (
+        <TopicView
+          key={open.id}
+          tabId={tabId}
+          topic={open}
+          title={titles[open.id]}
+          injectGate={injectGate}
+          askDisabled={active !== null || unavailable}
+        />
+      ) : topics.length > 0 ? (
+        <TopicList
+          tabId={tabId}
+          topics={topics}
+          titles={titles}
+          runningId={active?.topicId}
+          onOpen={(topicId) => {
+            focusBack.current = true;
+            openSideQuestion(tabId, topicId);
+          }}
+        />
       ) : (
-        <div className={cn("space-y-2")}>
-          {topics
-            // A brand-new topic is its running card; a follow-up's topic stays listed
-            // so its earlier turns remain readable.
-            .filter((topic) => active === null || topic.id !== active.topicId || topic.turns.length > 1)
-            .map((topic) => (
-              <TopicCard
-                key={topic.id}
-                topic={topic}
-                title={titles[topic.id]}
-                expanded={expanded === topic.id}
-                onToggle={() => setExpanded((current) => (current === topic.id ? null : topic.id))}
-                followUpDisabled={busy || unavailable}
-                onFollowUp={(question) => void askSideQuestion(tabId, question, topic.id)}
-                tabId={tabId}
-                injectGate={injectGate}
-              />
-            ))}
-        </div>
+        !unavailable && (
+          <Empty
+            title="No side questions yet"
+            hint="Ask one below or type /btw followed by your question. Answers never enter the transcript."
+          />
+        )
       )}
+      <div className="sticky bottom-0 z-10 border-t border-line bg-raised">
+        {ui.undo !== null && (
+          <UndoRow
+            onUndo={() => {
+              restored.current = ui.undo?.topic.id ?? null;
+              undoDeleteSideQuestion(tabId);
+            }}
+            focused={undoFocused}
+          />
+        )}
+        {snapshot?.busy !== undefined && (
+          <p role="status" className="px-3 pt-2 text-xs text-copper">
+            {snapshot.busy}
+          </p>
+        )}
+        <AskBox
+          tabId={tabId}
+          topicId={openId ?? null}
+          running={active !== null}
+          disabled={unavailable}
+          inputRef={askRef}
+        />
+      </div>
     </div>
   );
 }
