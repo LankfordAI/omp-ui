@@ -26,6 +26,8 @@ export interface CanvasPaneProps {
   /** Explicit guest draw gate from GuestShell (default false for guests). */
   guestCanDraw?: boolean;
   compact?: boolean;
+  /** Temporarily hidden while a blocking dialog, approval, plan review, or subagent view is active. */
+  suppressed?: boolean;
 }
 
 export function CanvasPane({
@@ -35,6 +37,7 @@ export function CanvasPane({
   composerInset = 0,
   guestCanDraw = false,
   compact = false,
+  suppressed = false,
 }: CanvasPaneProps) {
   const canvas = useStore((s) => s.canvasByTab[tabId]);
   const isGuest = useStore((s) => s.state?.guestSession != null);
@@ -57,6 +60,7 @@ export function CanvasPane({
       isGuest={isGuest}
       canDraw={isGuest ? guestCanDraw : true}
       compact={compact}
+      suppressed={suppressed}
       onHide={() => hideCanvas(tabId)}
     />
   );
@@ -72,6 +76,7 @@ interface CanvasPaneBodyProps {
   isGuest: boolean;
   canDraw: boolean;
   compact: boolean;
+  suppressed: boolean;
   onHide: () => void;
 }
 
@@ -85,6 +90,7 @@ function CanvasPaneBody({
   isGuest,
   canDraw,
   compact,
+  suppressed,
   onHide,
 }: CanvasPaneBodyProps) {
   const headingId = useId();
@@ -142,10 +148,11 @@ function CanvasPaneBody({
       : null,
   );
 
-  // Stop live pointer stream on unmount or role loss.
+  // Stop live pointer stream on unmount, role loss, or suppression; flush in-flight edits before hiding.
   useEffect(() => {
-    if (!canDraw) live?.stop();
-  }, [canDraw, live]);
+    if (!canDraw || suppressed) live?.stop();
+    if (suppressed) surfaceRef.current?.finish();
+  }, [canDraw, suppressed, live]);
   useEffect(() => () => live?.stop(), [live]);
 
   // Register tab-and-selection-scoped finish callback so voluntary switch/hide/snapshot flushes text/marks.
@@ -220,7 +227,7 @@ function CanvasPaneBody({
   }, [switcherOpen, shareConfirm, layout, setCanvasFocus, tabId, onHide]);
 
   useAndroidBack({
-    open: true,
+    open: !suppressed,
     refs: rootRef,
     kind: "overlay",
     onBack: handleBack,
@@ -228,6 +235,7 @@ function CanvasPaneBody({
 
   // Scope Escape to the active canvas (not text editing in composer).
   useEffect(() => {
+    if (suppressed) return undefined;
     const onKeyDown = (ev: KeyboardEvent): void => {
       if (ev.key !== "Escape" || ev.isComposing) return;
       const root = rootRef.current;
@@ -242,7 +250,7 @@ function CanvasPaneBody({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [layout, handleBack]);
+  }, [suppressed, layout, handleBack]);
 
   const doc: SketchDoc | null =
     selected?.kind === "private"
@@ -427,7 +435,8 @@ function CanvasPaneBody({
     <aside
       ref={rootRef}
       aria-labelledby={headingId}
-      className={containerClass}
+      hidden={suppressed}
+      className={cn(containerClass, suppressed && "hidden")}
       style={containerStyle}
       data-canvas-placement={placement}
     >

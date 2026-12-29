@@ -857,7 +857,7 @@ export const RpcTab = memo(function RpcTab({
               onPreviewWidth={setCardPreviewWidth}
             />
           )}
-          {canvasLayout !== "hidden" && !viewingSubagent && !planReviewOpen && !swarmStage && exitCode === undefined && !rpc.hasApprovals && !rpc.hasActiveDialog && (
+          {canvasLayout !== "hidden" && exitCode === undefined && (
             <Suspense fallback={null}>
               <LazyCanvasPane
                 tabId={tabId}
@@ -872,6 +872,13 @@ export const RpcTab = memo(function RpcTab({
                 composerInset={floatRef.current?.offsetHeight ?? 0}
                 guestCanDraw={guestCanDraw}
                 compact={compact}
+                suppressed={Boolean(
+                  viewingSubagent ||
+                    planReviewOpen ||
+                    swarmStage ||
+                    rpc.hasApprovals ||
+                    rpc.hasActiveDialog,
+                )}
               />
             </Suspense>
           )}
