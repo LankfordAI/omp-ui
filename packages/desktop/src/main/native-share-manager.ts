@@ -271,6 +271,7 @@ interface LinkRecord {
   projectName?: string;
   role: NativeShareRole;
   label: string;
+  guestDisplayName?: string;
   secretHash: Buffer;
   maxUses: number | null;
   usesCount: number;
@@ -560,6 +561,7 @@ export class NativeShareManager {
         projectName: l.projectName,
         role: l.role,
         label: l.label,
+        ...(l.guestDisplayName !== undefined ? { guestDisplayName: l.guestDisplayName } : {}),
         secretHash: Buffer.from(l.secretHashHex, "hex"),
         maxUses: l.maxUses,
         usesCount: l.usesCount,
@@ -639,6 +641,7 @@ export class NativeShareManager {
         ...(l.projectName !== undefined ? { projectName: l.projectName } : {}),
         role: l.role,
         label: l.label,
+        ...(l.guestDisplayName !== undefined ? { guestDisplayName: l.guestDisplayName } : {}),
         secretHashHex: l.secretHash.toString("hex"),
         maxUses: l.maxUses,
         usesCount: l.usesCount,
@@ -868,6 +871,7 @@ export class NativeShareManager {
         sessionTitle: proj.projectName,
         role: link.role,
         scopeKind: "project",
+        hasBoundDisplayName: Boolean(link.guestDisplayName),
       };
     }
     const status = this.deps.sessionStatus(link.tabId);
@@ -888,6 +892,48 @@ export class NativeShareManager {
       sessionTitle: this.deps.sessionTitle(link.tabId),
       role: link.role,
       scopeKind: "tab",
+      hasBoundDisplayName: Boolean(link.guestDisplayName),
+    };
+  }
+
+  /** implements NativeShareAuth.previewShare — verifies `#secret` without consuming the link. */
+  previewShare(req: {
+    shareId: string;
+    secret: string;
+  }):
+    | {
+        shareId: string;
+        hostLabel: string;
+        sessionTitle: string;
+        role: NativeShareRole;
+        guestDisplayName: string | null;
+      }
+    | { status: 401 | 404 | 410; error: string } {
+    if (!this.enabled()) return { status: 404, error: "Sharing is not available" };
+    const link = this.#links.get(req.shareId);
+    if (
+      link === undefined ||
+      link.expiresAtMs <= this.now() ||
+      !safeEqualHex(digestHex(req.secret), link.secretHash.toString("hex"))
+    ) {
+      return { status: 401, error: "This share link is invalid or expired." };
+    }
+    if (link.maxUses !== null && link.usesCount >= link.maxUses) {
+      return { status: 410, error: "This share link has reached its use limit." };
+    }
+    if (!this.#isLinkValidLive(link)) {
+      return { status: 404, error: "This session is no longer shareable." };
+    }
+    const sessionTitle =
+      link.scopeKind === "project"
+        ? (this.#isProjectEligible(link.projectCwd, link.instanceId)?.projectName ?? link.projectName ?? "Shared project")
+        : this.deps.sessionTitle(link.tabId);
+    return {
+      shareId: link.shareId,
+      hostLabel: this.deps.hostLabel(),
+      sessionTitle,
+      role: link.role,
+      guestDisplayName: link.guestDisplayName ?? null,
     };
   }
 
@@ -895,7 +941,7 @@ export class NativeShareManager {
   redeem(req: {
     shareId: string;
     secret: string;
-    displayName: string;
+    displayName?: string;
     role: NativeShareRole;
   }): NativeShareRedeemResult {
     if (!this.enabled()) return { status: 404, error: "Sharing is not available" };
@@ -915,6 +961,16 @@ export class NativeShareManager {
     }
     if (!this.#isLinkValidLive(link)) {
       return { status: 404, error: "This session is no longer shareable." };
+    }
+    let effectiveDisplayName: string;
+    if (link.guestDisplayName !== undefined) {
+      effectiveDisplayName = link.guestDisplayName;
+    } else {
+      const parsed = parseGuestDisplayName(req.displayName);
+      if (parsed === null) {
+        return { status: 400, error: "Display name must be 1–48 characters with no control characters." };
+      }
+      effectiveDisplayName = parsed;
     }
     const scopeKey = this.#scopeKeyOf(link);
     if (this.#connectedCountForScope(scopeKey) >= NATIVE_SHARE_MAX_GUESTS_PER_TAB) {
@@ -951,7 +1007,7 @@ export class NativeShareManager {
       projectName: projInfo?.projectName ?? link.projectName,
       viewedTabId: null,
       role: link.role,
-      displayName: req.displayName,
+      displayName: effectiveDisplayName,
       hostLabel: this.deps.hostLabel(),
       tokenHash,
       connected: false,
@@ -1118,14 +1174,24 @@ export class NativeShareManager {
     if (initialStatus !== "live-eligible" && initialStatus !== "dormant-eligible") {
       throw new Error("Sharing requires a non-private, non-chat native session on this computer or a joined Fleet host.");
     }
-    const label = parseShareLabel(opts?.label);
-    if (label === null) {
+    let guestDisplayName: string | undefined;
+    if (opts?.guestDisplayName !== undefined) {
+      const parsedName = parseGuestDisplayName(opts.guestDisplayName);
+      if (parsedName === null) {
+        throw new Error("Invitee name must be 1–48 characters with no control characters.");
+      }
+      guestDisplayName = parsedName;
+    }
+    const rawLabel = parseShareLabel(opts?.label);
+    if (rawLabel === null) {
       throw new Error("Share label must be at most 64 characters with no control characters.");
     }
-    const maxUses = parseShareMaxUses(opts?.maxUses);
-    if (maxUses === "invalid") {
+    const label = rawLabel === "" && guestDisplayName !== undefined ? guestDisplayName : rawLabel;
+    const parsedMaxUses = parseShareMaxUses(opts?.maxUses);
+    if (parsedMaxUses === "invalid") {
       throw new Error("Use limit must be empty (unlimited) or a whole number from 1 to 1000.");
     }
+    const maxUses = guestDisplayName !== undefined ? 1 : parsedMaxUses;
     const effectiveTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : NATIVE_SHARE_DEFAULT_TTL_MS;
     if (effectiveTtl < NATIVE_SHARE_MIN_TTL_MS || effectiveTtl > NATIVE_SHARE_MAX_TTL_MS) {
       throw new Error("Expiry must be between 1 minute and 30 days.");
@@ -1168,6 +1234,7 @@ export class NativeShareManager {
       tabId,
       role,
       label,
+      ...(guestDisplayName !== undefined ? { guestDisplayName } : {}),
       secretHash: digest(secret),
       maxUses,
       usesCount: 0,
@@ -1198,14 +1265,24 @@ export class NativeShareManager {
       if (proj === null) {
         throw new Error("Project is not available for Multiplayer.");
       }
-      const label = parseShareLabel(opts?.label);
-      if (label === null) {
+      let guestDisplayName: string | undefined;
+      if (opts?.guestDisplayName !== undefined) {
+        const parsedName = parseGuestDisplayName(opts.guestDisplayName);
+        if (parsedName === null) {
+          throw new Error("Invitee name must be 1–48 characters with no control characters.");
+        }
+        guestDisplayName = parsedName;
+      }
+      const rawLabel = parseShareLabel(opts?.label);
+      if (rawLabel === null) {
         throw new Error("Share label must be at most 64 characters with no control characters.");
       }
-      const maxUses = parseShareMaxUses(opts?.maxUses);
-      if (maxUses === "invalid") {
+      const label = rawLabel === "" && guestDisplayName !== undefined ? guestDisplayName : rawLabel;
+      const parsedMaxUses = parseShareMaxUses(opts?.maxUses);
+      if (parsedMaxUses === "invalid") {
         throw new Error("Use limit must be empty (unlimited) or a whole number from 1 to 1000.");
       }
+      const maxUses = guestDisplayName !== undefined ? 1 : parsedMaxUses;
       const effectiveTtl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : NATIVE_SHARE_DEFAULT_TTL_MS;
       if (effectiveTtl < NATIVE_SHARE_MIN_TTL_MS || effectiveTtl > NATIVE_SHARE_MAX_TTL_MS) {
         throw new Error("Expiry must be between 1 minute and 30 days.");
@@ -1243,6 +1320,7 @@ export class NativeShareManager {
         projectName: postProj.projectName,
         role,
         label,
+        ...(guestDisplayName !== undefined ? { guestDisplayName } : {}),
         secretHash: digest(secret),
         maxUses,
         usesCount: 0,
@@ -2388,6 +2466,7 @@ export class NativeShareManager {
       tabId: link.tabId,
       role: link.role,
       label: link.label,
+      ...(link.guestDisplayName !== undefined ? { guestDisplayName: link.guestDisplayName } : {}),
       url: this.#computeLinkUrl(link.shareId),
       maxUses: link.maxUses,
       usesCount: link.usesCount,

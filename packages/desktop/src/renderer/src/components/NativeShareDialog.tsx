@@ -9,9 +9,9 @@ import {
 } from "@omp-ui/core/share-people";
 import {
   classifyShareOriginReachability,
-  NATIVE_SHARE_LABEL_MAX,
-  NATIVE_SHARE_MAX_USES_LIMIT,
+  NATIVE_SHARE_DISPLAY_NAME_MAX,
   NATIVE_SHARE_TTL_CHOICES,
+  parseGuestDisplayName,
   resolveShareOriginFromState,
   type NativeShareRole,
 } from "@omp-ui/core/native-share";
@@ -25,7 +25,6 @@ import { PairingQr } from "./PairingQr";
 import { Button, Chip, ChoiceCapsule, CopyButton, Dot, Label, Modal } from "./ui";
 
 type TtlLabel = (typeof NATIVE_SHARE_TTL_CHOICES)[number]["label"];
-type UsesMode = "unlimited" | "one" | "custom";
 
 /**
  * Owner controls for multi-link experimental native sharing: create links with
@@ -128,11 +127,9 @@ export function NativeShareDialog(
   const kickNativeShareGuest = useStore((s) => s.kickNativeShareGuest);
 
   const [showCreate, setShowCreate] = useState(links.length === 0);
-  const [label, setLabel] = useState("");
+  const [guestName, setGuestName] = useState("");
   const [role, setRole] = useState<NativeShareRole>("viewer");
-  const [usesMode, setUsesMode] = useState<UsesMode>("unlimited");
-  const [customUses, setCustomUses] = useState("5");
-  const [usesError, setUsesError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [ttl, setTtl] = useState<TtlLabel>("4h");
   const [allowStartSession, setAllowStartSession] = useState(false);
   const [allowResumeSession, setAllowResumeSession] = useState(false);
@@ -149,26 +146,19 @@ export function NativeShareDialog(
 
   const start = async (): Promise<void> => {
     const ttlEntry = NATIVE_SHARE_TTL_CHOICES.find((c) => c.label === ttl) ?? NATIVE_SHARE_TTL_CHOICES[1];
-    let maxUses: number | null = null;
-    if (usesMode === "one") {
-      maxUses = 1;
-    } else if (usesMode === "custom") {
-      const trimmed = customUses.trim();
-      const parsed = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : NaN;
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > NATIVE_SHARE_MAX_USES_LIMIT) {
-        setUsesError(`Enter a whole number from 1 to ${NATIVE_SHARE_MAX_USES_LIMIT}.`);
-        return;
-      }
-      maxUses = parsed;
+    const parsedName = parseGuestDisplayName(guestName);
+    if (parsedName === null) {
+      setFormError(`Enter an invitee name (1–${NATIVE_SHARE_DISPLAY_NAME_MAX} characters).`);
+      return;
     }
-    setUsesError(null);
+    setFormError(null);
     setBusy(true);
     try {
       let launchPolicy: ShareProjectLaunchPolicy | undefined;
       if (target.kind === "project" && (allowStartSession || allowResumeSession)) {
         const trimmedModel = launchModel.trim();
         if (trimmedModel.length > 0 && !trimmedModel.includes("/")) {
-          setUsesError('Model selector must use "provider/id" format (or leave blank to inherit).');
+          setFormError('Model selector must use "provider/id" format (or leave blank to inherit).');
           return;
         }
         const parsedCost = launchMaxCost.trim() ? Number.parseFloat(launchMaxCost.trim()) : null;
@@ -176,7 +166,7 @@ export function NativeShareDialog(
           parsedCost !== null &&
           (!Number.isFinite(parsedCost) || parsedCost <= 0 || parsedCost > MAX_SHARE_LAUNCH_COST_USD)
         ) {
-          setUsesError(`Spend cap must be between $0.01 and $${MAX_SHARE_LAUNCH_COST_USD}.`);
+          setFormError(`Spend cap must be between $0.01 and $${MAX_SHARE_LAUNCH_COST_USD}.`);
           return;
         }
         const parsedConcurrent = launchMaxConcurrent.trim()
@@ -188,7 +178,7 @@ export function NativeShareDialog(
             parsedConcurrent < 1 ||
             parsedConcurrent > MAX_SHARE_LAUNCH_CONCURRENT)
         ) {
-          setUsesError(`Max concurrent sessions must be between 1 and ${MAX_SHARE_LAUNCH_CONCURRENT}.`);
+          setFormError(`Max concurrent sessions must be between 1 and ${MAX_SHARE_LAUNCH_CONCURRENT}.`);
           return;
         }
         launchPolicy = normalizeShareLaunchPolicy({
@@ -201,18 +191,18 @@ export function NativeShareDialog(
       const created =
         target.kind === "project"
           ? await createNativeProjectShare(target.projectCwd, target.instanceId, role, ttlEntry.ms, {
-              label: label.trim() || undefined,
-              maxUses,
+              guestDisplayName: parsedName,
+              maxUses: 1,
               ...(allowStartSession ? { allowStartSession: true } : {}),
               ...(allowResumeSession ? { allowResumeSession: true } : {}),
               ...(launchPolicy ? { launchPolicy } : {}),
             })
           : await createNativeShare(tabId, role, ttlEntry.ms, {
-              label: label.trim() || undefined,
-              maxUses,
+              guestDisplayName: parsedName,
+              maxUses: 1,
             });
       if (created !== null) {
-        setLabel("");
+        setGuestName("");
         setAllowStartSession(false);
         setAllowResumeSession(false);
         setLaunchWorkspace(DEFAULT_SHARE_PROJECT_LAUNCH_POLICY.workspace);
@@ -386,11 +376,12 @@ export function NativeShareDialog(
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex min-w-0 items-center gap-2">
                             <span className="truncate font-medium text-ink">
-                              {link.label || fallbackLabel}
+                              {link.guestDisplayName || link.label || fallbackLabel}
                             </span>
                             <Chip tone={link.role === "participant" ? "signal" : "copper"}>
                               {link.role === "participant" ? "Collaborate" : "View-only"}
                             </Chip>
+                            {link.maxUses === 1 && <Chip tone="neutral">1-time</Chip>}
                             {link.allowStartSession && <Chip tone="neutral">Start</Chip>}
                             {link.allowResumeSession && <Chip tone="neutral">Resume</Chip>}
                           </div>
@@ -517,14 +508,18 @@ export function NativeShareDialog(
                 </div>
 
                 <div className="flex flex-col gap-1">
-                  <Label>Label (optional)</Label>
+                  <Label>Invitee name</Label>
                   <input
                     type="text"
-                    aria-label="Link label"
-                    maxLength={NATIVE_SHARE_LABEL_MAX}
-                    value={label}
-                    onChange={(e) => setLabel(e.target.value)}
-                    placeholder="Design review or Alex"
+                    aria-label="Invitee name"
+                    required
+                    maxLength={NATIVE_SHARE_DISPLAY_NAME_MAX}
+                    value={guestName}
+                    onChange={(e) => {
+                      setGuestName(e.target.value);
+                      setFormError(null);
+                    }}
+                    placeholder="Alex"
                     className="rounded border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-faint outline-none focus:border-line-strong"
                   />
                 </div>
@@ -632,42 +627,6 @@ export function NativeShareDialog(
                 )}
 
                 <div className="flex flex-col gap-1">
-                  <Label>Uses</Label>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <ChoiceCapsule
-                      label="Use limit"
-                      value={usesMode}
-                      options={[
-                        { value: "unlimited", label: "Unlimited" },
-                        { value: "one", label: "1 use" },
-                        { value: "custom", label: "Custom" },
-                      ]}
-                      onChange={(next) => {
-                        setUsesMode(next);
-                        setUsesError(null);
-                      }}
-                    />
-                    {usesMode === "custom" && (
-                      <input
-                        type="number"
-                        aria-label="Custom use limit"
-                        min={1}
-                        max={NATIVE_SHARE_MAX_USES_LIMIT}
-                        value={customUses}
-                        onChange={(e) => {
-                          setCustomUses(e.target.value);
-                          setUsesError(null);
-                        }}
-                        className="w-20 rounded border border-line bg-surface px-2 py-1 text-xs text-ink"
-                      />
-                    )}
-                  </div>
-                  {usesError && (
-                    <p role="alert" className="text-xs text-rose">{usesError}</p>
-                  )}
-                </div>
-
-                <div className="flex flex-col gap-1">
                   <Label>Link expiry</Label>
                   <ChoiceCapsule
                     label="Link expiry"
@@ -680,8 +639,19 @@ export function NativeShareDialog(
                   />
                 </div>
 
-                <div className="flex justify-end gap-2">
-                  <Button disabled={busy} variant="solid" onClick={() => void start()}>
+                {formError && (
+                  <p role="alert" className="text-xs text-rose">{formError}</p>
+                )}
+
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-ink-faint">
+                    Each link is single-use and locked to this invitee&apos;s name.
+                  </p>
+                  <Button
+                    disabled={busy || guestName.trim().length === 0}
+                    variant="solid"
+                    onClick={() => void start()}
+                  >
                     {busy ? "Creating…" : "Create share link"}
                   </Button>
                 </div>

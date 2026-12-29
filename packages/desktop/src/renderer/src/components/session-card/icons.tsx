@@ -10,6 +10,7 @@ export type CardIconName =
   | "branch"
   | "commit"
   | "changes"
+  | "multiplayer"
   | "widen"
   | "back"
   | "more";
@@ -102,6 +103,14 @@ export function CardIcon({ name, className }: { name: CardIconName; className?: 
         <>
           <circle cx="8" cy="8" r="2.6" {...ICON_STROKE} />
           <path d="M1.8 8h3.6M10.6 8h3.6" {...ICON_STROKE} />
+        </>
+      )}
+      {name === "multiplayer" && (
+        <>
+          <circle cx="6" cy="5.5" r="2.2" {...ICON_STROKE} />
+          <path d="M2 13a4 4 0 0 1 8 0" {...ICON_STROKE} />
+          <circle cx="11.5" cy="6.2" r="1.7" {...ICON_STROKE} />
+          <path d="M10.5 13a3.2 3.2 0 0 1 3.8-2.8" {...ICON_STROKE} />
         </>
       )}
       {name === "widen" && <path d="M5 5 2 8l3 3M11 5l3 3-3 3M2.4 8h11.2" {...ICON_STROKE} />}

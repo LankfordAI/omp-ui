@@ -6,6 +6,7 @@ import {
   NATIVE_SHARE_MEMBER_COOKIE,
   NATIVE_SHARE_MEMBER_TOKEN_PREFIX,
   NATIVE_SHARE_PATH_PREFIX,
+  NATIVE_SHARE_PREVIEW_PATH,
   NATIVE_SHARE_REDEEM_PATH,
   NATIVE_SHARE_TOKEN_PREFIX,
   type NativeShareGuestAuth,
@@ -1154,5 +1155,80 @@ describe("shared-artifact WebSocket subscription, mutation, and revocation gate 
     const overLimit = await call(CH.sharedArtifactSubscribe, ["tab-1", ids[32], true]);
     expect(overLimit.ok).toBe(false);
     expect(overLimit.error).toContain("Too many active shared artifact subscriptions");
+  });
+
+  it("serves scanner-safe bound share page, previews via POST /share/preview, and redeems without client displayName", async () => {
+    const boundName = "Taylor Bound";
+    const nativeShare: NativeShareAuth = {
+      enabled: () => true,
+      lookupShare(shareId) {
+        if (shareId !== SHARE_ID) return null;
+        return {
+          shareId,
+          hostLabel: "devbox",
+          sessionTitle: "Fix bug",
+          role: "viewer",
+          hasBoundDisplayName: true,
+        };
+      },
+      previewShare(req) {
+        if (req.shareId !== SHARE_ID || req.secret !== SECRET) {
+          return { status: 401, error: "This share link is invalid or expired." };
+        }
+        return {
+          shareId: SHARE_ID,
+          hostLabel: "devbox",
+          sessionTitle: "Fix bug",
+          role: "viewer",
+          guestDisplayName: boundName,
+        };
+      },
+      redeem(req) {
+        if (req.shareId !== SHARE_ID || req.secret !== SECRET) {
+          return { status: 401, error: "invalid" };
+        }
+        return {
+          token: GUEST_TOKEN,
+          auth: { ...GUEST, role: "viewer", displayName: boundName },
+        };
+      },
+      resolveGuestToken: () => null,
+    };
+    const handle = await startRemoteServer({
+      host: fakeHost(),
+      token: TOKEN,
+      bind: "localhost",
+      port: 0,
+      webRoot: "/nonexistent",
+      nativeShare,
+    });
+    handles.push(handle);
+    const base = `http://127.0.0.1:${handle.port}`;
+
+    // GET /share/<shareId> must not contain <input id="name"> or leak boundName
+    const pageRes = await fetch(`${base}${NATIVE_SHARE_PATH_PREFIX}${SHARE_ID}`);
+    expect(pageRes.status).toBe(200);
+    const html = await pageRes.text();
+    expect(html).not.toContain('id="name"');
+    expect(html).not.toContain(boundName);
+
+    // POST /share/preview returns 200 with guestDisplayName for valid secret
+    const previewOk = await fetch(`${base}${NATIVE_SHARE_PREVIEW_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify({ shareId: SHARE_ID, secret: SECRET }),
+    });
+    expect(previewOk.status).toBe(200);
+    expect(await previewOk.json()).toMatchObject({ guestDisplayName: boundName, role: "viewer" });
+
+    // POST /share/redeem succeeds with omitted displayName and sets cookie
+    const redeemOk = await fetch(`${base}${NATIVE_SHARE_REDEEM_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify({ shareId: SHARE_ID, secret: SECRET, role: "viewer" }),
+    });
+    expect(redeemOk.status).toBe(200);
+    expect(redeemOk.headers.get("set-cookie")).toContain(`${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`);
+    expect(await redeemOk.json()).toMatchObject({ guest: { displayName: boundName } });
   });
 });

@@ -93,6 +93,7 @@ import {
   NATIVE_SHARE_MEMBER_COOKIE,
   NATIVE_SHARE_MEMBER_TOKEN_PREFIX,
   NATIVE_SHARE_PATH_PREFIX,
+  NATIVE_SHARE_PREVIEW_PATH,
   NATIVE_SHARE_REDEEM_PATH,
   NATIVE_SHARE_SIGNIN_BEGIN_PATH,
   NATIVE_SHARE_SIGNIN_FINISH_PATH,
@@ -169,6 +170,7 @@ export type NativeShareLookupInfo =
       sessionTitle: string;
       role: NativeShareRole;
       scopeKind?: NativeShareScopeKind;
+      hasBoundDisplayName?: boolean;
     }
   | {
       status: "paused";
@@ -184,7 +186,7 @@ export type NativeShareGuestTokenStatus =
 export interface NativeShareRedeemRequest {
   shareId: string;
   secret: string;
-  displayName: string;
+  displayName?: string;
   role: NativeShareRole;
 }
 
@@ -196,6 +198,18 @@ export type NativeShareRedeemResult =
 export interface NativeShareAuth {
   enabled(): boolean;
   lookupShare(shareId: string): NativeShareLookupInfo | null;
+  previewShare?(req: {
+    shareId: string;
+    secret: string;
+  }):
+    | {
+        shareId: string;
+        hostLabel: string;
+        sessionTitle: string;
+        role: NativeShareRole;
+        guestDisplayName: string | null;
+      }
+    | { status: 401 | 404 | 410; error: string };
   redeem(req: NativeShareRedeemRequest): NativeShareRedeemResult;
   resolveGuestToken(token: string): NativeShareGuestAuth | null;
   /** Distinguishes active live guest, paused/hibernated valid guest, and invalid/revoked (null). */
@@ -1371,12 +1385,19 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
         json(404, { error: "not found" });
         return;
       }
-      const displayName = parseGuestDisplayName(body.displayName);
+      let displayName: string | undefined;
+      if (body.displayName !== undefined) {
+        const parsedName = parseGuestDisplayName(body.displayName);
+        if (parsedName === null) {
+          json(400, { error: "invalid share request" });
+          return;
+        }
+        displayName = parsedName;
+      }
       const shareId = body.shareId;
       const secret = body.secret;
       const role = body.role;
       if (
-        displayName === null ||
         typeof shareId !== "string" || shareId === "" ||
         typeof secret !== "string" || secret === "" ||
         (role !== "viewer" && role !== "participant")
@@ -1390,7 +1411,7 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
       }
       let outcome: NativeShareRedeemResult;
       try {
-        outcome = nativeShare!.redeem({ shareId, secret, displayName, role });
+        outcome = nativeShare!.redeem({ shareId, secret, ...(displayName !== undefined ? { displayName } : {}), role });
       } catch {
         json(500, { error: "internal share error" });
         return;
@@ -1590,6 +1611,28 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
 
     // Scanner-safe share surfaces (mounted before the owner auth check).
     if (nativeShare !== null && url.pathname.startsWith(NATIVE_SHARE_PATH_PREFIX)) {
+      if (url.pathname === NATIVE_SHARE_PREVIEW_PATH) {
+        handleMemberJsonPost((body, meta, json) => {
+          if (!nativeShare.previewShare) {
+            json(404, { error: "Share preview unavailable" });
+            return;
+          }
+          const shareId = typeof body.shareId === "string" ? body.shareId : "";
+          const secret = typeof body.secret === "string" ? body.secret : "";
+          if (!shareId || !secret) {
+            json(400, { error: "invalid share preview request" });
+            return;
+          }
+          const out = nativeShare.previewShare({ shareId, secret });
+          if ("status" in out) {
+            if (out.status === 401) shareRedeemThrottle.recordFailure(meta.remoteAddress);
+            json(out.status, { error: out.error });
+            return;
+          }
+          json(200, out);
+        });
+        return;
+      }
       if (url.pathname === NATIVE_SHARE_REDEEM_PATH) {
         handleShareRedeem(req, res);
         return;

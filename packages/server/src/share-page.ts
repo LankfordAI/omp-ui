@@ -4,6 +4,7 @@ import {
   NATIVE_SHARE_INVITE_BEGIN_PATH,
   NATIVE_SHARE_INVITE_PREVIEW_PATH,
   NATIVE_SHARE_INVITE_REDEEM_PATH,
+  NATIVE_SHARE_PREVIEW_PATH,
   NATIVE_SHARE_REDEEM_PATH,
   NATIVE_SHARE_SIGNIN_BEGIN_PATH,
   NATIVE_SHARE_SIGNIN_FINISH_PATH,
@@ -122,6 +123,7 @@ export function sharePage(
     sessionTitle: string;
     role: "viewer" | "participant";
     alreadySignedInAsHost?: boolean;
+    hasBoundDisplayName?: boolean;
   },
   nonce: string,
 ): string {
@@ -130,54 +132,84 @@ export function sharePage(
   const badge = info.role === "participant" ? "Collaborate" : "View-only";
   const shareId = safeScriptJson(info.shareId);
   const role = safeScriptJson(info.role);
+  const previewPath = safeScriptJson(NATIVE_SHARE_PREVIEW_PATH);
   const redeemPath = safeScriptJson(NATIVE_SHARE_REDEEM_PATH);
   const nonceAttr = escapeHtml(nonce);
   const hostNotice = info.alreadySignedInAsHost
     ? `\n  <p class="notice" role="note">This browser is already signed in as the host, so joining here will open your host session instead of a guest view. Open this link in a private window to test as a guest.</p>`
     : "";
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title} — omp-ui share</title>
-<style>
-  * { box-sizing: border-box; margin: 0; }
-  body { display:flex; align-items:center; justify-content:center; min-height:100dvh;
-         background:#0a0b0d; color:#c8d0da; font:14px/1.5 system-ui,sans-serif; padding:24px; }
-  .card { width:100%; max-width:22rem; }
-  h1 { font-size:18px; font-weight:600; color:#e6ebf2; margin-bottom:4px; }
-  .sub { font-size:12px; color:#8b95a3; margin-bottom:20px; }
-  label { display:block; font-size:12px; color:#8b95a3; margin-bottom:6px; }
-  input { width:100%; padding:9px 12px; border:1px solid #2a3038;
-    border-radius:6px; background:#14171b; color:#e6ebf2; font:inherit; outline:none; }
-  input:focus { border-color:#4a5568; }
-  button { margin-top:12px; width:100%; padding:9px 12px; border:none; border-radius:6px;
-    background:#c8d0da; color:#0a0b0d; font:inherit; font-weight:600; cursor:pointer; }
-  button:disabled { opacity:.6; cursor:default; }
-  .badge { display:inline-block; border:1px solid #2a3038; border-radius:999px;
-    padding:1px 8px; font-size:11px; color:#8b95a3; margin-bottom:12px; }
-  .notice { margin-bottom:16px; padding:10px 12px; border:1px solid #4a3f28; border-radius:6px;
-    background:#1c1912; color:#e5cfa0; font-size:12px; line-height:1.45; }
-  .err { margin-top:10px; color:#f87171; font-size:12px; min-height:1.25rem; }
-  .hint { margin-top:8px; font-size:11px; color:#8b95a3; }
-</style>
-</head>
-<body>
-<div class="card">
-  <span class="badge">${badge}</span>
-  <h1>${title}</h1>
-  <p class="sub">Shared by ${host} in Multiplayer</p>${hostNotice}
-  <form id="join">
+  const isBound = info.hasBoundDisplayName === true;
+  const formHtml = isBound
+    ? `  <p class="status" id="status">Checking invite…</p>
+  <form id="join" hidden>
+    <p class="identity" id="identity"></p>
+    <button id="submit" type="submit">Join session</button>
+  </form>`
+    : `  <form id="join">
     <label for="name">Your display name</label>
     <input id="name" name="displayName" type="text" maxlength="48" required autofocus autocomplete="nickname" placeholder="Alex">
     <button id="submit" type="submit">Join session</button>
-  </form>
-  <p class="err" id="err" role="alert"></p>
-  <p class="hint">Your name is visible to the host and other guests.</p>
-</div>
-<script nonce="${nonceAttr}">
-(function () {
+  </form>`;
+  const scriptHtml = isBound
+    ? `(function () {
+  var secret = window.location.hash.slice(1);
+  if (window.location.hash && window.history && window.history.replaceState) {
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+  var form = document.getElementById("join");
+  var statusEl = document.getElementById("status");
+  var identityEl = document.getElementById("identity");
+  var err = document.getElementById("err");
+  var submit = document.getElementById("submit");
+  if (!secret) {
+    statusEl.hidden = true;
+    err.textContent = "This invite link is incomplete or missing its secret.";
+    return;
+  }
+  fetch(${previewPath}, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      shareId: ${shareId},
+      secret: secret
+    })
+  }).then(function (res) {
+    return res.json().then(function (body) {
+      if (!res.ok) throw new Error(body.error || "This share link is invalid or expired.");
+      statusEl.hidden = true;
+      identityEl.textContent = body.guestDisplayName ? "Joining as " + body.guestDisplayName : "Ready to join";
+      form.hidden = false;
+    });
+  }).catch(function (e) {
+    statusEl.hidden = true;
+    err.textContent = e && e.message ? e.message : "This share link is invalid or expired.";
+  });
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    err.textContent = "";
+    submit.disabled = true;
+    fetch(${redeemPath}, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        shareId: ${shareId},
+        secret: secret,
+        role: ${role}
+      })
+    }).then(function (res) {
+      return res.json().then(function (body) {
+        if (!res.ok) throw new Error(body.error || "Could not join this session.");
+        window.location.replace("/");
+      });
+    }).catch(function (e) {
+      err.textContent = e && e.message ? e.message : "Could not join this session.";
+      submit.disabled = false;
+    });
+  });
+})();`
+    : `(function () {
   var secret = window.location.hash.slice(1);
   if (window.location.hash && window.history && window.history.replaceState) {
     window.history.replaceState(null, "", window.location.pathname);
@@ -209,7 +241,49 @@ export function sharePage(
       submit.disabled = false;
     });
   });
-})();
+})();`;
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title} — omp-ui share</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { display:flex; align-items:center; justify-content:center; min-height:100dvh;
+         background:#0a0b0d; color:#c8d0da; font:14px/1.5 system-ui,sans-serif; padding:24px; }
+  .card { width:100%; max-width:22rem; }
+  h1 { font-size:18px; font-weight:600; color:#e6ebf2; margin-bottom:4px; }
+  .sub { font-size:12px; color:#8b95a3; margin-bottom:20px; }
+  .status { font-size:13px; color:#8b95a3; margin-bottom:8px; }
+  .identity { padding:9px 12px; border:1px solid #2a3038; border-radius:6px;
+    background:#14171b; color:#e6ebf2; font-size:13px; font-weight:500; }
+  label { display:block; font-size:12px; color:#8b95a3; margin-bottom:6px; }
+  input { width:100%; padding:9px 12px; border:1px solid #2a3038;
+    border-radius:6px; background:#14171b; color:#e6ebf2; font:inherit; outline:none; }
+  input:focus { border-color:#4a5568; }
+  button { margin-top:12px; width:100%; padding:9px 12px; border:none; border-radius:6px;
+    background:#c8d0da; color:#0a0b0d; font:inherit; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.6; cursor:default; }
+  .badge { display:inline-block; border:1px solid #2a3038; border-radius:999px;
+    padding:1px 8px; font-size:11px; color:#8b95a3; margin-bottom:12px; }
+  .notice { margin-bottom:16px; padding:10px 12px; border:1px solid #4a3f28; border-radius:6px;
+    background:#1c1912; color:#e5cfa0; font-size:12px; line-height:1.45; }
+  .err { margin-top:10px; color:#f87171; font-size:12px; min-height:1.25rem; }
+  .hint { margin-top:8px; font-size:11px; color:#8b95a3; }
+</style>
+</head>
+<body>
+<div class="card">
+  <span class="badge">${badge}</span>
+  <h1>${title}</h1>
+  <p class="sub">Shared by ${host} in Multiplayer</p>${hostNotice}
+${formHtml}
+  <p class="err" id="err" role="alert"></p>
+  <p class="hint">Your name is visible to the host and other guests.</p>
+</div>
+<script nonce="${nonceAttr}">
+${scriptHtml}
 </script>
 </body>
 </html>`;

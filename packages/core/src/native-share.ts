@@ -226,6 +226,7 @@ export const NATIVE_SHARE_TOKEN_PREFIX = "ompui_gst_";
 export const NATIVE_SHARE_MEMBER_COOKIE = "omp_ui_member";
 export const NATIVE_SHARE_MEMBER_TOKEN_PREFIX = "ompui_mbr_";
 export const NATIVE_SHARE_PATH_PREFIX = "/share/";
+export const NATIVE_SHARE_PREVIEW_PATH = "/share/preview";
 export const NATIVE_SHARE_REDEEM_PATH = "/share/redeem";
 export const NATIVE_SHARE_INVITE_PATH_PREFIX = "/share/invite/";
 export const NATIVE_SHARE_INVITE_PREVIEW_PATH = "/share/invite/preview";
@@ -288,6 +289,8 @@ export type GuestSessionLaunchResult =
 
 export interface NativeShareCreateOptions {
   label?: string;
+  /** Host-preconfigured display name bound to this one-time link. */
+  guestDisplayName?: string;
   /** null or omitted = unlimited uses; integer 1..1000 caps redemptions. */
   maxUses?: number | null;
   /** Project-scoped links only: allow collaborators to start new sessions (off by default). */
@@ -351,6 +354,8 @@ export interface NativeShareLinkSummary {
   tabId: string;
   role: NativeShareRole;
   label: string;
+  /** Host-preconfigured display name bound to this one-time link. */
+  guestDisplayName?: string;
   /** Non-null only for links created in the current process run; null after restart. */
   url: string | null;
   maxUses: number | null;
