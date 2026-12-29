@@ -3410,42 +3410,70 @@ describe("worktree conversion through the branch chip (issue #227)", () => {
   }
 
   it("the first send converts, then prompts", async () => {
-    renderUnprompted();
-    await enterWorktreeSection();
-    typeDraft("hello");
-    await act(async () => buttonByText("Send").click());
-    await flush();
-    expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
-    expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
-    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
-    // A successful conversion resets the selection; the chip reads the checkout's branch again.
-    expect(chipTrigger().textContent).toContain("main");
-    expect(chipTrigger().textContent).not.toContain("worktree");
+    const realConvert = useStore.getState().convertSessionToWorktree;
+    const gatedCalls: boolean[] = [];
+    useStore.setState({
+      convertSessionToWorktree: async (id, opts) => {
+        if ("checkout" in opts) return realConvert(id, opts);
+        gatedCalls.push(opts.waitForPromptReady === true);
+        return realConvert(id, { branch: opts.branch, baseRef: opts.baseRef, baseBranch: opts.baseBranch });
+      },
+    });
+    try {
+      renderUnprompted();
+      await enterWorktreeSection();
+      typeDraft("hello");
+      await act(async () => buttonByText("Send").click());
+      await flush();
+      expect(gatedCalls).toEqual([true]);
+      expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
+      expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
+      expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+      // A successful conversion resets the selection; the chip reads the checkout's branch again.
+      expect(chipTrigger().textContent).toContain("main");
+      expect(chipTrigger().textContent).not.toContain("worktree");
+    } finally {
+      useStore.setState({ convertSessionToWorktree: realConvert });
+    }
   });
 
   it("prepares a worktree from compact options before the first exchange", async () => {
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+    const realConvert = useStore.getState().convertSessionToWorktree;
+    const gatedCalls: boolean[] = [];
+    useStore.setState({
+      convertSessionToWorktree: async (id, opts) => {
+        if ("checkout" in opts) return realConvert(id, opts);
+        gatedCalls.push(opts.waitForPromptReady === true);
+        return realConvert(id, { branch: opts.branch, baseRef: opts.baseRef, baseBranch: opts.baseBranch });
+      },
     });
-    const host = document.createElement("div"); host.dataset.tabId = TAB;
-    document.body.append(host);
-    root = createRoot(host);
-    act(() => root!.render(<RpcTab tabId={TAB} active />));
-    act(() => document.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click());
-    const sheet = document.querySelector<HTMLElement>('[data-overlay-root] [role="dialog"][aria-label="Prompt options"]')!;
-    act(() => sheet.querySelector<HTMLButtonElement>('section[aria-label="Workspace"] button[aria-expanded]')!.click());
-    await flush();
-    const worktree = [...sheet.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent?.trim() === "Worktree…")!;
-    act(() => worktree.click());
-    await flush();
-    act(() => sheet.querySelector<HTMLButtonElement>('button[aria-label="Close Prompt options"]')!.click());
-    const box = typeDraft("hello from compact");
-    await act(async () => { press(box, "Enter"); });
-    await flush();
-    expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
-    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello from compact", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+    try {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        value: vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+      });
+      const host = document.createElement("div"); host.dataset.tabId = TAB;
+      document.body.append(host);
+      root = createRoot(host);
+      act(() => root!.render(<RpcTab tabId={TAB} active />));
+      act(() => document.querySelector<HTMLButtonElement>('button[data-tip="Prompt options"]')!.click());
+      const sheet = document.querySelector<HTMLElement>('[data-overlay-root] [role="dialog"][aria-label="Prompt options"]')!;
+      act(() => sheet.querySelector<HTMLButtonElement>('section[aria-label="Workspace"] button[aria-expanded]')!.click());
+      await flush();
+      const worktree = [...sheet.querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent?.trim() === "Worktree…")!;
+      act(() => worktree.click());
+      await flush();
+      act(() => sheet.querySelector<HTMLButtonElement>('button[aria-label="Close Prompt options"]')!.click());
+      const box = typeDraft("hello from compact");
+      await act(async () => { press(box, "Enter"); });
+      await flush();
+      expect(gatedCalls).toEqual([true]);
+      expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
+      expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello from compact", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+    } finally {
+      useStore.setState({ convertSessionToWorktree: realConvert });
+    }
   });
 
   it("a conversion failure keeps the draft and shows the error", async () => {
@@ -3608,44 +3636,86 @@ describe("workspacePolicy defaults (issue #1460)", () => {
   });
 
   it("auto + Build mode + occupied checkout pre-arms a worktree and converts on first prompt", async () => {
-    setupPolicy({ workspacePolicy: "auto", occupied: true });
-    await flush();
-    expect(chipTrigger().textContent).toContain("worktree");
-    typeDraft("hello");
-    await act(async () => buttonByText("Send").click());
-    await flush();
-    expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
-    expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
-    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+    const realConvert = useStore.getState().convertSessionToWorktree;
+    const gatedCalls: boolean[] = [];
+    useStore.setState({
+      convertSessionToWorktree: async (id, opts) => {
+        if ("checkout" in opts) return realConvert(id, opts);
+        gatedCalls.push(opts.waitForPromptReady === true);
+        return realConvert(id, { branch: opts.branch, baseRef: opts.baseRef, baseBranch: opts.baseBranch });
+      },
+    });
+    try {
+      setupPolicy({ workspacePolicy: "auto", occupied: true });
+      await flush();
+      expect(chipTrigger().textContent).toContain("worktree");
+      typeDraft("hello");
+      await act(async () => buttonByText("Send").click());
+      await flush();
+      expect(gatedCalls).toEqual([true]);
+      expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
+      expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
+      expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+    } finally {
+      useStore.setState({ convertSessionToWorktree: realConvert });
+    }
   });
 
   it("auto + Build mode + host reservation conflict converts to a worktree on first prompt", async () => {
-    setupPolicy({ workspacePolicy: "auto" });
-    await flush();
-    expect(chipTrigger().textContent).not.toContain("worktree");
-    backendMock.reserveCheckout.mockResolvedValueOnce({
-      status: "occupied",
-      occupantTabId: "tab-other",
-      occupantTitle: "Other",
+    const realConvert = useStore.getState().convertSessionToWorktree;
+    const gatedCalls: boolean[] = [];
+    useStore.setState({
+      convertSessionToWorktree: async (id, opts) => {
+        if ("checkout" in opts) return realConvert(id, opts);
+        gatedCalls.push(opts.waitForPromptReady === true);
+        return realConvert(id, { branch: opts.branch, baseRef: opts.baseRef, baseBranch: opts.baseBranch });
+      },
     });
-    typeDraft("hello");
-    await act(async () => buttonByText("Send").click());
-    await flush();
-    expect(backendMock.reserveCheckout).toHaveBeenCalledWith(TAB);
-    expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
-    expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
-    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+    try {
+      setupPolicy({ workspacePolicy: "auto" });
+      await flush();
+      expect(chipTrigger().textContent).not.toContain("worktree");
+      backendMock.reserveCheckout.mockResolvedValueOnce({
+        status: "occupied",
+        occupantTabId: "tab-other",
+        occupantTitle: "Other",
+      });
+      typeDraft("hello");
+      await act(async () => buttonByText("Send").click());
+      await flush();
+      expect(gatedCalls).toEqual([true]);
+      expect(backendMock.reserveCheckout).toHaveBeenCalledWith(TAB);
+      expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
+      expect(backendMock.convertToWorktree).toHaveBeenCalledWith(TAB, expect.stringMatching(/^p\/main\/[0-9a-f]{8}$/), "main", null);
+      expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+    } finally {
+      useStore.setState({ convertSessionToWorktree: realConvert });
+    }
   });
 
   it("worktree + Build mode + free checkout pre-arms a worktree and converts on first prompt", async () => {
-    setupPolicy({ workspacePolicy: "worktree" });
-    await flush();
-    expect(chipTrigger().textContent).toContain("worktree");
-    typeDraft("hello");
-    await act(async () => buttonByText("Send").click());
-    await flush();
-    expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
-    expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+    const realConvert = useStore.getState().convertSessionToWorktree;
+    const gatedCalls: boolean[] = [];
+    useStore.setState({
+      convertSessionToWorktree: async (id, opts) => {
+        if ("checkout" in opts) return realConvert(id, opts);
+        gatedCalls.push(opts.waitForPromptReady === true);
+        return realConvert(id, { branch: opts.branch, baseRef: opts.baseRef, baseBranch: opts.baseBranch });
+      },
+    });
+    try {
+      setupPolicy({ workspacePolicy: "worktree" });
+      await flush();
+      expect(chipTrigger().textContent).toContain("worktree");
+      typeDraft("hello");
+      await act(async () => buttonByText("Send").click());
+      await flush();
+      expect(gatedCalls).toEqual([true]);
+      expect(backendMock.convertToWorktree).toHaveBeenCalledTimes(1);
+      expect(sendPrompt).toHaveBeenCalledWith(TAB, "hello", "prompt", [], [], { annotations: [], references: [], artifactReferences: [], refreshes: [] });
+    } finally {
+      useStore.setState({ convertSessionToWorktree: realConvert });
+    }
   });
 
   it("checkout + Build mode + occupied checkout stays on shared checkout without reserving or converting", async () => {

@@ -2018,7 +2018,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   convertSessionToWorktree(
     tabId: string,
     opts:
-      | { branch: string; baseRef: string | null; baseBranch: string | null }
+      | { branch: string; baseRef: string | null; baseBranch: string | null; waitForPromptReady?: true }
       | { checkout: { branch: string } },
   ): Promise<void>;
   /**

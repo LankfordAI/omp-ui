@@ -119,6 +119,8 @@ export interface TimedOutCommand {
 
 /** Renderer-only process state. One entry owns every per-tab side channel. */
 export interface TabRuntime {
+  /** Set on the runtime created by a ready-frame boot once get_state succeeds (#1947). */
+  readyFrameBooted?: true;
   quietWedgeNotified: boolean;
   timedOutCommands: TimedOutCommand[];
   /** Hidden keyword notices staged before the next consumed user input. */

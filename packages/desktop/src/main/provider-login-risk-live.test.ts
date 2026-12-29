@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   OAUTH_LOGIN_RISK_NAME_SUFFIX,
@@ -67,6 +67,7 @@ interface Scope {
   scratchDir: string;
   /** Every state main would publish to the renderer, in order. */
   states: ProviderOAuthState[];
+  drainChildren(): Promise<void>;
 }
 
 /**
@@ -83,6 +84,7 @@ function liveScope(): Scope {
   fs.mkdirSync(scratchDir, { recursive: true });
   const home = path.join(base, "home");
   writeInertLiveModel(home);
+  const children = new Map<ChildProcess, Promise<void>>();
   const spawnProcess: RpcSpawnFn = (bin, args, extra) => {
     const proc = spawn(bin, args, {
       stdio: ["pipe", "pipe", "pipe"],
@@ -93,6 +95,13 @@ function liveScope(): Scope {
         XDG_DATA_HOME: path.join(home, ".local", "share"),
       },
     });
+    const closed = new Promise<void>((resolve) => {
+      proc.once("close", () => {
+        children.delete(proc);
+        resolve();
+      });
+    });
+    children.set(proc, closed);
     return {
       stdin: proc.stdin,
       stdout: proc.stdout,
@@ -101,6 +110,36 @@ function liveScope(): Scope {
       onExit: (cb) => proc.on("exit", (code) => cb(code)),
       onSpawnError: (cb) => proc.on("error", cb),
     };
+  };
+  const drainChildren = async (): Promise<void> => {
+    if (children.size === 0) return;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let failTimer: ReturnType<typeof setTimeout> | undefined;
+    const allClosed = Promise.all([...children.values()]);
+    const escalated = new Promise<void>((_, reject) => {
+      killTimer = setTimeout(() => {
+        for (const proc of children.keys()) {
+          if (proc.exitCode === null && proc.signalCode === null) {
+            try {
+              proc.kill("SIGKILL");
+            } catch (err) {
+              reject(err);
+              return;
+            }
+          }
+        }
+      }, 5_000);
+      failTimer = setTimeout(() => {
+        const pids = [...children.keys()].map((proc) => proc.pid ?? "unknown").join(", ");
+        reject(new Error(`login fixture children did not close within 10s (pids: ${pids}, scope: ${base})`));
+      }, 10_000);
+    });
+    try {
+      await Promise.race([allClosed, escalated]);
+    } finally {
+      clearTimeout(killTimer);
+      clearTimeout(failTimer);
+    }
   };
   const states: ProviderOAuthState[] = [];
   const oauth = new ProviderOAuth({
@@ -113,7 +152,7 @@ function liveScope(): Scope {
       throw new Error("the live proof must never reach a browser URL");
     },
   });
-  return { oauth, base, scratchDir, states };
+  return { oauth, base, scratchDir, states, drainChildren };
 }
 
 const isInputPrompt = (
@@ -122,13 +161,14 @@ const isInputPrompt = (
   state.phase === "input" && state.prompt !== null;
 
 let scope: Scope | null = null;
-afterEach(() => {
-  if (scope !== null) {
-    scope.oauth.dispose();
-    // rmSync retries cover the child still holding its cwd for a moment.
-    fs.rmSync(scope.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-    scope = null;
-  }
+afterEach(async () => {
+  const current = scope;
+  scope = null;
+  if (current === null) return;
+  current.oauth.dispose();
+  await current.drainChildren();
+  // rmSync retries cover the child still holding its cwd for a moment.
+  fs.rmSync(current.base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 describe.skipIf(ompPath === null)("omp's rpc login risk prompt on the real runtime (#1197)", () => {

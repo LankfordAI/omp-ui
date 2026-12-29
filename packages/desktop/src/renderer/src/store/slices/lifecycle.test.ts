@@ -1134,6 +1134,137 @@ describe("convertSessionToWorktree (issue #225)", () => {
         .convertSessionToWorktree(h.TAB, { branch: "omp-ui/abcd1234", baseRef: null, baseBranch: null }),
     ).rejects.toThrow("branch already exists");
   });
+
+  const seedReadyNative = async (): Promise<void> => {
+    h.backendState = h.stateWithRecord(null);
+    h.useStore.setState({ state: h.backendState });
+    await h.driveBoot(h.TAB);
+    h.sent.length = 0;
+  };
+
+  const publishWorktree = (): void => {
+    h.backendState = h.stateWithRecord(null, "live", {
+      path: "/wt",
+      branch: "omp-ui/abcd1234",
+      base: "main",
+    });
+    h.useStore.setState({ state: h.backendState });
+  };
+
+  const answerBootCommands = async (failGetState = false): Promise<void> => {
+    for (let wave = 0; wave < 4; wave++) {
+      await h.flushMicrotasks();
+      for (const { cmd } of h.sent.splice(0)) {
+        if (cmd.type === "get_state") {
+          h.respond(
+            h.TAB,
+            cmd,
+            failGetState
+              ? "boom"
+              : {
+                  model: null,
+                  thinkingLevel: "medium",
+                  isStreaming: false,
+                  isCompacting: false,
+                  steeringMode: "all",
+                  followUpMode: "all",
+                  sessionId: "s-1",
+                  sessionFile: "/s.jsonl",
+                  autoCompactionEnabled: false,
+                  messageCount: 0,
+                  pendingMessageCount: 0,
+                },
+            !failGetState,
+          );
+        } else if (cmd.type === "get_commands") {
+          h.respond(h.TAB, cmd, { commands: [] }, true);
+        } else if (cmd.type === "get_available_models") {
+          h.respond(h.TAB, cmd, { models: [] }, true);
+        } else {
+          h.respond(h.TAB, cmd, {}, true);
+        }
+      }
+    }
+  };
+
+  it("waits for replacement ready-frame boot and worktree publication before resolving gated convert (#1947)", async () => {
+    await seedReadyNative();
+    h.sent.length = 0;
+    let resolveIpc!: () => void;
+    h.mockBackend.convertToWorktree.mockReturnValueOnce(
+      new Promise<void>((r) => {
+        resolveIpc = r;
+      }),
+    );
+
+    let done = false;
+    const convertP = h.useStore
+      .getState()
+      .convertSessionToWorktree(h.TAB, {
+        branch: "omp-ui/abcd1234",
+        baseRef: "main",
+        baseBranch: null,
+        waitForPromptReady: true,
+      })
+      .then(() => {
+        done = true;
+      });
+
+    resolveIpc();
+    await h.flushMicrotasks();
+    expect(done).toBe(false);
+
+    // Ready frame arrives, but get_state is still pending — not ready yet.
+    h.useStore.getState().handleRpcFrame(h.TAB, { type: "ready" });
+    await h.flushMicrotasks();
+    expect(done).toBe(false);
+
+    // Answer boot commands, but worktree record is still null.
+    await answerBootCommands();
+    await h.flushMicrotasks();
+    expect(h.useStore.getState().rpc[h.TAB]?.status, h.useStore.getState().rpc[h.TAB]?.failure?.message ?? "").toBe("ready");
+    expect(done).toBe(false);
+
+    // Publishing the worktree completes the gate.
+    publishWorktree();
+    await convertP;
+    expect(done).toBe(true);
+  });
+
+  it("rejects gated convert when replacement get_state fails (#1947)", async () => {
+    await seedReadyNative();
+    h.sent.length = 0;
+    h.mockBackend.convertToWorktree.mockResolvedValueOnce(undefined);
+
+    const convertP = h.useStore.getState().convertSessionToWorktree(h.TAB, {
+      branch: "omp-ui/abcd1234",
+      baseRef: "main",
+      baseBranch: null,
+      waitForPromptReady: true,
+    });
+    await h.flushMicrotasks();
+    publishWorktree();
+    h.useStore.getState().handleRpcFrame(h.TAB, { type: "ready" });
+    await answerBootCommands(true);
+
+    await expect(convertP).rejects.toThrow("The worktree session isn’t ready.");
+  });
+
+  it("rejects gated convert on exit code 0 (#1947)", async () => {
+    await seedReadyNative();
+    h.mockBackend.convertToWorktree.mockResolvedValueOnce(undefined);
+
+    const convertP = h.useStore.getState().convertSessionToWorktree(h.TAB, {
+      branch: "omp-ui/abcd1234",
+      baseRef: "main",
+      baseBranch: null,
+      waitForPromptReady: true,
+    });
+    await h.flushMicrotasks();
+    h.useStore.setState((s) => ({ exited: { ...s.exited, [h.TAB]: 0 } }));
+
+    await expect(convertP).rejects.toThrow("The worktree session isn’t ready.");
+  });
 });
 
 describe("newWorktreeSession (issue #225, #390)", () => {

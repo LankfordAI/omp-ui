@@ -1675,13 +1675,27 @@ export function createLifecycleSlice(
   const convertSessionToWorktree = async (
     tabId: string,
     opts:
-      | { branch: string; baseRef: string | null; baseBranch: string | null }
+      | { branch: string; baseRef: string | null; baseBranch: string | null; waitForPromptReady?: true }
       | { checkout: { branch: string } },
   ): Promise<void> => {
     const owner = findOwner(get().state, tabId);
     if ("checkout" in opts) {
       await backend.convertToWorktree(tabId, opts.checkout.branch, null, null, "checkout");
       return;
+    }
+    const waitForPromptReady = opts.waitForPromptReady === true;
+    const priorRuntime = waitForPromptReady ? peekTabRuntime(tabId) : undefined;
+    if (waitForPromptReady) {
+      if (
+        owner === undefined ||
+        owner.record.mode !== "rpc-ui" ||
+        !owner.record.live ||
+        get().rpc[tabId] === undefined
+      ) {
+        throw new Error(
+          "The worktree session isn’t ready. Your prompt wasn’t sent. Check the session before trying again.",
+        );
+      }
     }
     await backend.convertToWorktree(tabId, opts.branch, opts.baseRef, opts.baseBranch);
     // Issue #405: a new base branch created by the convert shows up in the
@@ -1691,6 +1705,48 @@ export function createLifecycleSlice(
         owner.record.projectCwd,
         { fetchUpstream: false },
         owner.instanceId,
+      );
+    }
+    if (!waitForPromptReady || owner === undefined) return;
+    const promptReadyOutcome = (): "waiting" | "ready" | "failed" => {
+      const slot = get().rpc[tabId];
+      const currentOwner = findOwner(get().state, tabId);
+      const currentRuntime = peekTabRuntime(tabId);
+      if (
+        slot === undefined ||
+        currentOwner === undefined ||
+        currentOwner.instanceId !== owner.instanceId ||
+        currentOwner.record.lineageDir !== owner.record.lineageDir ||
+        currentOwner.record.mode !== "rpc-ui" ||
+        !currentOwner.record.live ||
+        get().exited[tabId] !== undefined ||
+        slot.status === "error" ||
+        slot.failure?.fatal === true
+      ) {
+        return "failed";
+      }
+      if (
+        currentRuntime === undefined ||
+        currentRuntime === priorRuntime ||
+        currentRuntime.readyFrameBooted !== true ||
+        slot.status === "starting" ||
+        currentOwner.record.worktree === null
+      ) {
+        return "waiting";
+      }
+      if (
+        currentOwner.record.modelHold != null ||
+        slot.status !== "ready" ||
+        !m.acceptsCommands(tabId)
+      ) {
+        return "failed";
+      }
+      return "ready";
+    };
+    await m.pollUntil(tabId, () => promptReadyOutcome() !== "waiting", 60_000);
+    if (promptReadyOutcome() !== "ready") {
+      throw new Error(
+        "The worktree session isn’t ready. Your prompt wasn’t sent. Check the session before trying again.",
       );
     }
   };

@@ -4,6 +4,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- The composer now clears sent text and attachments when the first prompt starts a worktree session (#1947).
 - Unified **Canvas** beside the session with one-click **Focus**: launch private (**Only you · This window**) or **Shared with session** canvases directly from the session header, mark up composer or conversation images, draw together in real time with verifiable host save status and PNG export, share a one-way copy from private to shared, jump to live collaborator activity, and hand a snapshot to the agent draft without auto-sending (#1946, #1955, #1975).
 - Native **Multiplayer** release polish: pausing Native Multiplayer disconnects guests without deleting saved shared work (permanent deletion moves to **Delete shared work…** while paused), shared audience and invite disclosures match on both host and guest join pages, and compact mobile navigation keeps guest controls accessible.
 - Shared documents in Multiplayer: explicitly shared, session-scoped Markdown documents with live attributed cursors, host-authoritative concurrent editing, per-author undo, and saved revisions; the host and named collaborators can edit them, project guests and named members see changes live, and ending one share no longer affects guests of another session (#1934, #1950, #1951, #1952, #1953, #1954).
