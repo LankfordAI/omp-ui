@@ -2887,6 +2887,7 @@ export class MainBackend {
                   console.error(
                     `[native-share] pause cleanup error: ${firstError instanceof Error ? firstError.message : String(firstError)}`,
                   );
+                  throw firstError;
                 }
               } else {
                 this.nativeShare.resumeAll();

@@ -273,7 +273,7 @@ export class SharedSketches {
       entries = fs.readdirSync(this.deps.dir, { withFileTypes: true });
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
-        throw new Error("Shared canvases folder could not be read.");
+        throw new Error("Shared canvases folder could not be read.", { cause: err });
       }
     }
     for (const entry of entries) {

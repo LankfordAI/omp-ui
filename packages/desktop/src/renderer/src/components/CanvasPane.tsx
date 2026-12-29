@@ -467,14 +467,11 @@ function CanvasPaneBody({
           ? (privateSheet?.number ?? 1)
           : (sharedSummary?.number ?? sharedView?.number ?? 1);
       const url = URL.createObjectURL(blob);
-      try {
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `canvas-${num}.png`;
-        a.click();
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `canvas-${num}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
     } catch (err) {
       setFailure(displayMessage(err));
     } finally {

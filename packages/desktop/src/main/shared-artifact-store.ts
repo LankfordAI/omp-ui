@@ -390,7 +390,7 @@ export class SharedArtifactStore {
       entries = fs.readdirSync(this.#dir, { withFileTypes: true });
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return [];
-      throw new Error("Shared publications folder could not be read.");
+      throw new Error("Shared publications folder could not be read.", { cause: err });
     }
     const result: Array<{ shareArtifactId: SharedArtifactId; size: number; mtimeMs: number }> = [];
     for (const entry of entries) {

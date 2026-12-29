@@ -1103,7 +1103,7 @@ export function GuestShell({ guest }: { guest: NonNullable<ReturnType<typeof use
                           !unpinnedWriteTab &&
                           guestRevokedReason === null &&
                           (!isMemberScope ||
-                            (guestSession.memberAccess?.sessions[activeTabId]?.capabilities.includes("edit_shared_content") ?? true))
+                            (guestSession.memberAccess?.sessions[activeTabId]?.capabilities.includes("edit_shared_content") ?? false))
                         }
                       />
                     </Deferred>

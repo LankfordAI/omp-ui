@@ -203,7 +203,7 @@ export class SharedDocumentStore {
       entries = fs.readdirSync(this.#dir, { withFileTypes: true });
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return [];
-      throw new Error("Shared documents folder could not be read.");
+      throw new Error("Shared documents folder could not be read.", { cause: err });
     }
     const result: Array<{ docId: SharedDocId; size: number; mtimeMs: number }> = [];
     for (const entry of entries) {
