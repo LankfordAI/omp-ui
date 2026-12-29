@@ -162,22 +162,31 @@ export function ExperimentalPage() {
                 return;
               }
               setMpBusy(true);
-              void Promise.resolve(window.ompBackend?.nativeShareInventory?.())
-                .then(async (inv) => {
+              void (async () => {
+                try {
+                  let inv: NativeShareInventory | null | undefined;
+                  let inventoryFailed = false;
+                  try {
+                    inv = await window.ompBackend?.nativeShareInventory?.();
+                  } catch {
+                    inv = null;
+                    inventoryFailed = true;
+                  }
                   const hasPriorAccess =
                     inv != null &&
                     (inv.usableLinks > 0 || inv.temporaryGuests > 0 || inv.activeMembers > 0);
-                  if (hasPriorAccess) {
-                    setMpInventory(inv);
+                  if (hasPriorAccess || inventoryFailed) {
+                    setMpInventory(inv ?? null);
                     setMpModal("enable");
                     return;
                   }
                   await setNativeSharingEnabled(true);
-                })
-                .catch((err) => {
+                } catch (err) {
                   setMpError(err instanceof Error ? err.message : String(err));
-                })
-                .finally(() => setMpBusy(false));
+                } finally {
+                  setMpBusy(false);
+                }
+              })();
             }}
           />
         </div>
@@ -253,16 +262,20 @@ export function ExperimentalPage() {
           </div>
         </Modal>
       )}
-      {mpModal === "enable" && mpInventory && (
+      {mpModal === "enable" && (
         <Modal onClose={() => { if (!mpBusy) setMpModal(null); }} width="w-[28rem]">
           <div className="space-y-3 p-5 text-xs text-ink-mid">
             <h3 className="text-sm font-semibold text-ink">Resume Native Multiplayer?</h3>
             <p>Unexpired invitations, guests and members may regain access.</p>
-            <ul className="list-disc pl-4 space-y-0.5">
-              <li>Usable invitations: {mpInventory.usableLinks}</li>
-              <li>Temporary guests: {mpInventory.temporaryGuests}</li>
-              <li>Active named members: {mpInventory.activeMembers}</li>
-            </ul>
+            {mpInventory ? (
+              <ul className="list-disc pl-4 space-y-0.5">
+                <li>Usable invitations: {mpInventory.usableLinks}</li>
+                <li>Temporary guests: {mpInventory.temporaryGuests}</li>
+                <li>Active named members: {mpInventory.activeMembers}</li>
+              </ul>
+            ) : (
+              <p>Saved access counts could not be verified on disk.</p>
+            )}
             {mpError && (
               <p className="text-rose" role="alert">
                 {mpError}
