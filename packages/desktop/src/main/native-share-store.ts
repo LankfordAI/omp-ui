@@ -39,6 +39,8 @@ export interface PersistedNativeShareLink {
   projectName?: string;
   role: NativeShareRole;
   label: string;
+  /** Host-preconfigured display name bound to this one-time link. */
+  guestDisplayName?: string;
   /** 64-char lowercase SHA-256 hex digest of the invite secret. */
   secretHashHex: string;
   maxUses: number | null;
@@ -178,6 +180,11 @@ function parsePersistedLink(raw: unknown, nowMs: number): PersistedNativeShareLi
   if (!isValidRole(r.role)) return null;
   const label = parseShareLabel(r.label);
   if (label === null) return null;
+  let parsedGuestDisplayName: string | null = null;
+  if (r.guestDisplayName !== undefined) {
+    parsedGuestDisplayName = parseGuestDisplayName(r.guestDisplayName);
+    if (parsedGuestDisplayName === null) return null;
+  }
   if (typeof r.secretHashHex !== "string" || !HEX_64_RE.test(r.secretHashHex)) return null;
   const maxUses = parseShareMaxUses(r.maxUses);
   if (maxUses === "invalid") return null;
@@ -194,6 +201,7 @@ function parsePersistedLink(raw: unknown, nowMs: number): PersistedNativeShareLi
     ...(projectName !== undefined ? { projectName } : {}),
     role: r.role,
     label,
+    ...(parsedGuestDisplayName !== null ? { guestDisplayName: parsedGuestDisplayName } : {}),
     secretHashHex: r.secretHashHex,
     maxUses,
     usesCount: r.usesCount,

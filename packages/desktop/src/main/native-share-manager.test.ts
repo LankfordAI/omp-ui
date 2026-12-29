@@ -790,3 +790,107 @@ describe("shared documents host authority", () => {
     expect(sharedDocHash(DOC_EPOCH, 2, "Hello world!")).toBe(ack.hash!);
   });
 });
+
+describe("NativeShareManager one-time user-bound invite links", () => {
+  it("forces maxUses=1, persists guestDisplayName across reload, and keeps lookupShare scanner-safe", async () => {
+    const storeFile = tempStoreFile();
+    const { manager, deps } = harness({ storeFile });
+    const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+      guestDisplayName: "Alex Rivera",
+      maxUses: 99,
+    });
+    expect(created.link.guestDisplayName).toBe("Alex Rivera");
+    expect(created.link.label).toBe("Alex Rivera");
+    expect(created.link.maxUses).toBe(1);
+
+    const lookup = manager.lookupShare(created.link.shareId);
+    expect(lookup).toMatchObject({
+      status: "active",
+      shareId: created.link.shareId,
+      hasBoundDisplayName: true,
+    });
+    expect(JSON.stringify(lookup)).not.toContain("Alex Rivera");
+
+    const secret = new URL(created.url).hash.slice(1);
+    const preview = manager.previewShare({ shareId: created.link.shareId, secret });
+    expect(preview).toMatchObject({
+      shareId: created.link.shareId,
+      guestDisplayName: "Alex Rivera",
+      role: "viewer",
+    });
+    expect(manager.previewShare({ shareId: created.link.shareId, secret: "wrong-secret" })).toMatchObject({
+      status: 401,
+    });
+
+    // Reload from disk and verify bound name still enforced
+    manager.suspendAll();
+    const restarted = new NativeShareManager(deps);
+    const reloadedLookup = restarted.lookupShare(created.link.shareId);
+    expect(reloadedLookup).toMatchObject({ status: "active", hasBoundDisplayName: true });
+    expect(restarted.previewShare({ shareId: created.link.shareId, secret })).toMatchObject({
+      guestDisplayName: "Alex Rivera",
+    });
+
+    // Redeem ignores any tampered client-supplied displayName and consumes the single use
+    const redeemed = restarted.redeem({
+      shareId: created.link.shareId,
+      secret,
+      displayName: "Mallory",
+      role: "viewer",
+    });
+    expect("auth" in redeemed).toBe(true);
+    if ("auth" in redeemed) {
+      expect(redeemed.auth.displayName).toBe("Alex Rivera");
+    }
+
+    // Second preview and second redeem both fail with 410
+    expect(restarted.previewShare({ shareId: created.link.shareId, secret })).toMatchObject({ status: 410 });
+    expect(
+      restarted.redeem({ shareId: created.link.shareId, secret, role: "viewer" }),
+    ).toMatchObject({ status: 410 });
+  });
+
+  it("forces maxUses=1 and validates guestDisplayName on project-scoped links", async () => {
+    const { manager } = harness({
+      resolveProject: () => ({
+        projectCwd: "/repo",
+        instanceId: null,
+        projectName: "Repo",
+        liveEligibleTabIds: ["tab-1"],
+      }),
+    });
+    await expect(
+      manager.createProjectShare("/repo", null, "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+        guestDisplayName: "   ",
+      }),
+    ).rejects.toThrow(/Invitee name/);
+
+    const created = await manager.createProjectShare("/repo", null, "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+      guestDisplayName: "Sam",
+      maxUses: null,
+    });
+    expect(created.link.maxUses).toBe(1);
+    expect(created.link.guestDisplayName).toBe("Sam");
+    const secret = new URL(created.url).hash.slice(1);
+    const redeemed = manager.redeem({ shareId: created.link.shareId, secret, role: "viewer" });
+    expect("auth" in redeemed && redeemed.auth.displayName).toBe("Sam");
+  });
+
+  it("rejects persisted links with a corrupted guestDisplayName instead of unbinding them", async () => {
+    const storeFile = tempStoreFile();
+    const { manager, deps } = harness({ storeFile });
+    const created = await manager.createShare("tab-1", "viewer", NATIVE_SHARE_DEFAULT_TTL_MS, {
+      guestDisplayName: "Alex",
+    });
+    manager.suspendAll();
+
+    const raw = JSON.parse(fs.readFileSync(storeFile, "utf8")) as {
+      links: Array<Record<string, unknown>>;
+    };
+    raw.links[0]!.guestDisplayName = "   ";
+    fs.writeFileSync(storeFile, JSON.stringify(raw));
+
+    const restarted = new NativeShareManager(deps);
+    expect(restarted.lookupShare(created.link.shareId)).toBeNull();
+  });
+});
