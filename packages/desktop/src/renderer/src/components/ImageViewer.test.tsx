@@ -270,13 +270,16 @@ describe("ImageViewer", () => {
     expect(markUpButton()).toBeDefined();
   });
 
-  it("pressing Mark up closes the viewer and hands the image to onMarkUp", async () => {
-    const onMarkUp = vi.fn();
-    await mount(onMarkUp);
+  it("pressing Mark up targets the tab callback captured when the viewer opened", async () => {
+    const original = vi.fn();
+    const switched = vi.fn();
+    await mount(original);
     act(() => openImageViewer(PAIR, 0));
     decode();
+    act(() => root!.render(<ImageViewerHost onMarkUp={switched} />));
     act(() => markUpButton()!.click());
-    expect(onMarkUp).toHaveBeenCalledTimes(1);
+    expect(original).toHaveBeenCalledTimes(1);
+    expect(switched).not.toHaveBeenCalled();
     expect(dialog()).toBeNull();
   });
 

@@ -1,5 +1,5 @@
 import type { ImageAttachment } from "@omp-ui/core/types";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { cn } from "../lib/cn";
 import { attachmentFromDataUri } from "../lib/sketch-image";
 import { Button, Chevron, IconClose, IconButton, Modal } from "./ui";
@@ -48,11 +48,23 @@ export function ImageViewerHost({
   /** Starts a shared canvas over the image. Only for the host of a session that can be shared. */
   onShare?: (image: ImageAttachment) => void;
 }) {
-  const [open, setOpen] = useState<ViewerOpenDetail | null>(null);
+  const latestMarkUp = useRef(onMarkUp);
+  const latestShare = useRef(onShare);
+  latestMarkUp.current = onMarkUp;
+  latestShare.current = onShare;
+
+  const [open, setOpen] = useState<{
+    detail: ViewerOpenDetail;
+    markUp?: (image: ImageAttachment) => void;
+    share?: (image: ImageAttachment) => void;
+  } | null>(null);
   useEffect(() => {
     const onOpen = (e: Event): void => {
       const d = (e as CustomEvent<ViewerOpenDetail | undefined>).detail;
-      if (d !== undefined && d.images.length > 0) setOpen(d);
+      if (d !== undefined && d.images.length > 0) {
+        // Capture callbacks when opened so a tab switch while viewing cannot route markup/share to another tab.
+        setOpen({ detail: d, markUp: latestMarkUp.current, share: latestShare.current });
+      }
     };
     window.addEventListener(VIEWER_EVENT, onOpen);
     return () => window.removeEventListener(VIEWER_EVENT, onOpen);
@@ -60,21 +72,23 @@ export function ImageViewerHost({
   if (open === null) return null;
   return (
     <ImageViewer
-      images={open.images}
-      start={open.index}
+      images={open.detail.images}
+      start={open.detail.index}
       onClose={() => setOpen(null)}
       onMarkUp={
-        onMarkUp &&
+        open.markUp &&
         ((base) => {
+          const run = open.markUp!;
           setOpen(null);
-          onMarkUp(base);
+          run(base);
         })
       }
       onShare={
-        onShare &&
+        open.share &&
         ((base) => {
+          const run = open.share!;
           setOpen(null);
-          onShare(base);
+          run(base);
         })
       }
     />

@@ -108,6 +108,12 @@ function SharedPreview({ tabId, sheet }: { tabId: string; sheet: SharedSketchSum
   const tick = useStore((s) => s.sharedSketchPreviewTick[sheet.sketchId] ?? 0);
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // Base image is immutable per shared sheet; decode at most once per sheet instead of on every stroke.
+  const baseCacheRef = useRef<{ key: string; img: HTMLImageElement | null; loaded: boolean }>({
+    key: "",
+    img: null,
+    loaded: false,
+  });
   const [visible, setVisible] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -131,23 +137,38 @@ function SharedPreview({ tabId, sheet }: { tabId: string; sheet: SharedSketchSum
     if (!visible) return;
     let cancelled = false;
     setFailed(false);
+    const cacheKey = `${tabId}:${sheet.sketchId}`;
+
+    const resolveBase = async (hasBase: boolean): Promise<HTMLImageElement | null> => {
+      if (!hasBase) return null;
+      if (baseCacheRef.current.key === cacheKey && baseCacheRef.current.loaded) {
+        return baseCacheRef.current.img;
+      }
+      const base = await backend.sharedSketchBase(tabId, sheet.sketchId);
+      if (cancelled) return null;
+      const img = base ? await loadSketchBase(base) : null;
+      if (!cancelled) baseCacheRef.current = { key: cacheKey, img, loaded: true };
+      return img;
+    };
 
     if (view !== undefined) {
-      const renderFromView = async (): Promise<void> => {
-        let img: HTMLImageElement | null = null;
-        if (view.hasBase) {
-          const base = await backend.sharedSketchBase(tabId, sheet.sketchId);
-          if (cancelled) return;
-          if (base) img = await loadSketchBase(base);
+      if (!view.hasBase || (baseCacheRef.current.key === cacheKey && baseCacheRef.current.loaded)) {
+        if (canvasRef.current) {
+          renderPreviewToCanvas(
+            canvasRef.current,
+            view.session.doc,
+            view.hasBase ? baseCacheRef.current.img : null,
+          );
         }
-        if (!cancelled && canvasRef.current) {
-          renderPreviewToCanvas(canvasRef.current, view.session.doc, img);
-        }
-      };
+        return undefined;
+      }
       enqueuePreviewDecode(async () => {
         if (cancelled) return;
         try {
-          await renderFromView();
+          const img = await resolveBase(view.hasBase);
+          if (!cancelled && canvasRef.current) {
+            renderPreviewToCanvas(canvasRef.current, view.session.doc, img);
+          }
         } catch {
           if (!cancelled) setFailed(true);
         }
@@ -162,12 +183,7 @@ function SharedPreview({ tabId, sheet }: { tabId: string; sheet: SharedSketchSum
       try {
         const snap = await backend.sharedSketchOpen(tabId, sheet.sketchId);
         if (cancelled) return;
-        let img: HTMLImageElement | null = null;
-        if (snap.hasBase) {
-          const base = await backend.sharedSketchBase(tabId, sheet.sketchId);
-          if (cancelled) return;
-          if (base) img = await loadSketchBase(base);
-        }
+        const img = await resolveBase(snap.hasBase);
         if (!cancelled && canvasRef.current) {
           renderPreviewToCanvas(canvasRef.current, snap, img);
         }

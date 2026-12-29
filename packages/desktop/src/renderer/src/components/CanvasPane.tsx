@@ -378,10 +378,11 @@ function CanvasPaneBody({
   };
 
   const handleOpenShareCopy = (): void => {
-    if (selected?.kind !== "private" || !privateSheet) return;
+    if (selected?.kind !== "private" || !privateSheet || doc === null) return;
     surfaceRef.current?.finish();
     const fresh = (useStore.getState().privateSheetsByTab[tabId] ?? []).find((s) => s.id === privateSheet.id);
     if (!fresh) return;
+    if (fresh.base !== null && picture === null) return;
     setShareConfirm({
       sheetId: fresh.id,
       doc: fresh.session.doc,
@@ -495,7 +496,7 @@ function CanvasPaneBody({
 
         <span className="min-w-0 flex-1" />
 
-        {selected?.kind === "private" && !isGuest && eligibilityKind === "ready" && (
+        {selected?.kind === "private" && !isGuest && eligibilityKind === "ready" && doc !== null && (
           <Button size="xs" variant="ghost" onClick={handleOpenShareCopy}>
             Share a copy…
           </Button>
