@@ -1,5 +1,5 @@
 import {
-  CANVAS_PANE_DEFAULT_WIDTH,
+  canvasPaneDefaultWidth,
   resolveDesktopPanelWidths,
   type DesktopPanelWidths,
   type SplitKind,
@@ -35,10 +35,12 @@ export function useSplitSlot(tabId: string | null): SplitSlot | null {
   const devicePaneWidth = useStore((s) => s.devicePaneWidth);
   const diffPaneWidth = useStore((s) => s.diffPaneWidth);
   const editorPaneWidth = useStore((s) => s.editorPaneWidth);
+  const canvasPaneWidth = useStore((s) => s.canvasPaneWidth);
+  const viewportWidth = useViewportWidth();
   if (compact || kind === null) return null;
   const width =
     kind === "canvasPane"
-      ? CANVAS_PANE_DEFAULT_WIDTH
+      ? (canvasPaneWidth ?? canvasPaneDefaultWidth(viewportWidth))
       : kind === "browserPane"
         ? browserPaneWidth
         : kind === "devicePane"

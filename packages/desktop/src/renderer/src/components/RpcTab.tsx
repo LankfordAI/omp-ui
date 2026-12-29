@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { cn } from "../lib/cn";
+import { guestHostLabel } from "../lib/guest-host";
 import { resolveSessionCard, SESSION_CARD_INSET } from "../lib/panel-layout";
 import { useCompactShell, useRemoteSurface, useViewportWidth } from "../lib/responsive";
 import { findMatches, preExchange, type RenderItem } from "../lib/transcript";
@@ -86,8 +87,17 @@ function TranscriptSkeleton({ centered = false }: { centered?: boolean }) {
 }
 
 /** The fresh-session greeting above the centered composer. A Chat has no
- *  project and no plan mode, so it greets as a conversation. */
-function HeroGreeting({ projectCwd, chat }: { projectCwd: string | undefined; chat: boolean }) {
+ *  project and no plan mode, so it greets as a conversation. A view-only guest
+ *  has no composer, so `viewerHost` swaps the invitation for a waiting line. */
+function HeroGreeting({
+  projectCwd,
+  chat,
+  viewerHost,
+}: {
+  projectCwd: string | undefined;
+  chat: boolean;
+  viewerHost: string | null;
+}) {
   const project = projectCwd?.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
   return (
     <div
@@ -96,14 +106,20 @@ function HeroGreeting({ projectCwd, chat }: { projectCwd: string | undefined; ch
     >
       <div className="reading-card flex flex-col items-center gap-2">
         <h1 className="text-balance-tight text-center font-display text-2xl text-ink">
-          {chat
-            ? "What's up?"
-            : project
-              ? `What's next in ${project}?`
-              : "What's next?"}
+          {viewerHost !== null
+            ? "Nothing here yet"
+            : chat
+              ? "What's up?"
+              : project
+                ? `What's next in ${project}?`
+                : "What's next?"}
         </h1>
         <p className="text-sm text-ink-dim">
-          {chat ? "Ask, think out loud, or send work to a project." : "Describe it — plan first, or build straight away."}
+          {viewerHost !== null
+            ? `The conversation will show up here once it starts on ${viewerHost}.`
+            : chat
+              ? "Ask, think out loud, or send work to a project."
+              : "Describe it — plan first, or build straight away."}
         </p>
       </div>
     </div>
@@ -273,6 +289,7 @@ export const RpcTab = memo(function RpcTab({
   const guestViewer = useStore((s) =>
     s.state?.guestSession ? effectiveGuestViewRole(s.state.guestSession, tabId) === "viewer" : false,
   );
+  const guestHost = useStore((s) => guestHostLabel(s.state, tabId));
   useLayoutEffect(() => {
     setTabPainting(tabId, active);
   }, [tabId, active, setTabPainting]);
@@ -670,6 +687,8 @@ export const RpcTab = memo(function RpcTab({
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
           <div ref={frameRef} className="relative flex min-w-0 flex-1">
+          {/* The card is positioned against this column, so it never reaches the Canvas (issue #1981). */}
+          <div className="relative flex min-w-0 flex-1">
           <div
             ref={columnRef}
             className="relative flex min-w-0 flex-1 flex-col"
@@ -753,7 +772,11 @@ export const RpcTab = memo(function RpcTab({
                     </div>
                   ) : centered ? (
                     hero ? (
-                      <HeroGreeting projectCwd={chat ? undefined : projectCwd} chat={chat} />
+                      <HeroGreeting
+                        projectCwd={chat ? undefined : projectCwd}
+                        chat={chat}
+                        viewerHost={guestViewer ? guestHost : null}
+                      />
                     ) : (
                       <TranscriptSkeleton centered />
                     )
@@ -857,6 +880,7 @@ export const RpcTab = memo(function RpcTab({
               onPreviewWidth={setCardPreviewWidth}
             />
           )}
+          </div>
           {canvasLayout !== "hidden" && exitCode === undefined && (
             <Suspense fallback={null}>
               <LazyCanvasPane
@@ -869,6 +893,7 @@ export const RpcTab = memo(function RpcTab({
                       : "beside"
                 }
                 splitWidth={resolved.splitFits ? resolved.splitWidth : undefined}
+                splitMax={resolved.splitFits ? resolved.splitAllowedMax : undefined}
                 composerInset="var(--transcript-bottom-inset, 0px)"
                 guestCanDraw={guestCanDraw}
                 compact={compact}

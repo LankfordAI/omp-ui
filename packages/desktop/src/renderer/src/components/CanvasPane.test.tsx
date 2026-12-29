@@ -57,6 +57,7 @@ const openBlankCanvas = (host: HTMLElement): string => {
 beforeEach(() => {
   h.useStore.setState({
     canvasByTab: {},
+    canvasPaneWidth: null,
     privateSheetsByTab: {},
     sharedSketchesByTab: {},
     sharedSketchViews: {},
@@ -102,6 +103,29 @@ describe("CanvasLauncher & CanvasPane", () => {
 
     act(() => buttonByLabel(host, "Return to Beside").click());
     expect(h.useStore.getState().canvasByTab[TAB]?.layout).toBe("beside");
+  });
+
+  it("resizes from its edge beside the transcript, and only there", () => {
+    h.useStore.setState({ canvasByTab: { [TAB]: { selected: null, layout: "beside" } } });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const pane = (placement: "beside" | "narrow" | "focus") => (
+      <CanvasPane tabId={TAB} placement={placement} splitWidth={680} splitMax={1200} />
+    );
+    mount(host, pane("beside"));
+    const handle = () => host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize canvas"]');
+    const press = (key: string) =>
+      act(() => void handle()!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })));
+
+    press("ArrowRight");
+    expect(h.useStore.getState().canvasPaneWidth).toBe(696);
+    press("End");
+    expect(h.useStore.getState().canvasPaneWidth).toBe(1200);
+
+    for (const placement of ["focus", "narrow"] as const) {
+      act(() => root!.render(pane(placement)));
+      expect(handle()).toBeNull();
+    }
   });
 
   it("shows guest empty state when no shared canvas exists", () => {

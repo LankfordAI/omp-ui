@@ -166,6 +166,25 @@ describe("SessionCard", () => {
     expect(row("todos")).not.toBeNull();
   });
 
+  it("names the host for a guest and offers no owner actions", async () => {
+    const group = state.projects[0]!;
+    useStore.setState({
+      state: {
+        ...state,
+        projects: [{ ...group, sessions: [{ ...group.sessions[0]!, projectCwd: "" }] }],
+        guestSession: {
+          guestId: "g", shareId: "s", tabId: TAB, role: "viewer", displayName: "Alex", hostLabel: "devbox",
+        },
+      },
+    });
+    await render();
+    const machine = document.querySelector('[data-card-row="machine"]')!;
+    expect([...machine.querySelectorAll("span.truncate")].map((el) => el.textContent)).toEqual(["devbox", "Checkout"]);
+    expect(card()!.textContent).not.toContain("This computer");
+    act(() => button("Session card options")!.click());
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent)).toEqual(["Hide session card"]);
+  });
+
   it("tells the hidden card's button what is waiting", async () => {
     const group = state.projects[0]!;
     const session = {

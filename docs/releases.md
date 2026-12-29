@@ -4,6 +4,11 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- The session card no longer covers the Canvas controls when the Canvas is beside the transcript (#1981).
+- Drag the Canvas's left edge to resize it, from 360px to 1600px. Double-click the edge to reset it. Wide windows now start with a wider Canvas (#1982).
+- View-only guests who open a session with no messages now see that nothing has started yet, and on which host (#1983).
+- A guest's session card now shows the host's name instead of "This computer" (#1984).
+- A guest's session card menu no longer offers **New session here** or **Project settings…** (#1985).
 - The composer now clears sent text and attachments when the first prompt starts a worktree session (#1947).
 - Unified **Canvas** beside the session with one-click **Focus**: launch private (**Only you · This window**) or **Shared with session** canvases directly from the session header, mark up composer or conversation images, draw together in real time with verifiable host save status and PNG export, share a one-way copy from private to shared, jump to live collaborator activity, and hand a snapshot to the agent draft without auto-sending (#1946, #1955, #1975).
 - Native **Multiplayer** release polish: pausing Native Multiplayer disconnects guests without deleting saved shared work (permanent deletion moves to **Delete shared work…** while paused), shared audience and invite disclosures match on both host and guest join pages, and compact mobile navigation keeps guest controls accessible.

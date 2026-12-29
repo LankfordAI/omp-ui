@@ -15,7 +15,7 @@ export const EDITOR_PANE_MIN_WIDTH = 360;
 export const EDITOR_PANE_MAX_WIDTH = 1600;
 export const CANVAS_PANE_DEFAULT_WIDTH = 680;
 export const CANVAS_PANE_MIN_WIDTH = 360;
-export const CANVAS_PANE_MAX_WIDTH = 960;
+export const CANVAS_PANE_MAX_WIDTH = 1600;
 export const SESSION_CARD_DEFAULT_WIDTH = 304;
 export const SESSION_CARD_MIN_WIDTH = 304;
 export const SESSION_CARD_MAX_WIDTH = 480;
@@ -102,6 +102,23 @@ export function clampPanelWidth(panel: DesktopPanel, value: number): number {
   const bounds = PANEL_BOUNDS[panel];
   const finite = Number.isFinite(value) ? value : bounds.defaultWidth;
   return Math.min(bounds.max, Math.max(bounds.min, finite));
+}
+
+/**
+ * The Canvas width until the user picks one. Wide windows give it more, but
+ * never the room the default sidebar, transcript, and docked card need.
+ */
+export function canvasPaneDefaultWidth(viewportWidth: number): number {
+  const room =
+    viewportWidth -
+    SIDEBAR_DEFAULT_WIDTH -
+    DESKTOP_CONTENT_MIN_WIDTH -
+    SESSION_CARD_DEFAULT_WIDTH -
+    2 * SESSION_CARD_INSET;
+  return Math.max(
+    CANVAS_PANE_DEFAULT_WIDTH,
+    Math.min(CANVAS_PANE_MAX_WIDTH, Math.floor(viewportWidth * 0.4), room),
+  );
 }
 
 export interface DesktopPanelWidthsInput {

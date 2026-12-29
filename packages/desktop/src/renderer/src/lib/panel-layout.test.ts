@@ -11,6 +11,7 @@ import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  canvasPaneDefaultWidth,
   clampPanelWidth,
   resolveDesktopPanelWidths,
   resolveDockedSidebarWidth,
@@ -102,6 +103,23 @@ describe("desktop panel layout", () => {
       splitFits: true,
     });
     expect(resolveDesktopPanelWidths({ ...defaults, viewportWidth: 840, split }).splitFits).toBe(false);
+  });
+});
+
+describe("canvas default width", () => {
+  it("grows with the window between its floor and ceiling", () => {
+    expect([1200, 1920, 2557, 5000].map(canvasPaneDefaultWidth)).toEqual([680, 720, 1022, 1600]);
+  });
+
+  it("leaves the session card room to dock at 1920", () => {
+    const viewportWidth = 1920;
+    const resolved = resolveDesktopPanelWidths({
+      ...defaults,
+      viewportWidth,
+      split: { kind: "canvasPane", width: canvasPaneDefaultWidth(viewportWidth) },
+    });
+    expect(resolved).toMatchObject({ sidebarWidth: SIDEBAR_DEFAULT_WIDTH, splitWidth: 720 });
+    expect(resolveSessionCard(viewportWidth - resolved.sidebarWidth - resolved.splitWidth, 304, true).room).toBe(true);
   });
 });
 

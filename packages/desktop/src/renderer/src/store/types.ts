@@ -1726,6 +1726,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   diffPaneWidth: number;
   /** Split editor pane width preference (issue #1437). */
   editorPaneWidth: number;
+  /** Split Canvas width preference; null until the user picks one (issue #1982). */
+  canvasPaneWidth: number | null;
   /** Diff viewer layout preference (issue #933); persisted beside the widths. */
   diffViewLayout: "unified" | "split";
   /** Diff viewer line-wrap preference (#1430). */
@@ -1775,6 +1777,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   setDevicePaneWidth(width: number): void;
   setDiffPaneWidth(width: number): void;
   setEditorPaneWidth(width: number): void;
+  setCanvasPaneWidth(width: number): void;
   setDiffViewLayout(layout: "unified" | "split"): void;
   setDiffViewWrap(wrap: boolean): void;
   setEditorViewWrap(wrap: boolean): void;
