@@ -131,7 +131,8 @@ export function sharePage(
   },
   nonce: string,
 ): string {
-  const scope: "tab" | "project" = info.scopeKind === "project" ? "project" : "tab";
+  const scope: "tab" | "project" =
+    info.scopeKind === "project" || info.scopeKind === "member" ? "project" : "tab";
   const title = escapeHtml(info.sessionTitle || (scope === "project" ? "Shared project" : "Shared session"));
   const host = escapeHtml(info.hostLabel);
   const badge = info.role === "participant" ? "Collaborate" : "View-only";
