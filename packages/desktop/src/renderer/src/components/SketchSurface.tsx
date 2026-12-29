@@ -29,7 +29,14 @@ import {
 import { cn } from "../lib/cn";
 import { formatHotkey, matchesHotkey } from "../lib/hotkeys";
 import { randomId } from "../lib/random-id";
-import { paintSketch, paintSketchItems, placeSketchText, SKETCH_HEX, sketchFont } from "../lib/sketch-paint";
+import {
+  paintSketch,
+  paintSketchItems,
+  placeSketchText,
+  SKETCH_PAPER_BACKGROUND,
+  sketchFont,
+  sketchPalette,
+} from "../lib/sketch-paint";
 import {
   extendGesture,
   gestureBody,
@@ -264,7 +271,7 @@ export function SketchSurface({
     const marks = [...others.map((other) => other.mark), unfinished()].filter((mark) => mark !== null);
     if (marks.length === 0) return;
     ctx.setTransform(canvas.width / size.width, 0, 0, canvas.height / size.height, 0, 0);
-    paintSketchItems(ctx, size, marks, !blank);
+    paintSketchItems(ctx, size, marks, blank);
   };
   // A frame asked for before a render must paint what that render brought.
   const paintLatest = useRef(paintMarks);
@@ -288,7 +295,7 @@ export function SketchSurface({
     const ctx = sheetCanvas.current!.getContext("2d");
     if (ctx !== null) {
       ctx.setTransform(pixelWidth / shown.width, 0, 0, pixelHeight / shown.height, 0, 0);
-      paintSketch(ctx, shown, image);
+      paintSketch(ctx, shown, image, "screen");
     }
     paintMarks();
   }, [shown, image, pixelWidth, pixelHeight, fontLoads]);
@@ -473,6 +480,7 @@ export function SketchSurface({
     onLive?.(sketchPointAt(event, event.currentTarget.getBoundingClientRect(), size), null);
   };
 
+  const palette = sketchPalette(blank);
   const textContext = openText === null ? null : sheetCanvas.current?.getContext("2d");
 
   return (
@@ -503,7 +511,7 @@ export function SketchSurface({
             {SKETCH_COLORS.filter((name) => !blank || name !== "white").map((name) => (
               <IconButton
                 key={name}
-                label={COLOR_LABEL[name]}
+                label={blank && name === "ink" ? "Soft white" : COLOR_LABEL[name]}
                 pressed={color === name}
                 disabled={disabled}
                 onClick={() => setColor(name)}
@@ -512,7 +520,7 @@ export function SketchSurface({
                 <span
                   aria-hidden
                   className="size-3.5 rounded-full border border-line-strong"
-                  style={{ backgroundColor: SKETCH_HEX[name] }}
+                  style={{ backgroundColor: palette[name] }}
                 />
               </IconButton>
             ))}
@@ -561,7 +569,10 @@ export function SketchSurface({
             {doc === null ? (
               placeholder
             ) : (
-              <div className="relative ring-1 ring-line-strong" style={{ width: viewWidth, height: viewHeight }}>
+              <div
+                className="relative ring-1 ring-line-strong"
+                style={{ width: viewWidth, height: viewHeight, background: blank ? SKETCH_PAPER_BACKGROUND : undefined }}
+              >
                 <canvas ref={sheetCanvas} aria-hidden className="absolute inset-0 size-full" />
                 <canvas
                   ref={markCanvas}
@@ -613,10 +624,10 @@ export function SketchSurface({
                       lineHeight: SKETCH_LINE_HEIGHT,
                       // The app's font features do not apply to canvas text.
                       fontFeatureSettings: "normal",
-                      color: SKETCH_HEX[openText.color],
+                      color: palette[openText.color],
                       textShadow: blank
                         ? undefined
-                        : `0 0 3px ${SKETCH_HEX[openText.color === "white" ? "ink" : "white"]}`,
+                        : `0 0 3px ${palette[openText.color === "white" ? "ink" : "white"]}`,
                     }}
                   />
                 )}
