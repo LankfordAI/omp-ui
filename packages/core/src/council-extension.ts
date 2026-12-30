@@ -10,6 +10,7 @@ import {
   COUNCIL_PLAN_PATH_PATTERN,
   COUNCIL_PLAN_PLAYBOOK,
   COUNCIL_PR_USAGE,
+  COUNCIL_RESERVED_REASON,
   COUNCIL_REVIEW_PLAYBOOK,
   COUNCIL_TOOL,
   COUNCIL_USAGE,
@@ -58,7 +59,7 @@ const PACKAGE_JSON = `${JSON.stringify({ name: PACKAGE_NAME, private: true, omp:
 const AGENT_SOURCE = [
   "---",
   `name: ${COUNCIL_AGENT}`,
-  "description: One omp-ui council member. Answers its assignment independently and read-only.",
+  "description: Reserved for exact batches supplied by an omp-ui Council launch. Never select directly. Use scout for investigation, reviewer for review, or the default task agent for implementation.",
   "tools: read, grep, find, bash",
   "---",
   "",
@@ -76,6 +77,7 @@ const TOOL = ${JSON.stringify(COUNCIL_TOOL)};
 const USAGE = ${JSON.stringify(COUNCIL_USAGE)};
 const PR_USAGE = ${JSON.stringify(COUNCIL_PR_USAGE)};
 const AGENT = ${JSON.stringify(COUNCIL_AGENT)};
+const RESERVED_REASON = ${JSON.stringify(COUNCIL_RESERVED_REASON)};
 const LAUNCH_TYPE = ${JSON.stringify(COUNCIL_LAUNCH_TYPE)};
 const LAUNCH_META_VERSION = ${JSON.stringify(COUNCIL_LAUNCH_META_VERSION)};
 const REVIEW_BRIEF = ${JSON.stringify(COUNCIL_REVIEW_PLAYBOOK)};
@@ -110,11 +112,65 @@ interface ZodFn {
   nullable: () => ZodFn;
 }
 
+type MemberTask = {
+  name: string;
+  agent: string;
+  model: string;
+  solutionSpace: string;
+  task: string;
+};
+type Batch = { context: string; tasks: MemberTask[] };
+type Launch = {
+  voting: Batch;
+  trial: Batch | null;
+  phase: "voting" | "awaitingResult" | "trial";
+  expiresAt: number;
+};
+type Dispatch = {
+  launchId: string;
+  pending: Set<number>;
+  resultSeen: boolean;
+  expiresAt: number;
+};
+type Veto = { block: true; reason: string };
+
+interface HookContext {
+  agent?: { kind?: string };
+}
+
+interface ToolCallFinalEvent {
+  toolName: string;
+  toolCallId: string;
+  parentToolCallId?: string;
+  input: unknown;
+  masked?: boolean;
+}
+
+interface ToolResultEvent {
+  toolName: string;
+  toolCallId: string;
+  isError?: boolean;
+}
+
+interface BeforeSubagentSpawnEvent {
+  agent?: string;
+  invocationKind?: string;
+  parentToolCallId?: string;
+  itemIndex?: number;
+}
+
 interface ExtensionApi {
   cwd?: string;
+  supportsFinalToolCall?: true;
   pi?: { AgentSession?: { prototype?: unknown } };
   zod?: Record<string, (...args: unknown[]) => ZodFn>;
   sendMessage?: (message: Record<string, unknown>, options?: Record<string, unknown>) => Promise<unknown>;
+  on?: {
+    (event: "tool_call_final", handler: (event: ToolCallFinalEvent, ctx: HookContext | undefined) => Veto | undefined): void;
+    (event: "tool_result", handler: (event: ToolResultEvent, ctx: HookContext | undefined) => void): void;
+    (event: "before_subagent_spawn", handler: (event: BeforeSubagentSpawnEvent, ctx: HookContext | undefined) => Veto | undefined): void;
+    (event: "session_switch" | "session_branch" | "session_tree" | "session_shutdown", handler: () => void): void;
+  };
   registerCommand: (
     name: string,
     options: { description?: string; handler: (args: string, ctx: Record<string, unknown>) => Promise<void> },
@@ -138,6 +194,258 @@ interface ExtensionApi {
 export default function (pi: ExtensionApi): void {
 let reviewRound = 0;
 let launchSeq = 0;
+const PHASE_TTL_MS = 15 * 60 * 1000;
+const LAUNCH_LINE_PREFIX = "Council launch: ";
+const SPAWN_TOOL_NAMES = new Set(["task", "agent", "agents"]);
+const EXTRA_BATCH_KEYS = new Set(["context", "tasks", "i", "wake"]);
+const EXTRA_TASK_KEYS = new Set(["agent", "name", "model", "task", "solutionSpace", "wake"]);
+const pendingLaunches = new Map<string, Launch>();
+const admittedDispatches = new Map<string, Dispatch>();
+const votingCallToLaunch = new Map<string, string>();
+let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+
+function isMainContext(ctx: HookContext | Record<string, unknown> | undefined): boolean {
+  const agent = asRecord(ctx)?.agent;
+  return asRecord(agent)?.kind === "main";
+}
+
+function isReservedAgentName(value: unknown): boolean {
+  return typeof value === "string" && value.trim().toLowerCase() === AGENT.toLowerCase();
+}
+
+function hasReservedAgent(input: Record<string, unknown>): boolean {
+  if (isReservedAgentName(input.agent)) return true;
+  const tasks = input.tasks;
+  if (!Array.isArray(tasks)) return false;
+  for (let i = 0; i < tasks.length; i++) {
+    const item = asRecord(tasks[i]);
+    if (item !== null && isReservedAgentName(item.agent)) return true;
+  }
+  return false;
+}
+
+function extractLaunchId(context: string): string | null {
+  const idx = context.lastIndexOf("\\n");
+  const lastLine = idx < 0 ? context : context.slice(idx + 1);
+  if (!lastLine.startsWith(LAUNCH_LINE_PREFIX)) return null;
+  const id = lastLine.slice(LAUNCH_LINE_PREFIX.length);
+  return id === "" ? null : id;
+}
+
+function hasUnexpectedExtras(rec: Record<string, unknown>, allowed: Set<string>): boolean {
+  for (const key of Object.keys(rec)) {
+    if (!allowed.has(key) && rec[key] !== undefined && rec[key] !== null) return true;
+  }
+  return false;
+}
+
+function matchesBatch(input: Record<string, unknown>, expected: Batch): boolean {
+  if (hasUnexpectedExtras(input, EXTRA_BATCH_KEYS)) return false;
+  if (input.context !== expected.context) return false;
+  const tasks = input.tasks;
+  if (!Array.isArray(tasks) || tasks.length !== expected.tasks.length) return false;
+  for (let i = 0; i < expected.tasks.length; i++) {
+    const actual = asRecord(tasks[i]);
+    if (actual === null) return false;
+    if (hasUnexpectedExtras(actual, EXTRA_TASK_KEYS)) return false;
+    const exp = expected.tasks[i]!;
+    if (
+      actual.agent !== exp.agent ||
+      actual.name !== exp.name ||
+      actual.model !== exp.model ||
+      actual.task !== exp.task ||
+      actual.solutionSpace !== exp.solutionSpace
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function clearTimer(): void {
+  if (expiryTimer !== null) {
+    clearTimeout(expiryTimer);
+    expiryTimer = null;
+  }
+}
+
+function scheduleExpiry(): void {
+  clearTimer();
+  let earliest = Infinity;
+  for (const launch of pendingLaunches.values()) {
+    if (launch.expiresAt < earliest) earliest = launch.expiresAt;
+  }
+  for (const dispatch of admittedDispatches.values()) {
+    if (dispatch.expiresAt < earliest) earliest = dispatch.expiresAt;
+  }
+  if (!Number.isFinite(earliest)) return;
+  const delay = Math.max(0, earliest - Date.now());
+  expiryTimer = setTimeout(() => {
+    expiryTimer = null;
+    pruneExpired(Date.now());
+    scheduleExpiry();
+  }, delay);
+  if (typeof expiryTimer.unref === "function") expiryTimer.unref();
+}
+
+function pruneExpired(now: number): void {
+  for (const [id, launch] of pendingLaunches.entries()) {
+    if (launch.expiresAt <= now) {
+      pendingLaunches.delete(id);
+    }
+  }
+  for (const [callId, dispatch] of admittedDispatches.entries()) {
+    if (dispatch.expiresAt <= now) {
+      admittedDispatches.delete(callId);
+      votingCallToLaunch.delete(callId);
+    }
+  }
+}
+
+function revokeLaunch(launchId: string): void {
+  pendingLaunches.delete(launchId);
+  for (const [callId, dispatch] of admittedDispatches.entries()) {
+    if (dispatch.launchId === launchId) {
+      admittedDispatches.delete(callId);
+      votingCallToLaunch.delete(callId);
+    }
+  }
+  for (const [callId, id] of votingCallToLaunch.entries()) {
+    if (id === launchId) votingCallToLaunch.delete(callId);
+  }
+  scheduleExpiry();
+}
+
+function clearAuthState(): void {
+  pendingLaunches.clear();
+  admittedDispatches.clear();
+  votingCallToLaunch.clear();
+  clearTimer();
+}
+
+if (typeof pi.on === "function") {
+  pi.on("tool_call_final", (event, ctx): Veto | undefined => {
+    if (!SPAWN_TOOL_NAMES.has(event.toolName)) return undefined;
+    const input = asRecord(event.input);
+    if (input === null || !hasReservedAgent(input)) return undefined;
+    const veto: Veto = { block: true, reason: RESERVED_REASON };
+    if (
+      event.toolName !== "task" ||
+      event.masked === true ||
+      !isMainContext(ctx) ||
+      typeof event.toolCallId !== "string" ||
+      event.toolCallId === "" ||
+      (event.parentToolCallId !== undefined && event.parentToolCallId !== "") ||
+      input.agent !== undefined
+    ) {
+      return veto;
+    }
+    const now = Date.now();
+    pruneExpired(now);
+    if (admittedDispatches.has(event.toolCallId)) {
+      scheduleExpiry();
+      return veto;
+    }
+    if (typeof input.context !== "string") {
+      scheduleExpiry();
+      return veto;
+    }
+    const launchId = extractLaunchId(input.context);
+    if (launchId === null) {
+      scheduleExpiry();
+      return veto;
+    }
+    const launch = pendingLaunches.get(launchId);
+    if (launch === undefined || (launch.phase !== "voting" && launch.phase !== "trial")) {
+      scheduleExpiry();
+      return veto;
+    }
+    const expected = launch.phase === "voting" ? launch.voting : launch.trial;
+    if (expected === null || !matchesBatch(input, expected)) {
+      scheduleExpiry();
+      return veto;
+    }
+    const pending = new Set<number>();
+    for (let i = 0; i < expected.tasks.length; i++) pending.add(i);
+    admittedDispatches.set(event.toolCallId, {
+      launchId,
+      pending,
+      resultSeen: false,
+      expiresAt: now + PHASE_TTL_MS,
+    });
+    if (launch.phase === "voting" && launch.trial !== null) {
+      launch.phase = "awaitingResult";
+      launch.expiresAt = now + PHASE_TTL_MS;
+      votingCallToLaunch.set(event.toolCallId, launchId);
+    } else {
+      pendingLaunches.delete(launchId);
+    }
+    scheduleExpiry();
+    return undefined;
+  });
+
+  pi.on("tool_result", (event): void => {
+    if (event.toolName !== "task") return;
+    const now = Date.now();
+    pruneExpired(now);
+    const dispatch = admittedDispatches.get(event.toolCallId);
+    if (dispatch === undefined || dispatch.resultSeen) {
+      scheduleExpiry();
+      return;
+    }
+    dispatch.resultSeen = true;
+    const launchId = votingCallToLaunch.get(event.toolCallId);
+    if (event.isError === true) {
+      dispatch.pending.clear();
+      if (launchId !== undefined) {
+        votingCallToLaunch.delete(event.toolCallId);
+        pendingLaunches.delete(launchId);
+      }
+    } else if (launchId !== undefined) {
+      votingCallToLaunch.delete(event.toolCallId);
+      const launch = pendingLaunches.get(launchId);
+      if (launch !== undefined && launch.phase === "awaitingResult") {
+        launch.phase = "trial";
+        launch.expiresAt = now + PHASE_TTL_MS;
+      }
+    }
+    if (dispatch.pending.size === 0) {
+      admittedDispatches.delete(event.toolCallId);
+    }
+    scheduleExpiry();
+  });
+
+  pi.on("before_subagent_spawn", (event, ctx): Veto | undefined => {
+    if (!isReservedAgentName(event.agent)) return undefined;
+    const veto: Veto = { block: true, reason: RESERVED_REASON };
+    if (
+      !isMainContext(ctx) ||
+      event.invocationKind !== "task" ||
+      typeof event.parentToolCallId !== "string" ||
+      event.parentToolCallId === "" ||
+      typeof event.itemIndex !== "number"
+    ) {
+      return veto;
+    }
+    const now = Date.now();
+    pruneExpired(now);
+    const dispatch = admittedDispatches.get(event.parentToolCallId);
+    if (dispatch === undefined || !dispatch.pending.delete(event.itemIndex)) {
+      scheduleExpiry();
+      return veto;
+    }
+    if (dispatch.pending.size === 0 && dispatch.resultSeen) {
+      admittedDispatches.delete(event.parentToolCallId);
+    }
+    scheduleExpiry();
+    return undefined;
+  });
+
+  pi.on("session_switch", clearAuthState);
+  pi.on("session_branch", clearAuthState);
+  pi.on("session_tree", clearAuthState);
+  pi.on("session_shutdown", clearAuthState);
+}
 
 ${generatedAsRecordSource()}
 ${generatedToolCommandEraSource()}
@@ -366,7 +674,13 @@ function toolResult(text: string, isError: boolean): TextResult {
 
 const fail = (text: string): Outcome => ({ result: toolResult(text, true), level: "error" });
 
-async function runCouncil(intent: Intent, cwd: string, signal: AbortSignal | undefined): Promise<Outcome> {
+async function runCouncil(
+  intent: Intent,
+  cwd: string,
+  signal: AbortSignal | undefined,
+  ctx?: Record<string, unknown>,
+): Promise<Outcome> {
+  if (!isMainContext(ctx)) return fail(RESERVED_REASON);
   if (COUNCIL_STATE.status === "unavailable") {
     return fail("Council initialization failed at " + COUNCIL_STATE.failure.stage + ": " + COUNCIL_STATE.failure.message +
       ". No council was launched. Restarting the session can retry initialization, but may not fix the cause.");
@@ -395,7 +709,24 @@ async function runCouncil(intent: Intent, cwd: string, signal: AbortSignal | und
     }
     if (signal?.aborted === true) return fail(CANCELLED);
     if (typeof pi.sendMessage !== "function") return fail("This omp cannot start the council turn.");
-    const memberTask = (m: SnapshotEntry) => ({
+    if (pi.supportsFinalToolCall !== true) {
+      return fail("This omp host does not support tool_call_final; Council launches are disabled to keep omp-ui-council reserved. Update omp and relaunch the session.");
+    }
+    const launchKey = JSON.stringify(intent);
+    const launchNow = Date.now();
+    const lastLaunch = recentLaunches.get(launchKey);
+    if (lastLaunch !== undefined && launchNow - lastLaunch < RELAUNCH_WINDOW_MS) {
+      return {
+        result: toolResult(
+          "A council launch for this same request is already queued (" +
+            Math.max(1, Math.round((launchNow - lastLaunch) / 1000)) +
+            "s ago). It fires on your next turn; do not call the council tool again " +
+            "for this request and do not launch members yourself.", false),
+        level: "info",
+      };
+    }
+    const launchId = "council-" + launchNow.toString(36) + "-" + (++launchSeq);
+    const memberTask = (m: SnapshotEntry): MemberTask => ({
       name: "council-" + m.name,
       agent: AGENT,
       model: m.model,
@@ -408,7 +739,7 @@ async function runCouncil(intent: Intent, cwd: string, signal: AbortSignal | und
         .filter((s) => s !== "")
         .join("\\n\\n"),
     });
-    const context = review
+    const baseContext = review
       ? "omp-ui council review (/" + COMMAND + " review). " +
         (council.instructions ?? "Report defects in the diff only; every finding must cite a file and line from the diff.")
       : plan
@@ -416,37 +747,28 @@ async function runCouncil(intent: Intent, cwd: string, signal: AbortSignal | und
           (council.instructions ?? "Report defects in the plan only; every finding must name the plan section it concerns.")
         : "omp-ui council (/" + COMMAND + "). " +
           (council.instructions ?? "Answer the request independently; your answer is compared with other models' answers.");
-    const tasks = council.members.map(memberTask);
-    const batch = { context, tasks };
-    const launchKey = JSON.stringify(intent);
-    const lastLaunch = recentLaunches.get(launchKey);
-    if (lastLaunch !== undefined && Date.now() - lastLaunch < RELAUNCH_WINDOW_MS) {
-      return {
-        result: toolResult(
-          "A council launch for this same request is already queued (" +
-            Math.max(1, Math.round((Date.now() - lastLaunch) / 1000)) +
-            "s ago). It fires on your next turn; do not call the council tool again " +
-            "for this request and do not launch members yourself.", false),
-        level: "info",
-      };
-    }
-    recentLaunches.set(launchKey, Date.now());
+    const context = baseContext + "\\n" + LAUNCH_LINE_PREFIX + launchId;
+    const votingTasks = council.members.map(memberTask);
+    const votingBatch: Batch = { context, tasks: votingTasks };
     const trial = council.trial;
+    const trialBatch: Batch | null = trial === null ? null : { context, tasks: [memberTask(trial)] };
+    recentLaunches.set(launchKey, launchNow);
     const names = council.members.map((m) => m.name + " (" + m.model + ")").join(", ");
     const slug = label.slice("local://".length).replace(/-plan\\.(?:md|html)$/i, "");
     const opener = plan
       ? "The user sent the plan at \`" + label + "\` to the council"
       : "The user ran /" + COMMAND + " " + label;
     const lines: string[] = [];
-    if (trial === null) {
+    if (trialBatch === null || trial === null) {
       lines.push(
-        opener + "; the council has " + tasks.length + " members: " + names + ". " +
+        opener + "; the council has " + votingTasks.length + " members: " + names + ". " +
           GUARD_LAUNCH +
-          "Call the \`task\` tool exactly once with these batch arguments, unchanged, then " +
+          "Call the \`task\` tool exactly once with these batch arguments, copying every field verbatim " +
+          "(you may add only the normal intent label \`i\`), then " +
           (plan
             ? "call the \`wait\` tool until every member has answered. Do not end your turn while a member is still running."
             : "stop and wait: the members' answers arrive on their own turn later."),
-        inertBlock(JSON.stringify(batch)),
+        inertBlock(JSON.stringify(votingBatch)),
         "If the task call fails, report omp's error verbatim and stop. Never retry without a member or with a different model.",
         "When the answers arrive:",
         "- Summarize the useful findings, where members agree, where they disagree, and the recommended next steps, naming each member.",
@@ -454,16 +776,18 @@ async function runCouncil(intent: Intent, cwd: string, signal: AbortSignal | und
     } else {
       const trialName = trial.name + " (" + trial.model + ")";
       lines.push(
-        opener + "; the council has " + tasks.length + " members: " + names + ". " +
+        opener + "; the council has " + votingTasks.length + " members: " + names + ". " +
           "A trial member, " + trialName + ", answers the same assignment for comparison only. " +
           "It is not a council member and has no say in the outcome. " +
           GUARD_LAUNCH +
-          "Call the \`task\` tool once with the council batch arguments, unchanged:",
-        inertBlock(JSON.stringify(batch)),
+          "Call the \`task\` tool once with the council batch arguments, copying every field verbatim " +
+          "(you may add only the normal intent label \`i\`):",
+        inertBlock(JSON.stringify(votingBatch)),
         "If that call fails, report omp's error verbatim and stop without launching the trial member. " +
           "Never retry without a member or with a different model.",
-        "After that call succeeds, call the \`task\` tool once more with the trial batch arguments, unchanged:",
-        inertBlock(JSON.stringify({ context, tasks: [memberTask(trial)] })),
+        "Wait for that first \`task\` call's successful result before sending the trial call in a subsequent assistant response " +
+          "(do not wait for member answers before dispatching the trial). Copy every field verbatim (you may add only the normal intent label \`i\`):",
+        inertBlock(JSON.stringify(trialBatch)),
         "If the trial call fails, say so in one line with omp's error and carry on with the council. " +
           "Never retry it and never use a different model.",
         plan ? "Then call the \`wait\` tool until every council member has answered." : "Then stop and wait: the answers arrive on their own turns later.",
@@ -515,7 +839,6 @@ async function runCouncil(intent: Intent, cwd: string, signal: AbortSignal | und
       lines.push("- Do not edit files or post anywhere because of this message.");
     }
     const round = review ? ++reviewRound : null;
-    const launchId = "council-" + Date.now().toString(36) + "-" + (++launchSeq);
     const metaTarget =
       intent.mode === "ask"
         ? intent.request.replace(/\\s+/g, " ").trim().slice(0, 140)
@@ -529,17 +852,32 @@ async function runCouncil(intent: Intent, cwd: string, signal: AbortSignal | und
       members: council.members.map((m) => ({ name: m.name, model: m.model })),
       trial: trial === null ? null : { name: trial.name, model: trial.model },
     };
+    pendingLaunches.set(launchId, {
+      voting: votingBatch,
+      trial: trialBatch,
+      phase: "voting",
+      expiresAt: launchNow + PHASE_TTL_MS,
+    });
+    scheduleExpiry();
     try {
       await pi.sendMessage(
         { customType: LAUNCH_TYPE, content: lines.join("\\n"), display: false, details },
         { deliverAs: "nextTurn", triggerTurn: true },
       );
     } catch (error) {
+      revokeLaunch(launchId);
+      if (recentLaunches.get(launchKey) === launchNow) recentLaunches.delete(launchKey);
       if (review) reviewRound -= 1;
       return fail("The launch send failed: " + String(error));
     }
+    if (signal !== undefined && (signal as AbortSignal).aborted) {
+      revokeLaunch(launchId);
+      if (recentLaunches.get(launchKey) === launchNow) recentLaunches.delete(launchKey);
+      if (review) reviewRound -= 1;
+      return fail(CANCELLED);
+    }
     const text =
-      "Asked " + tasks.length + " council member(s)" + (trial === null ? "" : " and trial member " + trial.name) +
+      "Asked " + votingTasks.length + " council member(s)" + (trial === null ? "" : " and trial member " + trial.name) +
       " on " + label + ". Do not launch the members yourself. The launch instructions " +
       "arrive as a message on your next turn; follow that message exactly once, then " +
       "wait for the answers to arrive as background results.";
@@ -558,7 +896,7 @@ pi.registerCommand(COMMAND, {
   handler: async (args: string, ctx: Record<string, unknown>) => {
     const cwd = typeof ctx.cwd === "string" ? ctx.cwd : pi.cwd ?? process.cwd();
     const parsed = parseArgs(args);
-    const outcome = "usage" in parsed ? fail(parsed.usage) : await runCouncil(parsed, cwd, undefined);
+    const outcome = "usage" in parsed ? fail(parsed.usage) : await runCouncil(parsed, cwd, undefined, ctx);
     const ui = asRecord(ctx.ui);
     const notify = ui?.notify;
     const text = outcome.result.content[0]!.text;
@@ -618,12 +956,12 @@ if (typeof pi.registerTool === "function" && typeof zod?.object === "function") 
         if (!PLAN_PATH_RE.test(planFilePath)) {
           return toolResult("plan must be a local://<slug>-plan.md or local://<slug>-plan.html path", true);
         }
-        return (await runCouncil({ mode: "plan", planFilePath }, cwd, signal)).result;
+        return (await runCouncil({ mode: "plan", planFilePath }, cwd, signal, toolCtx ?? undefined)).result;
       }
       if (!review) {
         if (request === "") return toolResult("request is required unless review is true", true);
         if (p.target !== undefined && p.target !== null) return toolResult("target applies only with review: true", true);
-        return (await runCouncil({ mode: "ask", request }, cwd, signal)).result;
+        return (await runCouncil({ mode: "ask", request }, cwd, signal, toolCtx ?? undefined)).result;
       }
       const t = asRecord(p.target);
       const kind = t === null || t.kind === undefined || t.kind === null ? "local" : String(t.kind);
@@ -642,7 +980,7 @@ if (typeof pi.registerTool === "function" && typeof zod?.object === "function") 
         target = { kind: "pr", number: value! };
       }
       const intent: Intent = request === "" ? { mode: "review", target } : { mode: "review", target, focus: request };
-      return (await runCouncil(intent, cwd, signal)).result;
+      return (await runCouncil(intent, cwd, signal, toolCtx ?? undefined)).result;
     },
   });
 }

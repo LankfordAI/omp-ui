@@ -1267,7 +1267,12 @@ item per member — name `council-<member>`, agent `omp-ui-council`, the
 member's model, and the mode's playbook followed by the member's instructions
 and the diff target or request — and hands it to the session model through
 `pi.sendMessage` with `deliverAs: "nextTurn", triggerTurn: true`,
-inert-fenced. The tool result forbids the model from launching members itself;
+inert-fenced. The bridge authorizes only the exact member batch (and its
+optional separate trial batch, after the voting call succeeds) at both
+`tool_call_final` and `before_subagent_spawn`; direct use of `omp-ui-council`
+outside a Council launch is refused with guidance to use `scout`, `reviewer`,
+or the default `task` agent. Existing sessions pick up the updated bridge on
+relaunch. The tool result forbids the model from launching members itself;
 the launch message opens with an already-running guard so a wave already
 underway is awaited rather than re-launched; and the bridge suppresses a
 same-intent second launch for 60 s, collapsing duplicate device calls into one
