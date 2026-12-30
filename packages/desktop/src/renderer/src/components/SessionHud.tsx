@@ -1,5 +1,4 @@
 import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/native-share-eligibility";
-import { CanvasLauncher } from "./CanvasLauncher";
 import { isUsableShareLink, type NativeSharePresenceEntry } from "@omp-ui/core/native-share";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -2356,29 +2355,6 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         </span>
       </Button>
     ) : null;
-  // Saved sheets stay open to the host while Remote access is off.
-  const canHoldSketches = useStore((s) => {
-    const { kind } = nativeShareEligibility(s, tabId);
-    return kind === "ready" || kind === "remote-off";
-  });
-  const refreshSharedSketches = useStore((s) => s.refreshSharedSketches);
-  const canvasBlocked = useStore((s) => {
-    const rpc = s.rpc[tabId];
-    if (s.exited[tabId]) return true;
-    if (!rpc) return false;
-    if (rpc.selectedSubagent != null) return true;
-    if (rpc.planReview != null && rpc.planDeferred !== true) return true;
-    if (rpc.approvalPrompt != null) return true;
-    if ((rpc.extensionQueue?.length ?? 0) > 0) return true;
-    return false;
-  });
-  useEffect(() => {
-    if (!isGuestSession && canHoldSketches) void refreshSharedSketches(tabId);
-  }, [isGuestSession, canHoldSketches, tabId, refreshSharedSketches]);
-  const canvasLauncher = !isGuestSession ? (
-    <CanvasLauncher tabId={tabId} compact={compact} blocked={canvasBlocked} />
-  ) : null;
-
   const refresh = () => {
     void refreshState(tabId);
     void refreshStats(tabId);
@@ -2404,7 +2380,6 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {secretsChip}
           {agentParticipationChip}
           {sharedArtifactsToggleChip}
-          {canvasLauncher}
           {goalChip}
           {loopChip}
           {vibeChip}
@@ -2595,9 +2570,6 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {/* key: an open popover closes when the HUD switches to another tab. */}
         {fold ? <ActiveChip key={`active:${tabId}`} items={steady} /> : steady.map((s) => <Fragment key={s.key}>{s.node}</Fragment>)}
       </div>
-      {canvasLauncher && (
-        <div className="ml-2 flex shrink-0 items-center [app-region:no-drag]">{canvasLauncher}</div>
-      )}
       <span className="min-w-0 flex-1" />
     </div>
   );

@@ -347,6 +347,15 @@ describe("wide Session HUD", () => {
   // the title menu's Build/Plan rows stay covered by the displaced-actions
   // test below.
 
+  it("omits the host Canvas launcher while retaining neighboring session controls (#1998)", () => {
+    const host = renderWide();
+
+    expect(host.querySelector('button[aria-label="Canvas"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Canvas switcher"]')).toBeNull();
+    expect(host.querySelector('button[aria-haspopup="menu"]')).not.toBeNull();
+    expect(host.textContent).toContain("Mobile session");
+  });
+
   it("keeps the title bar's whitespace draggable without swallowing a control (#108)", () => {
     useStore.setState({
       rpc: {
@@ -740,6 +749,17 @@ describe("compact session-actions sheet reserved payloads and spend-cap stop", (
 });
 
 describe("compact Session HUD", () => {
+  it("omits the host Canvas launcher and retains session actions (#1998)", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    act(() => root!.render(<SessionHud tabId={TAB} />));
+
+    expect(host.querySelector('button[aria-label="Canvas"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Canvas switcher"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Session actions"]')).not.toBeNull();
+  });
+
   it("shows the MCP failure count in the session-actions sheet", () => {
     useStore.setState((state) => ({
       rpc: {

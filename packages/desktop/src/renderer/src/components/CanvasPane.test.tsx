@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { h } from "../test/store-harness";
 import { backendState as makeBackendState } from "../test/fixtures";
 import { CanvasPane } from "./CanvasPane";
-import { CanvasLauncher } from "./CanvasLauncher";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 (globalThis as Record<string, unknown>).ResizeObserver = class {
@@ -46,12 +45,11 @@ const pointer = (type: string, x: number, y: number): PointerEvent => {
   return event;
 };
 
-/** Loads a private blank sheet through the launcher and returns its id. */
-const openBlankCanvas = (host: HTMLElement): string => {
-  act(() => buttonByLabel(host, "Canvas").click());
-  return h.useStore.getState().canvasByTab[TAB]?.selected?.kind === "private"
-    ? (h.useStore.getState().canvasByTab[TAB]?.selected as { id: string }).id
-    : "";
+/** Opens a private blank sheet through the store and returns its id. */
+const openBlankCanvas = (): string => {
+  act(() => h.useStore.getState().openCanvas(TAB));
+  const selected = h.useStore.getState().canvasByTab[TAB]?.selected;
+  return selected?.kind === "private" ? selected.id : "";
 };
 
 beforeEach(() => {
@@ -77,23 +75,14 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-describe("CanvasLauncher & CanvasPane", () => {
-  it("opens a private canvas on first click, toggles Focus, and returns to Beside on Escape", () => {
+describe("CanvasPane", () => {
+  it("opens a private canvas through the store, toggles Focus, and returns to Beside", () => {
     const host = document.createElement("div");
     document.body.append(host);
 
-    mount(
-      host,
-      <div>
-        <CanvasLauncher tabId={TAB} />
-        <CanvasPane tabId={TAB} placement="beside" splitWidth={680} />
-      </div>,
-    );
+    mount(host, <CanvasPane tabId={TAB} placement="beside" splitWidth={680} />);
 
-    const btn = buttonByLabel(host, "Canvas");
-    expect(btn).toBeTruthy();
-
-    act(() => btn.click());
+    openBlankCanvas();
     expect(h.useStore.getState().canvasByTab[TAB]?.layout).toBe("beside");
     expect(h.useStore.getState().canvasByTab[TAB]?.selected?.kind).toBe("private");
     expect(host.textContent).toContain("Only you · This window");
@@ -162,14 +151,8 @@ describe("CanvasLauncher & CanvasPane", () => {
   it("shows Soft white pressed with accent choices on a blank sheet and stores ink on draw, undo and redo", () => {
     const host = document.createElement("div");
     document.body.append(host);
-    mount(
-      host,
-      <div>
-        <CanvasLauncher tabId={TAB} />
-        <CanvasPane tabId={TAB} placement="beside" splitWidth={680} />
-      </div>,
-    );
-    const id = openBlankCanvas(host);
+    mount(host, <CanvasPane tabId={TAB} placement="beside" splitWidth={680} />);
+    const id = openBlankCanvas();
     const sheet = () => (h.useStore.getState().privateSheetsByTab[TAB] ?? []).find((s) => s.id === id)!;
 
     const colors = colorButtons(host);
@@ -264,15 +247,6 @@ describe("CanvasLauncher & CanvasPane", () => {
       remote: { ...h.useStore.getState().remote, status: "listening" },
     });
     h.mockBackend.sharedSketchList.mockResolvedValue([SHARED_SUMMARY]);
-    const host = document.createElement("div");
-    document.body.append(host);
-    mount(
-      host,
-      <div>
-        <CanvasLauncher tabId={TAB} />
-        <CanvasPane tabId={TAB} placement="beside" splitWidth={680} />
-      </div>,
-    );
     const blankView = {
       ...SHARED_SUMMARY,
       epoch: "epoch-1",
@@ -282,12 +256,28 @@ describe("CanvasLauncher & CanvasPane", () => {
       pending: [],
       session: { doc: BLANK_DOC, undo: [], redo: [] },
     };
+    h.mockBackend.sharedSketchOpen.mockResolvedValue({
+      ...SHARED_SUMMARY,
+      ...BLANK_DOC,
+      epoch: "epoch-1",
+      revision: 0,
+      hasBase: false,
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
     act(() => {
       h.useStore.setState({
         sharedSketchesByTab: { [TAB]: [SHARED_SUMMARY] },
         sharedSketchViews: { [SHARED_ID]: blankView },
       });
-      host.querySelector<HTMLButtonElement>('button[title="Switch or create canvas"]')!.click();
+      h.useStore.getState().openCanvas(TAB, { kind: "shared", id: SHARED_ID });
+    });
+    mount(host, <CanvasPane tabId={TAB} placement="beside" splitWidth={680} />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('header button[aria-haspopup="dialog"]')!.click();
     });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -302,8 +292,17 @@ describe("CanvasLauncher & CanvasPane", () => {
     expect(previewBackground).toContain("8px 8px");
     expect(host.textContent).not.toContain("Image");
 
+    // Isolate the switcher preview from the selected pane's own sheet loader.
+    act(() => {
+      h.useStore.setState({
+        sharedSketchViews: {},
+        sharedSketchPreviewTick: { [SHARED_ID]: 1 },
+      });
+    });
+    h.mockBackend.sharedSketchOpen.mockClear();
+    h.mockBackend.sharedSketchBase.mockClear();
+
     // A shared summary with a required base whose backend returns null falls back to "Image".
-    h.useStore.setState({ sharedSketchViews: {}, sharedSketchPreviewTick: { [SHARED_ID]: 1 } });
     h.mockBackend.sharedSketchOpen.mockResolvedValue({ ...BLANK_SKETCH, hasBase: true, items: [], epoch: "epoch-1", revision: 0 });
     h.mockBackend.sharedSketchBase.mockResolvedValue(null);
     await act(async () => {
@@ -325,7 +324,9 @@ describe("CanvasLauncher & CanvasPane", () => {
     expect(h.mockBackend.sharedSketchBase).toHaveBeenCalledTimes(1);
     expect(h.mockBackend.sharedSketchOpen).toHaveBeenCalledTimes(1);
 
-    // Even when a live view arrives for the same sheet with hasBase: true, keep the cached failure.
+    // Even when a live view arrives for the same sheet with hasBase: true, keep
+    // the cached preview failure. The selected pane separately loads its base.
+    h.mockBackend.sharedSketchBase.mockClear();
     act(() => {
       h.useStore.setState({
         sharedSketchViews: { [SHARED_ID]: { ...blankView, hasBase: true } },
