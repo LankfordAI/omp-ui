@@ -63,7 +63,12 @@ export function registerEarlyBootIpc(opts: {
   const { promise: hydrated, resolve: resolveHydrated } = Promise.withResolvers<void>();
   const disposeHandlers: Array<() => void> = [];
   const handle = (channel: string, listener: Parameters<typeof ipcMain.handle>[1]): void => {
-    disposeHandlers.push(registerOwnedIpcHandler(channel, listener, true));
+    try {
+      disposeHandlers.push(registerOwnedIpcHandler(channel, listener, true));
+    } catch (error) {
+      for (const dispose of disposeHandlers) dispose();
+      throw error;
+    }
   };
 
   const guard = (event: IpcMainInvokeEvent): void => {

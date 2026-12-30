@@ -79,6 +79,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   let backend: MainBackend | null = null;
+  let backendIpcRegistered = false;
   let mainWin: BrowserWindow | null = null;
   let forceQuit = false;
   let appQuitting = false;
@@ -428,7 +429,8 @@ if (!app.requestSingleInstanceLock()) {
         registryFile,
         appVersion,
         spawnGate,
-        getBackend: () => (backend === null ? null : asProxy(backend)),
+        getBackend: () =>
+          backendIpcRegistered && backend !== null ? asProxy(backend) : null,
         waitForBackend: () => backendReady.then(asProxy),
       }),
     );
@@ -513,6 +515,7 @@ if (!app.requestSingleInstanceLock()) {
             stopFdWatchdog = startFdWatchdog({ logDir });
             earlyIpc.dispose();
             be.registerIpc();
+            backendIpcRegistered = true;
             resolveBackendReady(be);
             void be.hydrateAll();
             void be.startRemote();

@@ -39,6 +39,7 @@ const root = { sender: win.webContents, senderFrame: win.webContents.mainFrame }
 let dir: string;
 let registryFile: string;
 let backend: MainBackend | undefined;
+let backendIpcRegistered = false;
 
 function invoke<T = unknown>(channel: string, ...args: unknown[]): Promise<T> {
   return Promise.resolve(handlers.get(channel)!(root, ...args) as T);
@@ -55,7 +56,8 @@ function startEarly(ready: Promise<EarlyBootBackendProxy>) {
     registryFile,
     appVersion: "1",
     spawnGate: NO_GATE,
-    getBackend: () => backend === undefined ? null : proxy(backend),
+    getBackend: () =>
+      backendIpcRegistered && backend !== undefined ? proxy(backend) : null,
     waitForBackend,
   });
   return { early, waitForBackend };
@@ -63,6 +65,7 @@ function startEarly(ready: Promise<EarlyBootBackendProxy>) {
 
 beforeEach(() => {
   backend = undefined;
+  backendIpcRegistered = false;
   handlers.clear();
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-early-ipc-"));
   registryFile = path.join(dir, "registry.json");
@@ -134,6 +137,7 @@ describe("early boot IPC request forwarding", () => {
   });
 
   it("preserves an existing backend artifact fast path", async () => {
+    backendIpcRegistered = true;
     backend = {
       handlers: () => ({ request: { [CH.artifactList]: () => ({ items: [], nextCursor: null }) }, notify: {} }),
       killAll: vi.fn(),
@@ -143,6 +147,30 @@ describe("early boot IPC request forwarding", () => {
     await invoke(CH.artifactList, {});
     expect(waitForBackend).not.toHaveBeenCalled();
     early.dispose();
+  });
+
+  it("defers through backend readiness until full IPC registration completes", async () => {
+    const ready = Promise.withResolvers<EarlyBootBackendProxy>();
+    const { early, waitForBackend } = startEarly(ready.promise);
+    backend = {
+      handlers: () => ({ request: { [CH.artifactList]: () => ({ items: [], nextCursor: null }) }, notify: {} }),
+      killAll: vi.fn(),
+    } as never;
+    const request = invoke(CH.artifactList, {});
+    await Promise.resolve();
+    expect(waitForBackend).toHaveBeenCalledOnce();
+    ready.resolve(proxy(backend));
+    await expect(request).resolves.toEqual({ items: [], nextCursor: null });
+    early.dispose();
+  });
+
+  it("disposes already installed handlers if registration fails", () => {
+    handlers.set(CH.nativeShareList, () => []);
+    expect(() => startEarly(Promise.resolve({ request: vi.fn() }))).toThrow(
+      "Attempted to register a second handler",
+    );
+    expect(handlers.has(CH.getState)).toBe(false);
+    expect(handlers.get(CH.nativeShareList)).toBeDefined();
   });
 
   it("does not remove a full handler installed before early disposal", () => {
@@ -163,6 +191,7 @@ describe("early boot IPC request forwarding", () => {
     backend = new MainBackend(win as never, registryFile, { registry: early.registry });
     early.dispose();
     backend.registerIpc();
+    backendIpcRegistered = true;
     ready.resolve(proxy(backend));
     await expect(pending).resolves.toEqual([]);
     expect(await invoke(CH.nativeShareList)).toEqual([]);
