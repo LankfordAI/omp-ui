@@ -336,7 +336,9 @@ async function run(base: string): Promise<void> {
     const indexRead = await call("read", { path: "omp-ui/Smoke/Smoke Index.md" });
     summary.maintenance.indexDeleteRefused = (await call("delete", { path: "omp-ui/Smoke/Smoke Index.md", baseHash: resultHash(indexRead.frame) })).frame.isError === true;
     const linkerRead = await call("read", { path: "omp-ui/Smoke/Smoke Linker.md" });
-    summary.maintenance.staleSourceRefused = (await call("refactor", { into: "Smoke Never", content: "x", sources: [{ path: "omp-ui/Smoke/Smoke Linker.md", baseHash: `${resultHash(linkerRead.frame).slice(0, -1)}0` }] })).frame.isError === true;
+    const linkerHash = resultHash(linkerRead.frame);
+    const staleHash = `${linkerHash.slice(0, -1)}${linkerHash.endsWith("0") ? "1" : "0"}`;
+    summary.maintenance.staleSourceRefused = (await call("refactor", { into: "Smoke Never", content: "x", sources: [{ path: "omp-ui/Smoke/Smoke Linker.md", baseHash: staleHash }] })).frame.isError === true;
     for (const [id, ok] of Object.entries(summary.maintenance)) gate(`S1.${id}`, ok);
   });
 
