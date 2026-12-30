@@ -188,7 +188,7 @@ export function managedCloudflaredPath(
   platform: NodeJS.Platform = process.platform,
   home: string = os.homedir(),
 ): string {
-  const pathApi = platform === "win32" ? path.win32 : path;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
   return pathApi.join(managedOmpDir(env, platform, home), cloudflaredBinaryName(platform));
 }
 
