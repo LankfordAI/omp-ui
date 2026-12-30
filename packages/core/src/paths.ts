@@ -209,7 +209,8 @@ export function resolveCloudflaredBinary(
   home: string = os.homedir(),
   exists: (candidate: string) => boolean = fs.existsSync,
 ): ResolvedCloudflaredBinary | null {
-  const pathApi = platform === "win32" ? path.win32 : path;
+  // An explicit platform must be deterministic on every host.
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
   const binName = cloudflaredBinaryName(platform);
   const envOverride = env.OMP_UI_CLOUDFLARED_PATH?.trim();
   if (envOverride) {
@@ -221,14 +222,14 @@ export function resolveCloudflaredBinary(
   }
 
   const systemCandidates: string[] = [];
-  const delimiter = platform === "win32" ? ";" : path.delimiter;
+  const delimiter = platform === "win32" ? ";" : path.posix.delimiter;
   for (const dir of (readEnvPath(env, platform) ?? "").split(delimiter)) {
     if (dir) systemCandidates.push(pathApi.join(dir, binName));
   }
   if (platform !== "win32") {
-    systemCandidates.push(path.join("/usr/local/bin", binName));
-    systemCandidates.push(path.join("/opt/homebrew/bin", binName));
-    systemCandidates.push(path.join(home, ".local", "bin", binName));
+    systemCandidates.push(path.posix.join("/usr/local/bin", binName));
+    systemCandidates.push(path.posix.join("/opt/homebrew/bin", binName));
+    systemCandidates.push(path.posix.join(home, ".local", "bin", binName));
   }
   for (const candidate of systemCandidates) {
     try {
@@ -261,7 +262,7 @@ export function managedOmpDir(
   if (platform === "win32") {
     return path.win32.join(env.LOCALAPPDATA ?? path.win32.join(home, "AppData", "Local"), "omp-ui", "bin");
   }
-  return path.join(home, ".local", "share", "omp-ui", "bin");
+  return path.posix.join(home, ".local", "share", "omp-ui", "bin");
 }
 
 /** The managed binary path itself. */
@@ -270,7 +271,7 @@ export function managedOmpPath(
   platform: NodeJS.Platform = process.platform,
   home: string = os.homedir(),
 ): string {
-  const pathApi = platform === "win32" ? path.win32 : path;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
   return pathApi.join(managedOmpDir(env, platform, home), ompBinaryName(platform));
 }
 
@@ -291,18 +292,18 @@ export function resolveOmpBinary(
   home: string = os.homedir(),
   exists: (candidate: string) => boolean = fs.existsSync,
 ): string | null {
-  const pathApi = platform === "win32" ? path.win32 : path;
+  const pathApi = platform === "win32" ? path.win32 : path.posix;
   const candidates: string[] = [];
   if (env.OMP_UI_OMP_PATH) candidates.push(env.OMP_UI_OMP_PATH);
   candidates.push(managedOmpPath(env, platform, home));
-  const delimiter = platform === "win32" ? ";" : path.delimiter;
+  const delimiter = platform === "win32" ? ";" : path.posix.delimiter;
   for (const dir of (readEnvPath(env, platform) ?? "").split(delimiter)) {
     if (dir) candidates.push(pathApi.join(dir, ompBinaryName(platform)));
   }
   candidates.push(pathApi.join(home, ".bun", "bin", ompBinaryName(platform)));
   if (platform !== "win32") {
-    candidates.push(path.join("/usr/local/bin", ompBinaryName(platform)));
-    candidates.push(path.join(home, ".local", "bin", ompBinaryName(platform)));
+    candidates.push(path.posix.join("/usr/local/bin", ompBinaryName(platform)));
+    candidates.push(path.posix.join(home, ".local", "bin", ompBinaryName(platform)));
   }
   for (const candidate of candidates) {
     try {
