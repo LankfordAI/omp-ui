@@ -12,6 +12,9 @@ repo_context_from_default_branch = true
 repo_context_max_lines = 160
 skip_unchanged_diff = true
 output_run_details = true
+# PR-Agent default caps this at 256000; the model reads 1M input, so reviews on
+# large PRs were dropping renderer files from coverage.
+max_model_tokens = 512000
 
 [ignore]
 glob = [
@@ -31,6 +34,9 @@ require_security_review = true
 require_estimate_effort_to_review = true
 require_score_review = false
 num_max_findings = 6
+# Split diffs that exceed the token budget into chunked review calls instead of
+# dropping files from coverage.
+enable_large_pr_chunking = true
 extra_instructions = """
 Review stance: advisory and high-signal (equivalent to a chill profile). Focus on
 correctness bugs, race conditions, security flaws, and architectural boundary violations;
