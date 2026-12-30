@@ -230,6 +230,8 @@ const VALID_ARGS = {
   readProjectFileBytes: ["/project", "assets/hero.png"],
   readLocalFile: ["tab-1", "assets/hero.png"],
   checkLocalFiles: ["tab-1", ["assets/hero.png", "assets/missing.png"]],
+  readEvalMedia: ["tab-1", "call-1", "output.png"],
+  readMediaCatalog: ["tab-1"],
   writeProjectFile: ["/project", "src/app.ts", "export const x = 1;\n", 12345],
   checkProjectFiles: ["/project", ["src/app.ts", "README.md"]],
   memoryOverview: ["/project"],

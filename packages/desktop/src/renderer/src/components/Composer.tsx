@@ -92,6 +92,7 @@ import { ArtifactRefreshChips } from "./ArtifactRefreshChips";
 import { useArtifactDraft } from "../lib/use-artifact-draft";
 import { ARTIFACT_DRAG_MIME, parseArtifactDrag } from "../lib/artifact-drag";
 import { formatBytes } from "../lib/format";
+import { supportsMedia } from "@omp-ui/core/eval-media";
 import { SESSION_DRAG_EFFECT, SESSION_DRAG_MIME } from "../lib/session-drag";
 import { useWordGhost } from "../lib/use-word-ghost";
 import { useNextMessagePrediction } from "../lib/use-next-message-prediction";
@@ -842,11 +843,15 @@ export const Composer = memo(function Composer({
   const allowIntegrations = integrationMentionsEnabled && !isShellDraft;
   const mentionIntegrations = useMemo<readonly IntegrationMention[]>(() => {
     if (!allowIntegrations) return [];
+    const mediaSupported = supportsMedia(capabilities?.ompVersion ?? null);
+    const filteredPreludes = mediaSupported
+      ? MENTIONABLE_PRELUDES
+      : MENTIONABLE_PRELUDES.filter((p) => p.id !== "prelude:media");
     const preludes = computerActive
-      ? MENTIONABLE_PRELUDES.map((p) =>
+      ? filteredPreludes.map((p) =>
           p.id === "prelude:computer" ? { ...p, active: true } : p,
         )
-      : MENTIONABLE_PRELUDES;
+      : filteredPreludes;
     const mcpItems =
       capabilities?.mcpResources.status === "available"
         ? capabilities.mcpResources.items.map<IntegrationMention>((r) => ({

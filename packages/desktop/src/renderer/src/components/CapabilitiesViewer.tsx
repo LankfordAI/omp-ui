@@ -1041,7 +1041,11 @@ export function ToolsScopePanel({
     if (tools === null || tools.status !== "available") return null;
     const scored: { tool: (typeof tools.items)[number]; score: number }[] = [];
     for (const tool of tools.items) {
-      const score = scoreFields(needle, tool.tool, "", tool.key);
+      const desc =
+        tool.tool === "media"
+          ? "Generate and edit images, speech, video and 3D models in eval. Requires active eval; available actions depend on models and sign-ins."
+          : "";
+      const score = scoreFields(needle, tool.tool, desc, tool.key);
       if (score !== null) scored.push({ tool, score });
     }
     if (needle.length === 0) {
@@ -1128,6 +1132,11 @@ export function ToolsScopePanel({
                       {layerBadge(row.layer)}
                       {chatMode && row.tool in chatOverrides && <Chip tone="iris">Chat</Chip>}
                     </div>
+                    {row.tool === "media" && (
+                      <p className="mt-0.5 text-xs leading-relaxed text-ink-mid">
+                        Generate and edit images, speech, video and 3D models in eval. Requires active eval; available actions depend on models and sign-ins.
+                      </p>
+                    )}
                   </div>
                   {chatMode && row.tool in chatOverrides && (
                     <Button

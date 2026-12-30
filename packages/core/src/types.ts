@@ -1299,6 +1299,25 @@ export type ProjectFileBytesResult =
   | { ok: false; reason: "unsupported"; size?: number }
   | { ok: false; reason: "read-error"; message: string };
 
+/** Media preview bytes payload including 3D mesh variant for eval outputs (#1991). */
+export type EvalMediaBytesPayload =
+  | MediaBytesPayload
+  | {
+      previewKind: "mesh";
+      mime: string;
+      animated: false;
+      data: string;
+      size: number;
+      mtimeMs: number;
+    };
+
+/** Confined read result for an eval-emitted media output path (#1991). */
+export type EvalMediaReadResult =
+  | { ok: true; metadata: EvalMediaBytesPayload }
+  | { ok: false; reason: "unavailable" | "unsupported" }
+  | { ok: false; reason: "too-large"; size: number; maxBytes: number }
+  | { ok: false; reason: "read-error"; message: string };
+
 /** Session-local read result for `local://<value>` Editor pane files and transcript cards. */
 export type LocalFileReadResult =
   | { ok: true; kind: "text"; path: string; content: string; size: number; mtimeMs: number }
@@ -2193,6 +2212,20 @@ export interface TtsModelOption {
 /** The speech-role picker's whole payload; `discovered` false => probe failed. */
 export interface TtsModelSnapshot {
   models: TtsModelOption[];
+  discovered: boolean;
+  error: string | null;
+}
+
+/** One hosted Stencil media model option from `omp models stencil --kind all --json` (#1991). */
+export interface MediaCatalogOption {
+  selector: string;
+  name: string;
+  kind: string;
+}
+
+/** Hosted media model catalog snapshot; `discovered` false => probe failed. */
+export interface MediaCatalogSnapshot {
+  models: MediaCatalogOption[];
   discovered: boolean;
   error: string | null;
 }

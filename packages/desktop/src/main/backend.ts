@@ -3589,6 +3589,9 @@ export class MainBackend {
         [CH.readLocalFile]: (tabId: string, value: string) => this.sessions.readLocalFile(tabId, value),
         [CH.checkLocalFiles]: (tabId: string, values: string[]) =>
           this.sessions.checkLocalFiles(tabId, values),
+        [CH.readEvalMedia]: (tabId: string, toolCallId: string, reportedPath: string) =>
+          this.sessions.readEvalMedia(tabId, toolCallId, reportedPath, this.editorForbiddenWriteRoots()),
+        [CH.readMediaCatalog]: (tabId: string) => this.sessions.readMediaCatalog(tabId),
         [CH.ptyPasteDocument]: (tabId: string, document: DocumentAttachment) =>
           this.sessions.ptyPasteDocument(tabId, document),
         [CH.shellSpawn]: (

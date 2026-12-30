@@ -6,6 +6,7 @@ import type { SharedArtifactsSlice } from "./slices/native-share-artifacts";
 import type { SharedSketchesSlice } from "./slices/shared-sketches";
 import type { NativeReviewSlice } from "./slices/native-share-review";
 import type { LiveRetryState } from "@omp-ui/core/request-telemetry";
+import type { ModelPresetsState } from "@omp-ui/core/model-presets";
 import type { ProjectMcpPreference } from "@omp-ui/core/mcp-preferences";
 import type { HostToolGroup, HostToolPreference } from "@omp-ui/core/host-tool-preferences";
 import type { ThemeMode } from "@omp-ui/core/theme";
@@ -499,6 +500,7 @@ export interface RpcTabState {
    */
   goal: GoalState | null;
   loop: LoopState | null;
+  modelPresets: ModelPresetsState | null;
   /**
    * The session's vibe snapshot as the root vibe bridge published it (issue
    * #683): the director's mode flag and worker roster. Display state only —
@@ -2679,6 +2681,7 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   requestComposerPrediction(tabId: string, requestId: string): Promise<void>;
   /** Arms the step-summaries bridge and asks it to republish current branch captions (issue #1689); quiet. */
   refreshStepSummaries(tabId: string): Promise<void>;
+  switchModelPreset(tabId: string, name: string | null): Promise<void>;
   /** Arms the async-jobs bridge and asks it to republish (issue #835); quiet. */
   refreshAsyncJobs(tabId: string): Promise<void>;
   /** Cancels one running background job, or every one when `job` is null (issue #835). */

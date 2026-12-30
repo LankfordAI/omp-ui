@@ -10,6 +10,8 @@ import { OmpUpdater, type OmpUpdaterDeps } from "./omp-update";
 // Node — that absence is the structural proof the dialogs are gone (issue #19).
 
 const INSTALLED = MIN_SUPPORTED_OMP;
+const [maj, min, pat] = INSTALLED.split(".").map(Number);
+const OFFER = `${maj}.${min}.${pat + 2}`;
 
 const tmpDirs: string[] = [];
 function mkTmp(): string {
@@ -75,7 +77,7 @@ function makeUpdater(overrides: Partial<OmpUpdaterDeps> = {}): MadeUpdater {
     channel: "omp:updateState",
     installPath: "/managed/omp",
     autoUpgrade: () => true,
-    fetchImpl: registryFetch({ version: "19.9.0" }),
+    fetchImpl: registryFetch({ version: OFFER }),
     runner: async () => `omp/${INSTALLED}`,
     targetPath: "/managed/bin/omp",
     stampManager: (p) => stamped.push(p),
@@ -141,7 +143,7 @@ describe("OmpUpdater.checkNow", () => {
     expect(pushes).toHaveLength(1);
     expect(pushes[0].channel).toBe("omp:updateState");
     expect(pushes[0].state.installedVersion).toBe(INSTALLED);
-    expect(pushes[0].state.latestVersion).toBe("19.9.0");
+    expect(pushes[0].state.latestVersion).toBe(OFFER);
     expect(pushes[0].state.installPath).toBe("/managed/omp");
   });
 
@@ -153,7 +155,7 @@ describe("OmpUpdater.checkNow", () => {
     expect(pushes).toHaveLength(1);
     expect(pushes[0].state.installPath).toBeNull();
     expect(pushes[0].state.installedVersion).toBeNull();
-    expect(pushes[0].state.latestVersion).toBe("19.9.0");
+    expect(pushes[0].state.latestVersion).toBe(OFFER);
   });
 
   it("stays silent in the background when already current", async () => {
@@ -190,7 +192,7 @@ describe("OmpUpdater.checkNow", () => {
 
   it("stays quiet for a dismissed version in the background but answers a manual check", async () => {
     const { updater, dismissed } = makeUpdater();
-    dismissed.value = "19.9.0";
+    dismissed.value = OFFER;
     await updater.checkNow(false);
     expect(updater.state.status).toBe("idle");
     expect(statuses()).not.toContain("available");
@@ -198,14 +200,14 @@ describe("OmpUpdater.checkNow", () => {
     sent.length = 0;
     await updater.checkNow(true);
     expect(updater.state.status).toBe("available");
-    expect(updater.state.latestVersion).toBe("19.9.0");
+    expect(updater.state.latestVersion).toBe(OFFER);
   });
 
   it("re-announces when a newer-than-dismissed version exists", async () => {
     const { updater, dismissed } = makeUpdater({
       fetchImpl: registryFetch({ version: "19.10.0" }),
     });
-    dismissed.value = "19.9.0";
+    dismissed.value = OFFER;
     await updater.checkNow(false);
     expect(updater.state.status).toBe("available");
     expect(updater.state.latestVersion).toBe("19.10.0");
@@ -216,8 +218,8 @@ describe("OmpUpdater.dismiss", () => {
   it("persists the version when remember is true", async () => {
     const { updater, dismissed } = makeUpdater();
     await updater.checkNow(false);
-    updater.dismiss("19.9.0", true);
-    expect(dismissed.value).toBe("19.9.0");
+    updater.dismiss(OFFER, true);
+    expect(dismissed.value).toBe(OFFER);
     expect(updater.state.status).toBe("idle");
     expect(updater.state.latestVersion).toBeNull();
     // Last-known install facts survive the hide.
@@ -245,7 +247,7 @@ describe("OmpUpdater.download", () => {
 
   it("streams the download, then reports installed with the binary in place", async () => {
     const target = path.join(mkTmp(), "bin", "omp");
-    const payload = Buffer.from("#!/bin/sh\necho omp/19.9.0\n");
+    const payload = Buffer.from(`#!/bin/sh\necho omp/${OFFER}\n`);
     const applied: string[] = [];
     const { updater } = makeUpdater({
       targetPath: target,
@@ -258,7 +260,7 @@ describe("OmpUpdater.download", () => {
     });
     await updater.checkNow(false);
     await updater.download();
-    expect(applied).toEqual(["19.9.0"]);
+    expect(applied).toEqual([OFFER]);
     expect(fs.readFileSync(target)).toEqual(payload);
     const seq = statuses();
     expect(seq[0]).toBe("checking");
@@ -271,7 +273,7 @@ describe("OmpUpdater.download", () => {
     expect(progress[0]).toBeNull(); // the initial downloading push
     expect(progress).toContain(100);
     expect(updater.state.installPath).toBe(target);
-    expect(updater.state.installedVersion).toBe("19.9.0");
+    expect(updater.state.installedVersion).toBe(OFFER);
   });
 
   it("installs from the missing offer too", async () => {
@@ -344,18 +346,18 @@ describe("OmpUpdater dismissal reaping (issue #88)", () => {
 
   it("keeps — and still honors — a dismissal newer than the installed omp", async () => {
     const { updater, dismissed } = makeUpdater();
-    dismissed.value = "19.9.0"; // the live offer; background checks stay quiet for it
+    dismissed.value = OFFER; // the live offer; background checks stay quiet for it
     await updater.checkNow(false);
-    expect(dismissed.value).toBe("19.9.0");
+    expect(dismissed.value).toBe(OFFER);
     expect(updater.state.status).toBe("idle");
     expect(statuses()).not.toContain("available");
   });
 
   it("keeps the dismissal while omp is missing — it still suppresses that install offer", async () => {
     const { updater, dismissed } = makeUpdater({ installPath: null });
-    dismissed.value = "19.9.0";
+    dismissed.value = OFFER;
     await updater.checkNow(false);
-    expect(dismissed.value).toBe("19.9.0");
+    expect(dismissed.value).toBe(OFFER);
     expect(updater.state.status).toBe("idle");
   });
 
@@ -365,7 +367,7 @@ describe("OmpUpdater dismissal reaping (issue #88)", () => {
       targetPath: target,
       downloadFetchImpl: streamFetch([Buffer.from("#!/bin/sh\n")]),
     });
-    // Newer than the installed floor (survives the check), older than the 19.9.0 offer.
+    // Newer than the installed floor (survives the check), older than the ${OFFER} offer.
     const betweenFloorAndOffer = `${INSTALLED.split(".").slice(0, 2).join(".")}.${Number(INSTALLED.split(".")[2]) + 1}`;
     dismissed.value = betweenFloorAndOffer;
     await updater.checkNow(false);
@@ -382,9 +384,9 @@ describe("OmpUpdater dismissal reaping (issue #88)", () => {
 describe("OmpUpdater harness floor (auto-upgrade below MIN_SUPPORTED_OMP)", () => {
   /** Registry latest well above the floor; runner reports below-floor 18.0.0. */
   const belowFloor = (overrides: Partial<OmpUpdaterDeps> = {}): Partial<OmpUpdaterDeps> => ({
-    fetchImpl: registryFetch({ version: "19.9.0" }),
+    fetchImpl: registryFetch({ version: OFFER }),
     runner: async () => "omp/18.0.0",
-    downloadFetchImpl: streamFetch([Buffer.from("#!/bin/sh\necho omp/19.9.0\n")]),
+    downloadFetchImpl: streamFetch([Buffer.from(`#!/bin/sh\necho omp/${OFFER}\n`)]),
     targetPath: path.join(mkTmp(), "omp"),
     ...overrides,
   });
@@ -394,9 +396,9 @@ describe("OmpUpdater harness floor (auto-upgrade below MIN_SUPPORTED_OMP)", () =
     await updater.checkNow(false);
     // The second `downloading` is the single-chunk stream's progress event.
     expect(statuses()).toEqual(["checking", "available", "downloading", "downloading", "installed"]);
-    expect(updater.state.installedVersion).toBe("19.9.0");
+    expect(updater.state.installedVersion).toBe(OFFER);
     expect(updater.state.belowMinimum).toBe(false);
-    expect(onApplied).toHaveBeenCalledWith("19.9.0");
+    expect(onApplied).toHaveBeenCalledWith(OFFER);
   });
 
   it("stays at the required available state when auto-upgrade is off", async () => {
@@ -418,7 +420,7 @@ describe("OmpUpdater harness floor (auto-upgrade below MIN_SUPPORTED_OMP)", () =
 
   it("re-surfaces a below-floor offer a background check would otherwise suppress", async () => {
     const { updater, dismissed } = makeUpdater(belowFloor({ autoUpgrade: () => false }));
-    dismissed.value = "19.9.0";
+    dismissed.value = OFFER;
     await updater.checkNow(false);
     expect(updater.state.status).toBe("available");
     expect(statuses()).toContain("available");
@@ -464,7 +466,7 @@ describe("OmpUpdater harness floor (auto-upgrade below MIN_SUPPORTED_OMP)", () =
   it("never persists a remembered dismissal while below the floor", async () => {
     const { updater, dismissed } = makeUpdater(belowFloor({ autoUpgrade: () => false }));
     await updater.checkNow(false);
-    updater.dismiss("19.9.0", true);
+    updater.dismiss(OFFER, true);
     expect(dismissed.value).toBeNull();
     expect(updater.state.status).toBe("idle");
     // The card-only hide resolves the flag; the next check re-raises it.
@@ -539,7 +541,7 @@ describe("OmpUpdater.probeInstalled and stale-op guards", () => {
         fetchCalls++;
         if (fetchCalls === 1) {
           await bgGate.promise;
-          return registryFetch({ version: "19.9.0" })(url);
+          return registryFetch({ version: OFFER })(url);
         }
         return registryFetch({ version: INSTALLED })(url);
       },

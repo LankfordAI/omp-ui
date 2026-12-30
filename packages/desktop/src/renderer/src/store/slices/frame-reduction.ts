@@ -32,6 +32,7 @@ import {
 } from "@omp-ui/core/mcp-status";
 import { goalStateFromFrame } from "@omp-ui/core/goal";
 import { loopStateFromFrame } from "@omp-ui/core/loop";
+import { modelPresetsEqual, modelPresetsStateFromFrame } from "@omp-ui/core/model-presets";
 import { VIBE_STATUS_KEY, parseVibeSnapshot } from "@omp-ui/core/vibe";
 import { PRECISE_STATUS_KEY, parsePreciseSnapshot } from "@omp-ui/core/precise";
 import {
@@ -772,6 +773,13 @@ export function createFrameReductionSlice(
       ) {
         m.patchRpc(tabId, { loop: loopState });
       }
+      const nextModelPresets = modelPresetsStateFromFrame(frame);
+      if (
+        nextModelPresets !== undefined &&
+        !modelPresetsEqual(nextModelPresets, get().rpc[tabId]?.modelPresets ?? null)
+      ) {
+        m.patchRpc(tabId, { modelPresets: nextModelPresets });
+      }
       if (control?.kind === "response") {
         if (typeof control.id === "string") {
           const late = rpcCommandMachinery.settle(
@@ -842,12 +850,13 @@ export function createFrameReductionSlice(
           if (tab.session.sessionId !== null && tab.session.sessionId !== session.sessionId) {
             // The warming method described the predecessor's warmer (#1238);
             // the next refresh re-observes it for this session.
-            m.patchRpc(tabId, { activeTurnKeywords: [], cacheWarming: null });
+            m.patchRpc(tabId, { activeTurnKeywords: [], cacheWarming: null, modelPresets: null });
             m.patchRuntime(tabId, {
               pendingTurnKeywords: [],
               keywordInputBatchStarted: false,
             });
             if (tab.stepSummaries !== null) void get().refreshStepSummaries(tabId);
+            void m.refreshUsage(tabId);
           }
           // The live session changed identity in place (`/new`, `/switch`,
           // `/branch`): a roster sampled for the predecessor is someone
@@ -861,12 +870,13 @@ export function createFrameReductionSlice(
           m.patchRpc(tabId, { model, session });
           if (tab.session.sessionId !== null && tab.session.sessionId !== session.sessionId) {
             // Same predecessor-warmer rule as session_info_update (#1238).
-            m.patchRpc(tabId, { activeTurnKeywords: [], cacheWarming: null });
+            m.patchRpc(tabId, { activeTurnKeywords: [], cacheWarming: null, modelPresets: null });
             m.patchRuntime(tabId, {
               pendingTurnKeywords: [],
               keywordInputBatchStarted: false,
             });
             if (tab.stepSummaries !== null) void get().refreshStepSummaries(tabId);
+            void m.refreshUsage(tabId);
           }
           noteCapabilitiesSessionChange(tabId, session.sessionId, get, m);
           if (model) {

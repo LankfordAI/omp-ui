@@ -959,7 +959,9 @@ export function compileRoutineToolPolicy(
     catalogKeys.add(tool.key);
     if (denySet.has(tool.key)) {
       rawEntries[tool.key] = "deny";
-      if (tool.source === "builtin") {
+      // `media` is an eval prelude approval subject, not a registered tool;
+      // denying it must not strip tools from the session roster (#1989).
+      if (tool.source === "builtin" && tool.key !== "media") {
         deniedBuiltinsSet.add(tool.key);
       }
     } else if (allowSet.has(tool.key)) {

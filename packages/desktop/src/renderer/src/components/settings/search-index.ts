@@ -1189,7 +1189,7 @@ const STATIC_SETTINGS: readonly StaticSettingDef[] = [
     source: "omp",
     title: "Project tools",
     hint: "Tool enable settings for this project's scope.",
-    keywords: ["tools", "capabilities", "project"],
+    keywords: ["tools", "capabilities", "project", "media", "image", "speech", "eval"],
     isModified: () => false,
   },
   {

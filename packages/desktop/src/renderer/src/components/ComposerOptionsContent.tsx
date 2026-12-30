@@ -14,6 +14,7 @@ import { BuildPlanControl } from "./BuildPlanControl";
 import { FastModeControl } from "./FastModeControl";
 import { MachineChip } from "./MachineChip";
 import { ModelSelector } from "./ModelSelector";
+import { ModelPresetControl } from "./ModelPresetControl";
 import { ThinkingSlider } from "./ThinkingSlider";
 import type { WorkspaceSelection } from "./WorktreeBranchFields";
 import {
@@ -163,6 +164,9 @@ export function ComposerOptionsContent({
       <section aria-label="Model" className="flex flex-col">
         <OptionRow compact={compact} icon={<IconModel />} label="Model">
           <ModelSelector tabId={tabId} disabled={disabled} hotkeyOpens={hotkeyOpens} />
+        </OptionRow>
+        <OptionRow compact={compact} icon={<IconModel />} label="Preset">
+          <ModelPresetControl tabId={tabId} disabled={disabled} />
         </OptionRow>
         {efforts.length > 0 && (
           <>

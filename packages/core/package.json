@@ -48,6 +48,8 @@
     "./limits": "./src/limits.ts",
     "./approval-bridge": "./src/approval-bridge.ts",
     "./loop": "./src/loop.ts",
+    "./model-presets": "./src/model-presets.ts",
+    "./eval-media": "./src/eval-media.ts",
     "./context-breakdown": "./src/context-breakdown.ts",
     "./held-prompt": "./src/held-prompt.ts",
     "./assistant-abort": "./src/assistant-abort.ts",

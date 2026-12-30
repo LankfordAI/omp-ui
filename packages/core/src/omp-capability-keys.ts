@@ -99,8 +99,10 @@ export const CUSTOM_SKILLS_PRIORITY = 1_000;
  * The `<tool>.enabled` gates of omp's tool registry (tools/index.ts
  * `isToolAllowed` and sdk.ts' optional-tool registrations), in omp's builtin
  * registry order, hidden tools last. `rewind` shares checkpoint's key (the
- * pair is registered together), `security_scan`'s key is `security.enabled`,
- * and the sdk-registered `tts` tool's key is `speechgen.enabled`.
+ * pair is registered together) and `security_scan`'s key is `security.enabled`.
+ * Exception (omp 19.9.0, #1989): `media` (`media.enabled`) gates an eval
+ * prelude namespace, not a standalone executable tool; it replaced the retired
+ * `generate_image` and `tts` (`speechgen.enabled`) tools.
  *
  * Deliberately absent: settings whose prefix is not a registered tool —
  * browser/computer (eval preludes), fetch (URL reads inside `read`), exa (a
@@ -139,8 +141,7 @@ export const TOOL_ENABLED_KEYS: readonly ToolGate[] = [
   { tool: "todo", key: "todo.enabled" },
   { tool: "web_search", key: "web_search.enabled" },
   { tool: "goal", key: "goal.enabled" },
-  { tool: "generate_image", key: "generate_image.enabled" },
-  { tool: "tts", key: "speechgen.enabled" },
+  { tool: "media", key: "media.enabled" },
 ];
 
 /** The `skills.*` keys through omp 18.17, in omp's schema order. */
@@ -169,15 +170,14 @@ export const TOOL_SETTING_KEYS: readonly string[] = [
   "bash.enabled",
   "checkpoint.enabled",
   "debug.enabled",
-  "generate_image.enabled",
   "github.enabled",
   "gitlab.enabled",
   "glob.enabled",
   "goal.enabled",
   "grep.enabled",
   "lsp.enabled",
+  "media.enabled",
   "security.enabled",
-  "speechgen.enabled",
   "todo.enabled",
   "web_search.enabled",
 ];

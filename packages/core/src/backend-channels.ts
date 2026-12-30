@@ -17,6 +17,8 @@ import type {
   ProjectFileReadResult,
   ProjectFileWriteResult,
   LocalFileReadResult,
+  EvalMediaReadResult,
+  MediaCatalogSnapshot,
   BranchList,
   BranchListOptions,
   CheckoutReservationResult,
@@ -2696,6 +2698,25 @@ export const BACKEND_CHANNELS = {
   checkLocalFiles: {
     channel: "session:checkLocalFiles",
     ...request<[tabId: string, values: string[]], string[]>([str(), arrayOf(str())]),
+  },
+  /**
+   * Read an eval-emitted media output path observed by the owning host (#1991).
+   * The renderer's path is a lookup key only; no host absolute path is returned.
+   */
+  readEvalMedia: {
+    channel: "session:readEvalMedia",
+    ...request<[tabId: string, toolCallId: string, reportedPath: string], EvalMediaReadResult>([
+      str(),
+      str(),
+      str(),
+    ]),
+  },
+  /**
+   * Probe the owning host's hosted Stencil media model catalog on demand (#1991).
+   */
+  readMediaCatalog: {
+    channel: "session:mediaCatalog",
+    ...request<[tabId: string], MediaCatalogSnapshot>([str()]),
   },
   /**
    * Terminal-tab twin of attachDocument: writes the scratch file on the

@@ -891,6 +891,20 @@ In the plan review's revision box, `Enter` sends the refinement and `Shift+Enter
 
 See [Troubleshooting](troubleshooting.md) when a session cannot resume, a worktree is missing, MCP changes do not appear, or a native session reports a process failure.
 
+## Media generation and saved model presets (OMP 19.9.0+)
+
+### Media setting and approval migration
+
+OMP 19.9.0 replaces the retired `generate_image` and `tts` (`speechgen.enabled`) tool switches with one `media` (`media.enabled`) setting that controls the `media` eval prelude namespace. Enabling `media.enabled` requires active `eval`; available actions depend on configured models and sign-ins. In **Routine** and approval policies, migrate legacy `generate_image` / `tts` decisions to `tools.approval`'s `media` entry — old rules no longer govern media. Only `models` and `schema` are read-tier; generation and job `get`/`cancel` are write-tier.
+
+### Saved model presets
+
+In the composer options pane below **Model**, **Preset** displays the active preset reported by OMP 19.9.0+ (or **No active preset**) and lets you switch among saved presets or leave the active preset. Switching replaces unsaved role edits and may change OMP's configured default; launch overrides still win. The Session HUD shows a steady chip when a preset is active, and multiplayer guests see a read-only expandable list in the session card below **Machine**.
+
+### Generated media previews and `@media` mentions
+
+Eval results carrying media evidence (`details.mediaPaths` or `op: "media"` status events) display provider/model/voice metadata, job summaries, and on-demand previews for files confined strictly to the session root or `<tmp>/omp-media/<call>/`. Images (24 MiB), audio (16 MiB), video including `.m4v` (32 MiB), and meshes (16 MiB) are capped and validated before loading; guests receive inline content only, never host file reads. Use `@media` (`help://eval/media`) in the composer to request eval media operations explicitly; hosted generation and job submissions may upload inputs and incur billing even if disconnected, so always collect results by job ID rather than resubmitting.
+
 ## Related guides
 
 - [Documentation home](README.md)

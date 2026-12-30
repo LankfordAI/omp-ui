@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import * as os from "node:os";
 import { expandHomePath } from "./dir-browse";
 import { git } from "./git";
 import {
@@ -9,6 +10,7 @@ import {
   previewKindForPath,
 } from "./file-preview";
 import type {
+  EvalMediaReadResult,
   ProjectFileBytesResult,
   ProjectFileReadResult,
   ProjectFileWriteResult,
@@ -393,6 +395,160 @@ export async function readProjectFile(
       }
     }
   }
+}
+
+const MAX_MESH_FILE_BYTES = 16 * 1024 * 1024;
+const MESH_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  glb: "model/gltf-binary",
+  obj: "model/obj",
+  stl: "model/stl",
+};
+
+function resolveOmpMediaRoot(reportedAbs: string, tempRoot: string): string | null {
+  let tmpReal: string;
+  try {
+    tmpReal = fs.realpathSync(tempRoot);
+  } catch {
+    return null;
+  }
+  const ompMediaDir = path.join(tmpReal, "omp-media");
+  let ompMediaStat: fs.Stats;
+  try {
+    ompMediaStat = fs.lstatSync(ompMediaDir);
+  } catch {
+    return null;
+  }
+  if (!ompMediaStat.isDirectory() || ompMediaStat.isSymbolicLink()) return null;
+  const rel = path.relative(ompMediaDir, reportedAbs);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  const segments = rel.split(path.sep);
+  if (segments.length < 2) return null;
+  const callDir = path.join(ompMediaDir, segments[0]!);
+  let callStat: fs.Stats;
+  try {
+    callStat = fs.lstatSync(callDir);
+  } catch {
+    return null;
+  }
+  if (!callStat.isDirectory() || callStat.isSymbolicLink()) return null;
+  return callDir;
+}
+
+function readConfinedMesh(absPath: string, mime: string): EvalMediaReadResult {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(
+      absPath,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
+    );
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return { ok: false, reason: "unavailable" };
+    if (stat.size > MAX_MESH_FILE_BYTES) {
+      return { ok: false, reason: "too-large", size: stat.size, maxBytes: MAX_MESH_FILE_BYTES };
+    }
+    const { buf, total } = readFdUpTo(fd, stat, MAX_MESH_FILE_BYTES + 1);
+    if (total > MAX_MESH_FILE_BYTES) {
+      return {
+        ok: false,
+        reason: "too-large",
+        size: Math.max(stat.size, total),
+        maxBytes: MAX_MESH_FILE_BYTES,
+      };
+    }
+    // GLB v2 header check: magic "glTF", version 2, declared length === byteLength.
+    if (mime === "model/gltf-binary") {
+      if (buf.length < 12) return { ok: false, reason: "unsupported" };
+      if (buf.toString("ascii", 0, 4) !== "glTF") return { ok: false, reason: "unsupported" };
+      if (buf.readUInt32LE(4) !== 2) return { ok: false, reason: "unsupported" };
+      if (buf.readUInt32LE(8) !== buf.length) return { ok: false, reason: "unsupported" };
+    }
+    return {
+      ok: true,
+      metadata: {
+        previewKind: "mesh",
+        mime,
+        animated: false,
+        data: buf.toString("base64"),
+        size: total,
+        mtimeMs: stat.mtimeMs,
+      },
+    };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ELOOP" || code === "EISDIR") {
+      return { ok: false, reason: "unavailable" };
+    }
+    return { ok: false, reason: "read-error", message: err instanceof Error ? err.message : String(err) };
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+}
+
+/**
+ * Confined reader for eval-emitted media outputs (#1991).
+ * Allows only `projectCwd` strictly or a regular child inside a non-symlink
+ * `<tempRoot>/omp-media/<call>/` directory. Never returns absolute host paths.
+ */
+export async function readEvalMediaFile(
+  projectCwd: string,
+  reportedPath: string,
+  opts?: { forbiddenRoots?: readonly string[]; tempRoot?: string },
+): Promise<EvalMediaReadResult> {
+  const tempRoot = opts?.tempRoot ?? os.tmpdir();
+  let confinedRoot = projectCwd;
+  let relPath = reportedPath;
+
+  if (path.isAbsolute(reportedPath)) {
+    const mediaRoot = resolveOmpMediaRoot(path.resolve(reportedPath), tempRoot);
+    if (mediaRoot !== null) {
+      confinedRoot = mediaRoot;
+      relPath = path.relative(mediaRoot, path.resolve(reportedPath));
+    }
+  }
+
+  const extMatch = /\.([a-zA-Z0-9]+)$/.exec(relPath);
+  const ext = extMatch?.[1]?.toLowerCase() ?? "";
+  const meshMime = MESH_MIME_BY_EXT[ext];
+  if (meshMime !== undefined) {
+    const target = await resolveConfinedTarget(confinedRoot, relPath, false, true);
+    if (!target.ok) return { ok: false, reason: "unavailable" };
+    if (touchesGitDirRelative(target.relToAllowed)) return { ok: false, reason: "unavailable" };
+    if (
+      isBlockedByForbiddenRoots(
+        target.absPath,
+        target.allowedRoot,
+        false,
+        opts?.forbiddenRoots,
+      )
+    ) {
+      return { ok: false, reason: "unavailable" };
+    }
+    return readConfinedMesh(target.absPath, meshMime);
+  }
+
+  const result = await readProjectFileBytes(confinedRoot, relPath, {
+    strictRoot: true,
+    forbiddenRoots: opts?.forbiddenRoots,
+  });
+  if (result.ok) {
+    return { ok: true, metadata: result.metadata };
+  }
+  if (result.reason === "too-large") {
+    return { ok: false, reason: "too-large", size: result.size, maxBytes: result.maxBytes };
+  }
+  if (result.reason === "unsupported") {
+    return { ok: false, reason: "unsupported" };
+  }
+  if (result.reason === "read-error") {
+    return { ok: false, reason: "read-error", message: result.message };
+  }
+  return { ok: false, reason: "unavailable" };
 }
 
 /**

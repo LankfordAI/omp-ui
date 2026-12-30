@@ -171,6 +171,8 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   // Session-local Editor files and link checks resolve on the owning instance (#1757).
   "session:readLocalFile",
   "session:checkLocalFiles",
+  "session:readEvalMedia",
+  "session:mediaCatalog",
   "pty:pasteDocument",
   "shell:spawn",
   "browser-pane:ensure",
