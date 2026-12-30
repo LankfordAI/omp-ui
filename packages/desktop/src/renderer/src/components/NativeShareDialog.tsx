@@ -46,7 +46,6 @@ import { nativeShareEligibility, nativeShareUnavailableReason } from "../lib/nat
 import { ManagedSharePanel } from "./ManagedSharePanel";
 import { SharedDocsOwnerPanel } from "./SharedDocsOwnerPanel";
 import { SharedArtifactsOwnerPanel } from "./SharedArtifactsOwnerPanel";
-import { requestCanvasSwitcherOpen } from "./CanvasLauncher";
 import { PairingQr } from "./PairingQr";
 import { Button, Chip, ChoiceCapsule, CopyButton, Dot, Label, Modal } from "./ui";
 
@@ -100,6 +99,7 @@ export function NativeSharePanel({
   const isProject = target.kind === "project";
   const tabId = target.kind === "tab" ? target.tabId : "";
   const openSettings = useStore((s) => s.openSettings);
+  const openCanvas = useStore((s) => s.openCanvas);
   const dismissForAction = (): void => {
     onClose?.();
     onJump?.();
@@ -907,13 +907,13 @@ export function NativeSharePanel({
                 <SharedDocsOwnerPanel tabId={tabId} guests={guests} />
                 <SharedArtifactsOwnerPanel tabId={tabId} guests={guests} />
                 <div className="flex items-center justify-between rounded border border-line bg-raised px-3 py-2 text-xs">
-                  <span className="text-ink-mid">Create, rename, or share canvases from the session header.</span>
+                  <span className="text-ink-mid">Open a canvas to create, rename, or share sheets.</span>
                   <Button
                     size="xs"
                     variant="solid"
                     onClick={() => {
                       dismissForAction();
-                      requestCanvasSwitcherOpen(tabId);
+                      openCanvas(tabId);
                     }}
                   >
                     Open canvases

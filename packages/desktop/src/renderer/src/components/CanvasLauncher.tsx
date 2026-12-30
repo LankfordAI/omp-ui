@@ -3,17 +3,10 @@ import { useStore } from "../store";
 import { CanvasSwitcher, sharedSheetDisplayName } from "./CanvasSwitcher";
 import { Button, Sheet } from "./ui";
 
-export const OPEN_CANVAS_SWITCHER_EVENT = "omp:open-canvas-switcher";
-
-export function requestCanvasSwitcherOpen(tabId: string): void {
-  window.dispatchEvent(new CustomEvent(OPEN_CANVAS_SWITCHER_EVENT, { detail: { tabId } }));
-}
-
 export interface CanvasLauncherProps {
   tabId: string;
   compact?: boolean;
   isGuest?: boolean;
-  blocked?: boolean;
   onBeforeOpen?: () => void;
 }
 
@@ -21,7 +14,6 @@ export function CanvasLauncher({
   tabId,
   compact = false,
   isGuest = false,
-  blocked = false,
   onBeforeOpen,
 }: CanvasLauncherProps) {
   const layout = useStore((s) => s.canvasByTab[tabId]?.layout ?? "hidden");
@@ -34,15 +26,6 @@ export function CanvasLauncher({
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const chevronRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const onRequest = (ev: Event): void => {
-      const detail = (ev as CustomEvent<{ tabId?: string }>).detail;
-      if (detail?.tabId === tabId && !blocked) setSwitcherOpen(true);
-    };
-    window.addEventListener(OPEN_CANVAS_SWITCHER_EVENT, onRequest);
-    return () => window.removeEventListener(OPEN_CANVAS_SWITCHER_EVENT, onRequest);
-  }, [tabId, blocked]);
 
   useEffect(() => {
     if (!switcherOpen || compact) return;
@@ -79,7 +62,6 @@ export function CanvasLauncher({
       : null;
 
   const handleMainClick = (): void => {
-    if (blocked) return;
     if (isOpen) {
       hideCanvas(tabId);
       return;
@@ -96,9 +78,7 @@ export function CanvasLauncher({
         <Button
           size="xs"
           variant="ghost"
-          disabled={blocked}
           onClick={() => {
-            if (blocked) return;
             onBeforeOpen?.();
             openCanvas(tabId, { kind: "shared", id: topActivity.sketchId });
           }}
@@ -114,7 +94,6 @@ export function CanvasLauncher({
           size="xs"
           variant="ghost"
           selected={isOpen}
-          disabled={blocked}
           onClick={handleMainClick}
           aria-label="Canvas"
           title={isOpen ? "Hide canvas" : "Open canvas"}
@@ -140,14 +119,11 @@ export function CanvasLauncher({
         <button
           ref={chevronRef}
           type="button"
-          disabled={blocked}
           aria-label="Canvas switcher"
           aria-expanded={switcherOpen}
           aria-haspopup="dialog"
           title="Switch or create canvas"
-          onClick={() => {
-            if (!blocked) setSwitcherOpen((v) => !v);
-          }}
+          onClick={() => setSwitcherOpen((v) => !v)}
           className="flex h-6 items-center justify-center rounded-r border-l border-line/60 px-1 text-ink-mid hover:bg-raised hover:text-ink disabled:opacity-40"
         >
           <span aria-hidden="true" className="text-[10px]">

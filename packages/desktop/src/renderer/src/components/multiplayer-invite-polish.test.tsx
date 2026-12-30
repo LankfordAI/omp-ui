@@ -140,6 +140,7 @@ describe("Multiplayer invite polish renderer behaviors", () => {
         error: null,
       },
       nativeShares: [],
+      nativeShareDialogTab: "tab-1",
       createNativeShare,
     });
 
@@ -174,6 +175,17 @@ describe("Multiplayer invite polish renderer behaviors", () => {
       expect.any(Number),
       { guestDisplayName: "Alex", maxUses: 1 },
     );
+
+    const openCanvases = Array.from(document.body.querySelectorAll("button")).find(
+      (button) => button.textContent === "Open canvases",
+    );
+    expect(openCanvases).toBeDefined();
+    await act(async () => {
+      openCanvases!.click();
+    });
+    expect(useStore.getState().nativeShareDialogTab).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(useStore.getState().canvasByTab["tab-1"]?.layout).toBe("beside");
   });
 
   it("CardHome renders Multiplayer row with tunnel/live/link hints, opens the card page on click, and SessionCard hides it when ineligible", async () => {
