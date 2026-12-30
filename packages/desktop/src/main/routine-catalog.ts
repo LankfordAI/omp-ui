@@ -51,6 +51,11 @@ export const ROUTINE_BUILTIN_TOOLS: readonly StaticToolMeta[] = [
   { key: "web_search", description: "Search the web" },
   { key: "bash", description: "Run shell commands (can invoke arbitrary CLIs)" },
   { key: "eval", description: "Evaluate Python or JavaScript code (can invoke tools and subprocesses)" },
+  {
+    key: "media",
+    description:
+      "Generate and edit images, speech, video and 3D models in eval (read: models/schema; write: generation, job get/cancel)",
+  },
   { key: "task", description: "Spawn subagents" },
   { key: "wait", description: "Wait on background jobs or subagents" },
   { key: "todo", description: "Track task checklists" },

@@ -9,8 +9,8 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.8.16 is adopted with the omp v19.8.15–v19.8.16 feature ports (#1925,
- * #1967): untrusted sessions, denial reasons, purchased credits, archive
- * frames, and StepFun plans.
+ * 19.9.0 is adopted with the omp v19.9.0 feature ports (#1989, #1990, #1991,
+ * #1992): unified `media.enabled` / `media` approval subject, saved model
+ * presets, eval media results and hosted model discovery/job collection.
  */
-export const MIN_SUPPORTED_OMP = "19.8.16";
+export const MIN_SUPPORTED_OMP = "19.9.0";

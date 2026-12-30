@@ -549,11 +549,18 @@ export function parseSessionRuntime(value: unknown, previous: SessionRuntime): S
   if (value === null || typeof value !== "object") return previous;
   // Partial frames (session_info_update, config_update) omit most keys — an
   // absent key keeps the previous value instead of resetting the HUD.
+  const configuredThinking = strField(value, "configuredThinkingLevel");
   return {
     thinkingLevel: strField(value, "thinkingLevel") ?? previous.thinkingLevel,
-    // get_state reports only the resolved level (no `configured` field), so
-    // the selector is owned by frames and the record seed — never here.
-    thinkingConfigured: previous.thinkingConfigured,
+    // omp 19.9.0+ reports `configuredThinkingLevel` on `get_state`: map
+    // `"auto"` into thinkingConfigured, an explicit concrete level to null,
+    // and keep the previous selector when omitted on partial frames.
+    thinkingConfigured:
+      configuredThinking === undefined
+        ? previous.thinkingConfigured
+        : configuredThinking === "auto"
+          ? "auto"
+          : null,
     isStreaming: boolField(value, "isStreaming") ?? previous.isStreaming,
     isCompacting: boolField(value, "isCompacting") ?? previous.isCompacting,
     steeringMode: strField(value, "steeringMode") ?? previous.steeringMode,

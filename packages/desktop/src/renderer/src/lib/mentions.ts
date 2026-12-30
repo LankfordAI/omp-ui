@@ -50,6 +50,14 @@ export const MENTIONABLE_PRELUDES: readonly IntegrationMention[] = [
     key: "browser",
     detail: "Scripted browser automation",
   },
+  {
+    kind: "prelude",
+    id: "prelude:media",
+    url: "help://eval/media",
+    label: "Media generation",
+    key: "media",
+    detail: "Generate and edit images, speech, video, and 3D models in eval",
+  },
 ];
 
 /** Oldest omp version that authorizes help://eval/* and mcp://* integration mentions (#1720). */

@@ -1917,6 +1917,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const mcpFailureCount = useStore((s) => s.rpc[tabId]?.mcpStatus?.failedServers.length ?? 0);
   const goal = useStore((s) => s.rpc[tabId]?.goal);
   const loop = useStore((s) => s.rpc[tabId]?.loop);
+  const modelPresets = useStore((s) => s.rpc[tabId]?.modelPresets ?? null);
   const vibe = useStore((s) => s.rpc[tabId]?.vibe);
   const precise = useStore((s) => s.rpc[tabId]?.precise);
   const preciseCorrections = useStore((s) => s.rpc[tabId]?.preciseCorrections ?? null);
@@ -2133,6 +2134,18 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
       tabId={tabId}
       className={compact ? undefined : "shrink-0 [app-region:no-drag]"}
     />
+  );
+  const modelPresetChip = modelPresets?.active != null && (
+    <span
+      title={`Active model preset: ${modelPresets.active}`}
+      aria-label={`Active model preset: ${modelPresets.active}`}
+      className={cn(
+        "max-w-32 truncate rounded border border-line-soft bg-surface-raised px-1.5 py-0.5 text-[11px] font-medium text-ink-mid",
+        compact ? undefined : "shrink-0 [app-region:no-drag]",
+      )}
+    >
+      {modelPresets.active}
+    </span>
   );
   // The vibe chip sits beside the goal chip while the director mode is on
   // (issue #683); the goal and vibe modes are mutually exclusive, so at most
@@ -2382,6 +2395,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
           {sharedArtifactsToggleChip}
           {goalChip}
           {loopChip}
+          {modelPresetChip}
           {vibeChip}
           {preciseChip}
           {jobsChip}
@@ -2565,6 +2579,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
         {sharedArtifactsToggleChip}
         {!goalSteady && goalChip}
         {loopChip}
+        {modelPresetChip}
         {/* Remote sessions retain the informational and finish-capable
             worktree chip; only host-local open rows are suppressed (issue #435). */}
         {/* key: an open popover closes when the HUD switches to another tab. */}

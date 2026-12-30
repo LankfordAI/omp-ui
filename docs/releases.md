@@ -26,7 +26,10 @@ This guide explains what users receive from a release and how maintainers publis
 - Added StepFun China and Step Plan provider key entries (`stepfun-cn`, `stepfun-plan`, `stepfun-plan-cn`) (#1969).
 - Context breakdown now shows **Archive frames in last reply** from SnapCompact and refreshes on `session_compact` (#1970).
 - Approval cards now offer **Deny with reason…** to send a user-supplied denial reason back to the model, and the approval mode sheet displays the live approval mode reported by omp (#1971).
-- Raised the minimum supported omp harness to 19.8.16 (#1900, #1901, #1904, #1905, #1925, #1967).
+- Raised the minimum supported omp harness to 19.9.0 (#1900, #1901, #1904, #1905, #1925, #1967, #1992).
+- Replaced retired `generate_image` and `tts` (`speechgen.enabled`) tool switches with the unified `media.enabled` setting and `media` approval subject (#1989).
+- Added saved model preset display and switching (with confirmation and guest read-only list) when supported by omp 19.9.0+ (#1990).
+- Added eval media evidence parsing, confined output previews, hosted Stencil model catalog probing, and the `@media` mention prelude (#1989, #1991).
 
 Nothing since [v0.46.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.46.0). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 
@@ -163,7 +166,7 @@ After migration, updates use the supported in-place AppImage path. The skipped b
 
 omp-ui updates its managed `omp` binary separately from the desktop application. It checks the npm registry at launch when that check is enabled, or on demand from `Check for omp updates`. A missing binary offers `Install`; an older binary offers `Update now`.
 
-An optional update never downloads without that click. The one exception is the harness floor: when the installed binary is older than the version omp-ui requires (`MIN_SUPPORTED_OMP`, 19.8.16), the launch check downloads and installs the latest release automatically. **Auto-upgrade** on Settings → Updates opts out, and a binary pinned with `OMP_UI_OMP_PATH` is never touched. omp-ui downloads to a temporary path, verifies that the candidate runs as `omp --version`, and atomically replaces the managed copy. A failure leaves the previous binary in place. Live sessions keep the binary they already started with; only new sessions use the installed version. The omp and omp-ui launch checks have separate switches.
+An optional update never downloads without that click. The one exception is the harness floor: when the installed binary is older than the version omp-ui requires (`MIN_SUPPORTED_OMP`, 19.9.0), the launch check downloads and installs the latest release automatically. **Auto-upgrade** on Settings → Updates opts out, and a binary pinned with `OMP_UI_OMP_PATH` is never touched. omp-ui downloads to a temporary path, verifies that the candidate runs as `omp --version`, and atomically replaces the managed copy. A failure leaves the previous binary in place. Live sessions keep the binary they already started with; only new sessions use the installed version. The omp and omp-ui launch checks have separate switches.
 
 The managed-install root's `manager.json` declares omp-ui ownership so OMP 18.16 and newer refuse their own automatic and manual self-update paths (#1062). Pins are never stamped. An existing manifest naming a different installer, or one that cannot be read or parsed safely, is preserved and reported rather than overwritten. If a fleet download has already replaced the binary, a subsequent stamping failure is a warning on the successful installation; the owning host still refreshes its binary state.
 

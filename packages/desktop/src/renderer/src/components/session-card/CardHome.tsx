@@ -182,6 +182,7 @@ export function CardHome({
         {!isGuest && (
           <MachineStats stats={stats} machine={instanceId === null ? "this computer" : machine} />
         )}
+        {isGuest && <GuestModelPresetsRow tabId={tabId} />}
         {!isGuest && registered && IS_ELECTRON && cwd !== undefined && (
           <OpenInRow cwd={cwd} instanceId={instanceId} machine={machine} active={onScreen} />
         )}
@@ -508,5 +509,45 @@ function SessionDetailsRow({ tabId, onClick }: { tabId: string; onClick: () => v
       hint={hint.length > 0 ? hint.join(" · ") : undefined}
       onClick={onClick}
     />
+  );
+}
+
+function GuestModelPresetsRow({ tabId }: { tabId: string }) {
+  const presets = useStore((s) => s.rpc[tabId]?.modelPresets ?? null);
+  const [expanded, setExpanded] = useState(false);
+  if (presets === null) return null;
+  const label = presets.active ?? "No active preset";
+  return (
+    <div data-card-row="model-presets" className="px-2 py-1">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 text-left text-xs text-ink-dim hover:text-ink"
+      >
+        <span className="truncate">Preset: {label}</span>
+        <span className="shrink-0 text-[10px]">{expanded ? "Hide" : "Show"}</span>
+      </button>
+      {expanded && (
+        <ul className="mt-1 space-y-0.5 pl-2">
+          {presets.names.length === 0 ? (
+            <li className="text-xs text-ink-faint">No saved presets</li>
+          ) : (
+            presets.names.map((name) => (
+              <li
+                key={name}
+                className={cn(
+                  "flex items-center justify-between gap-2 truncate text-xs",
+                  presets.active === name ? "font-medium text-ink" : "text-ink-dim",
+                )}
+              >
+                <span className="truncate">{name}</span>
+                {presets.active === name && <span className="shrink-0 text-[10px]">Active</span>}
+              </li>
+            ))
+          )}
+        </ul>
+      )}
+    </div>
   );
 }

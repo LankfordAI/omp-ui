@@ -29,6 +29,7 @@ const EXTENSIONS: Readonly<Record<string, PreviewKind>> = Object.freeze({
   html: "html",
   htm: "html",
   mp4: "video",
+  m4v: "video",
   webm: "video",
   mov: "video",
   mp3: "audio",
@@ -364,6 +365,7 @@ export function confirmMediaHeader(filePath: string, bytes: Uint8Array): Confirm
       result = confirmIco(bytes);
       break;
     case "mp4":
+    case "m4v":
       result = confirmMp4(bytes);
       break;
     case "webm":

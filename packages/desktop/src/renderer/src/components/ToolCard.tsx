@@ -15,6 +15,7 @@ import type { AdvisorNote, AskFacts, RecordedTaskFile, TaskModelRow, ToolItem } 
 import { cwdText } from "../lib/transcript";
 import { argSummary, pathFromArgs } from "../lib/tool-groups";
 import { isPlanArtifactPath } from "@omp-ui/core/plan";
+import { EvalMediaResults } from "./media/EvalMediaResults";
 import { supportsSpillRead } from "@omp-ui/core/spill";
 import { toolIntentLabel } from "@omp-ui/core/tool-intent-label";
 import { formatBashProgramsTitle } from "@omp-ui/core/bash-trace-commands";
@@ -1027,6 +1028,7 @@ export function ToolCard({
     item.resultText !== undefined ||
     item.toolTruncation !== undefined ||
     (item.images?.length ?? 0) > 0 ||
+    item.media !== undefined ||
     hasDiff ||
     item.partialText !== undefined ||
     execDir !== null ||
@@ -1268,6 +1270,14 @@ export function ToolCard({
                 );
               })}
             </div>
+          )}
+
+          {item.media && tabId && (
+            <EvalMediaResults
+              tabId={tabId}
+              toolCallId={item.toolCallId}
+              media={item.media}
+            />
           )}
 
           {item.notes && item.notes.length > 0 && <AdvisoryNotes notes={item.notes} />}

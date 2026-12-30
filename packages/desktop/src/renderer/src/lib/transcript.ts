@@ -23,6 +23,7 @@ import {
   type FleetWakeCard,
 } from "@omp-ui/core/fleet-wake";
 import type { SwarmWakeCard } from "@omp-ui/core/swarm";
+import { parseEvalMedia, type EvalMedia } from "./eval-media";
 import {
   PLAN_REVIEW_WAKE_CUSTOM_TYPE,
   parsePlanReviewWakeCard,
@@ -280,6 +281,8 @@ export interface ToolItem {
    *  Pre-18.4.0 transcripts carry the catalog model here, which is what omp itself
    *  displayed at the time; field presence is the gate, no version check. */
   imageModel?: string;
+  /** Structured media evidence from eval tool results (#1989/#1991). */
+  media?: EvalMedia;
   /** tool_execution_update.partialResult text, while running. */
   partialText?: string;
   diff?: DiffRow[];
@@ -2540,11 +2543,25 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
       const traceProgress =
         bashPrograms.bashPrograms !== undefined &&
         !sameBashPrograms(item.bashPrograms, bashPrograms.bashPrograms);
-      if (!partialText && replies.replies === undefined && toolTruncation.toolTruncation === undefined && !cwdProgress && !dispatchProgress && !traceProgress) return items;
+      const media = parseEvalMedia(item.name, partial?.details, partialText);
+      const mediaProgress =
+        media !== undefined && JSON.stringify(media) !== JSON.stringify(item.media);
+      if (
+        !partialText &&
+        replies.replies === undefined &&
+        toolTruncation.toolTruncation === undefined &&
+        !cwdProgress &&
+        !dispatchProgress &&
+        !traceProgress &&
+        !mediaProgress
+      ) {
+        return items;
+      }
       return replaceAt(items, idx, {
         ...item,
         ...(partialText ? { partialText } : {}),
         ...(cwd !== undefined ? { cwd } : {}),
+        ...(mediaProgress ? { media } : {}),
         ...taskFilesField(partial?.details),
         ...taskModelsField(partial?.details),
         ...taskSpawnsField(partial?.details),
@@ -2580,6 +2597,12 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         ...(event.isError === true ? {} : parseArtifactToolDetails(details)),
         ...detailFacts(details),
         ...imagesField(result ? result.content : undefined, details),
+        ...(() => {
+          const endText = result ? textFromContent(result.content) : "";
+          const media = parseEvalMedia(item?.name ?? str(event.toolName), details, endText);
+          if (media !== undefined) return { media };
+          return item?.media !== undefined ? { media: item.media } : {};
+        })(),
         ...taskFilesField(details),
         ...taskModelsField(details),
         ...taskSpawnsField(details),
@@ -2921,6 +2944,11 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         ...(raw.isError === true ? {} : parseArtifactToolDetails(details)),
         ...detailFacts(details),
         ...imagesField(raw.content, details),
+        ...(() => {
+          const historyText = textFromContent(raw.content);
+          const media = parseEvalMedia(item.name, details, historyText);
+          return media !== undefined ? { media } : {};
+        })(),
         ...taskFilesField(details),
         ...taskModelsField(details),
         ...taskSpawnsField(details),

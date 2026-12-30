@@ -170,6 +170,7 @@ export {
   MAX_EDITOR_FILE_BYTES,
   readProjectFile,
   readProjectFileBytes,
+  readEvalMediaFile,
   writeProjectFile,
   type ProjectFileBytesOptions,
   type ProjectFileIoOptions,
@@ -429,6 +430,9 @@ export * from "./device-tool";
 export * from "./goal";
 export * from "./goal-overlay";
 export * from "./loop";
+export * from "./model-presets";
+export * from "./eval-media";
+export * from "./media-catalog";
 export * from "./vibe";
 export * from "./precise";
 export * from "./collab";

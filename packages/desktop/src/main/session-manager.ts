@@ -181,6 +181,8 @@ import {
   validateFleetModel,
   type OwnedSessionRecord,
   type LocalFileReadResult,
+  type EvalMediaReadResult,
+  type MediaCatalogSnapshot,
   type FleetAgentUpdateAnswer,
   type FleetDispatchRequest,
   type FleetDispatchResult,
@@ -263,6 +265,11 @@ import {
 } from "@omp-ui/core";
 import { CollabTracker } from "./collab-tracker";
 import { checkLocalFilesAtRoot, readLocalFileAtRoot } from "./local-file-io";
+import { EvalMediaTracker } from "./eval-media-tracker";
+import {
+  readEvalMediaFile,
+  readMediaCatalog as probeMediaCatalog,
+} from "@omp-ui/core";
 import type { Attention } from "./desktop-notifier";
 import { BrowserPaneHost, type BrowserPaneHostDeps } from "./browser-pane-host";
 import { DevicePaneHost, type DevicePaneHostDeps } from "./device-pane-host";
@@ -728,6 +735,7 @@ export class SessionManager {
   /** In-flight worktree postCreateCommand handles keyed by tabId (cancelled on delete/release/killAll). */
   readonly #setupHandles = new Map<string, { handle: FleetShellHandle; timer: ReturnType<typeof setTimeout> }>();
   private readonly frameObservers: FrameObserver[] = [];
+  private readonly evalMedia = new EvalMediaTracker();
   private readonly hibernation: HibernationTracker;
   private readonly stallWatchdog: StallWatchdog;
   private readonly foreignOmp: ForeignOmpTracker;
@@ -1324,6 +1332,7 @@ export class SessionManager {
       this.toolControl,
       this.goals,
       this.loops,
+      this.evalMedia,
       this.vibes,
       this.autoresearch,
       this.sessionSpends,
@@ -5169,6 +5178,49 @@ export class SessionManager {
     const resolved = await this.resolveLocalRootForTab(tabId);
     if (resolved.status !== "ok") return [];
     return checkLocalFilesAtRoot(resolved.root, values);
+  }
+
+  /**
+   * Read an eval-emitted media output observed by this host (#1991).
+   * Strictly requires the current owned live entry and exact tracked tuple,
+   * rechecked after I/O. Never honors `editorAllowOutsideProject`.
+   */
+  async readEvalMedia(
+    tabId: string,
+    toolCallId: string,
+    reportedPath: string,
+    forbiddenRoots?: readonly string[],
+  ): Promise<EvalMediaReadResult> {
+    const entry = this.live.get(tabId);
+    if (entry?.kind !== "rpc-ui") return { ok: false, reason: "unavailable" };
+    const runtimeKey = entry.runtimeKey;
+    if (!this.evalMedia.hasTrackedPath(tabId, runtimeKey, toolCallId, reportedPath)) {
+      return { ok: false, reason: "unavailable" };
+    }
+    const launchedCwd = entry.launchedCwd;
+    if (!launchedCwd) return { ok: false, reason: "unavailable" };
+
+    const result = await readEvalMediaFile(launchedCwd, reportedPath, {
+      forbiddenRoots,
+    });
+    const afterEntry = this.live.get(tabId);
+    if (
+      afterEntry?.kind !== "rpc-ui" ||
+      afterEntry.runtimeKey !== runtimeKey ||
+      !this.evalMedia.hasTrackedPath(tabId, runtimeKey, toolCallId, reportedPath)
+    ) {
+      return { ok: false, reason: "unavailable" };
+    }
+    return result;
+  }
+
+  /** Probe the hosted Stencil media model catalog on demand for the owning tab (#1991). */
+  async readMediaCatalog(tabId: string): Promise<MediaCatalogSnapshot> {
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!record) throw new Error(`unknown session tab ${tabId}`);
+    const ompPath = this.deps.getOmpPath();
+    const env = providerKeyEnv((envName) => this.deps.providerKeys.rolloutValue(envName));
+    return probeMediaCatalog({ ompPath, env });
   }
 
   private async resolveLocalRootForTab(

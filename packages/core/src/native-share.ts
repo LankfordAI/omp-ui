@@ -17,6 +17,7 @@ import type {
   SharedLaunchRecord,
 } from "./types";
 import type { ReviewSelection } from "./native-share-review";
+import { parseModelPresetsState } from "./model-presets";
 import {
   DOC_PROSE,
   isDocEpoch,
@@ -1275,12 +1276,26 @@ function redactMessageContent(content: unknown): unknown {
   return changed ? next : content;
 }
 
+function stripMediaPathsFromDetails(details: unknown): unknown {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return details;
+  const d = details as Record<string, unknown>;
+  if (!("mediaPaths" in d)) return details;
+  const { mediaPaths: _omitted, ...rest } = d;
+  return rest;
+}
+
 function redactMessageObject(msg: unknown): unknown {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
   const rec = msg as Record<string, unknown>;
   const nextContent = redactMessageContent(rec.content);
-  if (nextContent === rec.content) return msg;
-  return { ...rec, content: nextContent };
+  const nextDetails =
+    rec.role === "toolResult" ? stripMediaPathsFromDetails(rec.details) : rec.details;
+  if (nextContent === rec.content && nextDetails === rec.details) return msg;
+  return {
+    ...rec,
+    ...(nextContent !== rec.content ? { content: nextContent } : {}),
+    ...(nextDetails !== rec.details ? { details: nextDetails } : {}),
+  };
 }
 
 /**
@@ -1336,6 +1351,14 @@ export function projectGuestRpcFrame(
             : q.followUp,
         };
       }
+      if ("modelPresets" in data) {
+        const parsed = parseModelPresetsState(data.modelPresets);
+        if (parsed !== null) {
+          data.modelPresets = parsed;
+        } else {
+          delete data.modelPresets;
+        }
+      }
       return { ...rec, data };
     }
     if (
@@ -1365,6 +1388,24 @@ export function projectGuestRpcFrame(
     const nextMsg = redactMessageObject(rec.message);
     if (nextMsg !== rec.message) {
       return { ...rec, message: nextMsg };
+    }
+    return frame;
+  }
+
+  if (type === "tool_execution_update" && rec.partialResult && typeof rec.partialResult === "object" && !Array.isArray(rec.partialResult)) {
+    const partial = rec.partialResult as Record<string, unknown>;
+    const nextDetails = stripMediaPathsFromDetails(partial.details);
+    if (nextDetails !== partial.details) {
+      return { ...rec, partialResult: { ...partial, details: nextDetails } };
+    }
+    return frame;
+  }
+
+  if (type === "tool_execution_end" && rec.result && typeof rec.result === "object" && !Array.isArray(rec.result)) {
+    const result = rec.result as Record<string, unknown>;
+    const nextDetails = stripMediaPathsFromDetails(result.details);
+    if (nextDetails !== result.details) {
+      return { ...rec, result: { ...result, details: nextDetails } };
     }
     return frame;
   }

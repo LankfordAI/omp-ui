@@ -23,6 +23,8 @@ import { RPC_RISK_LOGIN_MIN_OMP } from "./provider-catalog";
 import { OUT_REPLIES_MIN_OMP } from "./out-replies";
 import { SPILL_READ_MIN_OMP } from "./spill";
 import { UNTRUSTED_PROJECT_MIN_OMP } from "./untrusted-project";
+import { MODEL_PRESETS_MIN_OMP } from "./model-presets";
+import { MEDIA_MIN_OMP } from "./eval-media";
 
 // Keep real filesystem behavior while permitting deterministic read failures.
 vi.mock("node:fs", async (importOriginal) => ({ ...(await importOriginal<typeof fs>()) }));
@@ -48,6 +50,8 @@ describe("MIN_SUPPORTED_OMP harness floor", () => {
     ["OUT_REPLIES_MIN_OMP", OUT_REPLIES_MIN_OMP],
     ["SPILL_READ_MIN_OMP", SPILL_READ_MIN_OMP],
     ["UNTRUSTED_PROJECT_MIN_OMP", UNTRUSTED_PROJECT_MIN_OMP],
+    ["MODEL_PRESETS_MIN_OMP", MODEL_PRESETS_MIN_OMP],
+    ["MEDIA_MIN_OMP", MEDIA_MIN_OMP],
   ] as const)("is at or above %s", (_name, gate) => {
     expect(compareVersions(MIN_SUPPORTED_OMP, gate)).toBeGreaterThanOrEqual(0);
   });
