@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, screen } from "electron";
 import { formatModelRole } from "@omp-ui/core/model-role";
+import { dispatchRequest } from "@omp-ui/core/backend-channels";
 import type { MainBackend } from "./backend";
 import { appUpdateEnabledForBuild } from "./app-update-policy";
 import { decideSubframeNavigation, openExternalSafe } from "./open-external";
@@ -418,8 +419,8 @@ if (!app.requestSingleInstanceLock()) {
     // loadFile() so main/index.js stays tiny before whenReady and Chromium
     // starts spawning the renderer process in parallel.
     const asProxy = (be: MainBackend) => ({
-      listArtifacts: (req?: unknown) =>
-        (be.handlers().request["artifacts:list"] as (arg?: unknown) => unknown)(req),
+      request: (channel: string, args: unknown[]) =>
+        dispatchRequest(be.handlers(), channel, args),
     });
     const earlyIpcPromise = import("./early-boot-ipc").then(({ registerEarlyBootIpc }) =>
       registerEarlyBootIpc({

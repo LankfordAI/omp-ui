@@ -13,6 +13,8 @@ import { Registry } from "@omp-ui/core/registry";
 import { fleetRungAtLeast, redactFleetGrants } from "@omp-ui/core/fleet";
 import type { SpawnGate } from "./spawn-gate";
 import { formatModelRole } from "@omp-ui/core/model-role";
+import { BACKEND_CHANNELS } from "@omp-ui/core/backend-channels";
+import { registerOwnedIpcHandler } from "./ipc-handler-registry";
 
 /**
  * Lightweight early IPC responder for the initial renderer hydration pass.
@@ -40,13 +42,12 @@ const EARLY_CHANNELS = [
   "webhooks:getState",
   "mcp-endpoint:getState",
   "provider-oauth:getState",
-  "collab:list",
   "window:setChrome",
   "artifacts:list",
 ] as const;
 
 export interface EarlyBootBackendProxy {
-  listArtifacts(req?: unknown): unknown;
+  request(channel: string, args: unknown[]): Promise<unknown>;
 }
 
 export function registerEarlyBootIpc(opts: {
@@ -60,6 +61,10 @@ export function registerEarlyBootIpc(opts: {
   const { win, registryFile, appVersion, spawnGate } = opts;
   const registry = Registry.load(registryFile, { defaultThemeSharingOn: true });
   const { promise: hydrated, resolve: resolveHydrated } = Promise.withResolvers<void>();
+  const disposeHandlers: Array<() => void> = [];
+  const handle = (channel: string, listener: Parameters<typeof ipcMain.handle>[1]): void => {
+    disposeHandlers.push(registerOwnedIpcHandler(channel, listener, true));
+  };
 
   const guard = (event: IpcMainInvokeEvent): void => {
     const root = win.webContents;
@@ -72,6 +77,13 @@ export function registerEarlyBootIpc(opts: {
     ) {
       throw new Error("backend requests require the app root main frame");
     }
+  };
+
+  const forward = (event: IpcMainInvokeEvent, channel: string, args: unknown[]): Promise<unknown> => {
+    guard(event);
+    const be = opts.getBackend();
+    if (be !== null) return be.request(channel, args);
+    return opts.waitForBackend().then((backend) => backend.request(channel, args));
   };
 
   const buildEarlyState = (): BackendState => {
@@ -224,13 +236,13 @@ export function registerEarlyBootIpc(opts: {
     };
   };
 
-  ipcMain.handle("state:get", (event) => {
+  handle("state:get", (event) => {
     guard(event);
     resolveHydrated();
     return buildEarlyState();
   });
 
-  ipcMain.handle("app:updateGetState", (event): AppUpdateState => {
+  handle("app:updateGetState", (event): AppUpdateState => {
     guard(event);
     return {
       status: "idle",
@@ -246,7 +258,7 @@ export function registerEarlyBootIpc(opts: {
     };
   });
 
-  ipcMain.handle("omp:updateGetState", (event): OmpUpdateState => {
+  handle("omp:updateGetState", (event): OmpUpdateState => {
     guard(event);
     return {
       status: "idle",
@@ -259,7 +271,7 @@ export function registerEarlyBootIpc(opts: {
     };
   });
 
-  ipcMain.handle("remote:getState", (event): RemoteState => {
+  handle("remote:getState", (event): RemoteState => {
     guard(event);
     return {
       status: "stopped",
@@ -275,7 +287,7 @@ export function registerEarlyBootIpc(opts: {
     };
   });
 
-  ipcMain.handle("webhooks:getState", (event): WebhooksState => {
+  handle("webhooks:getState", (event): WebhooksState => {
     guard(event);
     return {
       enabled: registry.getSetting("webhooksEnabled"),
@@ -285,7 +297,7 @@ export function registerEarlyBootIpc(opts: {
     };
   });
 
-  ipcMain.handle("mcp-endpoint:getState", (event): McpEndpointState => {
+  handle("mcp-endpoint:getState", (event): McpEndpointState => {
     guard(event);
     return {
       enabled: registry.getSetting("mcpEndpointEnabled"),
@@ -294,7 +306,7 @@ export function registerEarlyBootIpc(opts: {
     };
   });
 
-  ipcMain.handle("provider-oauth:getState", (event): ProviderOAuthState => {
+  handle("provider-oauth:getState", (event): ProviderOAuthState => {
     guard(event);
     return {
       providerId: null,
@@ -306,12 +318,7 @@ export function registerEarlyBootIpc(opts: {
     };
   });
 
-  ipcMain.handle("collab:list", (event) => {
-    guard(event);
-    return [];
-  });
-
-  ipcMain.handle("window:setChrome", (event, background: unknown, symbol: unknown) => {
+  handle("window:setChrome", (event, background: unknown, symbol: unknown) => {
     guard(event);
     if (typeof background !== "string" || typeof symbol !== "string") return;
     if (win.isDestroyed()) return;
@@ -322,12 +329,15 @@ export function registerEarlyBootIpc(opts: {
     }
   });
 
-  ipcMain.handle("artifacts:list", (event, req: unknown) => {
-    guard(event);
-    const be = opts.getBackend();
-    if (be !== null) return be.listArtifacts(req);
-    return opts.waitForBackend().then((b) => b.listArtifacts(req));
-  });
+  handle("artifacts:list", (event, ...args: unknown[]) => forward(event, "artifacts:list", args));
+
+  const earlyChannels: ReadonlySet<string> = new Set(EARLY_CHANNELS);
+  for (const declaration of Object.values(BACKEND_CHANNELS)) {
+    if (declaration.kind !== "request" || earlyChannels.has(declaration.channel)) continue;
+    handle(declaration.channel, (event, ...args: unknown[]) =>
+      forward(event, declaration.channel, args),
+    );
+  }
 
   let disposed = false;
   return {
@@ -336,7 +346,7 @@ export function registerEarlyBootIpc(opts: {
     dispose() {
       if (disposed) return;
       disposed = true;
-      for (const ch of EARLY_CHANNELS) ipcMain.removeHandler(ch);
+      for (const dispose of disposeHandlers) dispose();
     },
   };
 }
