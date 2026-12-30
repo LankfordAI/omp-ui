@@ -21,23 +21,24 @@ export function EvalMediaResults({
   toolCallId,
   instanceId = null,
   media,
-  onSeedMediaRequest,
 }: {
   tabId: string;
   toolCallId: string;
   instanceId?: string | null;
   media: EvalMedia;
-  onSeedMediaRequest?: (seed: { model?: string; jobId?: string }) => void;
 }) {
   const [readErrors, setReadErrors] = useState<Record<string, string>>({});
   const [loadedPreviews, setLoadedPreviews] = useState<
     Record<string, { url: string; previewKind: string; mime: string; bytes?: Uint8Array }>
   >({});
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
+  const mountedRef = useRef(true);
   const urlsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
+    mountedRef.current = true;
     const urls = urlsRef.current;
     return () => {
+      mountedRef.current = false;
       for (const u of urls) URL.revokeObjectURL(u);
       urls.clear();
     };
@@ -47,6 +48,7 @@ export function EvalMediaResults({
     setLoadingPath(reportedPath);
     try {
       const res = await backendFor(instanceId).readEvalMedia(tabId, toolCallId, reportedPath);
+      if (!mountedRef.current) return;
       if (!res.ok) {
         const msg =
           res.reason === "too-large"
@@ -65,6 +67,10 @@ export function EvalMediaResults({
       for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
       const blob = new Blob([bytes], { type: mime });
       const url = URL.createObjectURL(blob);
+      if (!mountedRef.current) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       urlsRef.current.add(url);
       setLoadedPreviews((prev) => {
         const old = prev[reportedPath];
@@ -83,9 +89,11 @@ export function EvalMediaResults({
         };
       });
     } catch {
-      setReadErrors((prev) => ({ ...prev, [reportedPath]: "Could not read media output" }));
+      if (mountedRef.current) {
+        setReadErrors((prev) => ({ ...prev, [reportedPath]: "Could not read media output" }));
+      }
     } finally {
-      setLoadingPath(null);
+      if (mountedRef.current) setLoadingPath(null);
     }
   };
 
@@ -129,15 +137,6 @@ export function EvalMediaResults({
                 )}
                 {job.error && <div className="text-[11px] text-rose">{job.error}</div>}
               </div>
-              {onSeedMediaRequest && (
-                <button
-                  type="button"
-                  onClick={() => onSeedMediaRequest({ jobId: job.jobId, model: job.model })}
-                  className="shrink-0 rounded border border-line px-2 py-1 text-[11px] text-ink hover:bg-surface-hover"
-                >
-                  Check / Collect
-                </button>
-              )}
             </li>
           ))}
         </ul>

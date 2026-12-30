@@ -419,7 +419,14 @@ function resolveOmpMediaRoot(reportedAbs: string, tempRoot: string): string | nu
     return null;
   }
   if (!ompMediaStat.isDirectory() || ompMediaStat.isSymbolicLink()) return null;
-  const rel = path.relative(ompMediaDir, reportedAbs);
+  // Support symlinked OS temp roots (e.g. macOS /var/folders -> /private/var/folders)
+  // while still verifying omp-media and <call> under tmpReal are non-symlink dirs.
+  const unresolvedMediaDir = path.join(path.resolve(tempRoot), "omp-media");
+  const relReal = path.relative(ompMediaDir, reportedAbs);
+  const rel =
+    relReal && !relReal.startsWith("..") && !path.isAbsolute(relReal)
+      ? relReal
+      : path.relative(unresolvedMediaDir, reportedAbs);
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
   const segments = rel.split(path.sep);
   if (segments.length < 2) return null;
@@ -505,10 +512,16 @@ export async function readEvalMediaFile(
   let relPath = reportedPath;
 
   if (path.isAbsolute(reportedPath)) {
-    const mediaRoot = resolveOmpMediaRoot(path.resolve(reportedPath), tempRoot);
+    const abs = path.resolve(reportedPath);
+    const mediaRoot = resolveOmpMediaRoot(abs, tempRoot);
     if (mediaRoot !== null) {
       confinedRoot = mediaRoot;
-      relPath = path.relative(mediaRoot, path.resolve(reportedPath));
+      const callName = path.basename(mediaRoot);
+      const realRel = path.relative(mediaRoot, abs);
+      relPath =
+        realRel && !realRel.startsWith("..") && !path.isAbsolute(realRel)
+          ? realRel
+          : path.relative(path.join(path.resolve(tempRoot), "omp-media", callName), abs);
     }
   }
 
