@@ -8,6 +8,7 @@
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import { createRequire } from "node:module";
+import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -75,7 +76,22 @@ await runSequential(process.execPath, ["scripts/generate-openui-spec.mjs"], "ope
 const electronViteBin = resolvePackageBin("electron-vite");
 const viteBin = resolvePackageBin("vite");
 
-await runParallel([
-  { command: process.execPath, args: [electronViteBin, "build"], label: "electron-vite build" },
-  { command: process.execPath, args: [viteBin, "build", "--config", "vite.web.config.ts"], label: "build:web" },
-]);
+// Vite/Rollup client builds exceed Node 22's default 2 GB heap cap on <= 8 GiB
+// runners such as GitHub's macos-15 (issue #2003). Give each bundler 4 GiB
+// unless the caller already configured --max-old-space-size, and serialize the
+// two renderer builds on <= 8 GiB hosts so they do not compete for RAM.
+const hasHeapLimit = /(?:^|\s)--max-old-space-size(?:=|\s|$)/.test(process.env.NODE_OPTIONS ?? "");
+const heapArgs = hasHeapLimit ? [] : ["--max-old-space-size=4096"];
+const bundleTasks = [
+  { command: process.execPath, args: [...heapArgs, electronViteBin, "build"], label: "electron-vite build" },
+  { command: process.execPath, args: [...heapArgs, viteBin, "build", "--config", "vite.web.config.ts"], label: "build:web" },
+];
+
+const LOW_MEM_BYTES = 8 * 1024 ** 3;
+if (os.totalmem() <= LOW_MEM_BYTES) {
+  for (const task of bundleTasks) {
+    await runSequential(task.command, task.args, task.label);
+  }
+} else {
+  await runParallel(bundleTasks);
+}
