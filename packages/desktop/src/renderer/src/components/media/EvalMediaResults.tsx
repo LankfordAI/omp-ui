@@ -5,6 +5,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { EvalMedia } from "../../lib/eval-media";
 import { backendFor } from "../../backend";
+import { useStore } from "../../store";
 import { cn } from "../../lib/cn";
 
 const LazyMeshPreview = lazy(() =>
@@ -31,6 +32,8 @@ export function EvalMediaResults({
   const [loadedPreviews, setLoadedPreviews] = useState<
     Record<string, { url: string; previewKind: string; mime: string; bytes?: Uint8Array }>
   >({});
+  const ownerInstanceId = useStore((s) => s.tabs.find((t) => t.tabId === tabId)?.instanceId ?? null);
+  const targetInstanceId = instanceId ?? ownerInstanceId;
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const urlsRef = useRef<Set<string>>(new Set());
@@ -47,7 +50,7 @@ export function EvalMediaResults({
   const loadFile = async (reportedPath: string) => {
     setLoadingPath(reportedPath);
     try {
-      const res = await backendFor(instanceId).readEvalMedia(tabId, toolCallId, reportedPath);
+      const res = await backendFor(targetInstanceId).readEvalMedia(tabId, toolCallId, reportedPath);
       if (!mountedRef.current) return;
       if (!res.ok) {
         const msg =

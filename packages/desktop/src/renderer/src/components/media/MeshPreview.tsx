@@ -37,29 +37,54 @@ export function MeshPreview({
 
         let geometry: BufferGeometry | null = null;
         if (mime === "model/stl") {
+          // Preflight triangle count before STLLoader allocates geometry.
+          if (bytes.byteLength >= 84) {
+            const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            const binTris = view.getUint32(80, true);
+            if (84 + binTris * 50 === bytes.byteLength) {
+              if (binTris > MAX_TRIANGLES) {
+                throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
+              }
+            } else {
+              const text = new TextDecoder().decode(bytes);
+              let facets = 0;
+              for (let idx = text.indexOf("facet"); idx !== -1; idx = text.indexOf("facet", idx + 5)) {
+                if (++facets > MAX_TRIANGLES) {
+                  throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
+                }
+              }
+            }
+          }
           const { STLLoader } = await import("three/examples/jsm/loaders/STLLoader.js");
           if (cancelled) return;
           const copy = bytes.slice().buffer;
           geometry = new STLLoader().parse(copy);
         } else if (mime === "model/obj") {
+          const text = new TextDecoder().decode(bytes);
+          // Preflight vertex/face counts and strip external material directives before parsing.
+          const lines = text.split(/\r?\n/);
+          let verts = 0;
+          let faces = 0;
+          const kept: string[] = [];
+          for (const line of lines) {
+            if (/^\s*(?:mtllib|usemtl)\b/i.test(line)) continue;
+            if (/^\s*v\s+/.test(line) && ++verts > MAX_VERTICES) {
+              throw new Error(`Mesh exceeds ${MAX_VERTICES.toLocaleString()} vertex limit`);
+            }
+            if (/^\s*f\s+/.test(line) && ++faces > MAX_TRIANGLES) {
+              throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
+            }
+            kept.push(line);
+          }
           const { OBJLoader } = await import("three/examples/jsm/loaders/OBJLoader.js");
           if (cancelled) return;
-          const text = new TextDecoder().decode(bytes);
-          // Strip external material directives before parsing.
-          const cleaned = /\b(?:mtllib|usemtl)\b/i.test(text)
-            ? text
-                .split(/\r?\n/)
-                .filter((line) => !/^\s*(?:mtllib|usemtl)\b/i.test(line))
-                .join("\n")
-            : text;
-          const group = new OBJLoader().parse(cleaned);
+          const group = new OBJLoader().parse(kept.join("\n"));
           const firstMesh = group.children.find((c): c is Mesh => (c as Mesh).isMesh === true);
           geometry = firstMesh?.geometry ?? null;
         } else if (mime === "model/gltf-binary") {
-          const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
-          if (cancelled) return;
           const copy = bytes.slice().buffer;
-          // Reject GLB files declaring external buffer URIs and strip textures/images/animations/materials before parsing.
+          // Reject GLB files declaring external buffer URIs, preflight accessor counts,
+          // and strip textures/images/animations/materials before parsing.
           if (copy.byteLength < 20) throw new Error("Invalid GLB header");
           const view = new DataView(copy);
           if (view.getUint32(0, true) !== 0x46546c67 || view.getUint32(4, true) !== 2) {
@@ -70,11 +95,18 @@ export function MeshPreview({
           const jsonStr = new TextDecoder().decode(new Uint8Array(copy, 20, jsonLen));
           const gltfJson = JSON.parse(jsonStr) as {
             buffers?: Array<{ uri?: string }>;
+            accessors?: Array<{ count?: number }>;
             images?: unknown[];
             textures?: unknown[];
             animations?: unknown[];
             materials?: unknown[];
-            meshes?: Array<{ primitives?: Array<{ material?: unknown }> }>;
+            meshes?: Array<{
+              primitives?: Array<{
+                material?: unknown;
+                indices?: number;
+                attributes?: { POSITION?: number };
+              }>;
+            }>;
           };
           if (
             Array.isArray(gltfJson.buffers) &&
@@ -82,17 +114,41 @@ export function MeshPreview({
           ) {
             throw new Error("GLB references external buffers");
           }
+          const accessors = Array.isArray(gltfJson.accessors) ? gltfJson.accessors : [];
+          let preVerts = 0;
+          let preTris = 0;
+          if (Array.isArray(gltfJson.meshes)) {
+            for (const m of gltfJson.meshes) {
+              if (!Array.isArray(m.primitives)) continue;
+              for (const p of m.primitives) {
+                delete p.material;
+                const posIdx = p.attributes?.POSITION;
+                const posCount = typeof posIdx === "number" ? (accessors[posIdx]?.count ?? 0) : 0;
+                if (typeof posCount === "number" && Number.isFinite(posCount)) {
+                  preVerts += posCount;
+                  if (preVerts > MAX_VERTICES) {
+                    throw new Error(`Mesh exceeds ${MAX_VERTICES.toLocaleString()} vertex limit`);
+                  }
+                }
+                const triCount =
+                  typeof p.indices === "number"
+                    ? Math.floor((accessors[p.indices]?.count ?? 0) / 3)
+                    : Math.floor(posCount / 3);
+                if (Number.isFinite(triCount)) {
+                  preTris += triCount;
+                  if (preTris > MAX_TRIANGLES) {
+                    throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
+                  }
+                }
+              }
+            }
+          }
           delete gltfJson.images;
           delete gltfJson.textures;
           delete gltfJson.animations;
           delete gltfJson.materials;
-          if (Array.isArray(gltfJson.meshes)) {
-            for (const m of gltfJson.meshes) {
-              if (Array.isArray(m.primitives)) {
-                for (const p of m.primitives) delete p.material;
-              }
-            }
-          }
+          const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+          if (cancelled) return;
           const encoded = new TextEncoder().encode(JSON.stringify(gltfJson));
           const paddedLen = Math.ceil(encoded.byteLength / 4) * 4;
           const tail = new Uint8Array(copy, 20 + jsonLen);
