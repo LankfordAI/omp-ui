@@ -41,7 +41,7 @@ export function parseModelPresetsState(value: unknown): ModelPresetsState | null
     names.push(item);
   }
 
-  let active: string | null = null;
+  let active: string | null;
   if (obj.active === null) {
     active = null;
   } else if (typeof obj.active === "string") {
