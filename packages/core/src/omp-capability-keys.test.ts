@@ -25,6 +25,9 @@ function assertPublishedKeys(published: ReadonlySet<string>, version: string | n
     // Added in 19.4.1 (issue #1511): only a known older binary may omit the
     // gitlab tool gate; an unavailable version must not hide drift either.
     if (key === "gitlab.enabled" && version !== null && compareVersions(version, "19.4.1") < 0) continue;
+    // Added in 19.9.0 (issue #1989, #2002): only a known older binary may omit
+    // the media tool gate; an unavailable version must not hide drift either.
+    if (key === "media.enabled" && version !== null && compareVersions(version, "19.9.0") < 0) continue;
     // Retired in 19.3.0 (issue #1463): only a known newer binary may omit
     // these keys; an unavailable version must not hide drift either.
     if (RETIRED_SKILL_GATE_KEYS[key] === true && version !== null && compareVersions(version, RETIRED_SKILL_GATE_KEYS_OMP_VERSION) >= 0) continue;
@@ -82,6 +85,27 @@ describe("the mirror tables agree with their contract", () => {
       expect(() => assertPublishedKeys(published, version)).not.toThrow();
     } else {
       expect(() => assertPublishedKeys(published, version)).toThrow("omp no longer publishes gitlab.enabled");
+    }
+  });
+
+  it.each([
+    ["omp/19.8.16\n", true],
+    ["omp/19.8.16+dirty\n", true],
+    ["omp/19.9.0\n", false],
+    ["omp/19.10.0\n", false],
+    ["omp/development\n", false],
+    [null, false],
+  ])("media.enabled parity exemption for version output %s is %s", async (output, exempt) => {
+    const version = await readInstalledOmpVersion("/bin/omp", async () => {
+      if (output === null) throw new Error("version unavailable");
+      return output;
+    });
+    const published = new Set<string>([...TOOL_SETTING_KEYS, ...SKILLS_SETTING_KEYS]);
+    published.delete("media.enabled");
+    if (exempt) {
+      expect(() => assertPublishedKeys(published, version)).not.toThrow();
+    } else {
+      expect(() => assertPublishedKeys(published, version)).toThrow("omp no longer publishes media.enabled");
     }
   });
 
