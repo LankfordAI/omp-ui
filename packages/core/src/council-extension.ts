@@ -206,13 +206,7 @@ let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function isMainContext(ctx: HookContext | Record<string, unknown> | undefined): boolean {
   const agent = asRecord(ctx)?.agent;
-  const kind = asRecord(agent)?.kind;
-  return kind === undefined || kind === "main";
-}
-
-function isSubagentContext(ctx: HookContext | Record<string, unknown> | undefined): boolean {
-  const agent = asRecord(ctx)?.agent;
-  return asRecord(agent)?.kind === "sub";
+  return asRecord(agent)?.kind === "main";
 }
 
 function isReservedAgentName(value: unknown): boolean {
@@ -686,7 +680,7 @@ async function runCouncil(
   signal: AbortSignal | undefined,
   ctx?: Record<string, unknown>,
 ): Promise<Outcome> {
-  if (isSubagentContext(ctx)) return fail(RESERVED_REASON);
+  if (!isMainContext(ctx)) return fail(RESERVED_REASON);
   if (COUNCIL_STATE.status === "unavailable") {
     return fail("Council initialization failed at " + COUNCIL_STATE.failure.stage + ": " + COUNCIL_STATE.failure.message +
       ". No council was launched. Restarting the session can retry initialization, but may not fix the cause.");

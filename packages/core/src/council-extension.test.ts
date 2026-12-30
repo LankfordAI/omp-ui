@@ -187,6 +187,7 @@ async function runCommand(h: Harness, args: string, cwd: string): Promise<{ text
   const notes: Array<{ text: string; level: string }> = [];
   await h.commands.get(COUNCIL_COMMAND)!(args, {
     cwd,
+    agent: { kind: "main" },
     ui: { notify: (text: string, level: string) => notes.push({ text, level }) },
   });
   expect(notes).toHaveLength(1);
@@ -194,7 +195,7 @@ async function runCommand(h: Harness, args: string, cwd: string): Promise<{ text
 }
 
 function runTool(h: Harness, params: Record<string, unknown>, cwd: string, signal?: AbortSignal): Promise<TextResult> {
-  return h.tool.execute("id", params, signal, undefined, { cwd });
+  return h.tool.execute("id", params, signal, undefined, { cwd, agent: { kind: "main" } });
 }
 
 /** A review-mode tool call; `target` undefined reviews local changes. */
@@ -906,10 +907,10 @@ describe("generated council extension", () => {
         sends.push(message);
       },
     });
-    const failed = await tool!.execute("t1", { review: true, request: "first attempt" }, undefined, undefined, { cwd: repo });
+    const failed = await tool!.execute("t1", { review: true, request: "first attempt" }, undefined, undefined, { cwd: repo, agent: { kind: "main" } });
     expect(failed.isError).toBe(true);
     shouldFail = false;
-    const retried = await tool!.execute("t2", { review: true, request: "second attempt" }, undefined, undefined, { cwd: repo });
+    const retried = await tool!.execute("t2", { review: true, request: "second attempt" }, undefined, undefined, { cwd: repo, agent: { kind: "main" } });
     expect(retried.isError).not.toBe(true);
     expect(parseCouncilLaunchMeta(sends[0]!.details)?.round).toBe(1);
   });
@@ -1000,13 +1001,12 @@ describe("generated council extension", () => {
       expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "unknown", itemIndex: 0 })).toEqual(veto);
       expect(h.emitSpawn({ agent: "scout", invocationKind: "eval", itemIndex: 0 })).toBeUndefined();
 
-      // Subagent cannot queue a council
-      const subRes = await h.tool.execute("sub-1", { request: "help" }, undefined, undefined, {
-        cwd: h.dir,
-        agent: { kind: "sub" },
-      });
-      expect(subRes.isError).toBe(true);
-      expect(subRes.content[0]!.text).toBe(COUNCIL_RESERVED_REASON);
+      // Subagent or missing agent.kind cannot queue a council
+      for (const badCtx of [{ cwd: h.dir, agent: { kind: "sub" } }, { cwd: h.dir }]) {
+        const subRes = await h.tool.execute("sub-1", { request: "help" }, undefined, undefined, badCtx);
+        expect(subRes.isError).toBe(true);
+        expect(subRes.content[0]!.text).toBe(COUNCIL_RESERVED_REASON);
+      }
       expect(h.sends).toHaveLength(0);
 
       // Valid launch still works after unrelated rejections
