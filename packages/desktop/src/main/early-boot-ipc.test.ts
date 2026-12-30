@@ -18,11 +18,17 @@ vi.mock("@omp-ui/core", async (importOriginal) => ({
 }));
 
 const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+let handleFailure: Error | undefined;
 vi.mock("electron", () => ({
   app: { isPackaged: false, getVersion: () => "0.0.0", getPath: () => os.tmpdir() },
   safeStorage: { isEncryptionAvailable: () => false },
   ipcMain: {
     handle(channel: string, handler: (event: unknown, ...args: unknown[]) => unknown) {
+      if (handleFailure !== undefined) {
+        const error = handleFailure;
+        handleFailure = undefined;
+        throw error;
+      }
       if (handlers.has(channel)) throw new Error(`Attempted to register a second handler for '${channel}'`);
       handlers.set(channel, handler);
     },
@@ -66,6 +72,7 @@ function startEarly(ready: Promise<EarlyBootBackendProxy>) {
 beforeEach(() => {
   backend = undefined;
   backendIpcRegistered = false;
+  handleFailure = undefined;
   handlers.clear();
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ui-early-ipc-"));
   registryFile = path.join(dir, "registry.json");
@@ -171,6 +178,18 @@ describe("early boot IPC request forwarding", () => {
     );
     expect(handlers.has(CH.getState)).toBe(false);
     expect(handlers.get(CH.nativeShareList)).toBeDefined();
+  });
+
+  it("restores the previous early handler when replacement registration fails", () => {
+    const earlyHandler = () => [];
+    const disposeEarly = registerOwnedIpcHandler(CH.nativeShareList, earlyHandler, true);
+    handleFailure = new Error("injected registration failure");
+    expect(() => registerOwnedIpcHandler(CH.nativeShareList, () => [])).toThrow(
+      "injected registration failure",
+    );
+    expect(handlers.get(CH.nativeShareList)).toBe(earlyHandler);
+    disposeEarly();
+    expect(handlers.has(CH.nativeShareList)).toBe(false);
   });
 
   it("does not remove a full handler installed before early disposal", () => {
