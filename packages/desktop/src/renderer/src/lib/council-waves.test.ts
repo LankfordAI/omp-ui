@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COUNCIL_AGENT, COUNCIL_LAUNCH_META_VERSION, COUNCIL_LAUNCH_TYPE } from "@omp-ui/core/council";
+import { COUNCIL_AGENT, COUNCIL_LAUNCH_META_VERSION, COUNCIL_LAUNCH_TYPE, COUNCIL_RESERVED_REASON } from "@omp-ui/core/council";
 import { ASYNC_JOBS_SNAPSHOT_VERSION, type AsyncJobsSnapshot, type AsyncJob } from "@omp-ui/core/async-jobs";
 import {
   buildCouncilWaves,
@@ -480,5 +480,42 @@ describe("resolveCouncilWaveView", () => {
       text: "HTTP 429 rate limited",
       tone: "error",
     });
+  });
+
+  it("excludes reserved-agent refusals from Council waves without consuming launch metadata", () => {
+    const launch = {
+      kind: "councilLaunch" as const,
+      id: "l-1",
+      timestamp: 1000,
+      meta: {
+        version: COUNCIL_LAUNCH_META_VERSION as typeof COUNCIL_LAUNCH_META_VERSION,
+        launchId: "council-1",
+        mode: "ask" as const,
+        target: "question",
+        round: null,
+        members: [{ name: "opus", model: "p/opus" }],
+        trial: { name: "trial", model: "p/trial" },
+      },
+    };
+    const refusedBetween = {
+      ...councilTask("t-refused", [{ name: "PresetState", model: "p/opus" }], { timestamp: 1100 }),
+      status: "error" as const,
+      resultText: `Blocked by hook: ${COUNCIL_RESERVED_REASON}`,
+    };
+    const voting = councilTask("t-voting", [{ name: "opus", model: "p/opus" }], { timestamp: 1200 });
+    const refusedTrial = {
+      ...councilTask("t-trial-refused", [{ name: "trial", model: "p/trial" }], { timestamp: 1300 }),
+      status: "error" as const,
+      resultText: COUNCIL_RESERVED_REASON,
+    };
+
+    const waves = buildCouncilWaves([launch, refusedBetween, voting, refusedTrial]);
+    expect(waves.byHostId.has("t-refused")).toBe(false);
+    expect(waves.byHostId.has("t-trial-refused")).toBe(false);
+    expect(waves.mergedTrialIds.has("t-trial-refused")).toBe(false);
+    const wave = waves.byHostId.get("t-voting");
+    expect(wave).toBeDefined();
+    expect(wave!.target).toBe("question");
+    expect(wave!.trialItem).toBeNull();
   });
 });

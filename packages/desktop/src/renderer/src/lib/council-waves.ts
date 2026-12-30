@@ -1,4 +1,9 @@
-import { COUNCIL_AGENT, type CouncilLaunchMeta, type CouncilMode } from "@omp-ui/core/council";
+import {
+  COUNCIL_AGENT,
+  COUNCIL_RESERVED_REASON,
+  type CouncilLaunchMeta,
+  type CouncilMode,
+} from "@omp-ui/core/council";
 import type { AsyncJob, AsyncJobsSnapshot } from "@omp-ui/core/async-jobs";
 import { formatBashProgramsTitle } from "@omp-ui/core/bash-trace-commands";
 import { arrField, isObj, strField } from "./fields";
@@ -123,6 +128,13 @@ function stripCouncilPrefix(name: string): string {
 }
 
 function extractRawCouncilTasks(item: ToolItem): RawTaskSpec[] | null {
+  if (
+    item.status === "error" &&
+    typeof item.resultText === "string" &&
+    item.resultText.includes(COUNCIL_RESERVED_REASON)
+  ) {
+    return null;
+  }
   if (!isAgentSpawnTool(item.name) || !isObj(item.args)) return null;
   const tasks = arrField(item.args, "tasks");
   if (tasks !== undefined) {

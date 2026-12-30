@@ -4,9 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readCouncilBatches, type ParsedCouncilBatch } from "./test/council-launch";
 import {
   CH,
-  COUNCIL_AGENT,
   COUNCIL_COMMAND,
   COUNCIL_LAUNCH_TYPE,
   ProviderKeys,
@@ -202,25 +202,8 @@ interface CouncilFrame extends RpcFrame {
 async function councilProvider(withTrial: boolean): Promise<{ baseUrl: string; models: string[] }> {
   const models: string[] = [];
   let launched = false;
-  const calls = (withTrial ? ["member", "trial"] : ["member"]).map((model, index) => ({
-    index,
-    id: `warm_${model}`,
-    type: "function",
-    function: {
-      name: "task",
-      arguments: JSON.stringify({
-        i: "Warm Council probe",
-        context: "Answer independently, read-only.",
-        tasks: [{
-          name: model === "member" ? "council-alpha" : "council-nova",
-          agent: COUNCIL_AGENT,
-          model: `probe/${model}`,
-          task: "Reply ok.",
-          solutionSpace: "one fixed answer",
-        }],
-      }),
-    },
-  }));
+  let pendingTrial: ParsedCouncilBatch | null = null;
+  let trialSent = false;
   const server = createServer((request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
       response.writeHead(404).end();
@@ -230,12 +213,57 @@ async function councilProvider(withTrial: boolean): Promise<{ baseUrl: string; m
     request.on("data", (part: Buffer) => parts.push(part));
     request.on("end", () => {
       const bodyText = Buffer.concat(parts).toString("utf8");
-      const body = JSON.parse(bodyText) as { model: string; tools?: unknown[] };
+      const body = JSON.parse(bodyText) as { model: string; tools?: unknown[]; messages?: unknown };
       // Do not count omp's tool-less provider capability probes as member turns.
       const hasTools = (body.tools?.length ?? 0) > 0;
       if (hasTools) models.push(body.model);
-      const launch = hasTools && !launched && body.model === "inert" && bodyText.includes("warm-council-probe");
-      if (launch) launched = true;
+      let calls: unknown[] | null = null;
+      if (hasTools && body.model === "inert") {
+        if (
+          pendingTrial !== null &&
+          !trialSent &&
+          Array.isArray(body.messages) &&
+          body.messages.some(
+            (m) =>
+              m !== null &&
+              typeof m === "object" &&
+              (m as Record<string, unknown>).role === "tool" &&
+              (m as Record<string, unknown>).tool_call_id === "warm_member",
+          )
+        ) {
+          trialSent = true;
+          calls = [
+            {
+              index: 0,
+              id: "warm_trial",
+              type: "function",
+              function: {
+                name: "task",
+                arguments: JSON.stringify({ ...pendingTrial, i: "Warm Council trial probe" }),
+              },
+            },
+          ];
+        } else if (!launched && bodyText.includes("warm-council-probe")) {
+          const batches = readCouncilBatches(body.messages);
+          if (batches.length > 0) {
+            launched = true;
+            calls = [
+              {
+                index: 0,
+                id: "warm_member",
+                type: "function",
+                function: {
+                  name: "task",
+                  arguments: JSON.stringify({ ...batches[0]!, i: "Warm Council probe" }),
+                },
+              },
+            ];
+            if (withTrial && batches[1] !== undefined) {
+              pendingTrial = batches[1];
+            }
+          }
+        }
+      }
       const chunk = (delta: Record<string, unknown>, finishReason: string | null): string =>
         `data: ${JSON.stringify({
           id: `warm-${models.length}`,
@@ -247,8 +275,8 @@ async function councilProvider(withTrial: boolean): Promise<{ baseUrl: string; m
         })}\n\n`;
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
       response.end(
-        chunk(launch ? { role: "assistant", tool_calls: calls } : { role: "assistant", content: "ok" }, null) +
-        chunk({}, launch ? "tool_calls" : "stop") + "data: [DONE]\n\n",
+        chunk(calls !== null ? { role: "assistant", tool_calls: calls } : { role: "assistant", content: "ok" }, null) +
+        chunk({}, calls !== null ? "tool_calls" : "stop") + "data: [DONE]\n\n",
       );
     });
   });

@@ -21,7 +21,7 @@ import { DEFAULT_TRANSCRIPT_STYLE_ID, applyTranscriptStyle } from "../lib/transc
 import { guidedGoalPrompt } from "@omp-ui/core/goal";
 import type { CapabilitySnapshot } from "@omp-ui/core/capabilities";
 import { HTML_ARTIFACT_TOOL_NAME } from "@omp-ui/core/html-artifact";
-import { COUNCIL_AGENT, COUNCIL_LAUNCH_META_VERSION } from "@omp-ui/core/council";
+import { COUNCIL_AGENT, COUNCIL_LAUNCH_META_VERSION, COUNCIL_RESERVED_REASON } from "@omp-ui/core/council";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -4813,6 +4813,64 @@ describe("TranscriptView step summaries (#1689)", () => {
     act(() => root.unmount());
     el.remove();
     HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    applyTranscriptStyle(DEFAULT_TRANSCRIPT_STYLE_ID);
+  });
+
+  it("renders a reserved-agent refusal as a failed task row without a Council card, followed by a real Council card", () => {
+    applyTranscriptStyle("detailed");
+    useStore.setState((s) => ({
+      ...s,
+      rpc: {
+        ...s.rpc,
+        "tab-council-refusal": rpcTabState({ status: "ready", busy: false }),
+      },
+    }));
+    const items: RenderItem[] = [
+      { kind: "user", id: "u1", text: "/council review", timestamp: 1_000 },
+      {
+        kind: "councilLaunch",
+        id: "launch-refusal",
+        meta: {
+          version: COUNCIL_LAUNCH_META_VERSION,
+          launchId: "c-tv-refusal",
+          mode: "review",
+          target: "local changes",
+          round: 1,
+          members: [{ name: "opus", model: "anthropic/claude-opus-4-6" }],
+          trial: null,
+        },
+      },
+      {
+        ...tool("t-refused", "task", {
+          context: "investigate",
+          tasks: [{ name: "PresetState", agent: COUNCIL_AGENT, task: "check presets" }],
+        }),
+        status: "error",
+        resultText: `Blocked: ${COUNCIL_RESERVED_REASON}`,
+      },
+      tool("t-real-vote", "task", {
+        context: "omp-ui council review.",
+        tasks: [{ name: "council-opus", agent: COUNCIL_AGENT, model: "anthropic/claude-opus-4-6", task: "review" }],
+      }, { taskSpawns: [{ index: 0, id: "sp-real", status: "completed", score: "9/10" }] }),
+      assistant("a1", "Summary complete."),
+    ];
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const root = createRoot(el);
+    act(() => {
+      root.render(<TranscriptView items={items} tabId="tab-council-refusal" />);
+    });
+
+    expect(el.querySelectorAll("[data-council-card]")).toHaveLength(1);
+    const refusedRow = el.querySelector('[data-item-id="t-refused"]');
+    expect(refusedRow).not.toBeNull();
+    expect(refusedRow?.querySelector("[data-council-card]")).toBeNull();
+    expect(refusedRow?.textContent).toContain(COUNCIL_RESERVED_REASON);
+    const voteRow = el.querySelector('[data-item-id="t-real-vote"]');
+    expect(voteRow?.querySelector("[data-council-card]")).not.toBeNull();
+
+    act(() => root.unmount());
+    el.remove();
     applyTranscriptStyle(DEFAULT_TRANSCRIPT_STYLE_ID);
   });
 });

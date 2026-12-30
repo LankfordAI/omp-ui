@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
+import { readCouncilBatches, type ParsedCouncilBatch } from "./test/council-launch";
 import {
   COUNCIL_AGENT,
   COUNCIL_COMMAND,
@@ -263,6 +264,8 @@ async function scriptedProvider(
   const models: string[] = [];
   const toolsByRequest: Array<{ model: string; tools: RequestToolSchema[] }> = [];
   const launched = new Set<string>();
+  const pendingTrials = new Map<string, { callId: string; args: ParsedCouncilBatch }>();
+  let singleLaunched = false;
   const server = createServer((request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
       response.writeHead(404).end();
@@ -276,10 +279,12 @@ async function scriptedProvider(
       let bodyText = "";
       let hasTools = false;
       let tools: RequestToolSchema[] = [];
+      let messages: unknown = undefined;
       try {
         bodyText = Buffer.concat(parts).toString("utf8");
-        const body = JSON.parse(bodyText) as { model?: unknown; tools?: unknown };
+        const body = JSON.parse(bodyText) as { model?: unknown; tools?: unknown; messages?: unknown };
         if (typeof body.model === "string") model = body.model;
+        messages = body.messages;
         hasTools = Array.isArray(body.tools) && body.tools.length > 0;
         if (hasTools) tools = extractRequestTools(body.tools);
       } catch {
@@ -290,15 +295,71 @@ async function scriptedProvider(
         models.push(model);
         toolsByRequest.push({ model, tools });
       }
-      const marker = [...launchMarkers].reverse().find((value) => bodyText.includes(value));
-      const shouldLaunch = hasTools && (launchMarkers.length === 0
-        ? index === 0
-        : model === "inert" && marker !== undefined && !launched.has(marker));
-      if (shouldLaunch && marker !== undefined) launched.add(marker);
-      const calls = marker === undefined ? toolCalls : [{ ...TASK_CALL, id: `${TASK_CALL.id}_${marker}` }];
+      let calls: unknown[] | null = null;
+      if (hasTools && model === "inert") {
+        // If a voting task call just succeeded, emit its saved trial call once in its own response.
+        if (Array.isArray(messages)) {
+          for (const [voteCallId, trial] of pendingTrials.entries()) {
+            const hasResult = messages.some(
+              (m) =>
+                m !== null &&
+                typeof m === "object" &&
+                (m as Record<string, unknown>).role === "tool" &&
+                (m as Record<string, unknown>).tool_call_id === voteCallId,
+            );
+            if (hasResult) {
+              pendingTrials.delete(voteCallId);
+              calls = [
+                {
+                  index: 0,
+                  id: trial.callId,
+                  type: "function",
+                  function: {
+                    name: "task",
+                    arguments: JSON.stringify({ ...trial.args, i: "Running trial" }),
+                  },
+                },
+              ];
+              break;
+            }
+          }
+        }
+        if (calls === null) {
+          const batches = readCouncilBatches(messages);
+          const marker = [...launchMarkers].reverse().find((value) => bodyText.includes(value));
+          const shouldLaunch =
+            batches.length > 0 &&
+            (launchMarkers.length === 0
+              ? !singleLaunched
+              : marker !== undefined && !launched.has(marker));
+          if (shouldLaunch) {
+            if (launchMarkers.length === 0) singleLaunched = true;
+            else if (marker !== undefined) launched.add(marker);
+            const voteCallId = marker === undefined ? TASK_CALL.id : `${TASK_CALL.id}_${marker}`;
+            calls = [
+              {
+                index: 0,
+                id: voteCallId,
+                type: "function",
+                function: {
+                  name: "task",
+                  arguments: JSON.stringify({ ...batches[0]!, i: "Running council" }),
+                },
+              },
+            ];
+            if (batches[1] !== undefined) {
+              const trialTemplate = (toolCalls[1] as { id?: string } | undefined)?.id ?? TRIAL_CALL.id;
+              pendingTrials.set(voteCallId, {
+                callId: marker === undefined ? trialTemplate : `${trialTemplate}_${marker}`,
+                args: batches[1],
+              });
+            }
+          }
+        }
+      }
       response.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
       response.end(
-        (shouldLaunch
+        (calls !== null
           ? chunk(index, model, { role: "assistant", tool_calls: calls }, null) +
             chunk(index, model, {}, "tool_calls")
           : chunk(index, model, { role: "assistant", content: "ok" }, null) + chunk(index, model, {}, "stop")) +
@@ -346,9 +407,11 @@ async function planCouncilProvider(): Promise<ScriptedProvider & { bodies: Array
       const index = models.length;
       const body = Buffer.concat(parts).toString("utf8");
       let model = "";
+      let messages: unknown = undefined;
       try {
-        const parsed = JSON.parse(body) as { model?: unknown; tools?: unknown };
+        const parsed = JSON.parse(body) as { model?: unknown; tools?: unknown; messages?: unknown };
         if (typeof parsed.model === "string") model = parsed.model;
+        messages = parsed.messages;
         if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
           toolsByRequest.push({ model, tools: extractRequestTools(parsed.tools) });
         }
@@ -368,8 +431,21 @@ async function planCouncilProvider(): Promise<ScriptedProvider & { bodies: Array
           function: { name: COUNCIL_TOOL, arguments: JSON.stringify({ plan: "local://probe-plan.md" }) },
         }];
       } else if (model === "inert" && body.includes("to the council; the council has") && !taskSent) {
-        taskSent = true;
-        calls = [{ ...TASK_CALL, id: "call_plan_task" }];
+        const batches = readCouncilBatches(messages);
+        if (batches.length > 0) {
+          taskSent = true;
+          calls = [
+            {
+              index: 0,
+              id: "call_plan_task",
+              type: "function",
+              function: {
+                name: "task",
+                arguments: JSON.stringify({ ...batches[0]!, i: "Running plan council" }),
+              },
+            },
+          ];
+        }
       } else if (model === "member") {
         text = "no findings.";
       }
@@ -603,17 +679,17 @@ describe("council extension (real omp)", () => {
     "without the council overlay the same per-call model fails preflight",
     { timeout: 180_000 },
     async () => {
-      const scripted = await scriptedProvider();
+      const scripted = await scriptedProvider([TASK_CALL], ["no-overlay"]);
       provider = scripted;
       const scope = spawnScope(scripted.baseUrl, false);
       try {
         await councilLoaded(scope);
 
-        const prompted = await request(scope, { type: "prompt", message: "go" });
+        const prompted = await request(scope, { type: "prompt", message: `/${COUNCIL_COMMAND} no-overlay` });
         expect(prompted.success, prompted.error).toBe(true);
 
         const ended = await waitFor(
-          () => scope.frames.find((f) => f.type === "tool_execution_end" && f.toolCallId === TASK_CALL.id),
+          () => scope.frames.find((f) => f.type === "tool_execution_end" && f.toolCallId === `${TASK_CALL.id}_no-overlay`),
           120_000,
           "the tool_execution_end for the council task call",
         );

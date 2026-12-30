@@ -3,13 +3,14 @@ import * as fs from "node:fs";
 import * as module from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   COUNCIL_AGENT,
   COUNCIL_COMMAND,
   COUNCIL_LAUNCH_META_VERSION,
   COUNCIL_LAUNCH_TYPE,
   COUNCIL_PR_USAGE,
+  COUNCIL_RESERVED_REASON,
   COUNCIL_TOOL,
   COUNCIL_USAGE,
   parseCouncilLaunchMeta,
@@ -54,15 +55,28 @@ interface ToolDefinition {
   ) => Promise<TextResult>;
 }
 
+type Veto = { block: true; reason: string };
+type HookCtx = { agent?: { kind?: string } };
+
 interface Harness {
   dir: string;
   commands: Map<string, (args: string, ctx: Record<string, unknown>) => Promise<void>>;
   tool: ToolDefinition;
   sends: Array<{ message: Record<string, unknown>; options: Record<string, unknown> }>;
+  emitFinal: (event: { toolName: string; toolCallId: string; parentToolCallId?: string; input: unknown; masked?: boolean }, ctx?: HookCtx) => Veto | undefined;
+  emitResult: (event: { toolName: string; toolCallId: string; isError?: boolean }, ctx?: HookCtx) => void;
+  emitSpawn: (event: { agent?: string; invocationKind?: string; parentToolCallId?: string; itemIndex?: number }, ctx?: HookCtx) => Veto | undefined;
+  emitLifecycle: (event: "session_switch" | "session_branch" | "session_tree" | "session_shutdown") => void;
 }
 
 function harness(
-  options: { sendThrows?: boolean; withoutSend?: boolean; state?: CouncilBridgeState; toolCommands?: boolean } = {},
+  options: {
+    sendThrows?: boolean;
+    withoutSend?: boolean;
+    withoutFinalHook?: boolean;
+    state?: CouncilBridgeState;
+    toolCommands?: boolean;
+  } = {},
   council: CouncilRosterResult = DEFAULT_COUNCIL,
 ): Harness {
   const dir = tempDir("omp-ui-council-ext-");
@@ -79,15 +93,22 @@ function harness(
 
   const sends: Harness["sends"] = [];
   const commands = new Map<string, (args: string, ctx: Record<string, unknown>) => Promise<void>>();
+  const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
   let tool: ToolDefinition | null = null;
   const z: unknown = new Proxy(() => z, { get: () => z, apply: () => z });
 
   factory({
     cwd: process.cwd(),
+    ...(options.withoutFinalHook === true ? {} : { supportsFinalToolCall: true as const }),
     ...(options.toolCommands === true
       ? { pi: { AgentSession: { prototype: { getMountedToolCommandNames: () => [] } } } }
       : {}),
     zod: { object: () => z, string: () => z, boolean: () => z },
+    on: (event: string, handler: (...args: unknown[]) => unknown) => {
+      const list = handlers.get(event) ?? [];
+      list.push(handler);
+      handlers.set(event, list);
+    },
     registerCommand: (name: string, opts: { handler: (args: string, ctx: Record<string, unknown>) => Promise<void> }) => {
       commands.set(name, opts.handler);
     },
@@ -102,7 +123,27 @@ function harness(
         },
   });
   if (tool === null) throw new Error("generated council extension registered no tool");
-  return { dir, commands, tool, sends };
+  const runFirst = (event: string, ...args: unknown[]): Veto | undefined => {
+    for (const fn of handlers.get(event) ?? []) {
+      const res = fn(...args) as Veto | undefined;
+      if (res !== undefined) return res;
+    }
+    return undefined;
+  };
+  return {
+    dir,
+    commands,
+    tool,
+    sends,
+    emitFinal: (event, ctx = { agent: { kind: "main" } }) => runFirst("tool_call_final", event, ctx),
+    emitResult: (event, ctx = { agent: { kind: "main" } }) => {
+      for (const fn of handlers.get("tool_result") ?? []) fn(event, ctx);
+    },
+    emitSpawn: (event, ctx = { agent: { kind: "main" } }) => runFirst("before_subagent_spawn", event, ctx),
+    emitLifecycle: (event) => {
+      for (const fn of handlers.get(event) ?? []) fn();
+    },
+  };
 }
 
 const DEFAULT_COUNCIL: CouncilRosterResult = {
@@ -277,7 +318,8 @@ describe("generated council extension", () => {
       const result = await runTool(h, { request: "  which queue fits?  " }, cwd);
       expect(result.isError).toBeUndefined();
       const json = batchJson(h);
-      expect(json.context).toBe("omp-ui council (/council). find bugs");
+      const launchId = parseCouncilLaunchMeta(h.sends[0]!.message.details)!.launchId;
+      expect(json.context).toBe(`omp-ui council (/council). find bugs\nCouncil launch: ${launchId}`);
       expect(String(json.tasks[0]!.task)).toMatch(/\n\n## Request\nwhich queue fits\?$/);
     });
 
@@ -305,7 +347,8 @@ describe("generated council extension", () => {
       expect(result.isError).toBeUndefined();
       expect(result.content[0]!.text).toMatch(/^Asked 1 council member\(s\) on HEAD\. /);
       const json = batchJson(h);
-      expect(json.context).toBe("omp-ui council review (/council review). find bugs");
+      const launchId = parseCouncilLaunchMeta(h.sends[0]!.message.details)!.launchId;
+      expect(json.context).toBe(`omp-ui council review (/council review). find bugs\nCouncil launch: ${launchId}`);
       expect(json.tasks.map((t) => [t.name, t.agent, t.model])).toEqual([
         ["council-sec", COUNCIL_AGENT, "vllm/gemma-4-31b-it"],
       ]);
@@ -663,7 +706,8 @@ describe("generated council extension", () => {
       members: [{ ...DEFAULT_COUNCIL.members[0]!, instructions }],
     });
     await runTool(h, { request: "hello" }, h.dir);
-    expect(batchJson(h).context).toBe("omp-ui council (/council). " + instructions);
+    const launchId = parseCouncilLaunchMeta(h.sends[0]!.message.details)!.launchId;
+    expect(batchJson(h).context).toBe(`omp-ui council (/council). ${instructions}\nCouncil launch: ${launchId}`);
     expect(String(batchJson(h).tasks[0]!.task)).toContain(instructions);
   });
 
@@ -698,7 +742,8 @@ describe("generated council extension", () => {
     for (let i = 0; i < 2; i++) {
       const captured = { ...a, sends: [a.sends[i]!] };
       const blocks = batchJsons(captured);
-      expect(blocks[0]!.context).toBe("omp-ui council (/council). shared-a");
+      const launchIdA = parseCouncilLaunchMeta(a.sends[i]!.message.details)!.launchId;
+      expect(blocks[0]!.context).toBe(`omp-ui council (/council). shared-a\nCouncil launch: ${launchIdA}`);
       expect(blocks[0]!.tasks[0]!.model).toBe("provider/a");
       expect(String(blocks[0]!.tasks[0]!.task)).toContain("member-a");
       expect(blocks[1]!.tasks[0]!.model).toBe("trial/a");
@@ -706,7 +751,8 @@ describe("generated council extension", () => {
     }
     const b = harness({ state: { status: "ready", snapshot: bSnapshot } });
     await runCommand(b, "third", b.dir);
-    expect(batchJson(b).context).toBe("omp-ui council (/council). shared-b");
+    const launchIdB = parseCouncilLaunchMeta(b.sends[0]!.message.details)!.launchId;
+    expect(batchJson(b).context).toBe(`omp-ui council (/council). shared-b\nCouncil launch: ${launchIdB}`);
     expect(batchJson(b).tasks[0]!.model).toBe("provider/b");
     expect(String(batchJson(b).tasks[0]!.task)).toContain("member-b");
     expect(batchJsons(b)[1]!.tasks[0]!.model).toBe("trial/b");
@@ -849,6 +895,7 @@ describe("generated council extension", () => {
     const z: unknown = new Proxy(() => z, { get: () => z, apply: () => z });
     loaded.exports.default!({
       cwd: repo,
+      supportsFinalToolCall: true,
       zod: { object: () => z, string: () => z, boolean: () => z },
       registerCommand: () => {},
       registerTool: (def: ToolDefinition) => {
@@ -865,5 +912,172 @@ describe("generated council extension", () => {
     const retried = await tool!.execute("t2", { review: true, request: "second attempt" }, undefined, undefined, { cwd: repo });
     expect(retried.isError).not.toBe(true);
     expect(parseCouncilLaunchMeta(sends[0]!.details)?.round).toBe(1);
+  });
+
+  describe("agent reservation guard", () => {
+    const TWO_AND_TRIAL: CouncilRosterResult = {
+      instructions: "find bugs",
+      members: [
+        { name: "alpha", model: "provider/alpha", instructions: null, enabled: true },
+        { name: "beta", model: "provider/beta", instructions: null, enabled: true },
+      ],
+      trial: { name: "gamma", model: "provider/gamma", instructions: null, enabled: true },
+      configWarnings: [],
+    };
+
+    const veto = { block: true, reason: COUNCIL_RESERVED_REASON };
+
+    it("refuses unpinned direct calls, forged batches, flat/mixed/masked/nested calls, subagent requests, and eval/workpool spawns", async () => {
+      const h = harness({}, TWO_AND_TRIAL);
+
+      // The original two unpinned names
+      expect(
+        h.emitFinal({
+          toolName: "task",
+          toolCallId: "bad-1",
+          input: {
+            context: "investigate",
+            tasks: [
+              { name: "PresetState", agent: COUNCIL_AGENT, solutionSpace: "s", task: "t" },
+              { name: "CapabilityGate", agent: COUNCIL_AGENT, solutionSpace: "s", task: "t" },
+            ],
+          },
+        }),
+      ).toEqual(veto);
+
+      // Case-insensitive + whitespace agent detection
+      expect(
+        h.emitFinal({
+          toolName: "task",
+          toolCallId: "bad-case",
+          input: {
+            context: "investigate",
+            tasks: [{ name: "x", agent: "  OMP-UI-COUNCIL ", model: "m", solutionSpace: "s", task: "t" }],
+          },
+        }),
+      ).toEqual(veto);
+
+      // Flat single-agent call and historical spawn names
+      expect(h.emitFinal({ toolName: "task", toolCallId: "bad-flat", input: { agent: COUNCIL_AGENT, task: "t" } })).toEqual(veto);
+      expect(h.emitFinal({ toolName: "agent", toolCallId: "bad-hist1", input: { agent: COUNCIL_AGENT, task: "t" } })).toEqual(veto);
+      expect(h.emitFinal({ toolName: "agents", toolCallId: "bad-hist2", input: { agent: COUNCIL_AGENT, task: "t" } })).toEqual(veto);
+
+      // Mixed batch (one normal, one council)
+      expect(
+        h.emitFinal({
+          toolName: "task",
+          toolCallId: "bad-mixed",
+          input: {
+            context: "mix",
+            tasks: [
+              { name: "s", agent: "scout", solutionSpace: "s", task: "t" },
+              { name: "c", agent: COUNCIL_AGENT, model: "provider/alpha", solutionSpace: "s", task: "t" },
+            ],
+          },
+        }),
+      ).toEqual(veto);
+
+      // Ordinary agents and unrelated tools pass
+      expect(h.emitFinal({ toolName: "read", toolCallId: "r1", input: { path: "README.md" } })).toBeUndefined();
+      expect(
+        h.emitFinal({
+          toolName: "task",
+          toolCallId: "ok-scout",
+          input: {
+            context: "read about omp-ui-council",
+            tasks: [
+              { name: "s", agent: "scout", solutionSpace: "s", task: "check omp-ui-council" },
+              { name: "r", agent: "reviewer", solutionSpace: "s", task: "review" },
+              { name: "d", solutionSpace: "s", task: "implement" },
+            ],
+          },
+        }),
+      ).toBeUndefined();
+
+      // Eval / workpool / missing ID spawns are refused
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "eval", parentToolCallId: "c1", itemIndex: 0 })).toEqual(veto);
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", itemIndex: 0 })).toEqual(veto);
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "unknown", itemIndex: 0 })).toEqual(veto);
+      expect(h.emitSpawn({ agent: "scout", invocationKind: "eval", itemIndex: 0 })).toBeUndefined();
+
+      // Subagent cannot queue a council
+      const subRes = await h.tool.execute("sub-1", { request: "help" }, undefined, undefined, {
+        cwd: h.dir,
+        agent: { kind: "sub" },
+      });
+      expect(subRes.isError).toBe(true);
+      expect(subRes.content[0]!.text).toBe(COUNCIL_RESERVED_REASON);
+      expect(h.sends).toHaveLength(0);
+
+      // Valid launch still works after unrelated rejections
+      await runTool(h, { request: "valid question" }, h.dir);
+      const [voting, trial] = batchJsons(h);
+
+      // Masked, nested, subagent context, and malformed extras refused without spending the launch
+      expect(h.emitFinal({ toolName: "task", toolCallId: "m1", masked: true, input: voting })).toEqual(veto);
+      expect(h.emitFinal({ toolName: "task", toolCallId: "m2", parentToolCallId: "p1", input: voting })).toEqual(veto);
+      expect(h.emitFinal({ toolName: "task", toolCallId: "m3", input: voting }, { agent: { kind: "sub" } })).toEqual(veto);
+      expect(h.emitFinal({ toolName: "task", toolCallId: "m4", input: { ...voting, extra: true } })).toEqual(veto);
+      expect(h.emitFinal({ toolName: "task", toolCallId: "m5", input: { ...voting, tasks: [voting.tasks[1], voting.tasks[0]] } })).toEqual(veto);
+      // Premature trial refused while in voting phase
+      expect(h.emitFinal({ toolName: "task", toolCallId: "premature-trial", input: trial })).toEqual(veto);
+
+      // Exact voting batch with optional `i` and `wake` passes
+      expect(h.emitFinal({ toolName: "task", toolCallId: "vote-1", input: { ...voting, i: "Running council", wake: "all" } })).toBeUndefined();
+      // Replay of voting batch refused
+      expect(h.emitFinal({ toolName: "task", toolCallId: "vote-2", input: voting })).toEqual(veto);
+      // Out-of-order child spawns succeed once each
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "vote-1", itemIndex: 1 })).toBeUndefined();
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "vote-1", itemIndex: 1 })).toEqual(veto);
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "vote-1", itemIndex: 0 })).toBeUndefined();
+
+      // Trial still refused until voting result arrives
+      expect(h.emitFinal({ toolName: "task", toolCallId: "trial-early", input: trial })).toEqual(veto);
+      h.emitResult({ toolName: "task", toolCallId: "vote-1", isError: false });
+      expect(h.emitFinal({ toolName: "task", toolCallId: "trial-1", input: { ...trial, i: "Running trial" } })).toBeUndefined();
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "trial-1", itemIndex: 0 })).toBeUndefined();
+      // Replay of trial refused
+      expect(h.emitFinal({ toolName: "task", toolCallId: "trial-2", input: trial })).toEqual(veto);
+    });
+
+    it("refuses launches when supportsFinalToolCall is missing while keeping child denial", async () => {
+      const h = harness({ withoutFinalHook: true }, DEFAULT_COUNCIL);
+      const res = await runTool(h, { request: "hi" }, h.dir);
+      expect(res.isError).toBe(true);
+      expect(res.content[0]!.text).toContain("tool_call_final");
+      expect(h.sends).toHaveLength(0);
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "any", itemIndex: 0 })).toEqual(veto);
+    });
+
+    it("revokes waiting trial on voting error and never revokes voters on trial error", async () => {
+      const h = harness({}, TWO_AND_TRIAL);
+      await runTool(h, { request: "first" }, h.dir);
+      const [voting, trial] = batchJsons(h);
+      expect(h.emitFinal({ toolName: "task", toolCallId: "v1", input: voting })).toBeUndefined();
+      h.emitResult({ toolName: "task", toolCallId: "v1", isError: true });
+      // Unspent voting child revoked and trial discarded
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "v1", itemIndex: 0 })).toEqual(veto);
+      expect(h.emitFinal({ toolName: "task", toolCallId: "t1", input: trial })).toEqual(veto);
+    });
+
+    it("expires pending launches and clears auth state on session lifecycle events", async () => {
+      vi.useFakeTimers();
+      try {
+        const h = harness({}, DEFAULT_COUNCIL);
+        await runTool(h, { request: "expire me" }, h.dir);
+        const batch = batchJson(h);
+        vi.advanceTimersByTime(15 * 60 * 1000 + 1);
+        expect(h.emitFinal({ toolName: "task", toolCallId: "late", input: batch })).toEqual(veto);
+
+        for (const ev of ["session_switch", "session_branch", "session_tree", "session_shutdown"] as const) {
+          await runTool(h, { request: `reset-${ev}` }, h.dir);
+          const next = batchJsons({ ...h, sends: [h.sends.at(-1)!] })[0]!;
+          h.emitLifecycle(ev);
+          expect(h.emitFinal({ toolName: "task", toolCallId: `after-${ev}`, input: next })).toEqual(veto);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

@@ -4,6 +4,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- `omp-ui-council` is now reserved for actual Council launches (`/council`, `omp-ui_council`, and plan review); direct use of the Council agent is refused with guidance to use `scout`, `reviewer`, or the default `task` agent. Existing sessions pick up the guard on relaunch.
 - The session card no longer covers the Canvas controls when the Canvas is beside the transcript (#1981).
 - Drag the Canvas's left edge to resize it, from 360px to 1600px. Double-click the edge to reset it. Wide windows now start with a wider Canvas (#1982).
 - View-only guests who open a session with no messages now see that nothing has started yet, and on which host (#1983).

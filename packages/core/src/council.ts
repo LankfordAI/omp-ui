@@ -20,6 +20,9 @@ export const COUNCIL_TOOL = "omp-ui_council";
  * per-call override conflict cannot fire for it.
  */
 export const COUNCIL_AGENT = "omp-ui-council";
+/** Shared refusal text when `omp-ui-council` is selected outside a Council launch. */
+export const COUNCIL_RESERVED_REASON =
+  "omp-ui-council is reserved for Council launches. For ordinary work use scout, reviewer, or the default task agent. Do not start a Council to retry ordinary work.";
 /** `customType` of the launch message the bridge sends into the session. */
 export const COUNCIL_LAUNCH_TYPE = "omp-ui-council-launch";
 
