@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, screen } from "electron";
 import { formatModelRole } from "@omp-ui/core/model-role";
+import { dispatchRequest } from "@omp-ui/core/backend-channels";
 import type { MainBackend } from "./backend";
 import { appUpdateEnabledForBuild } from "./app-update-policy";
 import { decideSubframeNavigation, openExternalSafe } from "./open-external";
@@ -78,6 +79,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   let backend: MainBackend | null = null;
+  let backendIpcRegistered = false;
   let mainWin: BrowserWindow | null = null;
   let forceQuit = false;
   let appQuitting = false;
@@ -418,8 +420,8 @@ if (!app.requestSingleInstanceLock()) {
     // loadFile() so main/index.js stays tiny before whenReady and Chromium
     // starts spawning the renderer process in parallel.
     const asProxy = (be: MainBackend) => ({
-      listArtifacts: (req?: unknown) =>
-        (be.handlers().request["artifacts:list"] as (arg?: unknown) => unknown)(req),
+      request: (channel: string, args: unknown[]) =>
+        dispatchRequest(be.handlers(), channel, args),
     });
     const earlyIpcPromise = import("./early-boot-ipc").then(({ registerEarlyBootIpc }) =>
       registerEarlyBootIpc({
@@ -427,7 +429,8 @@ if (!app.requestSingleInstanceLock()) {
         registryFile,
         appVersion,
         spawnGate,
-        getBackend: () => (backend === null ? null : asProxy(backend)),
+        getBackend: () =>
+          backendIpcRegistered && backend !== null ? asProxy(backend) : null,
         waitForBackend: () => backendReady.then(asProxy),
       }),
     );
@@ -512,6 +515,7 @@ if (!app.requestSingleInstanceLock()) {
             stopFdWatchdog = startFdWatchdog({ logDir });
             earlyIpc.dispose();
             be.registerIpc();
+            backendIpcRegistered = true;
             resolveBackendReady(be);
             void be.hydrateAll();
             void be.startRemote();

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { NativeShareInventory } from "@omp-ui/core/native-share";
+import { registerOwnedIpcHandler } from "./ipc-handler-registry";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -5093,7 +5094,7 @@ export class MainBackend {
     };
     const desktopTable: ChannelTable = { request: table.request, notify };
     for (const channel of Object.keys(desktopTable.request)) {
-      ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      registerOwnedIpcHandler(channel, (event, ...args: unknown[]) => {
         const root = this.win.webContents;
         if (this.win.isDestroyed() || root.isDestroyed() || event.sender !== root || event.senderFrame == null || event.senderFrame !== root.mainFrame)
           throw new Error("backend requests require the app root main frame");
