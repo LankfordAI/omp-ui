@@ -64,7 +64,9 @@ describe("SharedDocumentStore", () => {
     const doc = makeDoc();
     store.save(doc);
     const filePath = path.join(dir, "native-shared-docs", `${doc.docId}.json`);
-    expect(fs.statSync(filePath).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect(fs.statSync(filePath).mode & 0o777).toBe(0o600);
+    }
     expect(fs.readFileSync(filePath, "utf8")).not.toContain("native-shares.json");
 
     const reopened = new SharedDocumentStore(path.join(dir, "native-shared-docs"));

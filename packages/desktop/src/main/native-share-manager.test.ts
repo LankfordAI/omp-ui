@@ -504,9 +504,12 @@ describe("NativeShareManager", () => {
     if (!("token" in redeemed)) throw new Error("expected redemption");
     first.suspendAll();
 
-    // Verify 0600 mode and zero plaintext secret/token on disk.
-    const stat = fs.statSync(storeFile);
-    expect(stat.mode & 0o777).toBe(0o600);
+    // Verify zero plaintext secret/token on disk. NTFS reports 0666 rather
+    // than POSIX mode bits, so only assert 0600 on platforms that enforce it.
+    if (process.platform !== "win32") {
+      const stat = fs.statSync(storeFile);
+      expect(stat.mode & 0o777).toBe(0o600);
+    }
     const raw = fs.readFileSync(storeFile, "utf8");
     expect(raw).not.toContain(secret);
     expect(raw).not.toContain(redeemed.token);
