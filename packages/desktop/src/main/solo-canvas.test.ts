@@ -70,6 +70,18 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
     });
     expect(dupRes.revision).toBe(1);
 
+    // Out-of-bounds owner add is rejected.
+    expect(() =>
+      store.ownerEdit(null, "tab-1", created.sketchId, {
+        epoch: created.epoch,
+        opId: "op-oob",
+        op: {
+          type: "add",
+          items: [{ id: "m-oob", z: 0, kind: "box", color: "blue", width: "medium", x: 1550, y: 10, w: 100, h: 40 }],
+        },
+      }),
+    ).toThrow(/bounds/);
+
     // Reused opId with different input is rejected.
     expect(() =>
       store.ownerEdit(null, "tab-1", created.sketchId, {

@@ -493,7 +493,11 @@ export class SoloSketches {
       switch (edit.op.type) {
         case "add": {
           const baseZ = nextSketchZ(currentDoc);
-          const rebased = edit.op.items.map((item, idx) => ({ ...item, z: baseZ + idx }));
+          const rebased = edit.op.items.map((item, idx) => {
+            const nextItem = { ...item, z: baseZ + idx };
+            validateItemInDoc(currentDoc, nextItem, `items[${idx}]`);
+            return nextItem;
+          });
           delta = { remove: [], put: rebased };
           const entry = buildSoloHistoryEntry(currentDoc, delta);
           nextOwnerHistory = pushSoloHistory(sheet.extra.ownerHistory, entry);
@@ -794,7 +798,10 @@ export class SoloSketches {
       if (error instanceof Error && error.message === "This canvas was removed.") {
         throw new SoloSketchError("missing", "Canvas not found in this session.");
       }
-      throw new SoloSketchError("full", error instanceof Error ? error.message : String(error));
+      if (error instanceof Error && (error.message.includes("exceeds") || error.message.includes("limit"))) {
+        throw new SoloSketchError("full", error.message);
+      }
+      throw new SoloSketchError("malformed", error instanceof Error ? error.message : String(error));
     }
   }
 

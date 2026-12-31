@@ -35,7 +35,7 @@ export interface OrderedSketchSheet<TId extends string, TReceipt, TExtra> {
   extra: TExtra;
 }
 
-export interface OrderedSketchStoreOptions<TId extends string, TReceipt, TExtra> {
+export interface OrderedSketchStoreOptions<TId extends string, TExtra> {
   readonly dir: string;
   readonly logPrefix: string;
   readonly maxPerTab: number;
@@ -64,7 +64,7 @@ export class OrderedSketchStore<TId extends string, TReceipt, TExtra = undefined
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
   readonly #maxReceipts: number;
 
-  constructor(private readonly opts: OrderedSketchStoreOptions<TId, TReceipt, TExtra>) {
+  constructor(private readonly opts: OrderedSketchStoreOptions<TId, TExtra>) {
     this.#maxReceipts = opts.maxReceipts ?? DEFAULT_MAX_RECEIPTS;
   }
 

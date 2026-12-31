@@ -208,7 +208,7 @@ describe("solo-canvas tools & guest redaction", () => {
       revision: 0,
       items: [
         { kind: "ellipse", x: 10, y: 20, w: 100, h: 50, fill: "tint", rotation: 375 },
-        { kind: "line", x1: 0, y1: 0, x2: 100, y2: 100 },
+        { kind: "line", heads: "none", x1: 0, y1: 0, x2: 100, y2: 100 },
       ],
     });
     expect(parsed.ok).toBe(true);

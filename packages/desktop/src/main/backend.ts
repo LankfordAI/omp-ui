@@ -7185,7 +7185,7 @@ export class MainBackend {
             if (!this.disposed) {
               this.nativeShare.revokeIneligible();
               this.sharedSketches.sweep();
-              this.sessions.reconcileSoloCanvasGrants();
+              this.sessions.reconcileSoloCanvasGrants?.();
               this.send(CH.onStateChanged, state);
               this.fleetWake.observe(state);
               this.#releaseBroadcastWaiters();

@@ -546,9 +546,7 @@ function parseDrawItem(raw: unknown, index: number): ParseResult<SoloCanvasDrawI
     }
     case "arrow":
     case "line": {
-      const allowed = kind === "line"
-        ? new Set(["kind", "color", "width", "x1", "y1", "x2", "y2"])
-        : new Set(["kind", "color", "width", "x1", "y1", "x2", "y2", "heads"]);
+      const allowed = new Set(["kind", "color", "width", "x1", "y1", "x2", "y2", "heads"]);
       const extra = rejectExtraKeys(raw, allowed, `items[${index}]`);
       if (extra) return { ok: false, error: extra };
       if (!isFiniteNum(raw.x1) || !isFiniteNum(raw.y1) || !isFiniteNum(raw.x2) || !isFiniteNum(raw.y2)) {
@@ -556,6 +554,9 @@ function parseDrawItem(raw: unknown, index: number): ParseResult<SoloCanvasDrawI
       }
       let heads: SketchArrowHeads | undefined;
       if (kind === "line") {
+        if (raw.heads !== undefined && raw.heads !== "none") {
+          return { ok: false, error: `items[${index}].heads: 'line' only permits heads:'none' (use kind:'arrow' for arrowheads).` };
+        }
         heads = "none";
       } else if (raw.heads !== undefined) {
         if (!isArrowHeads(raw.heads)) return { ok: false, error: `items[${index}].heads: invalid arrow heads.` };
@@ -577,9 +578,7 @@ function parseDrawItem(raw: unknown, index: number): ParseResult<SoloCanvasDrawI
     }
     case "box":
     case "ellipse": {
-      const allowed = kind === "ellipse"
-        ? new Set(["kind", "color", "width", "x", "y", "w", "h", "fill", "rotation"])
-        : new Set(["kind", "color", "width", "x", "y", "w", "h", "shape", "fill", "rotation"]);
+      const allowed = new Set(["kind", "color", "width", "x", "y", "w", "h", "shape", "fill", "rotation"]);
       const extra = rejectExtraKeys(raw, allowed, `items[${index}]`);
       if (extra) return { ok: false, error: extra };
       if (!isFiniteNum(raw.x) || !isFiniteNum(raw.y) || !isFiniteNum(raw.w) || !isFiniteNum(raw.h)) {
@@ -590,6 +589,9 @@ function parseDrawItem(raw: unknown, index: number): ParseResult<SoloCanvasDrawI
       }
       let shape: SketchBoxShape | undefined;
       if (kind === "ellipse") {
+        if (raw.shape !== undefined && raw.shape !== "ellipse") {
+          return { ok: false, error: `items[${index}].shape: 'ellipse' only permits shape:'ellipse'.` };
+        }
         shape = "ellipse";
       } else if (raw.shape !== undefined) {
         if (!isBoxShape(raw.shape)) return { ok: false, error: `items[${index}].shape: invalid box shape.` };

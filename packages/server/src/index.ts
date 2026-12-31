@@ -2790,6 +2790,15 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
         ? encodeBinaryEvent(channel, args[0], payload)
         : JSON.stringify(makeServerEventFrame(channel, args));
     const state = args[0] as GuestStateProjector | undefined;
+    if (channel === "state:changed" && guestRpcTrackers.size > 0 && state && typeof state === "object") {
+      const sessions = (state as { sessions?: ReadonlyArray<{ tabId?: string }> }).sessions;
+      if (Array.isArray(sessions)) {
+        const liveTabs = new Set(sessions.map((s) => s.tabId).filter((id): id is string => typeof id === "string"));
+        for (const tabId of guestRpcTrackers.keys()) {
+          if (!liveTabs.has(tabId)) guestRpcTrackers.delete(tabId);
+        }
+      }
+    }
     if (channel === "rpc:frame" && typeof args[0] === "string") {
       let tracker = guestRpcTrackers.get(args[0]);
       if (!tracker) {
@@ -3036,6 +3045,7 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
           peerSockets.clear();
           guestSockets.clear();
           guestStateCache.clear();
+          guestRpcTrackers.clear();
           guestStateTick = null;
           await new Promise<void>((done) => {
             server.close(() => done());
