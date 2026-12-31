@@ -14,4 +14,9 @@
     <item name="save_host_name" type="id" />
     <item name="sign_in_password" type="id" />
     <item name="agent_alert_code" type="id" />
+    <item name="scan_qr_code" type="id" />
+    <item name="qr_scanner_overlay" type="id" />
+    <item name="qr_scanner_cancel" type="id" />
+    <item name="qr_scanner_torch" type="id" />
+    <item name="qr_scanner_status" type="id" />
 </resources>

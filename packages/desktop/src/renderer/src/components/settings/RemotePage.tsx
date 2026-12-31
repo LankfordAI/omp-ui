@@ -49,6 +49,30 @@ function androidPairingLink(url: string, fingerprint: string, hasPassword: boole
   return link.href;
 }
 
+function urlOriginLabel(raw: string): string {
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return raw;
+  }
+}
+
+export function pairingQrUrl(
+  url: string,
+  fingerprint: string | null,
+  hasPassword: boolean,
+): string {
+  if (fingerprint !== null) {
+    try {
+      const pinned = androidPairingLink(url, fingerprint, hasPassword);
+      if (pinned !== null) return pinned;
+    } catch {
+      // Fall through to raw URL if unparseable.
+    }
+  }
+  return url;
+}
+
 function remoteStatusTone(
   status: RemoteState["status"],
 ): "signal" | "copper" | "rose" | "neutral" {
@@ -198,6 +222,19 @@ export function RemotePage() {
       ? androidPairingLink(url, tlsFingerprint, remote.hasPassword)
       : null;
   const primaryAndroidLink = primaryUrl !== null ? androidLink(primaryUrl) : null;
+  const [selectedQrOrigin, setSelectedQrOrigin] = useState<string | null>(null);
+  const selectedQrBaseUrl =
+    (selectedQrOrigin !== null
+      ? remote.urls.find((u) => urlOriginLabel(u) === selectedQrOrigin)
+      : undefined) ??
+    remote.urls[0] ??
+    null;
+  const selectedQrOriginValue =
+    selectedQrBaseUrl !== null ? urlOriginLabel(selectedQrBaseUrl) : "";
+  const qrUrl =
+    selectedQrBaseUrl !== null
+      ? pairingQrUrl(selectedQrBaseUrl, tlsFingerprint, remote.hasPassword)
+      : null;
 
   useEffect(() => {
     let active = true;
@@ -530,12 +567,45 @@ export function RemotePage() {
         </div>
       )}
 
-      {remote.status === "listening" && primaryUrl !== null && (
-        <PairingQr
-          url={primaryUrl}
-          title="Scan to pair"
-          caption={remote.hasPassword ? "Opens omp-ui in the phone's browser; it will ask for your password." : "Opens omp-ui in the phone's browser with the token already attached."}
-        />
+      {remote.status === "listening" && qrUrl !== null && (
+        <div className="space-y-2">
+          {remote.urls.length > 1 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="remote-qr-address-select" className="shrink-0 text-xs text-ink-faint">
+                QR address
+              </label>
+              <select
+                id="remote-qr-address-select"
+                aria-label="Pairing QR address"
+                value={selectedQrOriginValue}
+                onChange={(e) => setSelectedQrOrigin(e.target.value)}
+                className={cn(FIELD, "min-w-0 flex-1 font-mono")}
+              >
+                {remote.urls.map((u) => {
+                  const origin = urlOriginLabel(u);
+                  return (
+                    <option key={u} value={origin}>
+                      {origin}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
+          <PairingQr
+            url={qrUrl}
+            title="Scan to pair"
+            caption={
+              tlsFingerprint !== null
+                ? remote.hasPassword
+                  ? "Scan in the omp-ui Android app; it verifies the certificate pin and asks for your password."
+                  : "Scan in the omp-ui Android app; carries the certificate pin and access token."
+                : remote.hasPassword
+                  ? "Scan in the omp-ui Android app or phone browser; it will ask for your password."
+                  : "Scan in the omp-ui Android app or phone browser with the token already attached."
+            }
+          />
+        </div>
       )}
 
       <McpEndpointSection />

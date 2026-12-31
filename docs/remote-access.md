@@ -55,14 +55,16 @@ Two connection paths exist, depending on how the desktop host is served:
 - **Self-signed desktop HTTPS (certificate-pinned pairing).**
   1. On the desktop, open **Settings > Remote access** with self-signed HTTPS listening
      (bound to **Local network** or reachable over your LAN/VPN).
-  2. Copy **Android pairing link** for the desired LAN or VPN address (under the main
-     connection settings or **Also reachable at**). In password mode this link omits any
-     access token and carries only `?fp=sha256:…`; in token-only mode it carries both
-     the token and `fp=`.
-  3. Paste that link into the **omp-ui Android app**, not Chrome.
+  2. If multiple addresses are listed, pick the desired LAN or VPN address in the
+     **QR address** selector above the pairing QR code. In password mode the QR code
+     and **Android pairing link** omit any access token and carry only `?fp=sha256:…`;
+     in token-only mode they carry both the token and `fp=`.
+  3. In the **omp-ui Android app** (not Chrome), tap **Scan QR code** and scan the QR
+     code from desktop Settings — or copy and paste the **Android pairing link** as a
+     fallback.
   4. Compare the full fingerprint shown in **Verify desktop fingerprint** against
      **Settings > Remote access** on the desktop, then tap **Trust this key**.
-  5. Sign in natively when prompted (password dialog or pasted token).
+  5. Sign in natively when prompted (password dialog or scanned/pasted token).
 
 Once paired, reconnecting to that saved host checks the same SPKI pin silently without
 prompting again. If the desktop's certificate key changes, Android refuses to send
@@ -146,8 +148,10 @@ other origins. File, content, intent, and JavaScript navigation are refused.
 No callable Java bridge is exposed to transcript frames.
 
 The shell has no server push or native microphone capture. It can request
-notification permission for opt-in agent checks. It requests no microphone,
-camera or broad-storage permissions. Web content permissions are denied.
+notification permission for opt-in agent checks, and optional camera permission
+only when you tap **Scan QR code** to scan a pairing QR code (never exposed to
+web content). It requests no microphone or broad-storage permissions. Web
+content permissions are denied.
 
 ### Agent notifications and access
 
@@ -208,7 +212,7 @@ When the server is running, either action restarts it, so every connected WebSoc
 
 ## Choose a safe network boundary
 
-Local-network mode binds to `0.0.0.0` and serves plain HTTP. omp-ui has no built-in TLS listener. Anyone who obtains the password, cookie, or token can exercise full agent control, and plain LAN traffic does not protect credentials or session data from interception or modification.
+Local-network mode binds to `0.0.0.0`. Fresh registries default **Transport security (TLS)** to **Self-signed (HTTPS)**, which encrypts remote traffic and verifies the desktop by SPKI SHA-256 fingerprint through pairing QR codes and links. You can also supply a **Custom cert**, or choose **Off (HTTP)** for plain HTTP. Anyone who obtains the password, cookie, or token can exercise full agent control, and plain HTTP on a LAN does not protect credentials or session data from interception or modification.
 
 Prefer localhost. If another device must connect, supply HTTPS in front of the localhost listener with a TLS terminator or a private-network service such as Tailscale Serve. Keep the omp-ui listener off the public internet.
 
