@@ -145,7 +145,12 @@ export class SoloCanvasPainter {
     if (this.#page) return this.#page;
     if (!this.#pagePromise) {
       this.#pagePromise = this.#createPage().then(async (page) => {
-        await page.ready();
+        try {
+          await page.ready();
+        } catch (err) {
+          page.dispose();
+          throw err;
+        }
         if (this.#disposed) {
           page.dispose();
           throw new Error("Canvas painter is disposed.");

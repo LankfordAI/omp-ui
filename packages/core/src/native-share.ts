@@ -1353,6 +1353,10 @@ export class GuestRpcRedactionTracker {
       this.reset();
       return;
     }
+    if (type === "message_start" || type === "message_end") {
+      this.#soloContentIndices.clear();
+      return;
+    }
     if (type === "host_tool_call") {
       if (typeof rec.name === "string" && isSoloCanvasToolName(rec.name) && typeof rec.id === "string") {
         this.#soloToolCallIds.add(rec.id);

@@ -220,10 +220,11 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
       }
     } catch (error) {
       const message = displayMessage(error);
+      const isStaleEpoch = /epoch|reload/i.test(message);
       set((s) => {
         const v = s.soloSketchViews[sketchId];
         if (!v) return s;
-        const pending = v.pending.filter((p) => p.opId !== next.opId);
+        const pending = isStaleEpoch ? [] : v.pending.filter((p) => p.opId !== next.opId);
         return {
           soloSketchViews: {
             ...s.soloSketchViews,
@@ -237,11 +238,16 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
           soloSketchErrors: { ...s.soloSketchErrors, [sketchId]: message },
         };
       });
-      const afterErr = get().soloSketchViews[sketchId];
-      if (afterErr && afterErr.pending.some((p) => p.ackedRevision === undefined)) {
-        void pumpQueue(sketchId);
-      } else {
+      if (isStaleEpoch) {
+        void get().loadSoloSketch(current.tabId, sketchId);
         notifyDrainIfIdle(sketchId);
+      } else {
+        const afterErr = get().soloSketchViews[sketchId];
+        if (afterErr && afterErr.pending.some((p) => p.ackedRevision === undefined)) {
+          void pumpQueue(sketchId);
+        } else {
+          notifyDrainIfIdle(sketchId);
+        }
       }
     }
   };
