@@ -5,7 +5,7 @@ import { Button, IconButton, IconClose, Modal } from "./ui";
 
 interface ManagedShareDisclosureModalProps {
   provider: ManagedShareProviderKind;
-  relayUrl: string;
+  targetOrigin: string;
   needsCloudflaredDownload: boolean;
   busy?: boolean;
   onConfirm: () => void;
@@ -14,14 +14,14 @@ interface ManagedShareDisclosureModalProps {
 
 export function ManagedShareDisclosureModal({
   provider,
-  relayUrl,
+  targetOrigin,
   needsCloudflaredDownload,
   busy = false,
   onConfirm,
   onCancel,
 }: ManagedShareDisclosureModalProps) {
   const titleId = useId();
-  const copy = managedShareDisclosure(provider, relayUrl, needsCloudflaredDownload);
+  const copy = managedShareDisclosure(provider, targetOrigin, needsCloudflaredDownload);
 
   return (
     <Modal

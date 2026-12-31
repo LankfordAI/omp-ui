@@ -544,4 +544,251 @@ describe("ManagedShareController", () => {
     await controller.start({ provider: "cloudflared", disclosureAccepted: true });
     expect(activeProbeDuringDnsWait).toBe(false);
   });
+
+  it("skips waitForCloudflaredDns for cloudflared-named and supports login, configure, and disconnect", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-named-"));
+    const waitForDns = vi.fn(async () => ({ status: "ready" as const, elapsedMs: 1 }));
+    const deleteRemote = vi.fn(async () => {});
+    const fakeProvider: ManagedShareProvider = {
+      kind: "cloudflared-named",
+      async start(_guestPort, callbacks) {
+        callbacks.onReady("https://share.example.com");
+        return { publicOrigin: "https://share.example.com" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => fakeProvider,
+      verifyOrigin: async () => ({
+        ok: true,
+        verification: { guestPage: "ok", redeemPath: "ok", liveSocket: "ok" },
+      }),
+      waitForCloudflaredDns: waitForDns,
+      resolveCloudflaredBinaryImpl: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      runCloudflaredLoginImpl: async () => ({
+        certPem: "cert-pem-body",
+        accountId: "acc-1",
+        zoneId: "zone-1",
+        zoneHint: "example.com",
+      }),
+      deleteCloudflaredTunnelImpl: deleteRemote,
+      livenessIntervalMs: 0,
+    });
+
+    const loggedIn = await controller.startCloudflaredLogin({});
+    expect(loggedIn.cloudflaredNamedConfig.signedIn).toBe(true);
+    expect(loggedIn.cloudflaredNamedConfig.zoneHint).toBe("example.com");
+
+    const configured = await controller.configureCloudflaredNamed({
+      hostname: "share.example.com",
+      overwriteDns: false,
+    });
+    expect(configured.cloudflaredNamedConfig.hostname).toBe("share.example.com");
+
+    const started = await controller.start({
+      provider: "cloudflared-named",
+      disclosureAccepted: true,
+    });
+    expect(started.status).toBe("reachable");
+    expect(started.activeProvider).toBe("cloudflared-named");
+    expect(started.publicOrigin).toBe("https://share.example.com");
+    expect(waitForDns).not.toHaveBeenCalled();
+
+    const disconnected = await controller.disconnectCloudflared({ scope: "account" });
+    expect(disconnected.status).toBe("stopped");
+    expect(disconnected.cloudflaredNamedConfig.signedIn).toBe(false);
+    expect(disconnected.cloudflaredNamedConfig.accountId).toBeNull();
+  });
+
+  it("resets sticky sessionOnlyNamedSecrets when signing in with an available keyring", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-sticky-"));
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      resolveCloudflaredBinaryImpl: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      runCloudflaredLoginImpl: async () => ({
+        certPem: "cert-pem-body",
+        accountId: "acc-1",
+        zoneId: "zone-1",
+        zoneHint: "example.com",
+      }),
+      livenessIntervalMs: 0,
+    });
+
+    const ramOnly = await controller.startCloudflaredLogin({ sessionOnlySecrets: true });
+    expect(ramOnly.cloudflaredNamedConfig.sessionOnlySecrets).toBe(true);
+
+    const persisted = await controller.startCloudflaredLogin({ sessionOnlySecrets: false });
+    expect(persisted.cloudflaredNamedConfig.sessionOnlySecrets).toBe(false);
+    expect(persisted.cloudflaredNamedConfig.signedIn).toBe(true);
+  });
+
+  it("refuses to create an orphaned tunnel when saved tunnel credentials cannot be decrypted", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-unreadable-creds-"));
+    const goodCipher = makeCipher(true);
+    const certBlob = goodCipher.encrypt("cert-pem").toString("base64");
+    const badCredsBlob = Buffer.from("corrupted-blob", "utf8").toString("base64");
+    fs.writeFileSync(
+      path.join(tmpDir, "managed-share.json"),
+      JSON.stringify({
+        version: 1,
+        selectedProvider: "cloudflared-named",
+        relay: { url: "", routingMode: "single-host", subdomain: "", encryptedToken: null },
+        cloudflaredNamed: {
+          hostname: "share.example.com",
+          overwriteDns: false,
+          accountId: "acc-1",
+          zoneId: "zone-1",
+          zoneHint: null,
+          tunnelId: "tid-old",
+          tunnelName: "omp-ui-old",
+          routedHostname: "share.example.com",
+          encryptedOriginCert: certBlob,
+          encryptedTunnelCreds: badCredsBlob,
+        },
+      }),
+      "utf8",
+    );
+
+    const selectiveCipher: KeyCipher = {
+      ...goodCipher,
+      available: true,
+      encrypt: (plain) => goodCipher.encrypt(plain),
+      decrypt: (buf) => {
+        if (buf.toString("utf8") === "corrupted-blob") {
+          throw new Error("decryption failed");
+        }
+        return goodCipher.decrypt(buf);
+      },
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: selectiveCipher,
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      livenessIntervalMs: 0,
+    });
+
+    const state = await controller.start({
+      provider: "cloudflared-named",
+      disclosureAccepted: true,
+    });
+    expect(state.status).toBe("stopped");
+    expect(state.error).toContain("Saved Cloudflare tunnel credentials could not be decrypted");
+    expect(state.recoveryHint).toContain("Reset tunnel");
+  });
+
+  it("refuses login while a tunnel is active and best-effort deletes old remote tunnel on account switch", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-switch-"));
+    const deleteRemote = vi.fn(async () => {});
+    let loginCount = 0;
+    const fakeProvider: ManagedShareProvider = {
+      kind: "cloudflared-named",
+      async start(_guestPort, callbacks) {
+        callbacks.onReady("https://share.example.com");
+        return { publicOrigin: "https://share.example.com" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => fakeProvider,
+      verifyOrigin: async () => ({
+        ok: true,
+        verification: { guestPage: "ok", redeemPath: "ok", liveSocket: "ok" },
+      }),
+      resolveCloudflaredBinaryImpl: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      runCloudflaredLoginImpl: async () => {
+        loginCount += 1;
+        return {
+          certPem: `cert-pem-${loginCount}`,
+          accountId: `acc-${loginCount}`,
+          zoneId: `zone-${loginCount}`,
+          zoneHint: null,
+        };
+      },
+      deleteCloudflaredTunnelImpl: deleteRemote,
+      livenessIntervalMs: 0,
+    });
+
+    await controller.startCloudflaredLogin({});
+    await controller.configureCloudflaredNamed({ hostname: "share.example.com" });
+    await controller.start({ provider: "cloudflared-named", disclosureAccepted: true });
+
+    // Login while active fails fast instead of stalling
+    const blocked = await controller.startCloudflaredLogin({});
+    expect(blocked.cloudflaredLogin.error).toContain("Stop active public HTTPS");
+
+    await controller.stop();
+
+    // Seed a tunnelId on acc-1 then switch to acc-2 via login
+    (
+      controller as unknown as {
+        store: { saveCloudflaredTunnel: (i: { tunnelId: string; tunnelName: string; credsJson: string }) => void };
+      }
+    ).store.saveCloudflaredTunnel({
+      tunnelId: "tid-old",
+      tunnelName: "omp-ui-old",
+      credsJson: '{"TunnelID":"tid-old"}',
+    });
+
+    const switched = await controller.startCloudflaredLogin({});
+    expect(deleteRemote).toHaveBeenCalledWith(
+      expect.objectContaining({ certPem: "cert-pem-1", tunnelId: "tid-old" }),
+    );
+    expect(switched.cloudflaredNamedConfig.accountId).toBe("acc-2");
+    expect(switched.cloudflaredNamedConfig.tunnelId).toBeNull();
+  });
 });

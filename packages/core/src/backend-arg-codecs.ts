@@ -10,6 +10,9 @@ import {
   type NativeShareCreateOptions,
 } from "./native-share";
 import type {
+  ManagedShareCloudflaredDisconnectInput,
+  ManagedShareCloudflaredLoginInput,
+  ManagedShareCloudflaredNamedConfigureInput,
   ManagedShareProviderKind,
   ManagedShareRelayConfigureInput,
   ManagedShareRelayRoutingMode,
@@ -2967,8 +2970,12 @@ export const managedShareStartInputCodec: ArgCodec<ManagedShareStartInput> = {
   decode(value, path) {
     if (!isObject(value)) return fail(path, "a ManagedShareStartInput object");
     exactKeys(value, ["provider", "disclosureAccepted", "allowBinaryDownload"], path);
-    if (value.provider !== "relay" && value.provider !== "cloudflared") {
-      return fail(`${path}.provider`, '"relay" | "cloudflared"');
+    if (
+      value.provider !== "relay" &&
+      value.provider !== "cloudflared" &&
+      value.provider !== "cloudflared-named"
+    ) {
+      return fail(`${path}.provider`, '"relay" | "cloudflared" | "cloudflared-named"');
     }
     if (value.disclosureAccepted !== true) {
       return fail(`${path}.disclosureAccepted`, "true");
@@ -2986,6 +2993,71 @@ export const managedShareStartInputCodec: ArgCodec<ManagedShareStartInput> = {
     return out;
   },
 };
+
+export const managedShareCloudflaredNamedConfigureInputCodec: ArgCodec<ManagedShareCloudflaredNamedConfigureInput> =
+  {
+    expected: "a ManagedShareCloudflaredNamedConfigureInput object",
+    decode(value, path) {
+      if (!isObject(value)) {
+        return fail(path, "a ManagedShareCloudflaredNamedConfigureInput object");
+      }
+      exactKeys(value, ["hostname", "overwriteDns", "sessionOnlySecrets"], path);
+      if (typeof value.hostname !== "string" || value.hostname.length > 255) {
+        return fail(`${path}.hostname`, "a string (<= 255 chars)");
+      }
+      const out: ManagedShareCloudflaredNamedConfigureInput = {
+        hostname: value.hostname,
+      };
+      if (value.overwriteDns !== undefined) {
+        if (typeof value.overwriteDns !== "boolean") {
+          return fail(`${path}.overwriteDns`, "a boolean");
+        }
+        out.overwriteDns = value.overwriteDns;
+      }
+      if (value.sessionOnlySecrets !== undefined) {
+        if (typeof value.sessionOnlySecrets !== "boolean") {
+          return fail(`${path}.sessionOnlySecrets`, "a boolean");
+        }
+        out.sessionOnlySecrets = value.sessionOnlySecrets;
+      }
+      return out;
+    },
+  };
+
+export const managedShareCloudflaredLoginInputCodec: ArgCodec<ManagedShareCloudflaredLoginInput> = {
+  expected: "a ManagedShareCloudflaredLoginInput object",
+  decode(value, path) {
+    if (!isObject(value)) return fail(path, "a ManagedShareCloudflaredLoginInput object");
+    exactKeys(value, ["allowBinaryDownload", "sessionOnlySecrets"], path);
+    const out: ManagedShareCloudflaredLoginInput = {};
+    if (value.allowBinaryDownload !== undefined) {
+      if (typeof value.allowBinaryDownload !== "boolean") {
+        return fail(`${path}.allowBinaryDownload`, "a boolean");
+      }
+      out.allowBinaryDownload = value.allowBinaryDownload;
+    }
+    if (value.sessionOnlySecrets !== undefined) {
+      if (typeof value.sessionOnlySecrets !== "boolean") {
+        return fail(`${path}.sessionOnlySecrets`, "a boolean");
+      }
+      out.sessionOnlySecrets = value.sessionOnlySecrets;
+    }
+    return out;
+  },
+};
+
+export const managedShareCloudflaredDisconnectInputCodec: ArgCodec<ManagedShareCloudflaredDisconnectInput> =
+  {
+    expected: "a ManagedShareCloudflaredDisconnectInput object",
+    decode(value, path) {
+      if (!isObject(value)) return fail(path, "a ManagedShareCloudflaredDisconnectInput object");
+      exactKeys(value, ["scope"], path);
+      if (value.scope !== "tunnel" && value.scope !== "account") {
+        return fail(`${path}.scope`, '"tunnel" | "account"');
+      }
+      return { scope: value.scope };
+    },
+  };
 
 export const nativeShareCreateOptionsCodec: ArgCodec<NativeShareCreateOptions> = {
   expected: "a NativeShareCreateOptions object",

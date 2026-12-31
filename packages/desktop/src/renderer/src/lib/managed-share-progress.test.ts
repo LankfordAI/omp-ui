@@ -120,6 +120,21 @@ describe("managedShareSteps", () => {
     expect(pendingDnsWait(ms)).toBeNull();
     expect(statuses(ms)).toEqual(["ok", "ok", "ok", "pending", "idle"]);
   });
+
+  it("omits Hostname in Cloudflare DNS step for cloudflared-named (4 steps)", () => {
+    const ms = connecting(null, {
+      activeProvider: "cloudflared-named",
+      cloudflaredStartup: { tunnel: "registered", edgeLocation: "iad15", dns: null },
+    });
+    const steps = managedShareSteps(ms, NOW);
+    expect(steps.map((s) => s.label)).toEqual([
+      "Tunnel registered (iad15)",
+      "Guest page",
+      "Redemption path",
+      "Live connection",
+    ]);
+    expect(steps.map((s) => s.status)).toEqual(["ok", "pending", "idle", "idle"]);
+  });
 });
 
 describe("slowDnsNote", () => {

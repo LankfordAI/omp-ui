@@ -11,6 +11,9 @@ import type {
 } from "@omp-ui/core/native-share";
 import {
   INITIAL_MANAGED_SHARE_STATE,
+  type ManagedShareCloudflaredDisconnectInput,
+  type ManagedShareCloudflaredLoginInput,
+  type ManagedShareCloudflaredNamedConfigureInput,
   type ManagedShareCloudflaredView,
   type ManagedShareRelayConfigureInput,
   type ManagedShareStartInput,
@@ -33,6 +36,10 @@ export type NativeShareSlice = NativeReviewSlice & Pick<
   | "startManagedShare"
   | "stopManagedShare"
   | "checkManagedShareCloudflared"
+  | "configureManagedShareCloudflaredNamed"
+  | "startManagedShareCloudflaredLogin"
+  | "cancelManagedShareCloudflaredLogin"
+  | "disconnectManagedShareCloudflared"
   | "nativeProjectShares"
   | "sharePeopleState"
   | "nativeSharePresence"
@@ -144,6 +151,48 @@ export function createNativeShareSlice(set: SetState, get: GetState): NativeShar
         const view = await backend.managedShareCheckCloudflared();
         set((s) => ({ managedShare: { ...s.managedShare, cloudflared: view } }));
         return view;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+    async configureManagedShareCloudflaredNamed(
+      input: ManagedShareCloudflaredNamedConfigureInput,
+    ) {
+      try {
+        const next = await backend.managedShareConfigureCloudflaredNamed(input);
+        set({ managedShare: next });
+        return next;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+    async startManagedShareCloudflaredLogin(input: ManagedShareCloudflaredLoginInput) {
+      try {
+        const next = await backend.managedShareCloudflaredLogin(input);
+        set({ managedShare: next });
+        return next;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+    async cancelManagedShareCloudflaredLogin() {
+      try {
+        const next = await backend.managedShareCloudflaredCancelLogin();
+        set({ managedShare: next });
+        return next;
+      } catch (err) {
+        get().reportError(err);
+        return null;
+      }
+    },
+    async disconnectManagedShareCloudflared(input: ManagedShareCloudflaredDisconnectInput) {
+      try {
+        const next = await backend.managedShareCloudflaredDisconnect(input);
+        set({ managedShare: next });
+        return next;
       } catch (err) {
         get().reportError(err);
         return null;

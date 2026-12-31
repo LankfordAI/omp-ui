@@ -1,4 +1,4 @@
-export type ManagedShareProviderKind = "relay" | "cloudflared";
+export type ManagedShareProviderKind = "relay" | "cloudflared" | "cloudflared-named";
 
 export type ManagedShareStatus =
   | "stopped"
@@ -37,6 +37,44 @@ export interface ManagedShareCloudflaredView {
   version: string | null;
   binaryPath: string | null;
   downloadProgress: { receivedBytes: number; totalBytes: number | null } | null;
+}
+
+export interface ManagedShareCloudflaredNamedConfigView {
+  /** Normalized lowercase FQDN (e.g. "share.example.com"); empty string when unset. */
+  hostname: string;
+  /** When true, passes --overwrite-dns to `cloudflared tunnel route dns`. Default false. */
+  overwriteDns: boolean;
+  /** True when an origin cert is available (OS keyring or RAM session-only) and readable. */
+  signedIn: boolean;
+  hasOriginCert: boolean;
+  /** False when persisted origin cert blob failed KeyCipher decryption (ADR-0075). */
+  originCertReadable: boolean;
+  /** Non-secret Cloudflare account ID parsed from ARGO TUNNEL TOKEN, or null. */
+  accountId: string | null;
+  /** Non-secret Cloudflare zone ID parsed from ARGO TUNNEL TOKEN, or null. */
+  zoneId: string | null;
+  /** Optional domain extracted from legacy X.509 SAN when present in cert.pem, else null. */
+  zoneHint: string | null;
+  /** Provisioned tunnel UUID, or null until first tunnel creation. */
+  tunnelId: string | null;
+  tunnelName: string | null;
+  hasTunnelCredentials: boolean;
+  /** False when persisted tunnel credentials blob failed KeyCipher decryption. */
+  tunnelCredentialsReadable: boolean;
+  /** Last hostname successfully routed to tunnelId; skips route dns when equal to hostname. */
+  routedHostname: string | null;
+  credentialStoreAvailable: boolean;
+  sessionOnlySecrets: boolean;
+}
+
+export type ManagedShareCloudflaredLoginStatus = "idle" | "downloading" | "awaiting-browser";
+
+export interface ManagedShareCloudflaredLoginState {
+  status: ManagedShareCloudflaredLoginStatus;
+  /** Strictly validated dash.cloudflare.com/argotunnel URL while awaiting browser sign-in. */
+  loginUrl: string | null;
+  startedAtMs: number | null;
+  error: string | null;
 }
 
 export type ManagedShareTunnelStatus =
@@ -83,6 +121,8 @@ export interface ManagedShareState {
   lastVerifiedAtMs: number | null;
   relayConfig: ManagedShareRelayConfigView;
   cloudflared: ManagedShareCloudflaredView;
+  cloudflaredNamedConfig: ManagedShareCloudflaredNamedConfigView;
+  cloudflaredLogin: ManagedShareCloudflaredLoginState;
 }
 
 export interface ManagedShareRelayConfigureInput {
@@ -101,6 +141,22 @@ export interface ManagedShareStartInput {
   disclosureAccepted: true;
   /** Required only when activating cloudflared and binary is not yet installed. */
   allowBinaryDownload?: boolean;
+}
+
+export interface ManagedShareCloudflaredNamedConfigureInput {
+  hostname: string;
+  overwriteDns?: boolean;
+  sessionOnlySecrets?: boolean;
+}
+
+export interface ManagedShareCloudflaredLoginInput {
+  allowBinaryDownload?: boolean;
+  sessionOnlySecrets?: boolean;
+}
+
+export interface ManagedShareCloudflaredDisconnectInput {
+  /** "tunnel" clears/deletes the provisioned tunnel but stays signed in; "account" clears both. */
+  scope: "tunnel" | "account";
 }
 
 export interface ManagedShareDisclosure {
@@ -143,10 +199,37 @@ export const INITIAL_MANAGED_SHARE_STATE: ManagedShareState = {
     binaryPath: null,
     downloadProgress: null,
   },
+  cloudflaredNamedConfig: {
+    hostname: "",
+    overwriteDns: false,
+    signedIn: false,
+    hasOriginCert: false,
+    originCertReadable: true,
+    accountId: null,
+    zoneId: null,
+    zoneHint: null,
+    tunnelId: null,
+    tunnelName: null,
+    hasTunnelCredentials: false,
+    tunnelCredentialsReadable: true,
+    routedHostname: null,
+    credentialStoreAvailable: true,
+    sessionOnlySecrets: false,
+  },
+  cloudflaredLogin: {
+    status: "idle",
+    loginUrl: null,
+    startedAtMs: null,
+    error: null,
+  },
 };
 
 const SUBDOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const IPV4_LITERAL_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const CLOUDFLARED_QUICK_TUNNEL_RE = /https:\/\/[a-z0-9][a-z0-9-]{0,62}\.trycloudflare\.com(?=$|[^a-zA-Z0-9.-])/;
+const CLOUDFLARED_LOGIN_URL_RE = /https:\/\/dash(?:\.fed)?\.cloudflare\.com\/argotunnel\?[^\s"'<>)]+/;
+const CLOUDFLARED_LOGIN_HOSTS = new Set(["dash.cloudflare.com", "dash.fed.cloudflare.com"]);
 
 function isLoopbackOrLinkLocalHost(hostname: string): boolean {
   const isIpv6Literal = hostname.startsWith("[") && hostname.endsWith("]");
@@ -235,11 +318,95 @@ export function parseCloudflaredQuickTunnelUrl(line: string): string | null {
 }
 
 /**
+ * Validates and normalizes a custom FQDN for Cloudflare Named Tunnels.
+ * Accepts bare FQDN or `https://<host>[/]`. Returns `null` when empty,
+ * `"invalid"` when malformed, non-HTTPS, has userinfo/path/query/hash/non-443 port,
+ * is an IP/loopback/link-local/wildcard/single-label host, or uses a reserved
+ * Cloudflare tunnel domain (`trycloudflare.com` / `cfargotunnel.com`).
+ */
+export function parseManagedCloudflaredHostname(raw: unknown): string | null | "invalid" {
+  if (typeof raw !== "string") return "invalid";
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+
+  let candidate = trimmed;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return "invalid";
+    }
+    if (parsed.protocol !== "https:") return "invalid";
+    if (parsed.username !== "" || parsed.password !== "") return "invalid";
+    if (parsed.search !== "" || parsed.hash !== "") return "invalid";
+    if (parsed.pathname !== "/" && parsed.pathname !== "") return "invalid";
+    if (parsed.port !== "" && parsed.port !== "443") return "invalid";
+    candidate = parsed.hostname;
+  } else {
+    if (/[/?#@:\s*\\]/.test(trimmed)) return "invalid";
+  }
+
+  const host = candidate.toLowerCase().replace(/\.$/, "");
+  if (host.length === 0 || host.length > 253) return "invalid";
+  if (isLoopbackOrLinkLocalHost(host)) return "invalid";
+  if (IPV4_LITERAL_RE.test(host) || host.includes(":")) return "invalid";
+  if (
+    host === "trycloudflare.com" ||
+    host.endsWith(".trycloudflare.com") ||
+    host === "cfargotunnel.com" ||
+    host.endsWith(".cfargotunnel.com")
+  ) {
+    return "invalid";
+  }
+
+  const labels = host.split(".");
+  if (labels.length < 2) return "invalid";
+  for (const label of labels) {
+    if (!DNS_LABEL_RE.test(label)) return "invalid";
+  }
+  return host;
+}
+
+/**
+ * Builds the `https://<hostname>` public origin for a Cloudflare Named Tunnel.
+ */
+export function buildCloudflaredNamedPublicOrigin(hostname: string): string | null {
+  const parsed = parseManagedCloudflaredHostname(hostname);
+  if (!parsed || parsed === "invalid") return null;
+  return `https://${parsed}`;
+}
+
+/**
+ * Extracts a strictly validated `https://dash[.fed].cloudflare.com/argotunnel?...`
+ * login URL from a `cloudflared tunnel login` output line.
+ */
+export function parseCloudflaredLoginUrl(line: string): string | null {
+  const match = CLOUDFLARED_LOGIN_URL_RE.exec(line);
+  if (!match) return null;
+  try {
+    const parsed = new URL(match[0]);
+    if (parsed.protocol !== "https:") return null;
+    if (!CLOUDFLARED_LOGIN_HOSTS.has(parsed.hostname)) return null;
+    if (parsed.pathname !== "/argotunnel") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Redacts invite secrets, guest/member/relay tokens, Authorization/Cookie headers,
  * and URL query/fragment strings before any log or error string leaves the process.
  */
 export function scrubManagedShareLogLine(line: string): string {
   return line
+    .replace(
+      /-----BEGIN (?:ARGO TUNNEL TOKEN|PRIVATE KEY)-----[\s\S]*?-----END (?:ARGO TUNNEL TOKEN|PRIVATE KEY)-----/g,
+      "[redacted-pem]",
+    )
+    .replace(/("(?:TunnelSecret|apiToken)"\s*:\s*")[^"]*(")/gi, "$1[redacted]$2")
+    .replace(/(TUNNEL_CRED_CONTENTS=)[^\s]+/g, "$1[redacted]")
     .replace(/ompui_(?:shr|gst|mbr|rly)_[A-Za-z0-9_-]+/g, "ompui_[redacted]")
     .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi, "$1[redacted]")
     .replace(/((?:Set-)?Cookie\s*:\s*)[^\r\n;]+/gi, "$1[redacted]")
@@ -251,11 +418,11 @@ export function scrubManagedShareLogLine(line: string): string {
  */
 export function managedShareDisclosure(
   provider: ManagedShareProviderKind,
-  relayUrl: string,
+  targetOrigin: string,
   needsCloudflaredDownload: boolean,
 ): ManagedShareDisclosure {
   if (provider === "relay") {
-    const hostLabel = relayUrl || "your configured relay server";
+    const hostLabel = targetOrigin || "your configured relay server";
     return {
       title: "Enable public HTTPS via self-hosted relay",
       confirmLabel: "Enable public HTTPS",
@@ -268,6 +435,26 @@ export function managedShareDisclosure(
       lifetime:
         "Active until you click Stop public access, disable Multiplayer, or quit omp-ui. Stopping immediately disconnects managed guests.",
       binaryDownloadNote: null,
+    };
+  }
+  if (provider === "cloudflared-named") {
+    const hostLabel = targetOrigin || "your configured Cloudflare domain";
+    return {
+      title: "Enable public HTTPS via Cloudflare Named Tunnel",
+      confirmLabel: needsCloudflaredDownload
+        ? "Download cloudflared & enable public HTTPS"
+        : "Enable public HTTPS",
+      operator: `Operated by Cloudflare on your domain (${hostLabel}) using your Cloudflare account. Not affiliated with or hosted by LankfordAI.`,
+      trustBoundary:
+        "Cloudflare terminates public TLS on your domain and tunnels requests to an isolated local guest-only ingress. Owner sign-in, MCP, webhooks, and Fleet pairing are never exposed.",
+      dataExposure:
+        "Guest-scoped Multiplayer pages, share redemptions, and guest session traffic pass through Cloudflare's edge while the tunnel is running.",
+      cost: "Included with Cloudflare's Free plan using your own Cloudflare-managed domain; no omp-ui service fee.",
+      lifetime:
+        "Stable hostname: your custom domain stays the same across restarts. Active only until you click Stop public access, disable Multiplayer, or quit omp-ui.",
+      binaryDownloadNote: needsCloudflaredDownload
+        ? "cloudflared was not found on PATH. Confirming will download a pinned, SHA-256-verified official cloudflared release into omp-ui's app data directory."
+        : null,
     };
   }
   return {

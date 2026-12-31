@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Globe, Square } from "lucide-react";
-import { formatWait, pendingDnsWait, slowDnsNote } from "../lib/managed-share-progress";
+import {
+  formatWait,
+  managedShareProviderLabel,
+  pendingDnsWait,
+  slowDnsNote,
+} from "../lib/managed-share-progress";
 import { useNow } from "../lib/use-now";
 import { useStore } from "../store";
 import { Button, Chip, Dot, type Tone } from "./ui";
@@ -87,11 +92,8 @@ export function ManagedShareChip() {
             </div>
           )}
           <div className="text-xs text-ink-dim">
-            Provider:{" "}
-            {managedShare.activeProvider === "relay"
-              ? "Self-hosted relay"
-              : "Cloudflare Quick Tunnel"}{" "}
-            · {managedShare.connectedGuests} connected{" "}
+            Provider: {managedShareProviderLabel(managedShare.activeProvider)} ·{" "}
+            {managedShare.connectedGuests} connected{" "}
             {managedShare.connectedGuests === 1 ? "guest" : "guests"}
           </div>
           {managedShare.status === "connecting" && managedShare.phaseDetail && (

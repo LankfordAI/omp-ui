@@ -95,7 +95,21 @@ grep '\[managed-share\]' ~/.config/@omp-ui/desktop/logs/main.log
 
 Leave the tunnel running. You can close the dialog, and the title bar chip keeps showing the wait. Cancelling and starting again gets a new hostname and starts the wait over.
 
-If omp-ui stops after 30 minutes, wait a while before trying again, or use a [self-hosted relay](managed-share-relay.md) or a stable **Public share URL**.
+If omp-ui stops after 30 minutes, wait a while before trying again, or switch to a **Cloudflare Named Tunnel** (using your own Cloudflare-managed domain), a [self-hosted relay](managed-share-relay.md), or a stable **Public share URL**.
+
+## A Cloudflare Named Tunnel reports a DNS conflict or zone mismatch
+
+### Cause
+
+- **DNS conflict (`code: 1003`):** A DNS record already exists in Cloudflare for the custom hostname you entered. By default, omp-ui refuses to overwrite existing DNS records.
+- **Zone mismatch:** The hostname you entered does not belong to the Cloudflare domain you selected during **Sign in with Cloudflare**.
+- **Deleted or revoked tunnel:** The tunnel was deleted in the Cloudflare Zero Trust dashboard or the origin certificate was revoked.
+
+### Fix
+
+- **DNS conflict:** Choose a different subdomain, delete the conflicting record in Cloudflare DNS, or enable **Replace existing DNS record if one already exists** and retry.
+- **Zone mismatch:** Click **Sign out**, click **Sign in with Cloudflare**, and authorize the Cloudflare domain that matches your custom hostname.
+- **Deleted or revoked tunnel:** Click **Reset tunnel** to provision a fresh tunnel while staying signed in, or click **Sign out** to re-authorize your Cloudflare account.
 
 ## A remote view says "Reconnecting" after a phone locks or opens the camera
 

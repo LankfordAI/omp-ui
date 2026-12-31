@@ -392,6 +392,9 @@ import { AppUpdater, isAutoUpdateFormat } from "./app-update";
 import { RemoteServerManager } from "./remote-server";
 import {
   INITIAL_MANAGED_SHARE_STATE,
+  type ManagedShareCloudflaredDisconnectInput,
+  type ManagedShareCloudflaredLoginInput,
+  type ManagedShareCloudflaredNamedConfigureInput,
   type ManagedShareRelayConfigureInput,
   type ManagedShareStartInput,
 } from "@omp-ui/core/managed-share";
@@ -1668,6 +1671,7 @@ export class MainBackend {
       webRoot: opts.webRoot ?? "",
       nativeShare: this.nativeShare,
       onGuestPortChanged: (port) => this.sessions.setManagedSharePort(port),
+      openExternal: (url) => openExternal(url),
       log: (line) => appendMainLog(this.logDir, "main.log", line),
       onStateChanged: (state) => {
         if (state.status === "reachable") {
@@ -3729,6 +3733,16 @@ export class MainBackend {
         },
         [CH.managedShareStop]: () => this.managedShare.stop(),
         [CH.managedShareCheckCloudflared]: () => this.managedShare.checkCloudflared(),
+        [CH.managedShareConfigureCloudflaredNamed]: (
+          input: ManagedShareCloudflaredNamedConfigureInput,
+        ) => this.managedShare.configureCloudflaredNamed(input),
+        [CH.managedShareCloudflaredLogin]: (input: ManagedShareCloudflaredLoginInput) =>
+          this.managedShare.startCloudflaredLogin(input),
+        [CH.managedShareCloudflaredCancelLogin]: () =>
+          this.managedShare.cancelCloudflaredLogin(),
+        [CH.managedShareCloudflaredDisconnect]: (
+          input: ManagedShareCloudflaredDisconnectInput,
+        ) => this.managedShare.disconnectCloudflared(input),
         [CH.remoteTailscaleInfo]: () =>
           detectTailscaleServeInfo(
             this.registry.getSetting("remotePort"),
@@ -4956,6 +4970,18 @@ export class MainBackend {
             throw new Error("Managed HTTPS sharing is only available in the desktop app.");
           },
           [CH.managedShareCheckCloudflared]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
+          },
+          [CH.managedShareConfigureCloudflaredNamed]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
+          },
+          [CH.managedShareCloudflaredLogin]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
+          },
+          [CH.managedShareCloudflaredCancelLogin]: () => {
+            throw new Error("Managed HTTPS sharing is only available in the desktop app.");
+          },
+          [CH.managedShareCloudflaredDisconnect]: () => {
             throw new Error("Managed HTTPS sharing is only available in the desktop app.");
           },
           [CH.remoteTailscaleInfo]: () => {

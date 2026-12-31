@@ -403,6 +403,13 @@ function classifyTlsOrNetworkError(
         recoveryHint: CLOUDFLARED_DNS_RECOVERY_HINT,
       };
     }
+    if (provider === "cloudflared-named") {
+      return {
+        error: `Cloudflare Named Tunnel hostname could not be resolved (${code})`,
+        recoveryHint:
+          "Wait a few seconds for your domain's DNS record to propagate, or verify the hostname belongs to the Cloudflare domain you authorized.",
+      };
+    }
     return {
       error: `Public hostname could not be resolved (${code})`,
       recoveryHint:
@@ -515,6 +522,20 @@ export async function verifyManagedSharePublicOrigin(
                 error: `Guest page check returned HTTP ${res.status}`,
                 recoveryHint:
                   "Cloudflare Quick Tunnel could not reach the local guest ingress. Try starting a new tunnel, or switch to Self-hosted relay.",
+              };
+      } else if (opts.provider === "cloudflared-named") {
+        awaitingDns = res.status === 530;
+        lastStep1Err =
+          res.status === 530
+            ? {
+                error: "Cloudflare edge returned HTTP 530 (Origin DNS error)",
+                recoveryHint:
+                  "The DNS route for your Cloudflare Named Tunnel may still be propagating or points to a deleted tunnel. Retry in a moment, or click Reset tunnel.",
+              }
+            : {
+                error: `Guest page check returned HTTP ${res.status}`,
+                recoveryHint:
+                  "Cloudflare Named Tunnel could not reach the local guest ingress. Check Cloudflare Access/WAF rules on this hostname or click Reconnect.",
               };
       } else {
         lastStep1Err = {

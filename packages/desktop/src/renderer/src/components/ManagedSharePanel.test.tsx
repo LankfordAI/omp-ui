@@ -22,6 +22,10 @@ const backendMock = {
     version: null,
     downloadProgress: null,
   })),
+  managedShareConfigureCloudflaredNamed: vi.fn(async () => makeManagedShareState()),
+  managedShareCloudflaredLogin: vi.fn(async () => makeManagedShareState()),
+  managedShareCloudflaredCancelLogin: vi.fn(async () => makeManagedShareState()),
+  managedShareCloudflaredDisconnect: vi.fn(async () => makeManagedShareState()),
   onManagedShareChanged: vi.fn(),
 };
 Object.assign(window, { ompBackend: backendMock });
@@ -59,6 +63,29 @@ function makeManagedShareState(patch: Partial<ManagedShareState> = {}): ManagedS
       binaryPath: null,
       version: null,
       downloadProgress: null,
+    },
+    cloudflaredNamedConfig: {
+      hostname: "",
+      overwriteDns: false,
+      signedIn: false,
+      hasOriginCert: false,
+      originCertReadable: true,
+      accountId: null,
+      zoneId: null,
+      zoneHint: null,
+      tunnelId: null,
+      tunnelName: null,
+      hasTunnelCredentials: false,
+      tunnelCredentialsReadable: true,
+      routedHostname: null,
+      credentialStoreAvailable: true,
+      sessionOnlySecrets: false,
+    },
+    cloudflaredLogin: {
+      status: "idle",
+      loginUrl: null,
+      startedAtMs: null,
+      error: null,
     },
     ...patch,
   };
@@ -310,5 +337,87 @@ describe("ManagedShareChip", () => {
       document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     });
     expect(document.body.textContent).not.toContain("Stop public access");
+  });
+
+  it("renders Cloudflare Named Tunnel controls, disclosure custom origin, and reachable label", async () => {
+    useStore.setState({
+      managedShare: makeManagedShareState({
+        selectedProvider: "cloudflared-named",
+        cloudflared: {
+          installed: true,
+          source: "system",
+          binaryPath: "/usr/bin/cloudflared",
+          version: "2026.1.0",
+          downloadProgress: null,
+        },
+        cloudflaredNamedConfig: {
+          hostname: "share.example.com",
+          overwriteDns: false,
+          signedIn: true,
+          hasOriginCert: true,
+          originCertReadable: true,
+          accountId: "acc-1",
+          zoneId: "zone-1",
+          zoneHint: "example.com",
+          tunnelId: "tid-1",
+          tunnelName: "omp-ui-abcd",
+          hasTunnelCredentials: true,
+          tunnelCredentialsReadable: true,
+          routedHostname: "share.example.com",
+          credentialStoreAvailable: true,
+          sessionOnlySecrets: false,
+        },
+      }),
+    });
+
+    await renderNode(<ManagedSharePanel />);
+
+    expect(document.body.textContent).toContain("Signed in to Cloudflare");
+    expect(document.body.textContent).toContain("example.com");
+    expect(document.body.textContent).toContain("Reset tunnel");
+    expect(document.body.textContent).toContain("Sign out");
+
+    await act(async () => {
+      findButton("Enable public HTTPS…").click();
+    });
+    expect(document.body.textContent).toContain("Enable public HTTPS via Cloudflare Named Tunnel");
+    expect(document.body.textContent).toContain("https://share.example.com");
+  });
+
+  it("renders Sign out and Reset tunnel actions when persisted origin cert is unreadable", async () => {
+    backendMock.managedShareCloudflaredDisconnect.mockClear();
+    useStore.setState({
+      managedShare: makeManagedShareState({
+        selectedProvider: "cloudflared-named",
+        cloudflaredNamedConfig: {
+          hostname: "share.example.com",
+          overwriteDns: false,
+          signedIn: false,
+          hasOriginCert: true,
+          originCertReadable: false,
+          accountId: "acc-1",
+          zoneId: "zone-1",
+          zoneHint: null,
+          tunnelId: "tid-1",
+          tunnelName: "omp-ui-abcd",
+          hasTunnelCredentials: true,
+          tunnelCredentialsReadable: false,
+          routedHostname: "share.example.com",
+          credentialStoreAvailable: true,
+          sessionOnlySecrets: false,
+        },
+      }),
+    });
+
+    await renderNode(<ManagedSharePanel />);
+
+    expect(document.body.textContent).toContain("could not be decrypted");
+    expect(document.body.textContent).toContain("Reset tunnel");
+    await act(async () => {
+      findButton("Sign out").click();
+    });
+    expect(backendMock.managedShareCloudflaredDisconnect).toHaveBeenCalledWith({
+      scope: "account",
+    });
   });
 });

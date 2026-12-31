@@ -1,8 +1,14 @@
 import type { KeyCipher } from "@omp-ui/core";
-import { probeCloudflaredVersion } from "@omp-ui/core/cloudflared-install";
+import {
+  installManagedCloudflared,
+  probeCloudflaredVersion,
+} from "@omp-ui/core/cloudflared-install";
 import {
   INITIAL_MANAGED_SHARE_STATE,
   scrubManagedShareLogLine,
+  type ManagedShareCloudflaredDisconnectInput,
+  type ManagedShareCloudflaredLoginInput,
+  type ManagedShareCloudflaredNamedConfigureInput,
   type ManagedShareCloudflaredView,
   type ManagedShareDnsWait,
   type ManagedShareProviderKind,
@@ -19,7 +25,14 @@ import {
   type NativeShareAuth,
   type RemoteHost,
 } from "@omp-ui/server";
+import {
+  CloudflaredNamedError,
+  deleteCloudflaredTunnel,
+  runCloudflaredLogin,
+} from "./cloudflared-named-cli";
+import { CloudflaredNamedManagedShareProvider } from "./cloudflared-named-provider";
 import { CloudflaredManagedShareProvider } from "./cloudflared-provider";
+import { ensureCloudflaredBinary } from "./cloudflared-shared";
 import type { ManagedShareProvider } from "./provider";
 import { RelayManagedShareProvider } from "./relay-provider";
 import { ManagedShareStore } from "./store";
@@ -60,6 +73,13 @@ export interface ManagedShareControllerDeps {
   cloudflaredDnsWaitBudgetMs?: number;
   /** Optional authoritative DNS pre-flight override (tests only). */
   waitForCloudflaredDns?: typeof waitForTryCloudflareDns;
+  /** Opens a URL in the user's system browser (used on Linux during cloudflared login). */
+  openExternal?: (url: string) => Promise<void>;
+  /** Optional test seams for Named Tunnel CLI operations. */
+  runCloudflaredLoginImpl?: typeof runCloudflaredLogin;
+  deleteCloudflaredTunnelImpl?: typeof deleteCloudflaredTunnel;
+  resolveCloudflaredBinaryImpl?: typeof resolveCloudflaredBinary;
+  installCloudflaredBinaryImpl?: typeof installManagedCloudflared;
 }
 
 /**
@@ -73,6 +93,8 @@ export class ManagedShareController {
   private state: ManagedShareState;
   private chain: Promise<void> = Promise.resolve();
   private runGeneration = 0;
+  private loginGeneration = 0;
+  private loginAbort: AbortController | null = null;
   private guestServer: GuestShareServerHandle | null = null;
   private provider: ManagedShareProvider | null = null;
   private activeProbe: GuestShareProbeChallenge | null = null;
@@ -89,6 +111,8 @@ export class ManagedShareController {
       selectedProvider: this.store.getSelectedProvider(),
       relayConfig: this.store.getRelayConfigView(),
       cloudflared: this.probeCloudflaredSync(),
+      cloudflaredNamedConfig: this.store.getCloudflaredNamedConfigView(),
+      cloudflaredLogin: { ...INITIAL_MANAGED_SHARE_STATE.cloudflaredLogin },
     };
   }
 
@@ -96,6 +120,8 @@ export class ManagedShareController {
     return {
       ...this.state,
       relayConfig: this.store.getRelayConfigView(),
+      cloudflaredNamedConfig: this.store.getCloudflaredNamedConfigView(),
+      cloudflaredLogin: { ...this.state.cloudflaredLogin },
       verification: this.state.verification ? { ...this.state.verification } : null,
       cloudflared: { ...this.state.cloudflared },
     };
@@ -118,7 +144,7 @@ export class ManagedShareController {
   }
 
   private probeCloudflaredSync(): ManagedShareCloudflaredView {
-    const resolved = resolveCloudflaredBinary();
+    const resolved = (this.deps.resolveCloudflaredBinaryImpl ?? resolveCloudflaredBinary)();
     return {
       installed: resolved !== null,
       source: resolved?.source ?? null,
@@ -129,7 +155,7 @@ export class ManagedShareController {
   }
 
   async checkCloudflared(): Promise<ManagedShareCloudflaredView> {
-    const resolved = resolveCloudflaredBinary();
+    const resolved = (this.deps.resolveCloudflaredBinaryImpl ?? resolveCloudflaredBinary)();
     const version = resolved ? await probeCloudflaredVersion(resolved.path) : null;
     const view: ManagedShareCloudflaredView = {
       installed: resolved !== null,
@@ -161,7 +187,252 @@ export class ManagedShareController {
     });
   }
 
+  configureCloudflaredNamed(
+    input: ManagedShareCloudflaredNamedConfigureInput,
+  ): Promise<ManagedShareState> {
+    return this.enqueue(async () => {
+      const view = this.store.configureCloudflaredNamed(input);
+      this.state.cloudflaredNamedConfig = view;
+      this.emit();
+      return this.getState();
+    });
+  }
+
+  private cancelCloudflaredLoginInternal(): void {
+    this.loginGeneration += 1;
+    const abort = this.loginAbort;
+    this.loginAbort = null;
+    abort?.abort();
+    if (
+      this.state.cloudflaredLogin.status !== "idle" ||
+      this.state.cloudflaredLogin.loginUrl !== null
+    ) {
+      this.state.cloudflaredLogin = {
+        status: "idle",
+        loginUrl: null,
+        startedAtMs: null,
+        error: null,
+      };
+    }
+  }
+
+  async cancelCloudflaredLogin(): Promise<ManagedShareState> {
+    this.cancelCloudflaredLoginInternal();
+    this.emit();
+    return this.getState();
+  }
+
+  async startCloudflaredLogin(
+    input: ManagedShareCloudflaredLoginInput = {},
+  ): Promise<ManagedShareState> {
+    this.cancelCloudflaredLoginInternal();
+    if (this.state.status !== "stopped") {
+      this.state.cloudflaredLogin = {
+        status: "idle",
+        loginUrl: null,
+        startedAtMs: null,
+        error: "Stop active public HTTPS before signing in with Cloudflare.",
+      };
+      this.emit();
+      return this.getState();
+    }
+
+    const gen = this.loginGeneration;
+    const abort = new AbortController();
+    this.loginAbort = abort;
+
+    try {
+      // Wait for any short queued configure/stop/disconnect operation before mutating login state.
+      await this.chain;
+      if (gen !== this.loginGeneration || abort.signal.aborted) {
+        return this.getState();
+      }
+      if (this.state.status !== "stopped") {
+        this.state.cloudflaredLogin = {
+          status: "idle",
+          loginUrl: null,
+          startedAtMs: null,
+          error: "Stop active public HTTPS before signing in with Cloudflare.",
+        };
+        this.emit();
+        return this.getState();
+      }
+
+      const resolveFn = this.deps.resolveCloudflaredBinaryImpl ?? resolveCloudflaredBinary;
+      const existing = resolveFn();
+      if (!existing && input.allowBinaryDownload) {
+        this.state.cloudflaredLogin = {
+          status: "downloading",
+          loginUrl: null,
+          startedAtMs: Date.now(),
+          error: null,
+        };
+        this.emit();
+      }
+
+      const resolved = await ensureCloudflaredBinary({
+        allowBinaryDownload: input.allowBinaryDownload,
+        signal: abort.signal,
+        onDownloadProgress: (progress) => {
+          if (gen !== this.loginGeneration) return;
+          this.state.cloudflared = { ...this.state.cloudflared, downloadProgress: progress };
+          this.emit();
+        },
+        onBinaryInstalled: () => {
+          if (gen !== this.loginGeneration) return;
+          this.state.cloudflared = this.probeCloudflaredSync();
+          this.emit();
+        },
+        resolveBinary: resolveFn,
+        installBinary: this.deps.installCloudflaredBinaryImpl,
+      });
+
+      if (gen !== this.loginGeneration || abort.signal.aborted) {
+        return this.getState();
+      }
+
+      this.state.cloudflaredLogin = {
+        status: "awaiting-browser",
+        loginUrl: null,
+        startedAtMs: Date.now(),
+        error: null,
+      };
+      this.emit();
+
+      const loginFn = this.deps.runCloudflaredLoginImpl ?? runCloudflaredLogin;
+      const result = await loginFn({
+        binaryPath: resolved.path,
+        signal: abort.signal,
+        onLoginUrl: (url) => {
+          if (gen !== this.loginGeneration) return;
+          this.state.cloudflaredLogin = {
+            ...this.state.cloudflaredLogin,
+            loginUrl: url,
+          };
+          this.emit();
+        },
+        openExternal: this.deps.openExternal,
+      });
+
+      return await this.enqueue(async () => {
+        if (gen !== this.loginGeneration || abort.signal.aborted) {
+          return this.getState();
+        }
+        const prevCfg = this.store.getCloudflaredNamedConfigView();
+        const accountChanged =
+          (prevCfg.accountId !== null && prevCfg.accountId !== result.accountId) ||
+          (prevCfg.zoneId !== null && prevCfg.zoneId !== result.zoneId);
+        if (accountChanged && prevCfg.tunnelId) {
+          const prevCert = this.store.readCloudflaredOriginCert();
+          if (prevCert.certPem && prevCert.readable) {
+            const deleteFn = this.deps.deleteCloudflaredTunnelImpl ?? deleteCloudflaredTunnel;
+            try {
+              await deleteFn({
+                binaryPath: resolved.path,
+                certPem: prevCert.certPem,
+                tunnelId: prevCfg.tunnelId,
+              });
+            } catch (err) {
+              this.log(
+                `best-effort remote tunnel delete on account switch failed: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
+        }
+        this.store.saveCloudflaredOriginCert(
+          result.certPem,
+          {
+            accountId: result.accountId,
+            zoneId: result.zoneId,
+            zoneHint: result.zoneHint,
+          },
+          input.sessionOnlySecrets === true,
+        );
+        this.state.cloudflaredNamedConfig = this.store.getCloudflaredNamedConfigView();
+        this.state.cloudflaredLogin = {
+          status: "idle",
+          loginUrl: null,
+          startedAtMs: null,
+          error: null,
+        };
+        this.emit();
+        return this.getState();
+      });
+    } catch (err) {
+      if (gen !== this.loginGeneration || abort.signal.aborted) {
+        return this.getState();
+      }
+      const msg = scrubManagedShareLogLine(err instanceof Error ? err.message : String(err));
+      this.log(`cloudflared login failed: ${msg}`);
+      this.state.cloudflaredLogin = {
+        status: "idle",
+        loginUrl: null,
+        startedAtMs: null,
+        error: msg,
+      };
+      this.emit();
+      return this.getState();
+    } finally {
+      if (this.loginAbort === abort) {
+        this.loginAbort = null;
+      }
+    }
+  }
+
+  disconnectCloudflared(
+    input: ManagedShareCloudflaredDisconnectInput,
+  ): Promise<ManagedShareState> {
+    this.cancelCloudflaredLoginInternal();
+    return this.enqueue(async () => {
+      if (this.state.activeProvider === "cloudflared-named") {
+        await this.stopInternal();
+        this.state = {
+          ...this.state,
+          status: "stopped",
+          activeProvider: null,
+          publicOrigin: null,
+          connectedGuests: 0,
+          verification: null,
+          cloudflaredStartup: null,
+          phaseDetail: null,
+          error: null,
+          recoveryHint: null,
+          startedAtMs: null,
+          lastVerifiedAtMs: null,
+        };
+      }
+
+      const cfg = this.store.getCloudflaredNamedConfigView();
+      const { certPem, readable } = this.store.readCloudflaredOriginCert();
+      const resolved = (this.deps.resolveCloudflaredBinaryImpl ?? resolveCloudflaredBinary)();
+      if (cfg.tunnelId && certPem && readable && resolved) {
+        const deleteFn = this.deps.deleteCloudflaredTunnelImpl ?? deleteCloudflaredTunnel;
+        try {
+          await deleteFn({
+            binaryPath: resolved.path,
+            certPem,
+            tunnelId: cfg.tunnelId,
+          });
+        } catch (err) {
+          this.log(
+            `best-effort remote tunnel delete failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
+      if (input.scope === "account") {
+        this.store.clearCloudflaredAccount();
+      } else {
+        this.store.clearCloudflaredTunnel();
+      }
+      this.state.cloudflaredNamedConfig = this.store.getCloudflaredNamedConfigView();
+      this.emit();
+      return this.getState();
+    });
+  }
+
   start(input: ManagedShareStartInput): Promise<ManagedShareState> {
+    this.cancelCloudflaredLoginInternal();
     return this.enqueue(async () => {
       if (input.disclosureAccepted !== true) {
         throw new Error("Disclosure must be explicitly accepted before enabling public HTTPS");
@@ -184,7 +455,7 @@ export class ManagedShareController {
           liveSocket: "pending",
         },
         cloudflaredStartup:
-          input.provider === "cloudflared"
+          input.provider === "cloudflared" || input.provider === "cloudflared-named"
             ? { tunnel: "starting", edgeLocation: null, dns: null }
             : null,
         phaseDetail: "Starting isolated guest ingress…",
@@ -348,11 +619,15 @@ export class ManagedShareController {
           phaseDetail: null,
           error: msg,
           recoveryHint:
-            input.provider === "relay"
-              ? "Verify your relay URL, host token, and that the relay server is running."
-              : /\b429\b|rate[- ]?limit/i.test(msg)
-                ? "Cloudflare Quick Tunnel provisioning is temporarily rate-limited. Wait a few minutes before retrying, or switch to Self-hosted relay."
-                : "Check your internet connection or try installing cloudflared manually.",
+            err instanceof CloudflaredNamedError
+              ? err.recoveryHint
+              : input.provider === "relay"
+                ? "Verify your relay URL, host token, and that the relay server is running."
+                : input.provider === "cloudflared-named"
+                  ? "Check your internet connection, Cloudflare sign-in, and custom hostname, then try again."
+                  : /\b429\b|rate[- ]?limit/i.test(msg)
+                    ? "Cloudflare Quick Tunnel provisioning is temporarily rate-limited. Wait a few minutes before retrying, or switch to Self-hosted relay."
+                    : "Check your internet connection or try installing cloudflared manually.",
         };
         this.emit();
         return this.getState();
@@ -363,6 +638,7 @@ export class ManagedShareController {
   stop(): Promise<ManagedShareState> {
     // Immediately invalidate any in-flight start/download/verification so stop()
     // cancels them instead of waiting behind a download or 30s probe on this.chain.
+    this.cancelCloudflaredLoginInternal();
     this.runGeneration += 1;
     this.verifyAbort?.abort();
     void this.provider?.stop().catch(() => {});
@@ -433,6 +709,81 @@ export class ManagedShareController {
         subdomain: cfg.subdomain,
         token,
         ca: this.deps.ca,
+      });
+    }
+    if (input.provider === "cloudflared-named") {
+      const cfg = this.store.getCloudflaredNamedConfigView();
+      if (!cfg.hostname) {
+        throw new CloudflaredNamedError(
+          "route_failed",
+          "Configure a custom hostname before enabling Cloudflare Named Tunnel.",
+          "Enter a hostname on your Cloudflare domain (for example, share.example.com) and try again.",
+        );
+      }
+      const { certPem, readable: certReadable } = this.store.readCloudflaredOriginCert();
+      const { credsJson, readable: credsReadable } = this.store.readCloudflaredTunnelCreds();
+      const hasReadyTunnel =
+        cfg.tunnelId !== null &&
+        credsJson !== null &&
+        credsReadable &&
+        cfg.routedHostname === cfg.hostname;
+
+      if (!hasReadyTunnel) {
+        if (cfg.hasOriginCert && !certReadable) {
+          throw new CloudflaredNamedError(
+            "auth_invalid",
+            "Saved Cloudflare origin certificate could not be decrypted.",
+            "Your OS credential store changed or was reset. Click Sign out and sign in with Cloudflare again.",
+          );
+        }
+        if (!certPem) {
+          throw new CloudflaredNamedError(
+            "auth_invalid",
+            "Sign in with Cloudflare before enabling a Named Tunnel.",
+            "Click Sign in with Cloudflare to authorize your domain, then enable public HTTPS.",
+          );
+        }
+      }
+      if (cfg.hasTunnelCredentials && !credsReadable) {
+        throw new CloudflaredNamedError(
+          "auth_invalid",
+          "Saved Cloudflare tunnel credentials could not be decrypted.",
+          "Click Reset tunnel or Sign out and sign in with Cloudflare again.",
+        );
+      }
+
+      return new CloudflaredNamedManagedShareProvider({
+        hostname: cfg.hostname,
+        overwriteDns: cfg.overwriteDns,
+        originCertPem: certPem,
+        tunnelId: credsReadable ? cfg.tunnelId : null,
+        tunnelCredsJson: credsReadable ? credsJson : null,
+        routedHostname: credsReadable ? cfg.routedHostname : null,
+        allowBinaryDownload: input.allowBinaryDownload,
+        resolveBinary: this.deps.resolveCloudflaredBinaryImpl,
+        onDownloadProgress: (progress) => {
+          this.state.cloudflared = { ...this.state.cloudflared, downloadProgress: progress };
+          this.emit();
+        },
+        onTunnelState: (tunnel) => {
+          if (!this.state.cloudflaredStartup) return;
+          this.state.cloudflaredStartup = { ...this.state.cloudflaredStartup, ...tunnel };
+          this.emit();
+        },
+        onBinaryInstalled: () => {
+          this.state.cloudflared = this.probeCloudflaredSync();
+          this.emit();
+        },
+        onTunnelProvisioned: (info) => {
+          this.store.saveCloudflaredTunnel(info, cfg.sessionOnlySecrets);
+          this.state.cloudflaredNamedConfig = this.store.getCloudflaredNamedConfigView();
+          this.emit();
+        },
+        onHostnameRouted: (hostname) => {
+          this.store.markCloudflaredHostnameRouted(hostname);
+          this.state.cloudflaredNamedConfig = this.store.getCloudflaredNamedConfigView();
+          this.emit();
+        },
       });
     }
     return new CloudflaredManagedShareProvider({
@@ -619,7 +970,9 @@ export class ManagedShareController {
           this.state.recoveryHint =
             this.state.activeProvider === "relay"
               ? "Check your network connection and relay server status."
-              : "Click Start new tunnel to establish a fresh Cloudflare Quick Tunnel, or Stop public access.";
+              : this.state.activeProvider === "cloudflared-named"
+                ? "Click Reconnect to restart your Cloudflare Named Tunnel, or Stop public access."
+                : "Click Start new tunnel to establish a fresh Cloudflare Quick Tunnel, or Stop public access.";
           this.emit();
         }
       });

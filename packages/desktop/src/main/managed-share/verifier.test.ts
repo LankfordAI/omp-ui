@@ -294,4 +294,35 @@ describe("verifyManagedSharePublicOrigin provider-aware error copy", () => {
       expect(cfResult.recoveryHint).not.toContain("relay forwards /share/*");
     }
   });
+
+  it("produces Named Tunnel-specific HTTP 530 and HTTP 502 copy when provider is cloudflared-named", async () => {
+    mockHttps(530);
+    const challenge = mintGuestShareProbeChallenge(60_000);
+    const r530 = await verifyManagedSharePublicOrigin({
+      publicOrigin: "https://share.example.com",
+      challenge,
+      provider: "cloudflared-named",
+      dnsBudgetMs: 10,
+      retryIntervalMs: 20,
+    });
+    expect(r530.ok).toBe(false);
+    if (!r530.ok) {
+      expect(r530.error).toBe("Cloudflare edge returned HTTP 530 (Origin DNS error)");
+      expect(r530.recoveryHint).toContain("Reset tunnel");
+    }
+
+    mockHttps(502);
+    const r502 = await verifyManagedSharePublicOrigin({
+      publicOrigin: "https://share.example.com",
+      challenge,
+      provider: "cloudflared-named",
+      dnsBudgetMs: 10,
+      retryIntervalMs: 20,
+    });
+    expect(r502.ok).toBe(false);
+    if (!r502.ok) {
+      expect(r502.error).toBe("Guest page check returned HTTP 502");
+      expect(r502.recoveryHint).toContain("Cloudflare Named Tunnel");
+    }
+  });
 });
