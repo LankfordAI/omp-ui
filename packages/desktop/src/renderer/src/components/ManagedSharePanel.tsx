@@ -613,7 +613,7 @@ export function ManagedSharePanel({
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1.5">
-                      {namedCfg.tunnelId && (
+                      {(namedCfg.tunnelId || namedCfg.hasTunnelCredentials) && (
                         <Button
                           size="xs"
                           variant="outline"
@@ -639,22 +639,46 @@ export function ManagedSharePanel({
                       <span className="text-xs text-ink-mid">
                         Sign in to authorize one Cloudflare domain for this computer.
                       </span>
-                      <Button
-                        size="xs"
-                        variant="outline"
-                        onClick={() =>
-                          void startCloudflaredLogin({
-                            allowBinaryDownload: !managedShare.cloudflared.installed,
-                            sessionOnlySecrets: !namedCfg.credentialStoreAvailable
-                              ? sessionOnlyNamed
-                              : undefined,
-                          })
-                        }
-                      >
-                        {managedShare.cloudflared.installed
-                          ? "Sign in with Cloudflare"
-                          : "Download cloudflared & sign in"}
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {(namedCfg.tunnelId || namedCfg.hasTunnelCredentials) && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={disconnectingNamed}
+                            onClick={() => void handleDisconnectNamed("tunnel")}
+                          >
+                            Reset tunnel
+                          </Button>
+                        )}
+                        {(namedCfg.hasOriginCert ||
+                          namedCfg.hasTunnelCredentials ||
+                          namedCfg.tunnelId !== null) && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            disabled={disconnectingNamed}
+                            onClick={() => void handleDisconnectNamed("account")}
+                          >
+                            Sign out
+                          </Button>
+                        )}
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            void startCloudflaredLogin({
+                              allowBinaryDownload: !managedShare.cloudflared.installed,
+                              sessionOnlySecrets: !namedCfg.credentialStoreAvailable
+                                ? sessionOnlyNamed
+                                : undefined,
+                            })
+                          }
+                        >
+                          {managedShare.cloudflared.installed
+                            ? "Sign in with Cloudflare"
+                            : "Download cloudflared & sign in"}
+                        </Button>
+                      </div>
                     </div>
                     {!namedCfg.credentialStoreAvailable && (
                       <label className="flex items-center gap-2 text-xs text-ink-mid">
