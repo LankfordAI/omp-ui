@@ -243,6 +243,19 @@ it.each(["blocked", "unknown", "private"])("correlates a %s failure without leak
     text: expect.stringContaining(mode === "blocked" ? "Agent unavailable" : "Outcome unknown") })]);
 });
 
+it("logs a bounded, credential-free cause for an unknown execution failure", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    apply({ kind: "send", text: "Check status" });
+    run.mockRejectedValueOnce(new Error("provider token sk-123456789012345678901234567890 rejected"));
+    await advance();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("failed: Error: provider token [redacted] rejected"));
+    expect(log.mock.calls.flat().join(" ")).not.toContain("sk-123456789012345678901234567890");
+  } finally {
+    log.mockRestore();
+  }
+});
+
 it("distinguishes an unacknowledged abort from a confirmed stop and leaves other agents alone", async () => {
   const first = ref;
   apply({ kind: "send", text: "First" });

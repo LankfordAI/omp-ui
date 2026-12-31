@@ -14,6 +14,26 @@ export interface StopReport { confirmed: number; pending: number }
 /** Only throw before dispatch. Other failures might have made it outside. */
 export class KnownAgentFailure extends Error {}
 
+/** A bounded, credential-free description of an unexpected run failure. */
+function failureDetail(error: unknown): string {
+  if (!(error instanceof Error)) return "non-error failure";
+  // eslint-disable-next-line no-control-regex
+  const message = error.message.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/g, " ").trim();
+  if (!message) return error.name;
+  const redacted = message
+    .replace(/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[redacted]")
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{36,}\b/g, "[redacted]")
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{22,}\b/g, "[redacted]")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[redacted]")
+    .replace(/\bAIza[0-9A-Za-z_-]{35}\b/g, "[redacted]")
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, "[redacted]")
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[redacted]")
+    .replace(/\bBearer\s+[^\s,;]+/gi, "Bearer [redacted]")
+    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "[redacted]");
+  if (scanSecrets(redacted)) return `${error.name}: [redacted]`;
+  return `${error.name}: ${redacted}`.slice(0, 200);
+}
+
 interface Options {
   store: AgentStore;
   now(): number;
@@ -308,6 +328,9 @@ export class AgentCoordinator {
       }
     } catch (error) {
       if (signal.aborted) return;
+      if (!(error instanceof KnownAgentFailure)) {
+        console.error(`[agents] execution ${run.id} failed: ${failureDetail(error)}`);
+      }
       this.fail(run, dispatch, error instanceof KnownAgentFailure, now());
       return;
     }
