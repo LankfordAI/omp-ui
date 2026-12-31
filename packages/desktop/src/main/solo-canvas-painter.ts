@@ -50,6 +50,7 @@ interface PainterJob {
 export class SoloCanvasPainter {
   #page: PainterPage | null = null;
   #pagePromise: Promise<PainterPage> | null = null;
+  #pageGen = 0;
   #active: PainterJob | null = null;
   readonly #pending: PainterJob[] = [];
   #draining = false;
@@ -129,6 +130,7 @@ export class SoloCanvasPainter {
   }
 
   #destroyPage(): void {
+    this.#pageGen += 1;
     const page = this.#page;
     this.#page = null;
     this.#pagePromise = null;
@@ -144,25 +146,32 @@ export class SoloCanvasPainter {
   async #ensurePage(): Promise<PainterPage> {
     if (this.#page) return this.#page;
     if (!this.#pagePromise) {
-      this.#pagePromise = this.#createPage().then(async (page) => {
+      const gen = this.#pageGen;
+      const promise = this.#createPage().then(async (page) => {
+        if (this.#disposed || gen !== this.#pageGen) {
+          page.dispose();
+          throw new Error("Canvas painter page was superseded.");
+        }
         try {
           await page.ready();
         } catch (err) {
           page.dispose();
           throw err;
         }
-        if (this.#disposed) {
+        if (this.#disposed || gen !== this.#pageGen) {
           page.dispose();
-          throw new Error("Canvas painter is disposed.");
+          throw new Error("Canvas painter page was superseded.");
         }
         this.#page = page;
         return page;
       });
+      this.#pagePromise = promise;
     }
+    const pending = this.#pagePromise;
     try {
-      return await this.#pagePromise;
+      return await pending;
     } catch (error) {
-      this.#pagePromise = null;
+      if (this.#pagePromise === pending) this.#pagePromise = null;
       throw error;
     }
   }
