@@ -157,7 +157,7 @@ describe("RemotePage QR pairing", () => {
     expect(new URL(qrNode().dataset.url!).origin).toBe("https://172.17.0.1:4677");
 
     act(() => {
-      select!.value = "2";
+      select!.value = "https://100.64.0.10:4677";
       select!.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
@@ -165,6 +165,35 @@ describe("RemotePage QR pairing", () => {
     expect(updated.origin).toBe("https://100.64.0.10:4677");
     expect(updated.searchParams.get("t")).toBe("tok123");
     expect(updated.searchParams.get("fp")).toBe(FP);
+
+    // Reordering remote.urls keeps the chosen origin selected.
+    act(() => {
+      useStore.setState((s) => ({
+        remote: {
+          ...s.remote,
+          urls: [
+            "https://192.168.1.20:4677/?t=tok123",
+            "https://100.64.0.10:4677/?t=tok123",
+            "https://172.17.0.1:4677/?t=tok123",
+          ],
+        },
+      }));
+    });
+    expect(new URL(qrNode().dataset.url!).origin).toBe("https://100.64.0.10:4677");
+
+    // Removing the chosen origin falls back to the first available URL.
+    act(() => {
+      useStore.setState((s) => ({
+        remote: {
+          ...s.remote,
+          urls: [
+            "https://192.168.1.20:4677/?t=tok123",
+            "https://172.17.0.1:4677/?t=tok123",
+          ],
+        },
+      }));
+    });
+    expect(new URL(qrNode().dataset.url!).origin).toBe("https://192.168.1.20:4677");
   });
 
   it("omits ?fp= in plain HTTP mode", () => {

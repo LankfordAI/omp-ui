@@ -49,6 +49,14 @@ function androidPairingLink(url: string, fingerprint: string, hasPassword: boole
   return link.href;
 }
 
+function urlOriginLabel(raw: string): string {
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return raw;
+  }
+}
+
 export function pairingQrUrl(
   url: string,
   fingerprint: string | null,
@@ -214,9 +222,15 @@ export function RemotePage() {
       ? androidPairingLink(url, tlsFingerprint, remote.hasPassword)
       : null;
   const primaryAndroidLink = primaryUrl !== null ? androidLink(primaryUrl) : null;
-  const [selectedQrUrlIndex, setSelectedQrUrlIndex] = useState(0);
-  const safeQrIndex = Math.min(selectedQrUrlIndex, Math.max(0, remote.urls.length - 1));
-  const selectedQrBaseUrl = remote.urls[safeQrIndex] ?? null;
+  const [selectedQrOrigin, setSelectedQrOrigin] = useState<string | null>(null);
+  const selectedQrBaseUrl =
+    (selectedQrOrigin !== null
+      ? remote.urls.find((u) => urlOriginLabel(u) === selectedQrOrigin)
+      : undefined) ??
+    remote.urls[0] ??
+    null;
+  const selectedQrOriginValue =
+    selectedQrBaseUrl !== null ? urlOriginLabel(selectedQrBaseUrl) : "";
   const qrUrl =
     selectedQrBaseUrl !== null
       ? pairingQrUrl(selectedQrBaseUrl, tlsFingerprint, remote.hasPassword)
@@ -563,20 +577,15 @@ export function RemotePage() {
               <select
                 id="remote-qr-address-select"
                 aria-label="Pairing QR address"
-                value={safeQrIndex}
-                onChange={(e) => setSelectedQrUrlIndex(Number(e.target.value))}
+                value={selectedQrOriginValue}
+                onChange={(e) => setSelectedQrOrigin(e.target.value)}
                 className={cn(FIELD, "min-w-0 flex-1 font-mono")}
               >
-                {remote.urls.map((u, idx) => {
-                  let label = u;
-                  try {
-                    label = new URL(u).origin;
-                  } catch {
-                    // Keep raw string.
-                  }
+                {remote.urls.map((u) => {
+                  const origin = urlOriginLabel(u);
                   return (
-                    <option key={u} value={idx}>
-                      {label}
+                    <option key={u} value={origin}>
+                      {origin}
                     </option>
                   );
                 })}
