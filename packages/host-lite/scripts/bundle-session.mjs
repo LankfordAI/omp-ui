@@ -140,7 +140,7 @@ export async function build({ extraEntries = [], outfile = null } = {}) {
     // published exports are raw .ts a plain-Node host can not load. Only real
     // node_modules leaves stay external (see header). electron is NOT here:
     // the gate plugin refuses it; that refusal is the drift signal.
-    external: ["node-pty", "ws", "js-yaml"],
+    external: ["node-pty", "ws", "js-yaml", "yaml"],
     plugins: [electronGate()],
     metafile: true,
     logLevel: "silent",

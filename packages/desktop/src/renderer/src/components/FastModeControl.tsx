@@ -81,6 +81,17 @@ export function FastModeControl({
     );
   });
   const setFastMode = useStore((s) => s.setFastMode);
+  const lastAnthropicReply = useStore((s) => s.rpc[tabId]?.sessionSpend?.lastAnthropicReply ?? null);
+  const lastReplyText = lastAnthropicReply
+    ? lastAnthropicReply.tier === "priority"
+      ? "Last reply: Fast"
+      : lastAnthropicReply.tier === "default"
+        ? "Last reply: Standard"
+        : "Last reply: tier unreported"
+    : null;
+  const lastReplyTitle = lastAnthropicReply
+    ? `Observed on last reply from ${lastAnthropicReply.model} (independent of current Fast setting)`
+    : undefined;
   const setServiceTier = useStore((s) => s.setServiceTier);
   const state = fastModeState(enabled, active);
   const unsupported = supported === false;
@@ -149,6 +160,11 @@ export function FastModeControl({
             <span className="font-mono text-xs">
               {unsupported && !active ? "Not supported" : FAST_MODE_LABEL[state]}
             </span>
+            {lastReplyText && (
+              <span className="text-[11px] text-ink-faint" title={lastReplyTitle}>
+                {lastReplyText}
+              </span>
+            )}
           </span>
           <ChoiceCapsule
             label="Fast mode"
@@ -186,6 +202,11 @@ export function FastModeControl({
         <span className="flex min-w-0 flex-col">
           <span className="text-xs">Fast mode</span>
           <span className="font-mono text-xs">{sheetLabel}</span>
+          {lastReplyText && (
+            <span className="text-[11px] text-ink-faint" title={lastReplyTitle}>
+              {lastReplyText}
+            </span>
+          )}
         </span>
         <Switch
           on={forcedActive ? true : enabled}

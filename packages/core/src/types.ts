@@ -2248,6 +2248,16 @@ export interface CatalogModelOption {
   cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
   pricingStatus?: Exclude<ModelPricingStatus, "fixed">;
   thinking?: { efforts?: string[] };
+  compat?: { supportsObfuscationOptOut: boolean };
+}
+
+/** Exact per-model Responses compatibility override state in `models.yml` / `models.yaml` (#2006). */
+export interface ModelCompatState {
+  provider: string;
+  id: string;
+  value: boolean | null;
+  revision: string;
+  file: "models.yml" | "models.yaml";
 }
 
 /** The resume-recovery picker's whole payload; `discovered` false => probe failed. */

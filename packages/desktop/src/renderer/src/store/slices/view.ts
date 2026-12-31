@@ -76,6 +76,20 @@ export interface ViewSlice {
   shareConfirmTab: string | null;
   /** The tab whose Schedule dialog is open (issue #987); null = closed. */
   scheduleDialogTab: string | null;
+  mediaRequestSeed: {
+    tabId: string;
+    sessionId: string | null;
+    processKey: string;
+    jobId: string;
+  } | null;
+  setMediaRequestSeed: (
+    seed: {
+      tabId: string;
+      sessionId: string | null;
+      processKey: string;
+      jobId: string;
+    } | null,
+  ) => void;
   /** Non-null while the model picker hotkey asks a tab's ModelSelector to open
    *  its palette; consumed (cleared) by that selector in the same commit. */
   modelPickerTab: string | null;
@@ -551,6 +565,8 @@ export const createViewSlice: StateCreator<UiStore, [], [], ViewSlice> = (set, g
   browserPaneClearDialogOpen: false,
   shareConfirmTab: null,
   scheduleDialogTab: null,
+  mediaRequestSeed: null,
+  setMediaRequestSeed: (seed) => set({ mediaRequestSeed: seed }),
   modelPickerTab: null,
   newSessionDialog: null,
   projectQuickOpen: null,

@@ -49,6 +49,9 @@ import {
   readJudgeModels,
   readTtsModels,
   readModelCatalog,
+  RESPONSES_COMPAT_MIN_OMP,
+  readModelCompatFile,
+  writeModelCompatFile,
   suggestCouncilMembers,
   readBranchDiff,
   readBranchDiffStat,
@@ -3381,6 +3384,51 @@ export class MainBackend {
         // The chat catalog for the model-role browse picker (issue #797):
         // unrouted, since the settings page can be open with no live session.
         [CH.readChatModels]: () => readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() }),
+        [CH.readModelCompat]: async (provider: string, id: string) => {
+          const version = await readInstalledOmpVersionCached(this.ompPath);
+          if (!version || compareVersions(version, RESPONSES_COMPAT_MIN_OMP) < 0) {
+            throw new Error(`Responses compatibility overrides require omp ${RESPONSES_COMPAT_MIN_OMP} or newer.`);
+          }
+          try {
+            return await readModelCompatFile(getOmpAgentDir(), provider, id);
+          } catch (err) {
+            throw new Error(
+              err instanceof Error && err.message.startsWith("Invalid ")
+                ? err.message
+                : "Could not read Responses compatibility override.",
+              { cause: err },
+            );
+          }
+        },
+        [CH.writeModelCompat]: async (
+          provider: string,
+          id: string,
+          value: boolean | null,
+          revision: string,
+        ) => {
+          const version = await readInstalledOmpVersionCached(this.ompPath);
+          if (!version || compareVersions(version, RESPONSES_COMPAT_MIN_OMP) < 0) {
+            throw new Error(`Responses compatibility overrides require omp ${RESPONSES_COMPAT_MIN_OMP} or newer.`);
+          }
+          const catalog = await readModelCatalog({ ompPath: this.ompPath, env: this.providerProbeEnv() });
+          if (!catalog.discovered || !catalog.models.some((m) => m.provider === provider && m.id === id)) {
+            throw new Error("Model not found in the current catalog.");
+          }
+          let saved;
+          try {
+            saved = await writeModelCompatFile(getOmpAgentDir(), provider, id, value, revision);
+          } catch (err) {
+            if (err instanceof Error && err.message.includes("changed on disk")) {
+              throw new Error("Models configuration changed on disk; reload and try again.", { cause: err });
+            }
+            if (err instanceof Error && err.message.startsWith("Invalid ")) {
+              throw new Error(err.message, { cause: err });
+            }
+            throw new Error("Could not save Responses compatibility override.", { cause: err });
+          }
+          void this.agents?.refreshModels();
+          return saved;
+        },
         // Each write answers with the refreshed snapshot in the same round trip,
         // so the page never has to guess what the store now holds.
         [CH.readProviderKeys]: (projectCwd: string | null) => this.providerSnapshot(projectCwd),

@@ -1,5 +1,7 @@
 import * as path from "node:path";
 import {
+  ANTHROPIC_FAST_2X_MODELS,
+  ANTHROPIC_FAST_MIN_OMP,
   CACHE_WARM_PURPOSE,
   SESSION_SPEND_COMMAND,
   SESSION_SPEND_POLL_IDLE_MS,
@@ -63,6 +65,19 @@ const COMMAND = ${JSON.stringify(SESSION_SPEND_COMMAND)};
 const POLL_MS = ${SESSION_SPEND_POLL_MS};
 const POLL_IDLE_MS = ${SESSION_SPEND_POLL_IDLE_MS};
 const CACHE_WARM_PURPOSE = ${JSON.stringify(CACHE_WARM_PURPOSE)};
+const ANTHROPIC_FAST_MIN_OMP = ${JSON.stringify(ANTHROPIC_FAST_MIN_OMP)};
+const ANTHROPIC_FAST_2X_MODELS: Record<string, true> = ${JSON.stringify(Object.fromEntries(ANTHROPIC_FAST_2X_MODELS.map((id) => [id, true])))};
+
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").map((n) => parseInt(n, 10));
+  const pb = b.split(".").map((n) => parseInt(n, 10));
+  for (let i = 0; i < 3; i++) {
+    const da = Number.isFinite(pa[i]) ? pa[i] : 0;
+    const db = Number.isFinite(pb[i]) ? pb[i] : 0;
+    if (da !== db) return da < db ? -1 : 1;
+  }
+  return 0;
+}
 /** Read granularity for the incremental tail. */
 const CHUNK_BYTES = 1024 * 1024;
 /** A .jsonl with no session header this far in is not a transcript. */
@@ -103,6 +118,7 @@ interface SpendTotals {
   aiuNano: number;
   aiuUnknownCalls: number;
   requests: number;
+  anthropicFast2xRequests?: number;
 }
 
 interface FileTally {
@@ -121,6 +137,8 @@ interface FileTally {
   totals: SpendTotals;
   /** The cache-warm subset of totals: a model_usage purpose naming a warm refresh. */
   cacheWarm: SpendTotals;
+  /** Last counted root assistant reply's observed Anthropic service tier. */
+  lastAnthropicReply: { model: string; tier: "priority" | "default" | null } | null;
 }
 
 interface Collected {
@@ -132,6 +150,7 @@ interface Collected {
   total: SpendTotals;
   transcripts: number;
   cacheWarm: SpendTotals;
+  lastAnthropicReply: { model: string; tier: "priority" | "default" | null } | null;
 }
 
 function emptyTotals(): SpendTotals {
@@ -147,6 +166,7 @@ function emptyTotals(): SpendTotals {
     aiuNano: 0,
     aiuUnknownCalls: 0,
     requests: 0,
+    anthropicFast2xRequests: 0,
   };
 }
 
@@ -166,6 +186,7 @@ function addTotals(target: SpendTotals, source: SpendTotals): void {
   target.aiuNano += source.aiuNano;
   target.aiuUnknownCalls += source.aiuUnknownCalls;
   target.requests += source.requests;
+  target.anthropicFast2xRequests = (target.anthropicFast2xRequests ?? 0) + (source.anthropicFast2xRequests ?? 0);
 }
 
 function freshTally(ino: number): FileTally {
@@ -178,6 +199,7 @@ function freshTally(ino: number): FileTally {
     ignored: false,
     totals: emptyTotals(),
     cacheWarm: emptyTotals(),
+    lastAnthropicReply: null,
   };
 }
 
@@ -241,9 +263,13 @@ function countLine(tally: FileTally, line: string): void {
   }
   if (tally.headerMs === null) return;
   let usage: Record<string, unknown> | null = null;
+  let assistantMessage: Record<string, unknown> | null = null;
   if (entry.type === "message") {
     const message = asRecord(entry.message);
-    if (message !== null && message.role === "assistant") usage = asRecord(message.usage);
+    if (message !== null && message.role === "assistant") {
+      assistantMessage = message;
+      usage = asRecord(message.usage);
+    }
   } else if (entry.type === "model_usage") {
     usage = asRecord(entry.usage);
   }
@@ -254,6 +280,31 @@ function countLine(tally: FileTally, line: string): void {
     if (Number.isFinite(at) && at < tally.headerMs) return;
   }
   addUsage(tally.totals, usage);
+  if (assistantMessage !== null) {
+    const runtime = asRecord(entry.runtime);
+    const version = typeof runtime?.version === "string" ? runtime.version : null;
+    if (
+      version !== null &&
+      compareSemver(version, ANTHROPIC_FAST_MIN_OMP) >= 0 &&
+      assistantMessage.provider === "anthropic" &&
+      typeof assistantMessage.model === "string" &&
+      assistantMessage.model.trim() !== ""
+    ) {
+      const tier =
+        assistantMessage.serviceTier === "priority" || assistantMessage.serviceTier === "default"
+          ? assistantMessage.serviceTier
+          : null;
+      tally.lastAnthropicReply = { model: assistantMessage.model, tier };
+      if (
+        tier === "priority" &&
+        Object.prototype.hasOwnProperty.call(ANTHROPIC_FAST_2X_MODELS, assistantMessage.model)
+      ) {
+        tally.totals.anthropicFast2xRequests = (tally.totals.anthropicFast2xRequests ?? 0) + 1;
+      }
+    } else {
+      tally.lastAnthropicReply = null;
+    }
+  }
   // omp already journals the billed refresh as this entry, so the subset
   // attributes part of the total; it never adds a second charge.
   if (entry.type === "model_usage" && isCacheWarmPurpose(entry.purpose)) {
@@ -358,6 +409,7 @@ export default function (pi: ExtensionApi) {
       total: emptyTotals(),
       transcripts: 0,
       cacheWarm: emptyTotals(),
+      lastAnthropicReply: null,
     };
   }
 
@@ -454,11 +506,13 @@ export default function (pi: ExtensionApi) {
     const main = emptyTotals();
     const subagents = emptyTotals();
     const cacheWarm = emptyTotals();
+    let lastAnthropicReply: { model: string; tier: "priority" | "default" | null } | null = null;
     let transcripts = 0;
     for (const [file, tally] of tallies) {
       if (file === sessionFile) {
         addTotals(main, tally.totals);
         addTotals(cacheWarm, tally.cacheWarm);
+        lastAnthropicReply = tally.lastAnthropicReply;
         continue;
       }
       if (tally.ignored || tally.headerMs === null) continue;
@@ -469,7 +523,7 @@ export default function (pi: ExtensionApi) {
     const total = emptyTotals();
     addTotals(total, main);
     addTotals(total, subagents);
-    return { available: true, unavailable: null, sessionFile, main, subagents, total, transcripts, cacheWarm };
+    return { available: true, unavailable: null, sessionFile, main, subagents, total, transcripts, cacheWarm, lastAnthropicReply };
   }
 
   function publish(force: boolean): void {

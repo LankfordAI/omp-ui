@@ -897,6 +897,10 @@ See [Troubleshooting](troubleshooting.md) when a session cannot resume, a worktr
 
 OMP 19.9.0 replaces the retired `generate_image` and `tts` (`speechgen.enabled`) tool switches with one `media` (`media.enabled`) setting that controls the `media` eval prelude namespace. Enabling `media.enabled` requires active `eval`; available actions depend on configured models and sign-ins. In **Routine** and approval policies, migrate legacy `generate_image` / `tts` decisions to `tools.approval`'s `media` entry — old rules no longer govern media. Only `models` and `schema` are read-tier; generation and job `get`/`cancel` are write-tier.
 
+Open **Media jobs…** from the composer's `+` menu (or compact options sheet) to discover hosted models, inspect schemas, draft a run/submit/get/cancel call, or collect a job by pasted ID in any eligible tab. Drafting inserts an editable instruction into the composer and never sends automatically.
+
+On omp 19.9.1+, the Fast mode sheet and Session details also report the last counted direct Anthropic reply's served tier (**Last reply: Fast**, **Last reply: Standard**, or **Last reply: tier unreported**) separately from the current Fast toggle, along with the count of eligible `priority` receipts billed at the 2× token rate (already included in omp's total cost).
+
 ### Saved model presets
 
 In the composer options pane below **Model**, **Preset** displays the active preset reported by OMP 19.9.0+ (or **No active preset**) and lets you switch among saved presets or leave the active preset. Switching replaces unsaved role edits and may change OMP's configured default; launch overrides still win. The Session HUD shows a steady chip when a preset is active, and multiplayer guests see a read-only expandable list in the session card below **Machine**.

@@ -45,6 +45,7 @@ import type {
   TtsModelSnapshot,
   KnowledgeHome,
   ModelCatalogSnapshot,
+  ModelCompatState,
   McpSetEnabledRequest,
   ProjectMcpPreference,
   HostToolGroup,
@@ -1412,6 +1413,19 @@ export const BACKEND_CHANNELS = {
   readChatModels: {
     channel: "models:readChat",
     ...request<[], ModelCatalogSnapshot>([]),
+  },
+  /** Read exact per-model `compat.supportsObfuscationOptOut` override (#2006). */
+  readModelCompat: {
+    channel: "models:readCompat",
+    ...request<[provider: string, id: string], ModelCompatState>([str(), str()]),
+  },
+  /** Write or clear exact per-model `compat.supportsObfuscationOptOut` override (#2006). */
+  writeModelCompat: {
+    channel: "models:writeCompat",
+    ...request<
+      [provider: string, id: string, value: boolean | null, revision: string],
+      ModelCompatState
+    >([str(), str(), nullable(bool()), str()]),
   },
   /**
    * One dictation round trip: a 16 kHz mono PCM16 WAV (bare base64) posted to

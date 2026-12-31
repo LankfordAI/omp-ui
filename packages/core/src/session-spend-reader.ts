@@ -3,7 +3,18 @@ import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import * as zlib from "node:zlib";
 import type { SessionLocation } from "./archive";
-import { addSpendTotals, emptySpendTotals, type SpendTotals } from "./session-spend";
+import {
+  ANTHROPIC_FAST_2X_MODELS,
+  ANTHROPIC_FAST_MIN_OMP,
+  addSpendTotals,
+  emptySpendTotals,
+  type SpendTotals,
+} from "./session-spend";
+import { compareVersions } from "./semver";
+
+const ANTHROPIC_FAST_2X_MODEL_MAP: Readonly<Record<string, true>> = Object.fromEntries(
+  ANTHROPIC_FAST_2X_MODELS.map((id) => [id, true] as const),
+);
 
 const TRANSCRIPT_SUFFIX = ".jsonl";
 const ARCHIVED_SUFFIX = ".jsonl.gz";
@@ -82,9 +93,13 @@ function countLine(tally: TallyState, line: string): void {
   }
   if (tally.headerMs === null) return;
   let usage: Record<string, unknown> | null = null;
+  let assistantMessage: Record<string, unknown> | null = null;
   if (entry.type === "message") {
     const message = asRecord(entry.message);
-    if (message !== null && message.role === "assistant") usage = asRecord(message.usage);
+    if (message !== null && message.role === "assistant") {
+      assistantMessage = message;
+      usage = asRecord(message.usage);
+    }
   } else if (entry.type === "model_usage") {
     usage = asRecord(entry.usage);
   }
@@ -95,6 +110,20 @@ function countLine(tally: TallyState, line: string): void {
     if (Number.isFinite(at) && at < tally.headerMs) return;
   }
   addUsage(tally.totals, usage);
+  if (assistantMessage !== null) {
+    const runtime = asRecord(entry.runtime);
+    const version = typeof runtime?.version === "string" ? runtime.version : null;
+    if (
+      version !== null &&
+      compareVersions(version, ANTHROPIC_FAST_MIN_OMP) >= 0 &&
+      assistantMessage.provider === "anthropic" &&
+      typeof assistantMessage.model === "string" &&
+      Object.prototype.hasOwnProperty.call(ANTHROPIC_FAST_2X_MODEL_MAP, assistantMessage.model) &&
+      assistantMessage.serviceTier === "priority"
+    ) {
+      tally.totals.anthropicFast2xRequests = (tally.totals.anthropicFast2xRequests ?? 0) + 1;
+    }
+  }
 }
 
 function consumeText(tally: TallyState, text: string): void {

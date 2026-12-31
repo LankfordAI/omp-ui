@@ -2,6 +2,7 @@
 // Zero Node/Electron imports so both main (`eval-media-tracker.ts`, `native-share.ts`)
 // and renderer (`lib/eval-media.ts`, `lib/mentions.ts`) share the exact same rules.
 
+import type { CapabilitySnapshot } from "./capabilities";
 import { compareVersions } from "./semver";
 
 export const MEDIA_MIN_OMP = "19.9.0";
@@ -12,6 +13,30 @@ const MAX_MEDIA_PATH_LEN = 4096;
 export function supportsMedia(version: string | null): boolean {
   if (version === null) return false;
   return compareVersions(version, MEDIA_MIN_OMP) >= 0;
+}
+
+/**
+ * Shared availability gate for media discovery and request drafting.
+ * Requires a live snapshot with `supportsMedia`, an available enabled `eval`
+ * row, and no explicit `mediaEnabled === false` gate. An unknown/missing
+ * `mediaEnabled` value is allowed (omp remains authoritative at runtime).
+ */
+export function mediaRequestBlocker(snapshot: CapabilitySnapshot | null): string | null {
+  if (snapshot === null) return "Session capabilities are not available yet.";
+  if (!supportsMedia(snapshot.ompVersion)) {
+    return `Requires omp ${MEDIA_MIN_OMP} or newer.`;
+  }
+  if (snapshot.tools.status !== "available") {
+    return "Tool list is unavailable for this session.";
+  }
+  const evalTool = snapshot.tools.items.find((tool) => tool.name === "eval");
+  if (!evalTool || !evalTool.enabled) {
+    return "The eval tool is disabled in this session.";
+  }
+  if (snapshot.mediaEnabled === false) {
+    return "Media generation is disabled (media.enabled is false).";
+  }
+  return null;
 }
 
 function isAcceptedMediaPath(value: unknown): value is string {

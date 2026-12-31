@@ -26,10 +26,12 @@ This guide explains what users receive from a release and how maintainers publis
 - Added StepFun China and Step Plan provider key entries (`stepfun-cn`, `stepfun-plan`, `stepfun-plan-cn`) (#1969).
 - Context breakdown now shows **Archive frames in last reply** from SnapCompact and refreshes on `session_compact` (#1970).
 - Approval cards now offer **Deny with reason…** to send a user-supplied denial reason back to the model, and the approval mode sheet displays the live approval mode reported by omp (#1971).
-- Raised the minimum supported omp harness to 19.9.0 (#1900, #1901, #1904, #1905, #1925, #1967, #1992).
+- Raised the minimum supported omp harness to 19.9.1 (#1900, #1901, #1904, #1905, #1925, #1967, #1992, #2004).
 - Replaced retired `generate_image` and `tts` (`speechgen.enabled`) tool switches with the unified `media.enabled` setting and `media` approval subject (#1989).
 - Added saved model preset display and switching (with confirmation and guest read-only list) when supported by omp 19.9.0+ (#1990).
 - Added eval media evidence parsing, confined output previews, hosted Stencil model catalog probing, and the `@media` mention prelude (#1989, #1991).
+- Added Anthropic Fast served-tier tracking (`lastAnthropicReply` and `anthropicFast2xRequests` for qualifying direct Anthropic `priority` replies on omp 19.9.1+) (#2005).
+- Added a per-model **Responses compatibility** override editor (`compat.supportsObfuscationOptOut`) under **Settings → Models & Providers → Providers** (#2006).
 
 Nothing since [v0.46.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.46.0). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 

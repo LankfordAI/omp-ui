@@ -943,3 +943,10 @@ export {
   type TempSweepResult,
 } from "./session-temp";
 export * from "./share-people";
+export {
+  RESPONSES_COMPAT_MIN_OMP,
+  readModelCompatFile,
+  writeModelCompatFile,
+  resolveModelsYamlFile,
+  type ModelsYamlFile,
+} from "./model-compat";

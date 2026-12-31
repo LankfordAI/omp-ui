@@ -141,6 +141,7 @@ function StatsTable({
   spawnedSpend,
   cacheWarm,
   warmingMethod,
+  lastAnthropicReply,
   fileMessages,
   grip,
 }: {
@@ -152,6 +153,8 @@ function StatsTable({
   cacheWarm: SpendTotals | null;
   /** The warming method the newest frame reported; null on older harnesses. */
   warmingMethod: CacheWarmingMethod | null;
+  /** Last counted root assistant reply's observed Anthropic service tier (#2005). */
+  lastAnthropicReply: { model: string; tier: "priority" | "default" | null } | null;
   /** Messages stored in the session file; null while no session is read. */
   fileMessages: number | null;
   /** The reorder grip its first Section renders (#1424); undefined = none. */
@@ -295,6 +298,37 @@ function StatsTable({
               <Num>{exactNum(premiumRequests)}</Num>
             </Row>
           )}
+          {lastAnthropicReply && (
+            <Row
+              label="Last reply tier"
+              title={`Observed on last reply from ${lastAnthropicReply.model} (independent of current Fast setting).`}
+            >
+              <span>
+                {lastAnthropicReply.tier === "priority"
+                  ? "Fast"
+                  : lastAnthropicReply.tier === "default"
+                    ? "Standard"
+                    : "Unreported"}
+              </span>
+            </Row>
+          )}
+          {spend &&
+            sessionHeadline &&
+            (spend.anthropicFast2xRequests ?? 0) +
+              (spawnedSpend?.totals.anthropicFast2xRequests ?? 0) >
+              0 && (
+              <Row
+                label="Anthropic Fast · 2× token rate"
+                title="Number of reported eligible direct Anthropic priority replies. omp's total already includes these rates."
+              >
+                <Num>
+                  {exactNum(
+                    (spend.anthropicFast2xRequests ?? 0) +
+                      (spawnedSpend?.totals.anthropicFast2xRequests ?? 0),
+                  )}
+                </Num>
+              </Row>
+            )}
           {aiuCredits !== null && (
             <Row label="AI Credits" title="Server-reported Copilot AI credits; unknown-billing calls make this a lower bound.">
               <Num>{`${aiuCredits.toFixed(2)}${aiuUnknown > 0 ? "+" : ""}`}</Num>
@@ -796,6 +830,7 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
             spawnedSpend={spawnedSpend}
             cacheWarm={spendAvailable ? sessionSpend.cacheWarm : null}
             warmingMethod={warmingMethod}
+            lastAnthropicReply={spendAvailable ? (sessionSpend.lastAnthropicReply ?? null) : null}
             fileMessages={session?.messageCount ?? null}
           />
         ) : (

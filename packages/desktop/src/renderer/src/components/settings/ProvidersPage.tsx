@@ -26,6 +26,7 @@ import {
 import { providerSunset, terminalLoginCommand } from "@omp-ui/core/provider-catalog";
 import { displayMessage } from "../../backend";
 import { cn } from "../../lib/cn";
+import { ResponsesCompatSection } from "./ResponsesCompatSection";
 import { useStore } from "../../store";
 import { Button, Chip, Dot, Empty, Label, Panel, Switch } from "../ui";
 import { FIELD, Row, layerBadge } from "./rows";
@@ -1079,6 +1080,8 @@ export function ProvidersPage({
           </div>
         );
       })}
+
+      <ResponsesCompatSection />
 
       <div className="space-y-0.5">
         <Label>Provider sign-ins</Label>

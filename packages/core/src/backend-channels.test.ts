@@ -268,6 +268,8 @@ const VALID_ARGS = {
   readTtsModels: [],
   readLiveAudio: ["tab-1", "v1/01890a2b-3c4d-7e5f-8a1b-2c3d4e5f6a7b/3f2504e0-4f89-41d3-9a0c-0305e82c3301/assistant/0"],
   readChatModels: [],
+  readModelCompat: ["proxy", "team/model.v2"],
+  writeModelCompat: ["proxy", "team/model.v2", false, "rev-1"],
   readModelCatalog: ["tab-1"],
   readAudioDevices: [],
   readSttModels: [],

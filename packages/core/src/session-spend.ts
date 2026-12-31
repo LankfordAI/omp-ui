@@ -20,6 +20,23 @@ export const SESSION_SPEND_POLL_MS = 2_000;
 /** Idle cadence once a poll published nothing new; a change returns to SESSION_SPEND_POLL_MS. */
 export const SESSION_SPEND_POLL_IDLE_MS = 10_000;
 
+/** Minimum omp version that writes `message.serviceTier` on assistant replies (#2005). */
+export const ANTHROPIC_FAST_MIN_OMP = "19.9.1";
+
+/** Exact direct Anthropic model IDs whose `priority` tier is billed at 2x token rate. */
+export const ANTHROPIC_FAST_2X_MODELS = [
+  "claude-opus-5",
+  "claude-opus-5-5",
+  "claude-opus-5-6",
+  "claude-fable-5-2",
+  "claude-mythos-5-2",
+] as const;
+
+export interface AnthropicLastReply {
+  model: string;
+  tier: "priority" | "default" | null;
+}
+
 export interface SpendTotals {
   cost: number;
   input: number;
@@ -42,6 +59,8 @@ export interface SpendTotals {
   aiuUnknownCalls: number;
   /** Assistant messages plus model_usage entries counted. */
   requests: number;
+  /** Eligible direct Anthropic assistant receipts reporting `serviceTier: "priority"` (omp 19.9.1+). */
+  anthropicFast2xRequests?: number;
 }
 
 /**
@@ -99,6 +118,8 @@ export interface SessionSpendSnapshot {
    * attributes part of it back to warming (issue #1238).
    */
   cacheWarm: SpendTotals;
+  /** Last counted root assistant reply's observed Anthropic service tier (omp 19.9.1+). */
+  lastAnthropicReply?: AnthropicLastReply | null;
 }
 
 /** model_usage purpose omp writes for a billed cache-warm refresh. */
@@ -136,11 +157,16 @@ export function emptySpendTotals(): SpendTotals {
     aiuNano: 0,
     aiuUnknownCalls: 0,
     requests: 0,
+    anthropicFast2xRequests: 0,
   };
 }
 
 export function addSpendTotals(target: SpendTotals, source: SpendTotals): void {
   for (const key of SPEND_TOTALS_KEYS) target[key] += source[key];
+  const srcFast = source.anthropicFast2xRequests;
+  if (typeof srcFast === "number" && Number.isSafeInteger(srcFast) && srcFast > 0) {
+    target.anthropicFast2xRequests = (target.anthropicFast2xRequests ?? 0) + srcFast;
+  }
 }
 
 export function sumSpendTotals(items: readonly SpendTotals[]): SpendTotals {
@@ -153,7 +179,7 @@ export function spendTotalsEqual(a: SpendTotals, b: SpendTotals): boolean {
   for (const key of SPEND_TOTALS_KEYS) {
     if (a[key] !== b[key]) return false;
   }
-  return true;
+  return (a.anthropicFast2xRequests ?? 0) === (b.anthropicFast2xRequests ?? 0);
 }
 
 /** One wire totals block; null when any field is missing, non-finite, or negative. */
@@ -169,7 +195,25 @@ function readTotals(value: unknown): SpendTotals | null {
     if (typeof field !== "number" || !Number.isFinite(field) || field < 0) return null;
     totals[key] = field;
   }
+  const fast = record.anthropicFast2xRequests;
+  if (typeof fast === "number" && Number.isSafeInteger(fast) && fast >= 0) {
+    totals.anthropicFast2xRequests = fast;
+  }
   return totals;
+}
+
+function readLastAnthropicReply(value: unknown): AnthropicLastReply | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.model !== "string" || record.model.trim() === "") return undefined;
+  const tier =
+    record.tier === "priority" || record.tier === "default" || record.tier === null
+      ? record.tier
+      : undefined;
+  if (tier === undefined) return undefined;
+  return { model: record.model, tier };
 }
 
 /** Parses the JSON published on SESSION_SPEND_STATUS_KEY; null when malformed in any part. */
@@ -199,6 +243,7 @@ export function parseSessionSpendSnapshot(text: string | undefined): SessionSpen
   // block that is present but malformed is still rejected.
   const cacheWarm = record.cacheWarm === undefined ? emptySpendTotals() : readTotals(record.cacheWarm);
   if (main === null || subagents === null || total === null || cacheWarm === null) return null;
+  const lastAnthropicReply = readLastAnthropicReply(record.lastAnthropicReply);
   return {
     version: 1,
     processKey,
@@ -211,5 +256,6 @@ export function parseSessionSpendSnapshot(text: string | undefined): SessionSpen
     total,
     transcripts,
     cacheWarm,
+    ...(lastAnthropicReply !== undefined ? { lastAnthropicReply } : {}),
   };
 }

@@ -20,7 +20,7 @@ import {
   COMPOSER_PREDICTIONS_REQUEST_PREFIX,
 } from "@omp-ui/core/composer-predictions";
 import { STEP_SUMMARIES_COMMAND } from "@omp-ui/core/step-summaries";
-import { supportsModelPresets } from "@omp-ui/core/model-presets";
+import { canChangePreset } from "../../lib/model-presets";
 import { isHtmlPlanPath, planMessage } from "@omp-ui/core/plan";
 import type { ScheduledPromptRequest } from "@omp-ui/core/scheduled-prompt";
 import { parseExperimentProposalTitle } from "@omp-ui/core/autoresearch";
@@ -4014,42 +4014,14 @@ export function createSessionParamsSlice(
     });
   };
 
-  const MODEL_PRESET_NAME_RE = /^[a-zA-Z][\w-]*$/;
-
   const switchModelPreset = async (tabId: string, name: string | null): Promise<void> => {
     const state = get();
-    if (state.state?.guestSession != null) return;
+    const guest = state.state?.guestSession != null;
     const tab = state.rpc[tabId];
-    if (tab === undefined) return;
-    if (tab.status !== "ready" || tab.commandAdmissionBlocked === true) return;
-    if (tab.session.isStreaming || tab.session.isCompacting || tab.busy) return;
-    if (
-      tab.approvalPrompt !== null ||
-      tab.planReview !== null ||
-      tab.experimentProposal !== null
-    ) {
-      return;
-    }
-    const version = tab.capabilities?.ompVersion ?? null;
-    if (!supportsModelPresets(version)) return;
-    const subcommand = name === null ? "clear" : "switch";
-    const advertised = tab.commands.some(
-      (c) =>
-        c.name === "modelpreset" &&
-        c.source === "builtin" &&
-        (c.subcommands === undefined ||
-          c.subcommands.length === 0 ||
-          c.subcommands.some((s) => s.name === subcommand)),
-    );
-    if (!advertised) return;
-    if (name !== null) {
-      if (!MODEL_PRESET_NAME_RE.test(name)) return;
-      if (tab.modelPresets === null || !tab.modelPresets.names.includes(name)) return;
-    } else if (tab.modelPresets === null || tab.modelPresets.active === null) {
-      return;
-    }
+    if (!canChangePreset(tab, guest, name)) return;
 
     const expectedSessionKey = tab.session.sessionId ?? null;
+    const expectedProcessKey = tab.capabilities?.processKey ?? null;
     const cmd = name === null ? "/modelpreset clear" : `/modelpreset switch ${name}`;
     const action = (async () => {
       try {
@@ -4058,7 +4030,13 @@ export function createSessionParamsSlice(
       } catch {
         const cur = get().rpc[tabId];
         const curSessionKey = cur?.session.sessionId ?? null;
-        if (cur !== undefined && cur.status === "ready" && curSessionKey === expectedSessionKey) {
+        const curProcessKey = cur?.capabilities?.processKey ?? null;
+        if (
+          cur !== undefined &&
+          cur.status === "ready" &&
+          curSessionKey === expectedSessionKey &&
+          curProcessKey === expectedProcessKey
+        ) {
           await m.refreshUsage(tabId);
         }
       }

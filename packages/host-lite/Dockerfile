@@ -37,7 +37,7 @@ RUN mkdir -p /opt/omp-ui-lite/node_modules \
  && node -e 'const fs = require("node:fs"); fs.writeFileSync("/opt/omp-ui-lite/package.json", JSON.stringify({ name: "@omp-ui/host-lite", version: process.argv[1], private: true, type: "module" }, null, 2) + "\n");' "${HOST_LITE_VERSION}" \
  && cp packages/host-lite/dist/cli.js /opt/omp-ui-lite/cli.js \
  && cp packages/host-lite/dist/session-bundle.mjs /opt/omp-ui-lite/session-bundle.mjs \
- && cp -R node_modules/node-pty node_modules/ws node_modules/js-yaml node_modules/argparse /opt/omp-ui-lite/node_modules/
+ && cp -R node_modules/node-pty node_modules/ws node_modules/js-yaml node_modules/argparse node_modules/yaml /opt/omp-ui-lite/node_modules/
 
 RUN node --input-type=module <<'EOF'
 import pty from "/opt/omp-ui-lite/node_modules/node-pty/lib/index.js";
@@ -60,8 +60,8 @@ EOF
 # ── Stage 2: Fetch and SHA-256-verify pinned runtime CLIs ─────────────────────
 FROM --platform=linux/amd64 debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
 
-ARG OMP_VERSION=19.9.0
-ARG OMP_SHA256=567e8faef49761125e8ac6e0e6c02b299c2ca38d9d696f151d130da4d577d142
+ARG OMP_VERSION=19.9.1
+ARG OMP_SHA256=5a6c34dd6c44b823592db6e1d01814e6faa1350ca3789dbe800abf4ff6ea6e46
 ARG GH_VERSION=2.83.1
 ARG GH_SHA256=1c5252d4ce3db07b51c01ff0b909583da6364ff3fdc06d0c2e75e62dc0380a34
 ARG UV_VERSION=0.13.10

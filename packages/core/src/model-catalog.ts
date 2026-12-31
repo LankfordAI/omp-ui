@@ -64,6 +64,18 @@ export function parseChatModelCatalog(json: unknown): CatalogModelOption[] | nul
     if (Array.isArray(row["thinking"]) && row["thinking"].every((item) => typeof item === "string")) {
       option.thinking = { efforts: row["thinking"] as string[] };
     }
+    const compat = row["compat"];
+    if (
+      typeof compat === "object" &&
+      compat !== null &&
+      !Array.isArray(compat) &&
+      Object.prototype.hasOwnProperty.call(compat, "supportsObfuscationOptOut") &&
+      typeof (compat as Record<string, unknown>)["supportsObfuscationOptOut"] === "boolean"
+    ) {
+      option.compat = {
+        supportsObfuscationOptOut: (compat as Record<string, unknown>)["supportsObfuscationOptOut"] as boolean,
+      };
+    }
     options.push(option);
   }
   return options;

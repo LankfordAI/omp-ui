@@ -177,6 +177,7 @@ describe("spend totals helpers", () => {
       aiuNano: 2_000_000_000,
       aiuUnknownCalls: 1,
       requests: 5,
+      anthropicFast2xRequests: 0,
     });
     expect(spendTotalsEqual(target, summed)).toBe(true);
     expect(spendTotalsEqual(target, { ...summed, requests: 4 })).toBe(false);
