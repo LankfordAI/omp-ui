@@ -142,16 +142,21 @@ function viewFromSnapshot(snap: SoloSketchSnapshot, prev?: SoloSketchView): Solo
 export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketchesSlice {
   const listReqSeq = new Map<string, number>();
   const loadReqSeq = new Map<SoloSketchId, number>();
+  const DRAIN_TIMEOUT_MS = 10_000;
   const drainWaiters = new Map<SoloSketchId, Array<() => void>>();
+
+  const settleDrainWaiters = (sketchId: SoloSketchId): void => {
+    const waiters = drainWaiters.get(sketchId);
+    if (waiters) {
+      drainWaiters.delete(sketchId);
+      for (const resolve of waiters) resolve();
+    }
+  };
 
   const notifyDrainIfIdle = (sketchId: SoloSketchId): void => {
     const view = get().soloSketchViews[sketchId];
     if (!view || (!view.inFlight && view.pending.length === 0)) {
-      const waiters = drainWaiters.get(sketchId);
-      if (waiters) {
-        drainWaiters.delete(sketchId);
-        for (const resolve of waiters) resolve();
-      }
+      settleDrainWaiters(sketchId);
     }
   };
 
@@ -161,7 +166,11 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
       notifyDrainIfIdle(sketchId);
       return;
     }
-    const next = current.pending[0]!;
+    const next = current.pending.find((p) => p.ackedRevision === undefined);
+    if (!next) {
+      notifyDrainIfIdle(sketchId);
+      return;
+    }
     set((s) => {
       const v = s.soloSketchViews[sketchId];
       if (!v) return s;
@@ -202,9 +211,9 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
           soloSketchErrors: { ...s.soloSketchErrors, [sketchId]: undefined },
         };
       });
-      // Continue pumping if more edits are queued.
+      // Continue pumping if more un-acked edits are queued.
       const after = get().soloSketchViews[sketchId];
-      if (after && after.pending.length > 0 && after.pending[0]!.opId !== next.opId) {
+      if (after && after.pending.some((p) => p.ackedRevision === undefined)) {
         void pumpQueue(sketchId);
       } else {
         notifyDrainIfIdle(sketchId);
@@ -228,7 +237,12 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
           soloSketchErrors: { ...s.soloSketchErrors, [sketchId]: message },
         };
       });
-      notifyDrainIfIdle(sketchId);
+      const afterErr = get().soloSketchViews[sketchId];
+      if (afterErr && afterErr.pending.some((p) => p.ackedRevision === undefined)) {
+        void pumpQueue(sketchId);
+      } else {
+        notifyDrainIfIdle(sketchId);
+      }
     }
   };
 
@@ -292,6 +306,7 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
             soloSketchErrors: { ...s.soloSketchErrors, [sketchId]: undefined },
           };
         });
+        void pumpQueue(sketchId);
       } catch (error) {
         if (loadReqSeq.get(sketchId) !== seq) return;
         set((s) => ({
@@ -360,6 +375,7 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
           ...(nextCanvas !== prevCanvas ? { canvasByTab: { ...s.canvasByTab, [tabId]: nextCanvas } } : {}),
         };
       });
+      settleDrainWaiters(sketchId);
       await get().refreshSoloSketches(tabId);
     },
 
@@ -432,9 +448,22 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
       if (!view || (!view.inFlight && view.pending.length === 0)) {
         return Promise.resolve();
       }
-      const { promise, resolve } = Promise.withResolvers<void>();
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      const onSettled = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        const list = drainWaiters.get(sketchId);
+        if (list) {
+          const filtered = list.filter((fn) => fn !== onSettled);
+          if (filtered.length > 0) drainWaiters.set(sketchId, filtered);
+          else drainWaiters.delete(sketchId);
+        }
+        reject(new Error("Timed out waiting for pending canvas edits to sync."));
+      }, DRAIN_TIMEOUT_MS);
       const list = drainWaiters.get(sketchId) ?? [];
-      list.push(resolve);
+      list.push(onSettled);
       drainWaiters.set(sketchId, list);
       return promise;
     },
@@ -509,6 +538,7 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
           },
         };
       });
+      void pumpQueue(sketchId);
     },
 
     receiveSoloSketchSave(_tabId, sketchId, state) {
@@ -548,6 +578,10 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
     clearTabSoloCanvasState(tabIds) {
       if (tabIds.length === 0) return;
       const drop = new Set(tabIds);
+      const droppedSketchIds: SoloSketchId[] = [];
+      for (const [sid, view] of Object.entries(get().soloSketchViews)) {
+        if (view && drop.has(view.tabId)) droppedSketchIds.push(sid);
+      }
       set((s) => {
         const soloSketchesByTab = { ...s.soloSketchesByTab };
         const soloSketchAccessByTab = { ...s.soloSketchAccessByTab };
@@ -588,6 +622,7 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
           soloSketchLastAgentEvent,
         };
       });
+      for (const sid of droppedSketchIds) settleDrainWaiters(sid);
     },
   };
 }
