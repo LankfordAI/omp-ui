@@ -93,6 +93,22 @@ describe("solo-sketch core contract", () => {
     expect(bounds.x).toBeLessThanOrEqual(400);
     expect(bounds.x + bounds.w).toBeGreaterThanOrEqual(500);
     expect(filterItemsByRegion(doc, { x: 420, y: 110, w: 40, h: 40 }).map((i) => i.id)).toEqual(["e1"]);
+
+    // Arrow bounds include full arrowhead reach (4 * stroke + 8 * unit + halfStroke).
+    const thickArrow: SketchItem = {
+      id: "a1",
+      z: 3,
+      kind: "arrow",
+      color: "red",
+      width: "thick",
+      x1: 100,
+      y1: 200,
+      x2: 200,
+      y2: 200,
+    };
+    const arrowBounds = sketchItemBounds(thickArrow, 1);
+    // stroke = 8, head = 4*8 + 8 = 40, halfStroke = 4 -> reach = 44
+    expect(arrowBounds.x + arrowBounds.w).toBeGreaterThanOrEqual(244);
   });
 
   it("enforces atomic delta invariants and limits in applySoloDelta", () => {

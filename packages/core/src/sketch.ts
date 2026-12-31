@@ -246,7 +246,8 @@ export function sketchItemBounds(item: SketchItem, unit: number): SketchBounds {
       };
     }
     case "arrow": {
-      const headReach = item.heads === "none" ? halfStroke : Math.max(halfStroke, Math.max(12 * unit, stroke * 3.5));
+      // Matches `paintShape`'s `head = 4 * stroke + 8 * unit` plus stroke cap radius.
+      const headReach = item.heads === "none" ? halfStroke : 4 * stroke + 8 * unit + halfStroke;
       const minX = Math.min(item.x1, item.x2) - headReach;
       const minY = Math.min(item.y1, item.y2) - headReach;
       const maxX = Math.max(item.x1, item.x2) + headReach;
