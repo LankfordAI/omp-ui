@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
@@ -76,11 +77,17 @@ class MainActivity : ComponentActivity() {
     private lateinit var address: EditText
     private lateinit var formMessage: TextView
     private lateinit var resume: Button
+    private lateinit var scanQr: Button
     private lateinit var clearData: Button
     private lateinit var savedHeading: TextView
     private lateinit var savedList: LinearLayout
     private lateinit var switcher: FrameLayout
     private lateinit var switcherList: LinearLayout
+    private lateinit var qrScanner: QrScannerOverlay
+    private val cameraPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+        ::onCameraPermissionResult,
+    )
     @Volatile private var clearingData = false
     private lateinit var downloads: WebDownloads
     private var fold: FoldingFeature? = null
@@ -251,6 +258,8 @@ class MainActivity : ComponentActivity() {
         root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
         buildConnectionForm()
         buildSwitcher()
+        qrScanner = QrScannerOverlay(this, ::onScannedEndpoint, ::refreshSystemBars)
+        content.addView(qrScanner.view, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -264,7 +273,8 @@ class MainActivity : ComponentActivity() {
 
     private fun refreshSystemBars() {
         val host = active
-        val background = if (connection.isVisible || switcher.isVisible || clearingData ||
+        val qrOpen = ::qrScanner.isInitialized && qrScanner.isOpen
+        val background = if (qrOpen || connection.isVisible || switcher.isVisible || clearingData ||
             host == null || host.failed) {
             BACKGROUND
         } else host.background ?: BACKGROUND
@@ -314,7 +324,7 @@ class MainActivity : ComponentActivity() {
         form.addView(text("Host address or pairing link", 14), spaced(10))
         address = EditText(this).apply {
             id = R.id.host_address
-            hint = "http://192.168.1.20:3000"
+            hint = getString(R.string.host_address_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setTextColor(FOREGROUND)
             setHintTextColor(MUTED)
@@ -335,7 +345,9 @@ class MainActivity : ComponentActivity() {
             id = R.id.connection_message
         }
         form.addView(formMessage, spaced(18))
-        form.addView(button("Connect", ::requestConnect).apply { id = R.id.connect_host }, spaced(18))
+        scanQr = button(getString(R.string.scan_qr_code), ::requestQrScan).apply { id = R.id.scan_qr_code }
+        form.addView(scanQr, spaced(18))
+        form.addView(button("Connect", ::requestConnect).apply { id = R.id.connect_host }, spaced(12))
         clearData = button(getString(R.string.clear_saved_hosts), ::confirmDataClearing).apply { id = R.id.clear_saved_hosts }
         form.addView(clearData, spaced(18))
         form.addView(text("NetBird: use your host's private DNS name or IP. For adb reverse, use http://localhost:PORT after forwarding that port.", 13).apply {
@@ -933,7 +945,7 @@ class MainActivity : ComponentActivity() {
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (host.closed || !request.isForMainFrame) return
             host.loadError = true
-            if (!host.failed) showFailure(host, "Could not reach the host. Check that remote access is enabled, the address and port are correct, and this device can reach the LAN or NetBird network.")
+            if (!host.failed) showFailure(host, "Could not reach the host. Check that remote access is enabled, the address and port are correct, and this device can reach the LAN or NetBird network. If the desktop uses self-signed HTTPS, scan its QR code or paste its Android pairing link from Settings > Remote access.")
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
@@ -961,7 +973,7 @@ class MainActivity : ComponentActivity() {
             val message = if (host.tlsFingerprint != null)
                 "Desktop fingerprint changed. Copy a fresh Android pairing link from that desktop."
             else if (host.origin.startsWith("https:"))
-                "The HTTPS certificate could not be verified by Android. For a self-signed desktop, copy its Android pairing link from Settings and paste it here. Certificate errors are never bypassed."
+                "The HTTPS certificate could not be verified by Android. For a self-signed desktop, scan its QR code or paste its Android pairing link from Settings > Remote access. Certificate errors are never bypassed."
             else "The HTTPS certificate could not be verified. Fix the host's certificate. Certificate errors are never bypassed."
             showFailure(host, message)
         }
@@ -1140,6 +1152,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleBack() {
         if (clearingData) return
+        if (::qrScanner.isInitialized && qrScanner.isOpen) {
+            qrScanner.close()
+            return
+        }
         if (switcher.isVisible) {
             hideSwitcher()
             return
@@ -1598,6 +1614,7 @@ class MainActivity : ComponentActivity() {
         clearingData = true
         permissionHost = null
         retryQueue = null
+        if (::qrScanner.isInitialized) qrScanner.close()
         // Destroy every browsing context before deleting so no page can recreate cookies/storage.
         closeAllHosts()
         switcher.visibility = View.GONE
@@ -1610,6 +1627,7 @@ class MainActivity : ComponentActivity() {
         progress.visibility = View.GONE
         address.setText("")
         address.isEnabled = false
+        scanQr.isEnabled = false
         findViewById<Button>(R.id.connect_host).isEnabled = false
         clearData.isEnabled = false
         formMessage.setText(R.string.clear_saved_hosts_pending)
@@ -1622,9 +1640,64 @@ class MainActivity : ComponentActivity() {
         clearingData = false
         address.isEnabled = true
         address.setText("")
+        scanQr.isEnabled = true
         findViewById<Button>(R.id.connect_host).isEnabled = true
         clearData.isEnabled = true
         formMessage.setText(R.string.clear_saved_hosts_complete)
+    }
+
+    private fun requestQrScan() {
+        if (clearingData) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            formMessage.setText(R.string.qr_scanner_no_camera)
+            formMessage.setTextColor(WARNING)
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            openQrScanner()
+        } else {
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun onCameraPermissionResult(granted: Boolean) {
+        if (clearingData || isDestroyed) return
+        if (granted) {
+            openQrScanner()
+        } else {
+            formMessage.setText(R.string.qr_scanner_permission_denied)
+            formMessage.setTextColor(WARNING)
+        }
+    }
+
+    private fun openQrScanner() {
+        if (clearingData || isDestroyed) return
+        hideIme()
+        qrScanner.open()
+        refreshSystemBars()
+    }
+
+    private fun onScannedEndpoint(endpoint: HostEndpoint) {
+        if (clearingData || isDestroyed) return
+        address.error = null
+        address.setText(endpoint.origin)
+        open(endpoint)
+    }
+
+    /** Shared entry point for instrumentation tests to exercise the exact post-decode pairing path. */
+    internal fun onQrPayloadScanned(raw: String): Boolean {
+        if (clearingData || isDestroyed) return false
+        return when (val outcome = QrPairingParser.parse(raw)) {
+            is QrScanOutcome.Valid -> {
+                onScannedEndpoint(outcome.endpoint)
+                true
+            }
+            is QrScanOutcome.Invalid -> {
+                formMessage.text = getString(R.string.qr_scanner_invalid_prefix, outcome.reason)
+                formMessage.setTextColor(WARNING)
+                false
+            }
+        }
     }
 
     private fun openExternal(url: String) {
@@ -1674,7 +1747,12 @@ class MainActivity : ComponentActivity() {
         CookieManager.getInstance().flush()
         super.onPause()
     }
+    override fun onStop() {
+        if (::qrScanner.isInitialized && qrScanner.isOpen) qrScanner.close()
+        super.onStop()
+    }
     override fun onDestroy() {
+        if (::qrScanner.isInitialized) qrScanner.destroy()
         closeAllHosts()
         if (::downloads.isInitialized) downloads.close()
         signInWorker.shutdownNow()

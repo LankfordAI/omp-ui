@@ -17,7 +17,7 @@ export function PairingQr({ url, title, caption }: { url: string; title: string;
     setSvg("");
     void QRCode.toString(url, {
       type: "svg",
-      margin: 1,
+      margin: 2,
       // Deliberately NOT theme tokens: a scannable QR needs true black on true white, and a
       // camera does not care about the app's palette.
       color: { dark: "#000000", light: "#ffffff" },
@@ -38,7 +38,7 @@ export function PairingQr({ url, title, caption }: { url: string; title: string;
   return (
     <Panel className="flex items-center gap-3 px-4 py-3">
       <div
-        className="size-32 shrink-0 rounded-md bg-white p-1.5"
+        className="size-36 shrink-0 rounded-md bg-white p-2"
         dangerouslySetInnerHTML={{ __html: svg }}
       />
       <div className="min-w-0">

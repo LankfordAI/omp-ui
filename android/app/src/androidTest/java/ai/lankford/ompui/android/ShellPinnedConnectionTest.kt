@@ -51,6 +51,44 @@ class ShellPinnedConnectionTest {
     @Before fun resetBefore() { resetState() }
     @After fun resetAfter() { resetState() }
 
+    @Test fun qrPayloadPairingVerifiesFingerprintStripsSecretAndRejectsInvalidQr() {
+        TestPinnedTlsHost(mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { host ->
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                requireArrayBufferSupport(scenario)
+                val expectedViewOrigin = TestPinnedTlsHost.expectedVirtualOrigin(host.origin, host.fingerprint)
+
+                var invalidAccepted = true
+                scenario.onActivity { activity ->
+                    invalidAccepted = activity.onQrPayloadScanned("WIFI:T:WPA;S:Guest;P:topsecret;;")
+                }
+                assertFalse("Invalid QR payload should be rejected", invalidAccepted)
+                scenario.onActivity { activity ->
+                    val message = activity.findViewById<TextView>(R.id.connection_message).text.toString()
+                    assertFalse("Error message must not echo raw QR secret", message.contains("topsecret"))
+                }
+                assertTrue("Invalid QR must not make network calls", host.calls.isEmpty())
+
+                var validAccepted = false
+                scenario.onActivity { activity ->
+                    validAccepted = activity.onQrPayloadScanned(host.pairingLink)
+                }
+                assertTrue("Valid pairing QR should be accepted", validAccepted)
+                scenario.onActivity { activity ->
+                    val text = activity.findViewById<EditText>(R.id.host_address).text.toString()
+                    assertEquals(host.origin, text)
+                    assertFalse("Address field must strip ?fp= and ?t=", text.contains("?"))
+                }
+
+                confirmFingerprintDialog(host.origin, host.fingerprint)
+                submitPasswordDialog(TestPinnedTlsHost.DEFAULT_PASSWORD)
+                waitForPinnedPage(scenario, expectedViewOrigin)
+                dismissSaveHostDialogIfShowing()
+
+                assertVirtualOriginAndPersistence(scenario, host.origin, host.fingerprint, expectedViewOrigin)
+            }
+        }
+    }
+
     @Test fun passwordPairingEstablishesVirtualOriginBothLanesAndNativeAssets() {
         TestPinnedTlsHost(mode = TestPinnedTlsHost.AuthMode.PASSWORD).use { host ->
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->

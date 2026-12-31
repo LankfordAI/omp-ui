@@ -59,4 +59,15 @@
     <string name="sign_in_unreachable">Could not reach %1$s to sign in.</string>
     <string name="host_evicted">Closed the hidden view of %1$s to save memory. It reloads when you pick it.</string>
     <string name="renderer_restarted">The web view restarted. Restoring your host view; unsent attachments must be selected again. Other open hosts reload when you pick them.</string>
+    <string name="scan_qr_code">Scan QR code</string>
+    <string name="host_address_hint">https://192.168.1.20:4677 or pairing link</string>
+    <string name="qr_scanner_title">Scan pairing QR code</string>
+    <string name="qr_scanner_prompt">Point the camera at the QR code in omp-ui Settings → Remote access.</string>
+    <string name="qr_scanner_cancel">Cancel</string>
+    <string name="qr_scanner_torch_on">Flash on</string>
+    <string name="qr_scanner_torch_off">Flash off</string>
+    <string name="qr_scanner_permission_denied">Camera permission is needed to scan a QR code. Allow camera access or paste the pairing link below.</string>
+    <string name="qr_scanner_no_camera">No camera is available on this device. Paste the pairing link below.</string>
+    <string name="qr_scanner_camera_error">Could not start the camera. Paste the pairing link below.</string>
+    <string name="qr_scanner_invalid_prefix">Not a valid omp-ui pairing QR code: %1$s</string>
 </resources>
