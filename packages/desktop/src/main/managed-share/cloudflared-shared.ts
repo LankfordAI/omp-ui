@@ -56,25 +56,31 @@ export async function stopCloudflaredChild(
   child: ChildProcess | null,
   graceMs = 2_000,
 ): Promise<void> {
-  if (!child || child.exitCode !== null) return;
+  if (!child || child.exitCode != null || child.signalCode != null) return;
 
   const { promise, resolve } = Promise.withResolvers<void>();
+  let done = false;
+  const finish = (): void => {
+    if (done) return;
+    done = true;
+    clearTimeout(killTimer);
+    clearTimeout(fallbackTimer);
+    child.off("exit", finish);
+    resolve();
+  };
   const killTimer = setTimeout(() => {
     try {
-      child.kill("SIGKILL");
+      if (child.kill("SIGKILL") === false) finish();
     } catch {
-      // already exited
+      finish();
     }
   }, graceMs);
-  child.once("exit", () => {
-    clearTimeout(killTimer);
-    resolve();
-  });
+  const fallbackTimer = setTimeout(finish, graceMs + 1_000);
+  child.once("exit", finish);
   try {
-    child.kill("SIGTERM");
+    if (child.kill("SIGTERM") === false) finish();
   } catch {
-    clearTimeout(killTimer);
-    resolve();
+    finish();
   }
   await promise;
 }

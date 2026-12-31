@@ -224,4 +224,42 @@ describe("CloudflaredNamedManagedShareProvider", () => {
       expect.stringContaining("Reconnect"),
     );
   });
+
+  it("does not misclassify unrelated 404 startup noise as tunnel_missing and stops signal-killed child without hanging", async () => {
+    const noisyProvider = new CloudflaredNamedManagedShareProvider({
+      hostname: "share.example.com",
+      overwriteDns: false,
+      originCertPem: null,
+      tunnelId: "tid-1111",
+      tunnelCredsJson: VALID_CREDS_JSON,
+      routedHostname: "share.example.com",
+      resolveBinary: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      spawnImpl: (() => {
+        const child = makeFakeChild();
+        queueMicrotask(() => {
+          child.stderr.write("WRN metrics fetch returned 404\n");
+          (child as { exitCode: number | null }).exitCode = 1;
+          child.emit("exit", 1, null);
+        });
+        return child;
+      }) as unknown as typeof import("node:child_process").spawn,
+    });
+
+    await expect(
+      noisyProvider.start(5555, {
+        onPhase: () => {},
+        onReady: () => {},
+        onInterrupted: () => {},
+        onReconnected: () => {},
+      }),
+    ).rejects.not.toMatchObject({ code: "tunnel_missing" });
+
+    // Signal-killed child (exitCode === null, signalCode === "SIGKILL") resolves stop() immediately
+    const { stopCloudflaredChild } = await import("./cloudflared-shared");
+    const killedChild = makeFakeChild();
+    Object.defineProperty(killedChild, "signalCode", { value: "SIGKILL", configurable: true });
+    killedChild.kill = vi.fn(() => false) as unknown as ChildProcess["kill"];
+    await stopCloudflaredChild(killedChild, 5_000);
+    expect(killedChild.kill).not.toHaveBeenCalled();
+  });
 });

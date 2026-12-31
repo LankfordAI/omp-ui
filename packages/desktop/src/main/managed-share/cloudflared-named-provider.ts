@@ -48,7 +48,8 @@ export interface CloudflaredNamedProviderOptions {
   execFileImpl?: CloudflaredExecFileImpl;
 }
 
-const TUNNEL_MISSING_RE = /tunnel not found|invalid tunnel|unauthorized|\b404\b/i;
+const TUNNEL_MISSING_RE =
+  /tunnel\s+(?:not found|does not exist|has been deleted)|invalid tunnel(?:\s+(?:credentials|secret|token))?|failed to (?:refresh|authenticate|register) tunnel|unauthorized.*tunnel|tunnel.*unauthorized/i;
 
 export class CloudflaredNamedManagedShareProvider implements ManagedShareProvider {
   readonly kind = "cloudflared-named" as const;

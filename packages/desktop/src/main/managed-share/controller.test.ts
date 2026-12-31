@@ -614,4 +614,39 @@ describe("ManagedShareController", () => {
     expect(disconnected.cloudflaredNamedConfig.signedIn).toBe(false);
     expect(disconnected.cloudflaredNamedConfig.accountId).toBeNull();
   });
+
+  it("resets sticky sessionOnlyNamedSecrets when signing in with an available keyring", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-sticky-"));
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      resolveCloudflaredBinaryImpl: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      runCloudflaredLoginImpl: async () => ({
+        certPem: "cert-pem-body",
+        accountId: "acc-1",
+        zoneId: "zone-1",
+        zoneHint: "example.com",
+      }),
+      livenessIntervalMs: 0,
+    });
+
+    const ramOnly = await controller.startCloudflaredLogin({ sessionOnlySecrets: true });
+    expect(ramOnly.cloudflaredNamedConfig.sessionOnlySecrets).toBe(true);
+
+    const persisted = await controller.startCloudflaredLogin({ sessionOnlySecrets: false });
+    expect(persisted.cloudflaredNamedConfig.sessionOnlySecrets).toBe(false);
+    expect(persisted.cloudflaredNamedConfig.signedIn).toBe(true);
+  });
 });

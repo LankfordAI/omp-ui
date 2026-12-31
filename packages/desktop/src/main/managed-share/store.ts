@@ -305,6 +305,12 @@ export class ManagedShareStore {
     }
     if (input.sessionOnlySecrets !== undefined) {
       this.sessionOnlyNamedSecrets = input.sessionOnlySecrets;
+    } else if (
+      this.cipher.available &&
+      this.sessionOnlyOriginCert === null &&
+      this.sessionOnlyTunnelCreds === null
+    ) {
+      this.sessionOnlyNamedSecrets = false;
     }
     this.save();
     return this.getCloudflaredNamedConfigView();
@@ -315,7 +321,7 @@ export class ManagedShareStore {
     meta: { accountId: string; zoneId: string; zoneHint: string | null },
     sessionOnly = false,
   ): ManagedShareCloudflaredNamedConfigView {
-    const useSessionOnly = sessionOnly || this.sessionOnlyNamedSecrets;
+    const useSessionOnly = sessionOnly || (!this.cipher.available && this.sessionOnlyNamedSecrets);
     const cf = this.data.cloudflaredNamed;
     const accountChanged =
       (cf.accountId !== null && cf.accountId !== meta.accountId) ||
@@ -332,6 +338,7 @@ export class ManagedShareStore {
         );
       }
       this.sessionOnlyOriginCert = null;
+      this.sessionOnlyNamedSecrets = false;
       cf.encryptedOriginCert = this.cipher.encrypt(certPem).toString("base64");
     }
 
@@ -355,7 +362,7 @@ export class ManagedShareStore {
     info: { tunnelId: string; tunnelName: string; credsJson: string },
     sessionOnly = false,
   ): ManagedShareCloudflaredNamedConfigView {
-    const useSessionOnly = sessionOnly || this.sessionOnlyNamedSecrets;
+    const useSessionOnly = sessionOnly || (!this.cipher.available && this.sessionOnlyNamedSecrets);
     const cf = this.data.cloudflaredNamed;
     if (useSessionOnly) {
       this.sessionOnlyTunnelCreds = info.credsJson;
@@ -368,6 +375,7 @@ export class ManagedShareStore {
         );
       }
       this.sessionOnlyTunnelCreds = null;
+      this.sessionOnlyNamedSecrets = false;
       cf.encryptedTunnelCreds = this.cipher.encrypt(info.credsJson).toString("base64");
     }
 
@@ -398,6 +406,7 @@ export class ManagedShareStore {
   clearCloudflaredAccount(): ManagedShareCloudflaredNamedConfigView {
     this.sessionOnlyOriginCert = null;
     this.sessionOnlyTunnelCreds = null;
+    this.sessionOnlyNamedSecrets = false;
     const cf = this.data.cloudflaredNamed;
     cf.accountId = null;
     cf.zoneId = null;

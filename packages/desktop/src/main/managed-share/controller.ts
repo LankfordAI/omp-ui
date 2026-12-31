@@ -231,6 +231,12 @@ export class ManagedShareController {
     this.loginAbort = abort;
 
     try {
+      // Wait for any already-queued start/stop/disconnect operation before mutating login state.
+      await this.chain;
+      if (gen !== this.loginGeneration || abort.signal.aborted) {
+        return this.getState();
+      }
+
       const resolveFn = this.deps.resolveCloudflaredBinaryImpl ?? resolveCloudflaredBinary;
       const existing = resolveFn();
       if (!existing && input.allowBinaryDownload) {
@@ -287,28 +293,29 @@ export class ManagedShareController {
         openExternal: this.deps.openExternal,
       });
 
-      if (gen !== this.loginGeneration || abort.signal.aborted) {
+      return await this.enqueue(async () => {
+        if (gen !== this.loginGeneration || abort.signal.aborted) {
+          return this.getState();
+        }
+        this.store.saveCloudflaredOriginCert(
+          result.certPem,
+          {
+            accountId: result.accountId,
+            zoneId: result.zoneId,
+            zoneHint: result.zoneHint,
+          },
+          input.sessionOnlySecrets === true,
+        );
+        this.state.cloudflaredNamedConfig = this.store.getCloudflaredNamedConfigView();
+        this.state.cloudflaredLogin = {
+          status: "idle",
+          loginUrl: null,
+          startedAtMs: null,
+          error: null,
+        };
+        this.emit();
         return this.getState();
-      }
-
-      this.store.saveCloudflaredOriginCert(
-        result.certPem,
-        {
-          accountId: result.accountId,
-          zoneId: result.zoneId,
-          zoneHint: result.zoneHint,
-        },
-        input.sessionOnlySecrets === true,
-      );
-      this.state.cloudflaredNamedConfig = this.store.getCloudflaredNamedConfigView();
-      this.state.cloudflaredLogin = {
-        status: "idle",
-        loginUrl: null,
-        startedAtMs: null,
-        error: null,
-      };
-      this.emit();
-      return this.getState();
+      });
     } catch (err) {
       if (gen !== this.loginGeneration || abort.signal.aborted) {
         return this.getState();
