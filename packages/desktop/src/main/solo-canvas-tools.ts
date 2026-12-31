@@ -273,13 +273,20 @@ export class SoloCanvasToolExecutor {
           if (startIndex > filtered.length) {
             return errorResult("malformed", "Pagination cursor offset is out of range.");
           }
+          if (startPointOffset > 0) {
+            const target = filtered[startIndex];
+            if (!target || target.kind !== "pen" || startPointOffset >= target.points.length) {
+              return errorResult("malformed", "Pagination cursor point offset is out of range.");
+            }
+          }
           const { page, nextIndex, nextPointOffset, remaining } = paginateItems(
             filtered,
             startIndex,
             startPointOffset,
           );
+          const madeProgress = nextIndex > startIndex || nextPointOffset > startPointOffset;
           const nextCursor =
-            remaining > 0 || nextPointOffset > 0
+            madeProgress && (remaining > 0 || nextPointOffset > 0)
               ? encodeSoloCanvasCursor({
                   id: snap.sketchId,
                   epoch: snap.epoch,

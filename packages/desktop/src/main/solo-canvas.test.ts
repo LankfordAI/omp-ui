@@ -4,8 +4,10 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BLANK_SKETCH } from "@omp-ui/core/sketch";
 import {
+  encodeSoloCanvasCursor,
   SOLO_CANVAS_CREATE_TOOL,
   SOLO_CANVAS_DRAW_TOOL,
+  SOLO_CANVAS_READ_TOOL,
   SOLO_CANVAS_VIEW_TOOL,
 } from "@omp-ui/core/solo-canvas-tools";
 import { SoloCanvasPainter, type PainterPage } from "./solo-canvas-painter";
@@ -192,6 +194,23 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
     );
     expect(stale.isError).toBe(true);
     expect((stale.content[0] as { text: string }).text).toContain("stale");
+
+    // Out-of-range cursor pointOffset is rejected as malformed instead of livelocking.
+    const badCursor = encodeSoloCanvasCursor({
+      id: createdBody.id,
+      epoch: drawnBody.epoch,
+      revision: drawnBody.revision,
+      region: { x: 0, y: 0, w: BLANK_SKETCH.width, h: BLANK_SKETCH.height },
+      index: 0,
+      pointOffset: 100,
+    });
+    const badRead = await executor.run(
+      "tab-1",
+      { id: "c3b", toolCallId: "tc3b", toolName: SOLO_CANVAS_READ_TOOL, args: { id: createdBody.id, after: badCursor } },
+      ac.signal,
+    );
+    expect(badRead.isError).toBe(true);
+    expect((badRead.content[0] as { text: string }).text).toContain("malformed");
 
     // View returns both JSON text and PNG image block.
     const viewed = await executor.run(
