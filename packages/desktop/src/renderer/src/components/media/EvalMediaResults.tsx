@@ -33,7 +33,12 @@ export function EvalMediaResults({
     Record<string, { url: string; previewKind: string; mime: string; bytes?: Uint8Array }>
   >({});
   const ownerInstanceId = useStore((s) => s.tabs.find((t) => t.tabId === tabId)?.instanceId ?? null);
+  const isGuest = useStore((s) => s.state?.guestSession != null);
+  const sessionId = useStore((s) => s.rpc[tabId]?.session?.sessionId ?? null);
+  const processKey = useStore((s) => s.rpc[tabId]?.capabilities?.processKey ?? null);
+  const setMediaRequestSeed = useStore((s) => s.setMediaRequestSeed);
   const targetInstanceId = instanceId ?? ownerInstanceId;
+  const canCollect = !isGuest && processKey !== null;
   const [loadingPath, setLoadingPath] = useState<string | null>(null);
   const mountedRef = useRef(true);
   const urlsRef = useRef<Set<string>>(new Set());
@@ -119,6 +124,54 @@ export function EvalMediaResults({
         </div>
       )}
 
+      {media.search && (
+        <div className="space-y-1 rounded border border-line-soft bg-surface px-2 py-1.5">
+          <div className="text-[11px] font-medium text-ink">
+            Models ({media.search.models.length})
+          </div>
+          {media.search.models.length > 0 && (
+            <ul className="max-h-40 space-y-1 overflow-y-auto select-text">
+              {media.search.models.map((row) => (
+                <li key={row.id} className="flex flex-wrap items-center gap-x-2 text-[11px]">
+                  <span className="font-mono text-ink">{row.id}</span>
+                  {row.name && <span className="text-ink-mid">{row.name}</span>}
+                  {row.kind && <span className="text-ink-faint">{row.kind}</span>}
+                  {row.category && <span className="text-ink-faint">{row.category}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {media.search.nextCursor && (
+            <div className="select-text text-[11px] text-ink-faint">
+              Next cursor: <span className="font-mono">{media.search.nextCursor}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {media.schema && (
+        <div className="space-y-1 rounded border border-line-soft bg-surface px-2 py-1.5 select-text">
+          {media.schema.model && (
+            <div className="font-mono text-[11px] text-ink">{media.schema.model}</div>
+          )}
+          {media.schema.required && media.schema.required.length > 0 && (
+            <div className="text-[11px] text-ink-mid">
+              Required: <span className="font-mono">{media.schema.required.join(", ")}</span>
+            </div>
+          )}
+          {media.schema.requiredAlternatives && media.schema.requiredAlternatives.length > 0 && (
+            <div className="text-[11px] text-ink-mid">
+              One of: <span className="font-mono">{media.schema.requiredAlternatives.join(" | ")}</span>
+            </div>
+          )}
+          {media.schema.summary && (
+            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-ink-faint">
+              {media.schema.summary}
+            </pre>
+          )}
+        </div>
+      )}
+
       {media.jobs && media.jobs.length > 0 && (
         <ul className="space-y-1.5">
           {media.jobs.map((job) => (
@@ -128,7 +181,7 @@ export function EvalMediaResults({
             >
               <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-[11px] text-ink">{job.jobId}</span>
+                  <span className="select-text font-mono text-[11px] text-ink">{job.jobId}</span>
                   <span className="rounded bg-surface-hover px-1.5 py-0.5 text-[10px] text-ink-mid">
                     {job.status ?? "Status not reported"}
                     {job.queuePosition !== undefined ? ` (#${job.queuePosition})` : ""}
@@ -140,6 +193,31 @@ export function EvalMediaResults({
                 )}
                 {job.error && <div className="text-[11px] text-rose">{job.error}</div>}
               </div>
+              {canCollect && (
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void navigator.clipboard?.writeText(job.jobId)}
+                    className="rounded border border-line px-1.5 py-0.5 text-[10px] text-ink-mid hover:text-ink"
+                  >
+                    Copy ID
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMediaRequestSeed({
+                        tabId,
+                        sessionId,
+                        processKey,
+                        jobId: job.jobId,
+                      })
+                    }
+                    className="rounded border border-line px-1.5 py-0.5 text-[10px] text-ink hover:bg-surface-hover"
+                  >
+                    Check / collect
+                  </button>
+                </div>
+              )}
             </li>
           ))}
         </ul>

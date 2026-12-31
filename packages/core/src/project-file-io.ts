@@ -485,7 +485,7 @@ function readConfinedMesh(absPath: string, mime: string): EvalMediaReadResult {
     if (code === "ENOENT" || code === "ELOOP" || code === "EISDIR") {
       return { ok: false, reason: "unavailable" };
     }
-    return { ok: false, reason: "read-error", message: err instanceof Error ? err.message : String(err) };
+    return { ok: false, reason: "read-error", message: "Could not read mesh file" };
   } finally {
     if (fd !== undefined) {
       try {
@@ -559,7 +559,7 @@ export async function readEvalMediaFile(
     return { ok: false, reason: "unsupported" };
   }
   if (result.reason === "read-error") {
-    return { ok: false, reason: "read-error", message: result.message };
+    return { ok: false, reason: "read-error", message: "Could not read media file" };
   }
   return { ok: false, reason: "unavailable" };
 }

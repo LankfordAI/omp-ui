@@ -276,7 +276,7 @@ export interface ToolItem {
   resultText?: string;
   /** Image blocks from tool_result content, same shape as UserItem.images (issue #520).
    *  size/quality: generate_image details.images provenance, omp >= 18.4.0 (issue #672). */
-  images?: { data: string; mimeType: string; size?: string; quality?: string }[];
+  images?: { data: string; mimeType: string; size?: string; quality?: string; model?: string }[];
   /** details.model — the image model the tool actually ran (generate_image, issue #672).
    *  Pre-18.4.0 transcripts carry the catalog model here, which is what omp itself
    *  displayed at the time; field presence is the gate, no version check. */
@@ -909,9 +909,9 @@ function imagesFromContent(content: unknown): { data: string; mimeType: string }
 /** generate_image details.images: image blocks live in details, not content (issue #672). */
 function imagesFromDetails(
   details: unknown,
-): { data: string; mimeType: string; size?: string; quality?: string }[] {
+): { data: string; mimeType: string; size?: string; quality?: string; model?: string }[] {
   if (!isObj(details) || !Array.isArray(details.images)) return [];
-  const out: { data: string; mimeType: string; size?: string; quality?: string }[] = [];
+  const out: { data: string; mimeType: string; size?: string; quality?: string; model?: string }[] = [];
   for (const im of details.images) {
     if (!isObj(im)) continue;
     const data = str(im.data);
@@ -921,18 +921,44 @@ function imagesFromDetails(
       mimeType: str(im.mimeType) ?? "image/png",
       ...(str(im.size) !== undefined ? { size: str(im.size) } : {}),
       ...(str(im.quality) !== undefined ? { quality: str(im.quality) } : {}),
+      ...(str(im.model) !== undefined ? { model: str(im.model) } : {}),
     });
   }
   return out;
 }
 
 /** Conditional images/imageModel — content blocks first, then generate_image details. */
-function imagesField(content: unknown, details: unknown): Pick<ToolItem, "images" | "imageModel"> {
-  let images = imagesFromContent(content);
+function imagesField(
+  content: unknown,
+  details: unknown,
+  text = "",
+  toolName?: string,
+): Pick<ToolItem, "images" | "imageModel"> {
+  let images: NonNullable<ToolItem["images"]> = imagesFromContent(content);
+  const detailImages = imagesFromDetails(details);
+  const usedDetails = images.length === 0 && detailImages.length > 0;
   let imageModel: string | undefined;
-  if (images.length === 0) {
-    images = imagesFromDetails(details);
-    if (images.length > 0) imageModel = strField(details, "model") ?? undefined;
+  if (usedDetails) {
+    images = detailImages;
+  }
+  if (images.length > 0) {
+    if (usedDetails) imageModel = strField(details, "model") ?? undefined;
+    const isMediaTool = toolName === "eval" || toolName === "generate_image";
+    if (isMediaTool && text.length > 0) {
+      const sizeMatches = Array.from(text.matchAll(/\b(\d{2,5}x\d{2,5})\b/g)).map((m) => m[1]!);
+      const qualityMatches = Array.from(text.matchAll(/\bquality:\s*([a-zA-Z0-9_-]+)/gi)).map((m) => m[1]!);
+      const modelMatch = /^Model:\s*(.+?)(?:\s+\(voice\s+[^)]+\))?$/m.exec(text);
+      if (sizeMatches.length === images.length || qualityMatches.length === images.length) {
+        images = images.map((im, i) => ({
+          ...im,
+          ...(im.size === undefined && sizeMatches.length === images.length ? { size: sizeMatches[i] } : {}),
+          ...(im.quality === undefined && qualityMatches.length === images.length ? { quality: qualityMatches[i] } : {}),
+        }));
+      }
+      if (imageModel === undefined && modelMatch !== null) {
+        imageModel = modelMatch[1]!.trim();
+      }
+    }
   }
   return {
     ...(images.length > 0 ? { images } : {}),
@@ -2596,12 +2622,14 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         vault: parseVaultDetails(details) ?? undefined,
         ...(event.isError === true ? {} : parseArtifactToolDetails(details)),
         ...detailFacts(details),
-        ...imagesField(result ? result.content : undefined, details),
         ...(() => {
           const endText = result ? textFromContent(result.content) : "";
-          const media = parseEvalMedia(item?.name ?? str(event.toolName), details, endText);
-          if (media !== undefined) return { media };
-          return item?.media !== undefined ? { media: item.media } : {};
+          const endName = item?.name ?? str(event.toolName);
+          const media = parseEvalMedia(endName, details, endText);
+          return {
+            ...imagesField(result ? result.content : undefined, details, endText, endName),
+            ...(media !== undefined ? { media } : item?.media !== undefined ? { media: item.media } : {}),
+          };
         })(),
         ...taskFilesField(details),
         ...taskModelsField(details),
@@ -2943,11 +2971,13 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         vault: parseVaultDetails(details) ?? undefined,
         ...(raw.isError === true ? {} : parseArtifactToolDetails(details)),
         ...detailFacts(details),
-        ...imagesField(raw.content, details),
         ...(() => {
           const historyText = textFromContent(raw.content);
           const media = parseEvalMedia(item.name, details, historyText);
-          return media !== undefined ? { media } : {};
+          return {
+            ...imagesField(raw.content, details, historyText, item.name),
+            ...(media !== undefined ? { media } : {}),
+          };
         })(),
         ...taskFilesField(details),
         ...taskModelsField(details),
