@@ -480,7 +480,16 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
           };
         }
 
-        const accepted = applySoloDelta(v.accepted, event.delta);
+        let accepted: SketchDoc;
+        try {
+          accepted = applySoloDelta(v.accepted, event.delta);
+        } catch {
+          void get().loadSoloSketch(tabId, sketchId);
+          return {
+            soloSketchPreviewTick: { ...s.soloSketchPreviewTick, [sketchId]: tick },
+            soloSketchLastAgentEvent: nextAgentNotice,
+          };
+        }
         const pending = v.pending.filter((p) => p.opId !== event.opId);
         const doc = applyOptimisticPending(accepted, pending);
         return {

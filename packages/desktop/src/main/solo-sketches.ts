@@ -754,8 +754,8 @@ export class SoloSketches {
           direction === "undo"
             ? computeSoloUndo(currentDoc, sheet.extra.agentHistory)
             : computeSoloRedo(currentDoc, sheet.extra.agentHistory);
-        sheet.extra.agentHistory = step.stack;
         if (!step.delta) {
+          sheet.extra.agentHistory = step.stack;
           const result: AgentMutationResult = {
             epoch: sheet.epoch,
             revision: sheet.file.revision,
@@ -765,6 +765,7 @@ export class SoloSketches {
           return { receipt: { inputHash, result }, result };
         }
         const nextDoc = applySoloDelta(currentDoc, step.delta);
+        sheet.extra.agentHistory = step.stack;
         const nextRevision = sheet.file.revision + 1;
         const ids = [...step.delta.remove, ...step.delta.put.map((i) => i.id)];
         const result: AgentMutationResult = {
