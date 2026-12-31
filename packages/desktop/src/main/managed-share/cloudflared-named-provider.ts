@@ -168,6 +168,7 @@ export class CloudflaredNamedManagedShareProvider implements ManagedShareProvide
     const { promise, resolve, reject } = Promise.withResolvers<{ publicOrigin: string }>();
     let settled = false;
     let lastScrubbedLine = "";
+    let tunnelMissingLine: string | null = null;
 
     const clearTimers = (): void => {
       clearTimeout(timer);
@@ -194,7 +195,12 @@ export class CloudflaredNamedManagedShareProvider implements ManagedShareProvide
 
     const handleLine = (rawLine: string): void => {
       const scrubbed = scrubManagedShareLogLine(rawLine.trim());
-      if (scrubbed) lastScrubbedLine = scrubbed;
+      if (scrubbed) {
+        lastScrubbedLine = scrubbed;
+        if (!settled && !tunnelMissingLine && TUNNEL_MISSING_RE.test(scrubbed)) {
+          tunnelMissingLine = scrubbed;
+        }
+      }
       if (!this.stopping && CLOUDFLARED_REGISTERED_RE.test(rawLine)) {
         this.opts.onTunnelState?.({
           tunnel: "registered",
@@ -222,6 +228,9 @@ export class CloudflaredNamedManagedShareProvider implements ManagedShareProvide
           idx = buf.indexOf("\n");
         }
       });
+      stream.on("end", () => {
+        if (buf.trim()) handleLine(buf);
+      });
     };
 
     attachReader(child.stdout);
@@ -245,11 +254,11 @@ export class CloudflaredNamedManagedShareProvider implements ManagedShareProvide
       if (this.child === child) this.child = null;
       if (!settled) {
         settled = true;
-        if (TUNNEL_MISSING_RE.test(lastScrubbedLine)) {
+        if (tunnelMissingLine) {
           reject(
             new CloudflaredNamedError(
               "tunnel_missing",
-              `Cloudflare Named Tunnel could not be authenticated or was deleted (${lastScrubbedLine})`,
+              `Cloudflare Named Tunnel could not be authenticated or was deleted (${tunnelMissingLine})`,
               "Click Reset tunnel to provision a fresh Cloudflare Named Tunnel for this hostname.",
             ),
           );

@@ -175,7 +175,7 @@ describe("CloudflaredNamedManagedShareProvider", () => {
       spawnImpl: (() => {
         const child = makeFakeChild();
         queueMicrotask(() => {
-          child.stderr.write("ERR tunnel not found\n");
+          child.stderr.write("ERR tunnel not found\nINF Tunnel server stopped\n");
           (child as { exitCode: number | null }).exitCode = 1;
           child.emit("exit", 1, null);
         });
