@@ -295,6 +295,9 @@ import type { AgentProposalDraft } from "@omp-ui/core/agents/agent-tool-args";
 import { IssueBridge } from "./issue-bridge";
 import type { ArtifactService } from "./artifact-service";
 import type { FirefoxCompanionHost } from "./firefox/host";
+import type { HostToolCall, HostToolContent } from "@omp-ui/core/host-bridge";
+import type { SoloSketchAccessLevel, SoloSketchAccessState } from "@omp-ui/core/solo-sketch";
+import type { SoloCanvasGrantCheck } from "./solo-canvas-tools";
 import { HostToolController } from "./host-tool-controller";
 import type { SwarmManager } from "./swarm-manager";
 import type { RemoteSwarmWorkerRelay } from "./swarm-worker-relay";
@@ -489,6 +492,17 @@ export interface SessionManagerDependencies {
   artifacts?: ArtifactService;
   /** Local-only Firefox Companion host (issue #1862); absent on Host Lite / non-desktop. */
   firefox?: FirefoxCompanionHost;
+  soloCanvas?: {
+    hasSessionAudience(tabId: string): boolean;
+    onAccessChanged(tabId: string, state: SoloSketchAccessState): void;
+    onRevoked(tabId: string): void;
+    onTabDeleted(tabId: string): void;
+    run(
+      tabId: string,
+      call: HostToolCall,
+      signal: AbortSignal,
+    ): Promise<{ content: HostToolContent[]; details: Record<string, unknown>; isError?: boolean }>;
+  };
   /**
    * A catalogued provider sign-in with at least one account counts as a
    * model provider for the fresh-spawn gate (issue #368); the desktop backend
@@ -1097,6 +1111,13 @@ export class SessionManager {
           return this.devicePanes.runAgentCommand(tabId, cwd, args);
         },
       },
+      ...(deps.soloCanvas === undefined
+        ? {}
+        : {
+            soloCanvas: {
+              run: (tabId, call, signal) => deps.soloCanvas!.run(tabId, call, signal),
+            },
+          }),
       ...(deps.firefox === undefined
         ? {}
         : {
@@ -1641,6 +1662,7 @@ export class SessionManager {
     entry.markExited();
     if (entry.kind === "rpc-ui") this.#abandonPreReadyCommands(tabId, entry, `rpc exit ${exitCode}`);
     if (entry.kind === "rpc-ui") this.hostToolController.forget(entry);
+    if (entry.kind === "rpc-ui") this.revokeSoloCanvasOnExit(tabId, entry);
     if (entry.kind === "rpc-ui" && this.live.get(tabId) === entry) {
       try { this.deps.artifacts?.sourceExited({lineageDir: path.resolve(this.deps.getSessionsRoot(), entry.record.lineageDir), runtimeKey: entry.runtimeKey}); }
       catch (error) { this.deps.send(CH.onRpcFrame, tabId, {type: "omp_ui_error", message: `Could not record interrupted artifact refresh: ${String(error)}`}); }
@@ -3301,6 +3323,7 @@ export class SessionManager {
           if (observedSessionId !== null) {
             entry.observedSessionId = observedSessionId;
             this.adoptObservedSessionId(record.tabId, observedSessionId);
+            this.handleSoloCanvasSessionIdentity(record.tabId, entry, observedSessionId);
           }
         }
         // Track verified branch leaf ID and end/settle participation ONLY when Persistent Agents is enabled.
@@ -3910,6 +3933,18 @@ export class SessionManager {
 
   /** Tabs with a first-title shot owner (issue #1090); see `claimFirstTitle`. */
   private readonly firstTitleShots = new Set<string>();
+  private readonly soloCanvasGrants = new Map<
+    string,
+    {
+      entry: RpcLiveEntry;
+      runtimeKey: string;
+      sessionId: string | null;
+      level: SoloSketchAccessLevel;
+      generation: string;
+      seq: number;
+    }
+  >();
+  private soloCanvasSeq = 0;
 
   /**
    * Atomic first-title ownership (issue #1090): tabs whose first auto-title
@@ -4668,6 +4703,236 @@ export class SessionManager {
     if (!entry || entry.kind !== "rpc-ui") return false;
     if (`${entry.record.lineageDir}:${entry.record.launchedAt}` !== owner.runtimeKey) return false;
     return this.hostToolController.setFirefox(entry, enabled);
+  }
+
+  // ── Solo ("You + agent") canvas grants ──────────────────────────────────
+
+  private soloCanvasBlockedReason(tabId: string): string | null {
+    if (!this.deps.soloCanvas) return "You + agent canvas is unavailable.";
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    if (!record) return "Session not found.";
+    if (record.mode !== "rpc-ui") return "Only native sessions support You + agent canvases.";
+    if (record.untrusted) return "Untrusted sessions cannot use You + agent canvases.";
+    if (record.movedTo) return "Moved sessions cannot use You + agent canvases.";
+    if (record.fleet) return "Delegated sessions cannot use You + agent canvases.";
+    if (record.routine) return "Routine sessions cannot use You + agent canvases.";
+    if (record.swarm) return "Swarm sessions cannot use You + agent canvases.";
+    if (record.planReview) return "Linked planner sessions cannot use You + agent canvases.";
+    if (this.deps.soloCanvas.hasSessionAudience(tabId)) {
+      return "Turn off Multiplayer sharing for this session before granting agent canvas access.";
+    }
+    const entry = this.live.get(tabId);
+    if (!entry || entry.kind !== "rpc-ui" || !entry.hostToolsReady) {
+      return "Start or resume this session before granting agent canvas access.";
+    }
+    return null;
+  }
+
+  private soloCanvasEffectiveLevel(tabId: string, level: SoloSketchAccessLevel): SoloSketchAccessLevel {
+    if (level !== "edit") return level;
+    const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
+    const inPlan = this.planGates.status(tabId)?.enabled ?? record?.agentMode === "plan";
+    return inPlan ? "view" : "edit";
+  }
+
+  private soloCanvasGenerationFor(tabId: string): string {
+    const grant = this.soloCanvasGrants.get(tabId);
+    if (grant) return grant.generation;
+    const entry = this.live.get(tabId);
+    if (entry && entry.kind === "rpc-ui") return `${entry.runtimeKey}:0`;
+    return "none:0";
+  }
+
+  getSoloCanvasAccess(tabId: string): SoloSketchAccessState {
+    const blockedReason = this.soloCanvasBlockedReason(tabId);
+    const grant = this.soloCanvasGrants.get(tabId);
+    const entry = this.live.get(tabId);
+    const liveMatches = grant !== undefined && entry?.kind === "rpc-ui" && grant.entry === entry;
+    const level: SoloSketchAccessLevel = !blockedReason && liveMatches ? grant.level : "off";
+    const effectiveLevel = this.soloCanvasEffectiveLevel(tabId, level);
+    return {
+      level,
+      effectiveLevel,
+      blockedReason,
+      generation: this.soloCanvasGenerationFor(tabId),
+    };
+  }
+
+  checkSoloCanvasGrant(tabId: string, requiresEdit: boolean): SoloCanvasGrantCheck {
+    const blocked = this.soloCanvasBlockedReason(tabId);
+    if (blocked) return { ok: false, reason: blocked };
+    const grant = this.soloCanvasGrants.get(tabId);
+    const entry = this.live.get(tabId);
+    if (!grant || !entry || entry.kind !== "rpc-ui" || grant.entry !== entry || grant.level === "off") {
+      return { ok: false, reason: "Agent canvas access is Off for this session." };
+    }
+    const effective = this.soloCanvasEffectiveLevel(tabId, grant.level);
+    if (requiresEdit && effective !== "edit") {
+      return {
+        ok: false,
+        reason: grant.level === "edit" ? "Canvas editing is disabled in Plan mode (View only)." : "Agent only has View access.",
+      };
+    }
+    return { ok: true, runtimeKey: grant.runtimeKey, generation: grant.generation };
+  }
+
+  async setSoloCanvasAccess(
+    tabId: string,
+    level: SoloSketchAccessLevel,
+    expectedGeneration: string,
+  ): Promise<SoloSketchAccessState> {
+    const currentGen = this.soloCanvasGenerationFor(tabId);
+    if (expectedGeneration !== "" && expectedGeneration !== currentGen) {
+      return {
+        ...this.getSoloCanvasAccess(tabId),
+        registered: false,
+        error: "Session state changed; please try again.",
+      };
+    }
+
+    const entry = this.live.get(tabId);
+    const current = this.soloCanvasGrants.get(tabId);
+    const currentLevel: SoloSketchAccessLevel =
+      current && entry?.kind === "rpc-ui" && current.entry === entry ? current.level : "off";
+
+    const rank = (l: SoloSketchAccessLevel) => (l === "off" ? 0 : l === "view" ? 1 : 2);
+    const isIncrease = rank(level) > rank(currentLevel);
+
+    if (level !== "off") {
+      const blocked = this.soloCanvasBlockedReason(tabId);
+      if (blocked) {
+        return {
+          level: "off",
+          effectiveLevel: "off",
+          blockedReason: blocked,
+          generation: currentGen,
+          registered: false,
+          error: blocked,
+        };
+      }
+      if (isIncrease && this.turns.isRunning(tabId)) {
+        const msg = "Wait for the current turn to finish before increasing agent canvas access.";
+        return {
+          ...this.getSoloCanvasAccess(tabId),
+          registered: false,
+          error: msg,
+        };
+      }
+    }
+
+    if (!entry || entry.kind !== "rpc-ui") {
+      this.soloCanvasGrants.delete(tabId);
+      this.deps.soloCanvas?.onRevoked(tabId);
+      const state = this.getSoloCanvasAccess(tabId);
+      this.deps.soloCanvas?.onAccessChanged(tabId, state);
+      return { ...state, registered: level === "off" };
+    }
+
+    this.soloCanvasSeq += 1;
+    const nextSeq = this.soloCanvasSeq;
+    const nextGen = `${entry.runtimeKey}:${nextSeq}`;
+    const effective = this.soloCanvasEffectiveLevel(tabId, level);
+
+    // Decreases / revocation take effect BEFORE awaiting tool roster acknowledgement.
+    if (!isIncrease) {
+      if (level === "off") {
+        this.soloCanvasGrants.delete(tabId);
+        this.deps.soloCanvas?.onRevoked(tabId);
+      } else {
+        this.soloCanvasGrants.set(tabId, {
+          entry,
+          runtimeKey: entry.runtimeKey,
+          sessionId: entry.observedSessionId ?? entry.record.sessionId ?? null,
+          level,
+          generation: nextGen,
+          seq: nextSeq,
+        });
+      }
+      const state = this.getSoloCanvasAccess(tabId);
+      this.deps.soloCanvas?.onAccessChanged(tabId, state);
+      const ok = await this.hostToolController.setSoloCanvas(entry, effective);
+      return { ...this.getSoloCanvasAccess(tabId), registered: ok };
+    }
+
+    // Increase: register tools first; only install grant if acknowledged for the same live entry.
+    const ok = await this.hostToolController.setSoloCanvas(entry, effective);
+    const stillSameEntry = this.live.get(tabId) === entry;
+    const stillUnblocked = this.soloCanvasBlockedReason(tabId) === null;
+    if (!ok || !stillSameEntry || !stillUnblocked) {
+      this.soloCanvasGrants.delete(tabId);
+      this.deps.soloCanvas?.onRevoked(tabId);
+      if (stillSameEntry) void this.hostToolController.setSoloCanvas(entry, "off");
+      const state = this.getSoloCanvasAccess(tabId);
+      this.deps.soloCanvas?.onAccessChanged(tabId, state);
+      return {
+        ...state,
+        registered: false,
+        error: !stillUnblocked
+          ? (state.blockedReason ?? "Access blocked.")
+          : "Could not register canvas tools with the session; access remains Off.",
+      };
+    }
+
+    this.soloCanvasGrants.set(tabId, {
+      entry,
+      runtimeKey: entry.runtimeKey,
+      sessionId: entry.observedSessionId ?? entry.record.sessionId ?? null,
+      level: effective,
+      generation: nextGen,
+      seq: nextSeq,
+    });
+    const state = this.getSoloCanvasAccess(tabId);
+    this.deps.soloCanvas?.onAccessChanged(tabId, state);
+    return { ...state, registered: true };
+  }
+
+  reconcileSoloCanvasGrants(): void {
+    for (const [tabId, grant] of [...this.soloCanvasGrants.entries()]) {
+      const blocked = this.soloCanvasBlockedReason(tabId);
+      const entry = this.live.get(tabId);
+      if (blocked !== null || !entry || entry.kind !== "rpc-ui" || entry !== grant.entry) {
+        this.soloCanvasGrants.delete(tabId);
+        this.deps.soloCanvas?.onRevoked(tabId);
+        if (entry && entry.kind === "rpc-ui" && entry === grant.entry) {
+          void this.hostToolController.setSoloCanvas(entry, "off");
+        }
+        this.deps.soloCanvas?.onAccessChanged(tabId, this.getSoloCanvasAccess(tabId));
+        continue;
+      }
+      const effective = this.soloCanvasEffectiveLevel(tabId, grant.level);
+      if (effective !== grant.level) {
+        // Plan mode entered: downgrade grant and tool roster immediately; never auto-escalate on exit.
+        this.soloCanvasSeq += 1;
+        grant.level = effective;
+        grant.seq = this.soloCanvasSeq;
+        grant.generation = `${entry.runtimeKey}:${grant.seq}`;
+        void this.hostToolController.setSoloCanvas(entry, effective);
+        this.deps.soloCanvas?.onAccessChanged(tabId, this.getSoloCanvasAccess(tabId));
+      }
+    }
+  }
+
+  private revokeSoloCanvasOnExit(tabId: string, entry: RpcLiveEntry): void {
+    const grant = this.soloCanvasGrants.get(tabId);
+    if (!grant || grant.entry !== entry) return;
+    this.soloCanvasGrants.delete(tabId);
+    this.deps.soloCanvas?.onRevoked(tabId);
+    this.deps.soloCanvas?.onAccessChanged(tabId, this.getSoloCanvasAccess(tabId));
+  }
+
+  private handleSoloCanvasSessionIdentity(tabId: string, entry: RpcLiveEntry, observedSessionId: string): void {
+    const grant = this.soloCanvasGrants.get(tabId);
+    if (!grant || grant.entry !== entry) return;
+    if (grant.sessionId === null) {
+      grant.sessionId = observedSessionId;
+      return;
+    }
+    if (grant.sessionId !== observedSessionId) {
+      this.soloCanvasGrants.delete(tabId);
+      this.deps.soloCanvas?.onRevoked(tabId);
+      void this.hostToolController.setSoloCanvas(entry, "off");
+      this.deps.soloCanvas?.onAccessChanged(tabId, this.getSoloCanvasAccess(tabId));
+    }
   }
   /** The device pane's open path (#1006): the same lifecycle ladder as the browser pane; the host answers the tail. */
   async devicePaneEnsure(tabId: string): Promise<DevicePaneEnsureResult> {
@@ -6632,6 +6897,7 @@ export class SessionManager {
       throw err;
     }
     this.deps.registry.removeSession(tabId);
+    this.deps.soloCanvas?.onTabDeleted(tabId);
     if (record.chat && !this.deps.registry.sessions.some((s) => s.projectCwd === record.projectCwd)) {
       // A branch shares the scratch dir; only the last record takes it along.
       await removeChatDir(this.deps.getChatsRoot(), record.projectCwd).catch((err: unknown) =>

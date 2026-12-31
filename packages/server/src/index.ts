@@ -101,6 +101,7 @@ import {
   NATIVE_SHARE_TOKEN_PREFIX,
   parseGuestDisplayName,
   projectGuestRpcFrame,
+  GuestRpcRedactionTracker,
   projectStateForGuest,
   toGuestView,
   type GuestSessionResolver,
@@ -2115,6 +2116,7 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
   /** Memoized per-tick state projection, keyed by guestId; zero work when no guests are connected. */
   const guestStateCache = new Map<string, string>();
   let guestStateTick: unknown = null;
+  const guestRpcTrackers = new Map<string, GuestRpcRedactionTracker>();
   /** Per-socket live shared-artifact subscriptions (`${tabId}\0${shareArtifactId}`), bounded at 32 per socket. */
   const wsSharedArtifactSubs = new WeakMap<WebSocket, Set<string>>();
   const SHARED_ARTIFACT_MAX_SUBS_PER_SOCKET = 32;
@@ -2788,6 +2790,23 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
         ? encodeBinaryEvent(channel, args[0], payload)
         : JSON.stringify(makeServerEventFrame(channel, args));
     const state = args[0] as GuestStateProjector | undefined;
+    if (channel === "state:changed" && guestRpcTrackers.size > 0 && state && typeof state === "object") {
+      const sessions = (state as { sessions?: ReadonlyArray<{ tabId?: string }> }).sessions;
+      if (Array.isArray(sessions)) {
+        const liveTabs = new Set(sessions.map((s) => s.tabId).filter((id): id is string => typeof id === "string"));
+        for (const tabId of guestRpcTrackers.keys()) {
+          if (!liveTabs.has(tabId)) guestRpcTrackers.delete(tabId);
+        }
+      }
+    }
+    if (channel === "rpc:frame" && typeof args[0] === "string") {
+      let tracker = guestRpcTrackers.get(args[0]);
+      if (!tracker) {
+        tracker = new GuestRpcRedactionTracker();
+        guestRpcTrackers.set(args[0], tracker);
+      }
+      tracker.observe(args[1]);
+    }
     for (const client of wss.clients) {
       if (client.readyState !== WebSocket.OPEN || machineSockets.has(client)) continue;
       const auth = wsAuthContext.get(client) ?? null;
@@ -2812,8 +2831,10 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
           }
           client.send(projected);
         } else if (channel === "rpc:frame") {
+          const sourceTabId = typeof args[0] === "string" ? args[0] : "";
           const rawRpc = args[1];
-          const projected = projectGuestRpcFrame(rawRpc, auth.guestId, lookupGuestRpcOwner);
+          const tracker = guestRpcTrackers.get(sourceTabId);
+          const projected = projectGuestRpcFrame(rawRpc, auth.guestId, lookupGuestRpcOwner, tracker);
           if (projected === null) continue;
           if (projected === rawRpc) {
             client.send(frame);
@@ -3024,6 +3045,7 @@ function startRemoteServerInternal(opts: RemoteServerInternalOptions): Promise<R
           peerSockets.clear();
           guestSockets.clear();
           guestStateCache.clear();
+          guestRpcTrackers.clear();
           guestStateTick = null;
           await new Promise<void>((done) => {
             server.close(() => done());

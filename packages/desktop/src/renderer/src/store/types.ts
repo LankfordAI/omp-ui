@@ -4,6 +4,7 @@ import type { SharedDocSendSelection } from "@omp-ui/core/native-share-docs";
 import type { SharedDocsSlice } from "./slices/native-share-docs";
 import type { SharedArtifactsSlice } from "./slices/native-share-artifacts";
 import type { SharedSketchesSlice } from "./slices/shared-sketches";
+import type { SoloSketchesSlice } from "./slices/solo-sketches";
 import type { NativeReviewSlice } from "./slices/native-share-review";
 import type { LiveRetryState } from "@omp-ui/core/request-telemetry";
 import type { ModelPresetsState } from "@omp-ui/core/model-presets";
@@ -1483,7 +1484,7 @@ export interface SideQuestionsUi {
   undo: { topic: BtwTopic; reopen: boolean } | null;
 }
 
-export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, AgentParticipationSlice, SwarmSlice, CustomizationsSlice, NativeReviewSlice, SharedDocsSlice, SharedArtifactsSlice, SharedSketchesSlice {
+export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSlice, FleetSlice, UnreadSlice, ArtifactReferencesSlice, ArtifactsSlice, RoutinesSlice, AgentsSlice, AgentParticipationSlice, SwarmSlice, CustomizationsSlice, NativeReviewSlice, SharedDocsSlice, SharedArtifactsSlice, SharedSketchesSlice, SoloSketchesSlice {
   /** Resolves a saved session and adds its reference chip to the target composer. */
   referenceSession(targetTabId: string, sourceTabId: string): Promise<void>;
   state: BackendState | null;

@@ -22,6 +22,9 @@ export function CanvasLauncher({
   const sharedSheets = useStore((s) => s.sharedSketchesByTab[tabId]);
   const openCanvas = useStore((s) => s.openCanvas);
   const hideCanvas = useStore((s) => s.hideCanvas);
+  const soloAccess = useStore((s) => s.soloSketchAccessByTab[tabId]);
+  const soloReveal = useStore((s) => s.soloSketchRevealByTab[tabId]);
+  const dismissSoloSketchReveal = useStore((s) => s.dismissSoloSketchReveal);
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -74,6 +77,22 @@ export function CanvasLauncher({
 
   return (
     <div ref={containerRef} className="relative flex shrink-0 items-center gap-1 [app-region:no-drag]">
+      {!compact && !isGuest && soloReveal && (
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={() => {
+            onBeforeOpen?.();
+            dismissSoloSketchReveal(tabId);
+            openCanvas(tabId, { kind: "solo", id: soloReveal.sketchId });
+          }}
+          title="Agent requested to open a You + agent canvas"
+          className="max-w-44 truncate text-signal"
+        >
+          <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-signal" aria-hidden="true" />
+          <span className="truncate">Open agent canvas</span>
+        </Button>
+      )}
       {!compact && activityLabel && topActivity && (
         <Button
           size="xs"
@@ -110,6 +129,11 @@ export function CanvasLauncher({
             <path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z" strokeLinejoin="round" />
           </svg>
           {!compact && <span>Canvas</span>}
+          {!compact && !isGuest && soloAccess && soloAccess.effectiveLevel !== "off" && (
+            <span className="ml-0.5 rounded bg-signal/15 px-1 text-[10px] font-medium text-signal">
+              {soloAccess.effectiveLevel === "edit" ? "Agent: Edit" : "Agent: View"}
+            </span>
+          )}
           {isGuest && sharedCount > 0 && (
             <span className="ml-0.5 rounded bg-signal/15 px-1 text-[10px] font-medium text-signal">
               {sharedCount}

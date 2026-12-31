@@ -166,6 +166,7 @@ import type { ArtifactService } from "./artifact-service";
 import { readArtifactDatasetFile } from "./artifact-dataset-file";
 import type { IssueBridgeDeps } from "./issue-bridge";
 import { FIREFOX_TOOL_NAME } from "@omp-ui/core/firefox-companion";
+import { isSoloCanvasToolName } from "@omp-ui/core/solo-canvas-tools";
 
 /**
  * omp 18.6.1 has no host-tool timer of its own: a request settles on a result,
@@ -298,6 +299,13 @@ export interface HostBridgeDeps {
       args: unknown,
       signal: AbortSignal,
     ): Promise<{ content: HostToolContent[]; details: Record<string, unknown>; isError: boolean }>;
+  };
+  soloCanvas?: {
+    run(
+      tabId: string,
+      call: HostToolCall,
+      signal: AbortSignal,
+    ): Promise<{ content: HostToolContent[]; details: Record<string, unknown>; isError?: boolean }>;
   };
   /** The theme host tools' answerers (#1168, #1175); absent means they answer as unavailable. */
   theme?: {
@@ -629,7 +637,8 @@ export class HostBridge {
           raw.name !== ARTIFACT_CAPTURE_TOOL_NAME &&
           raw.name !== SECRET_EXEC_TOOL_NAME &&
           raw.name !== SECRET_HTTP_TOOL_NAME &&
-          raw.name !== FIREFOX_TOOL_NAME)
+          raw.name !== FIREFOX_TOOL_NAME &&
+          (typeof raw.name !== "string" || !isSoloCanvasToolName(raw.name)))
       ) {
         return;
       }
@@ -798,6 +807,36 @@ export class HostBridge {
       const control = this.callControl(call.id, send);
       try {
         const res = await firefox.run(tabId, call.args, control.signal);
+        this.answer(call.id, hostToolResult(call.id, res.content, res.details, res.isError), send);
+      } catch (err) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(call.id, err instanceof Error ? err.message : String(err)),
+          send,
+        );
+      }
+      return;
+    }
+    if (isSoloCanvasToolName(call.toolName)) {
+      if (!this.consumeDirectCall(tabId, call)) {
+        this.answer(
+          call.id,
+          hostToolErrorResult(
+            call.id,
+            `${call.toolName} refused: call ${call.toolName} directly as its own tool call; calls from eval, subagents, or wrappers are not permitted.`,
+          ),
+          send,
+        );
+        return;
+      }
+      const soloCanvas = this.deps.soloCanvas;
+      if (soloCanvas === undefined) {
+        this.answer(call.id, hostToolErrorResult(call.id, "You + agent canvas is unavailable"), send);
+        return;
+      }
+      const control = this.callControl(call.id, send);
+      try {
+        const res = await soloCanvas.run(tabId, call, control.signal);
         this.answer(call.id, hostToolResult(call.id, res.content, res.details, res.isError), send);
       } catch (err) {
         this.answer(

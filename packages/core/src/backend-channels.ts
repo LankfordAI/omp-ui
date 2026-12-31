@@ -193,6 +193,18 @@ import type {
 } from "./native-share-sketches";
 import type { SketchDoc } from "./sketch";
 import type {
+  SoloSketchAccessLevel,
+  SoloSketchAccessState,
+  SoloSketchEditResult,
+  SoloSketchEvent,
+  SoloSketchId,
+  SoloSketchListResult,
+  SoloSketchOwnerEdit,
+  SoloSketchSaveState,
+  SoloSketchSnapshot,
+  SoloSketchSummary,
+} from "./solo-sketch";
+import type {
   DocAuthor,
   DocEpoch,
   DocSyncCursor,
@@ -510,6 +522,10 @@ import {
   sharedSketchLiveCodec,
   sharedSketchTitleCodec,
   sketchSizeCodec,
+  soloSketchAccessLevelCodec,
+  soloSketchDocCodec,
+  soloSketchIdCodec,
+  soloSketchOwnerEditCodec,
   shareGrantsPatchCodec,
   shareGroupCreateInputCodec,
   shareGroupUpdateInputCodec,
@@ -3218,6 +3234,78 @@ export const BACKEND_CHANNELS = {
   onSharedSketchSave: {
     channel: "shared-sketch:save",
     ...event<[tabId: string, sketchId: SharedSketchId, state: SharedSketchSaveState]>(),
+  },
+  // ── Solo sketches (You + agent, desktop owner only) ─────────────────────
+  soloSketchList: {
+    channel: "solo-sketch:list",
+    ...request<[tabId: string], SoloSketchListResult>([str()]),
+  },
+  soloSketchOpen: {
+    channel: "solo-sketch:open",
+    ...request<[tabId: string, sketchId: SoloSketchId], SoloSketchSnapshot>([str(), soloSketchIdCodec]),
+  },
+  soloSketchBase: {
+    channel: "solo-sketch:base",
+    ...request<[tabId: string, sketchId: SoloSketchId], ImageAttachment | null>([str(), soloSketchIdCodec]),
+  },
+  soloSketchCreate: {
+    channel: "solo-sketch:create",
+    ...request<
+      [tabId: string, doc: SketchDoc, base: ImageAttachment | null, title: string | null],
+      SoloSketchSummary
+    >([str(), soloSketchDocCodec, nullable(sharedSketchBaseCodec), nullable(sharedSketchTitleCodec)]),
+  },
+  soloSketchRename: {
+    channel: "solo-sketch:rename",
+    ...request<[tabId: string, sketchId: SoloSketchId, title: string], void>([
+      str(),
+      soloSketchIdCodec,
+      sharedSketchTitleCodec,
+    ]),
+  },
+  soloSketchRemove: {
+    channel: "solo-sketch:remove",
+    ...request<[tabId: string, sketchId: SoloSketchId], void>([str(), soloSketchIdCodec]),
+  },
+  soloSketchRetrySave: {
+    channel: "solo-sketch:retrySave",
+    ...request<[tabId: string, sketchId: SoloSketchId], SoloSketchSaveState>([str(), soloSketchIdCodec]),
+  },
+  soloSketchEdit: {
+    channel: "solo-sketch:edit",
+    ...request<[tabId: string, sketchId: SoloSketchId, edit: SoloSketchOwnerEdit], SoloSketchEditResult>([
+      str(),
+      soloSketchIdCodec,
+      soloSketchOwnerEditCodec,
+    ]),
+  },
+  soloSketchSetAccess: {
+    channel: "solo-sketch:setAccess",
+    ...request<[tabId: string, level: SoloSketchAccessLevel, generation: string], SoloSketchAccessState>([
+      str(),
+      soloSketchAccessLevelCodec,
+      str(),
+    ]),
+  },
+  onSoloSketchEdited: {
+    channel: "solo-sketch:edited",
+    ...event<[tabId: string, sketchId: SoloSketchId, event: SoloSketchEvent]>(),
+  },
+  onSoloSketchList: {
+    channel: "solo-sketch:listChanged",
+    ...event<[tabId: string]>(),
+  },
+  onSoloSketchSave: {
+    channel: "solo-sketch:save",
+    ...event<[tabId: string, sketchId: SoloSketchId, state: SoloSketchSaveState]>(),
+  },
+  onSoloSketchAccess: {
+    channel: "solo-sketch:access",
+    ...event<[tabId: string, state: SoloSketchAccessState]>(),
+  },
+  onSoloSketchOpen: {
+    channel: "solo-sketch:openRequested",
+    ...event<[tabId: string, sketchId: SoloSketchId, generation: string]>(),
   },
   // ── Named Membership & Groups (desktop owner only) ──────────────────────
   sharePeopleGetState: {
