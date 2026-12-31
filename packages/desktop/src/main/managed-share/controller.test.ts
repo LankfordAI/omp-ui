@@ -715,4 +715,80 @@ describe("ManagedShareController", () => {
     expect(state.error).toContain("Saved Cloudflare tunnel credentials could not be decrypted");
     expect(state.recoveryHint).toContain("Reset tunnel");
   });
+
+  it("refuses login while a tunnel is active and best-effort deletes old remote tunnel on account switch", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-switch-"));
+    const deleteRemote = vi.fn(async () => {});
+    let loginCount = 0;
+    const fakeProvider: ManagedShareProvider = {
+      kind: "cloudflared-named",
+      async start(_guestPort, callbacks) {
+        callbacks.onReady("https://share.example.com");
+        return { publicOrigin: "https://share.example.com" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => fakeProvider,
+      verifyOrigin: async () => ({
+        ok: true,
+        verification: { guestPage: "ok", redeemPath: "ok", liveSocket: "ok" },
+      }),
+      resolveCloudflaredBinaryImpl: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      runCloudflaredLoginImpl: async () => {
+        loginCount += 1;
+        return {
+          certPem: `cert-pem-${loginCount}`,
+          accountId: `acc-${loginCount}`,
+          zoneId: `zone-${loginCount}`,
+          zoneHint: null,
+        };
+      },
+      deleteCloudflaredTunnelImpl: deleteRemote,
+      livenessIntervalMs: 0,
+    });
+
+    await controller.startCloudflaredLogin({});
+    await controller.configureCloudflaredNamed({ hostname: "share.example.com" });
+    await controller.start({ provider: "cloudflared-named", disclosureAccepted: true });
+
+    // Login while active fails fast instead of stalling
+    const blocked = await controller.startCloudflaredLogin({});
+    expect(blocked.cloudflaredLogin.error).toContain("Stop active public HTTPS");
+
+    await controller.stop();
+
+    // Seed a tunnelId on acc-1 then switch to acc-2 via login
+    (
+      controller as unknown as {
+        store: { saveCloudflaredTunnel: (i: { tunnelId: string; tunnelName: string; credsJson: string }) => void };
+      }
+    ).store.saveCloudflaredTunnel({
+      tunnelId: "tid-old",
+      tunnelName: "omp-ui-old",
+      credsJson: '{"TunnelID":"tid-old"}',
+    });
+
+    const switched = await controller.startCloudflaredLogin({});
+    expect(deleteRemote).toHaveBeenCalledWith(
+      expect.objectContaining({ certPem: "cert-pem-1", tunnelId: "tid-old" }),
+    );
+    expect(switched.cloudflaredNamedConfig.accountId).toBe("acc-2");
+    expect(switched.cloudflaredNamedConfig.tunnelId).toBeNull();
+  });
 });

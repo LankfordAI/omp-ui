@@ -226,14 +226,35 @@ export class ManagedShareController {
     input: ManagedShareCloudflaredLoginInput = {},
   ): Promise<ManagedShareState> {
     this.cancelCloudflaredLoginInternal();
+    if (this.state.status !== "stopped") {
+      this.state.cloudflaredLogin = {
+        status: "idle",
+        loginUrl: null,
+        startedAtMs: null,
+        error: "Stop active public HTTPS before signing in with Cloudflare.",
+      };
+      this.emit();
+      return this.getState();
+    }
+
     const gen = this.loginGeneration;
     const abort = new AbortController();
     this.loginAbort = abort;
 
     try {
-      // Wait for any already-queued start/stop/disconnect operation before mutating login state.
+      // Wait for any short queued configure/stop/disconnect operation before mutating login state.
       await this.chain;
       if (gen !== this.loginGeneration || abort.signal.aborted) {
+        return this.getState();
+      }
+      if (this.state.status !== "stopped") {
+        this.state.cloudflaredLogin = {
+          status: "idle",
+          loginUrl: null,
+          startedAtMs: null,
+          error: "Stop active public HTTPS before signing in with Cloudflare.",
+        };
+        this.emit();
         return this.getState();
       }
 
@@ -296,6 +317,27 @@ export class ManagedShareController {
       return await this.enqueue(async () => {
         if (gen !== this.loginGeneration || abort.signal.aborted) {
           return this.getState();
+        }
+        const prevCfg = this.store.getCloudflaredNamedConfigView();
+        const accountChanged =
+          (prevCfg.accountId !== null && prevCfg.accountId !== result.accountId) ||
+          (prevCfg.zoneId !== null && prevCfg.zoneId !== result.zoneId);
+        if (accountChanged && prevCfg.tunnelId) {
+          const prevCert = this.store.readCloudflaredOriginCert();
+          if (prevCert.certPem && prevCert.readable) {
+            const deleteFn = this.deps.deleteCloudflaredTunnelImpl ?? deleteCloudflaredTunnel;
+            try {
+              await deleteFn({
+                binaryPath: resolved.path,
+                certPem: prevCert.certPem,
+                tunnelId: prevCfg.tunnelId,
+              });
+            } catch (err) {
+              this.log(
+                `best-effort remote tunnel delete on account switch failed: ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
         }
         this.store.saveCloudflaredOriginCert(
           result.certPem,
