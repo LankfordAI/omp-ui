@@ -649,4 +649,70 @@ describe("ManagedShareController", () => {
     expect(persisted.cloudflaredNamedConfig.sessionOnlySecrets).toBe(false);
     expect(persisted.cloudflaredNamedConfig.signedIn).toBe(true);
   });
+
+  it("refuses to create an orphaned tunnel when saved tunnel credentials cannot be decrypted", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-unreadable-creds-"));
+    const goodCipher = makeCipher(true);
+    const certBlob = goodCipher.encrypt("cert-pem").toString("base64");
+    const badCredsBlob = Buffer.from("corrupted-blob", "utf8").toString("base64");
+    fs.writeFileSync(
+      path.join(tmpDir, "managed-share.json"),
+      JSON.stringify({
+        version: 1,
+        selectedProvider: "cloudflared-named",
+        relay: { url: "", routingMode: "single-host", subdomain: "", encryptedToken: null },
+        cloudflaredNamed: {
+          hostname: "share.example.com",
+          overwriteDns: false,
+          accountId: "acc-1",
+          zoneId: "zone-1",
+          zoneHint: null,
+          tunnelId: "tid-old",
+          tunnelName: "omp-ui-old",
+          routedHostname: "share.example.com",
+          encryptedOriginCert: certBlob,
+          encryptedTunnelCreds: badCredsBlob,
+        },
+      }),
+      "utf8",
+    );
+
+    const selectiveCipher: KeyCipher = {
+      ...goodCipher,
+      available: true,
+      encrypt: (plain) => goodCipher.encrypt(plain),
+      decrypt: (buf) => {
+        if (buf.toString("utf8") === "corrupted-blob") {
+          throw new Error("decryption failed");
+        }
+        return goodCipher.decrypt(buf);
+      },
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: selectiveCipher,
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      livenessIntervalMs: 0,
+    });
+
+    const state = await controller.start({
+      provider: "cloudflared-named",
+      disclosureAccepted: true,
+    });
+    expect(state.status).toBe("stopped");
+    expect(state.error).toContain("Saved Cloudflare tunnel credentials could not be decrypted");
+    expect(state.recoveryHint).toContain("Reset tunnel");
+  });
 });

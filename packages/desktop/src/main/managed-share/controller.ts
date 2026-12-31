@@ -702,7 +702,7 @@ export class ManagedShareController {
           );
         }
       }
-      if (cfg.hasTunnelCredentials && !credsReadable && !certPem) {
+      if (cfg.hasTunnelCredentials && !credsReadable) {
         throw new CloudflaredNamedError(
           "auth_invalid",
           "Saved Cloudflare tunnel credentials could not be decrypted.",
