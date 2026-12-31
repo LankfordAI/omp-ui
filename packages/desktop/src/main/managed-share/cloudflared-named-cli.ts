@@ -340,7 +340,11 @@ export async function withTempOriginCert<T>(
     fs.writeFileSync(certPath, certPem, { encoding: "utf8", mode: 0o600 });
     return await fn(certPath, tempDir);
   } finally {
-    fs.rmSync(tempDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    } catch {
+      // Best-effort cleanup so a locked-file error never masks operation results or CloudflaredNamedError.
+    }
   }
 }
 
