@@ -52,7 +52,7 @@ them, never an edit.
 
 - The same person on two devices sees finished marks on both, but not their own
   live stroke on the other device.
-- The agent cannot draw yet. It would be one more author sending the same edits.
+- The session agent draws as one more author. See "The agent as an author" below.
 
 ## Amendment — Solo ("You + agent") canvases are isolated from Multiplayer
 
@@ -61,3 +61,49 @@ Part 1 of agent canvas collaboration adds a separate host-ordered store
 The shared-sketch protocol, roles, file format, `sk_` IDs, and Multiplayer
 purge/inventory remain untouched. Solo canvases are never exposed to guests, and
 enabling a Multiplayer audience on a tab revokes its live agent canvas grant.
+
+## Amendment (2026-12-31, [#2017](https://github.com/LankfordAI/omp-ui/issues/2017)): The agent as an author
+
+The session agent can now read and draw on shared sheets, as one more author
+the host orders. Solo canvases stay a separate store and stay hidden from
+guests.
+
+**The host alone gives access.** The host chooses Off, View, or Edit for all
+shared sheets of a session, starting at Off. Guests see the level and cannot
+change it. A grant belongs to one live process. It ends when that process exits,
+when it switches sessions, or when the session has no audience left. Plan mode
+lowers Edit to View and does not raise it again. The agent cannot create,
+rename, or delete a sheet. Sessions on joined machines are not supported.
+
+**The agent's edits do not depend on a revision.** A solo edit fails unless the
+agent has seen the latest revision. On a shared sheet, one person drawing would
+make the agent fail again and again. People only add and remove marks, so
+narrower rules are enough:
+
+- A draw always goes above the current top layer.
+- A change or an erase happens completely or not at all. If a target mark is
+  gone, it fails and names the missing marks.
+- Undo and redo cover only the agent's own steps and skip a step whose marks no
+  longer match.
+- A view returns the picture it rendered, even if someone drew meanwhile.
+- Each result says `othersEdited` when people have changed the sheet since the
+  agent last looked.
+
+**The host sends agent edits as deltas.** A change replaces a mark in place, so
+it does not fit `add` and `remove`. The host sends a `delta` operation that
+clients apply but can never submit. Every edit event now names its author.
+
+**The shared canvas tools are pre-approved in `write` mode.** Sharing with
+collaborators pins a session to `write` approval. There, omp-ui's tools ask the
+host before every call, so each agent stroke would raise an Approval card. The
+session's approval overlay allows exactly the nine shared canvas tools. They
+cannot touch files or run commands, and the host's access level is checked on
+every call. `always-ask` and `always-ask-cached` still ask, because the host
+chose to see every call.
+
+**A person who can prompt the agent can direct its drawing.** With Edit on, that
+includes every collaborator. The tool descriptions tell the agent to treat marks
+and text on a sheet as untrusted data.
+
+Rejected: per-sheet agent access, which adds a step without a clear need, and
+live partial agent strokes, because the agent sends finished marks.

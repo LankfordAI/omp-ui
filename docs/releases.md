@@ -4,6 +4,8 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
+- The session agent can now draw on **Shared with session** canvases together with everyone in the session. The host turns it on with **Agent access** (**Off**, **View**, or **Edit**, starting at **Off**), and **You + agent** canvases stay hidden from guests. If guests already have the session page open when you update, ask them to reload it, because the old page does not understand the agent's edits (#2017).
+- Guests' browsers no longer receive the raw provider copy of the agent's messages, which could include details hidden from the page (#2019).
 - `omp-ui-council` is now reserved for actual Council launches (`/council`, `omp-ui_council`, and plan review); direct use of the Council agent is refused with guidance to use `scout`, `reviewer`, or the default `task` agent. Existing sessions pick up the guard on relaunch.
 - Paste images directly into Canvas with `Ctrl+V` / `⌘V`: reuses an untouched private blank or opens new private canvases in the switcher without changing the draft until you click **Add to prompt** (#2009).
 - The session card no longer covers the Canvas controls when the Canvas is beside the transcript (#1981).

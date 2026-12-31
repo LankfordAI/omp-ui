@@ -3,6 +3,7 @@
 // store module evaluates, and the dynamic import below preserves that
 // ordering. Every store test file imports the single `h` namespace and
 // nothing else from here — no test file may import ../store directly.
+import type { CanvasAccessState } from "@omp-ui/core/canvas-tools";
 import type { SharedSketchSummary } from "@omp-ui/core/native-share-sketches";
 import type { WebhookSecretReveal, WebhooksState } from "@omp-ui/core/webhook";
 import type { SharedDocGrant, SharedDocRevision } from "@omp-ui/core/native-share-docs";
@@ -229,6 +230,15 @@ const mockBackend = {
   onSharedSketchEdited: vi.fn(),
   onSharedSketchList: vi.fn(),
   onSharedSketchPointer: vi.fn(),
+  onSharedSketchAgentAccess: vi.fn(),
+  onSharedSketchOpen: vi.fn(),
+  sharedSketchAgentAccess: vi.fn(async (): Promise<CanvasAccessState> => ({
+    level: "off",
+    effectiveLevel: "off",
+    blockedReason: null,
+    generation: "none:0",
+  })),
+  sharedSketchSetAgentAccess: vi.fn(),
   sharedSketchList: vi.fn(async (): Promise<SharedSketchSummary[]> => []),
   sharedSketchOpen: vi.fn(),
   sharedSketchBase: vi.fn(async () => null),

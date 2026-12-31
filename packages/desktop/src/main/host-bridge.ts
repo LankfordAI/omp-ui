@@ -166,7 +166,7 @@ import type { ArtifactService } from "./artifact-service";
 import { readArtifactDatasetFile } from "./artifact-dataset-file";
 import type { IssueBridgeDeps } from "./issue-bridge";
 import { FIREFOX_TOOL_NAME } from "@omp-ui/core/firefox-companion";
-import { isSoloCanvasToolName } from "@omp-ui/core/solo-canvas-tools";
+import { canvasToolOf } from "@omp-ui/core/canvas-tools";
 
 /**
  * omp 18.6.1 has no host-tool timer of its own: a request settles on a result,
@@ -300,7 +300,7 @@ export interface HostBridgeDeps {
       signal: AbortSignal,
     ): Promise<{ content: HostToolContent[]; details: Record<string, unknown>; isError: boolean }>;
   };
-  soloCanvas?: {
+  canvas?: {
     run(
       tabId: string,
       call: HostToolCall,
@@ -638,7 +638,7 @@ export class HostBridge {
           raw.name !== SECRET_EXEC_TOOL_NAME &&
           raw.name !== SECRET_HTTP_TOOL_NAME &&
           raw.name !== FIREFOX_TOOL_NAME &&
-          (typeof raw.name !== "string" || !isSoloCanvasToolName(raw.name)))
+          (typeof raw.name !== "string" || canvasToolOf(raw.name) === null))
       ) {
         return;
       }
@@ -817,7 +817,7 @@ export class HostBridge {
       }
       return;
     }
-    if (isSoloCanvasToolName(call.toolName)) {
+    if (canvasToolOf(call.toolName) !== null) {
       if (!this.consumeDirectCall(tabId, call)) {
         this.answer(
           call.id,
@@ -829,14 +829,14 @@ export class HostBridge {
         );
         return;
       }
-      const soloCanvas = this.deps.soloCanvas;
-      if (soloCanvas === undefined) {
-        this.answer(call.id, hostToolErrorResult(call.id, "You + agent canvas is unavailable"), send);
+      const canvas = this.deps.canvas;
+      if (canvas === undefined) {
+        this.answer(call.id, hostToolErrorResult(call.id, "Agent canvas access is unavailable"), send);
         return;
       }
       const control = this.callControl(call.id, send);
       try {
-        const res = await soloCanvas.run(tabId, call, control.signal);
+        const res = await canvas.run(tabId, call, control.signal);
         this.answer(call.id, hostToolResult(call.id, res.content, res.details, res.isError), send);
       } catch (err) {
         this.answer(

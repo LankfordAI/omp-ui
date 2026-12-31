@@ -6,7 +6,7 @@ import {
   type SwarmHostToolRole,
 } from "@omp-ui/core/host-bridge";
 import { normalizeControlFrame, type RpcFrame } from "@omp-ui/core";
-import type { SoloSketchAccessLevel } from "@omp-ui/core/solo-sketch";
+import type { CanvasAccessLevel, CanvasScope } from "@omp-ui/core/canvas-tools";
 import type { RpcLiveEntry } from "./live-entry";
 
 interface PendingCommand {
@@ -16,7 +16,8 @@ interface PendingCommand {
   enabled: boolean;
   artifactCapture: boolean;
   firefox: boolean;
-  soloCanvas: SoloSketchAccessLevel;
+  soloCanvas: CanvasAccessLevel;
+  sharedCanvas: CanvasAccessLevel;
   swarmRole: SwarmHostToolRole;
   planReviewRole: PlanReviewHostToolRole;
   timer: NodeJS.Timeout;
@@ -33,7 +34,8 @@ interface Registration {
   desiredEnabled: boolean;
   desiredArtifactCapture: boolean;
   desiredFirefox: boolean;
-  desiredSoloCanvas: SoloSketchAccessLevel;
+  desiredSoloCanvas: CanvasAccessLevel;
+  desiredSharedCanvas: CanvasAccessLevel;
   desiredSwarmRole: SwarmHostToolRole;
   desiredPlanReviewRole: PlanReviewHostToolRole;
   desiredRev: number;
@@ -92,7 +94,8 @@ export class HostToolController {
     const planReviewRole: PlanReviewHostToolRole = prePlanReview?.role ?? options.planReviewRole ?? "none";
     const artifactCapture = preCapture?.enabled ?? (options.artifactCapture === true);
     const firefox = options.firefox === true;
-    const soloCanvas: SoloSketchAccessLevel = options.soloCanvas ?? "off";
+    const soloCanvas: CanvasAccessLevel = options.soloCanvas ?? "off";
+    const sharedCanvas: CanvasAccessLevel = options.sharedCanvas ?? "off";
     const initOpts: HostToolOptions = {
       ...options,
       swarmRole,
@@ -100,9 +103,11 @@ export class HostToolController {
       artifactCapture,
       ...(firefox ? { firefox: true } : {}),
       ...(soloCanvas !== "off" ? { soloCanvas } : {}),
+      ...(sharedCanvas !== "off" ? { sharedCanvas } : {}),
     };
     if (!firefox) delete initOpts.firefox;
     if (soloCanvas === "off") delete initOpts.soloCanvas;
+    if (sharedCanvas === "off") delete initOpts.sharedCanvas;
     entry.hostToolOptions = initOpts;
     const registration: Registration = {
       entry,
@@ -111,6 +116,7 @@ export class HostToolController {
       desiredArtifactCapture: artifactCapture,
       desiredFirefox: firefox,
       desiredSoloCanvas: soloCanvas,
+      desiredSharedCanvas: sharedCanvas,
       desiredSwarmRole: swarmRole,
       desiredPlanReviewRole: planReviewRole,
       desiredRev: 1,
@@ -302,11 +308,11 @@ export class HostToolController {
   }
 
   /**
-   * Set the `omp-ui_canvas_*` tool level ("off" | "view" | "edit") for one live session.
+   * Set one scope's canvas tool level ("off" | "view" | "edit") for one live session.
    * Refuses while booting (no registration yet). Resolves `true` only once OMP acknowledges
    * `set_host_tools` with `success: true`.
    */
-  setSoloCanvas(entry: RpcLiveEntry, level: SoloSketchAccessLevel): Promise<boolean> {
+  setCanvas(entry: RpcLiveEntry, scope: CanvasScope, level: CanvasAccessLevel): Promise<boolean> {
     if (this.deps.current(entry.record.tabId) !== entry) {
       return Promise.resolve(false);
     }
@@ -314,15 +320,16 @@ export class HostToolController {
     if (registration === undefined || !entry.hostToolsReady) {
       return Promise.resolve(false);
     }
+    const desired = scope === "solo" ? "desiredSoloCanvas" : "desiredSharedCanvas";
     if (
-      registration.desiredSoloCanvas === level &&
+      registration[desired] === level &&
       registration.ackedRev === registration.desiredRev &&
       registration.ackedOk &&
       registration.pending === null
     ) {
       return Promise.resolve(true);
     }
-    registration.desiredSoloCanvas = level;
+    registration[desired] = level;
     registration.desiredRev++;
     const targetRev = registration.desiredRev;
     const { promise, resolve } = Promise.withResolvers<boolean>();
@@ -385,6 +392,8 @@ export class HostToolController {
     else delete options.firefox;
     if (registration.desiredSoloCanvas !== "off") options.soloCanvas = registration.desiredSoloCanvas;
     else delete options.soloCanvas;
+    if (registration.desiredSharedCanvas !== "off") options.sharedCanvas = registration.desiredSharedCanvas;
+    else delete options.sharedCanvas;
     entry.hostToolOptions = options;
     entry.artifactAuthoringError = options.artifacts
       ? "Artifact tool registration is pending"
@@ -398,6 +407,7 @@ export class HostToolController {
       artifactCapture: registration.desiredArtifactCapture,
       firefox: registration.desiredFirefox,
       soloCanvas: registration.desiredSoloCanvas,
+      sharedCanvas: registration.desiredSharedCanvas,
       swarmRole: registration.desiredSwarmRole,
       planReviewRole: registration.desiredPlanReviewRole,
       timer: setTimeout(() => {

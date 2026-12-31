@@ -18,8 +18,10 @@ import {
 import type { DocAuthor } from "@omp-ui/core/native-share-docs";
 import {
   applySharedSketchOp,
+  isSharedSketchFull,
   isSharedSketchId,
   SHARED_SKETCH_MAX_PER_SESSION,
+  SKETCH_AGENT,
   type SharedSketchAck,
   type SharedSketchEdit,
   type SharedSketchEvent,
@@ -30,9 +32,26 @@ import {
   type SharedSketchSummary,
 } from "@omp-ui/core/native-share-sketches";
 import type { SketchDoc } from "@omp-ui/core/sketch";
+import {
+  applySketchDelta,
+  createSketchHistory,
+  type SketchHistoryStack,
+} from "@omp-ui/core/sketch-delta";
 import type { ImageAttachment } from "@omp-ui/core/types";
 import type { RemoteAuthContext } from "@omp-ui/server";
-import { OrderedSketchStore, type OrderedSketchFile } from "./ordered-sketch-store";
+import {
+  CanvasEditError,
+  hashInput,
+  planAgentStep,
+  toCanvasEditError,
+  type AgentCanvasStore,
+  type AgentEdit,
+  type AgentEditTarget,
+  type AgentMutationResult,
+  type AgentSheetSnapshot,
+  type AgentSheetSummary,
+} from "./agent-canvas-edits";
+import { OrderedSketchStore, type OrderedSketchFile, type OrderedSketchSheet } from "./ordered-sketch-store";
 
 /** Pointer updates forwarded per person per second. The app sends at most 15. */
 const MAX_POINTER_UPDATES = 40;
@@ -54,6 +73,18 @@ export interface SharedSketchesDeps {
   onSave?(tabId: string, sketchId: SharedSketchId, state: SharedSketchSaveState): void;
 }
 
+interface SharedSheetExtra {
+  agentHistory: SketchHistoryStack;
+  /** The newest revision the agent has seen. Anything newer came from people. */
+  agentSeenRevision: number;
+}
+
+type SharedReceipt =
+  | { readonly revision: number }
+  | { readonly inputHash: string; readonly result: AgentMutationResult };
+
+type SharedSheet = OrderedSketchSheet<SharedSketchId, SharedReceipt, SharedSheetExtra>;
+
 const sheetFileCodec = objectOf<OrderedSketchFile<SharedSketchId>>({
   version: lit(1),
   sketchId: sharedSketchIdCodec,
@@ -66,19 +97,19 @@ const sheetFileCodec = objectOf<OrderedSketchFile<SharedSketchId>>({
   doc: sketchDocCodec,
 });
 
-export class SharedSketches {
-  readonly #store: OrderedSketchStore<SharedSketchId, number>;
+export class SharedSketches implements AgentCanvasStore {
+  readonly #store: OrderedSketchStore<SharedSketchId, SharedReceipt, SharedSheetExtra>;
   #pointers = { second: 0, counts: new Map<string, number>() };
 
   constructor(private readonly deps: SharedSketchesDeps) {
-    this.#store = new OrderedSketchStore<SharedSketchId, number>({
+    this.#store = new OrderedSketchStore<SharedSketchId, SharedReceipt, SharedSheetExtra>({
       dir: deps.dir,
       logPrefix: "shared-sketches",
       maxPerTab: SHARED_SKETCH_MAX_PER_SESSION,
       createId: () => `sk_${randomBytes(16).toString("hex")}`,
       isId: isSharedSketchId,
       decodeFile: (raw, filename) => sheetFileCodec.decode(raw, filename),
-      initExtra: () => undefined,
+      initExtra: () => ({ agentHistory: createSketchHistory(), agentSeenRevision: 0 }),
       onListChanged: (tabId) => deps.onListChanged(tabId),
       onSave: (tabId, sketchId, state) => deps.onSave?.(tabId, sketchId, state),
     });
@@ -149,8 +180,8 @@ export class SharedSketches {
     const author = this.deps.authorize(auth, tabId, "edit");
     return this.#store.commit(tabId, sketchId, author.key, opId, ({ sheet, seen }) => {
       const { epoch } = sheet;
-      if (seen !== undefined) {
-        return { result: { epoch, revision: seen } };
+      if (seen !== undefined && "revision" in seen) {
+        return { result: { epoch, revision: seen.revision } };
       }
       const doc = applySharedSketchOp(sheet.file.doc, op);
       const changed = doc !== sheet.file.doc;
@@ -158,10 +189,10 @@ export class SharedSketches {
       return {
         doc,
         changed,
-        receipt: revision,
+        receipt: { revision },
         result: { epoch, revision },
         afterCommit: changed
-          ? () => this.deps.onEdited(tabId, sketchId, { epoch, revision, opId, op })
+          ? () => this.deps.onEdited(tabId, sketchId, { epoch, revision, opId, op, author })
           : undefined,
       };
     });
@@ -180,6 +211,103 @@ export class SharedSketches {
     const count = (this.#pointers.counts.get(author.key) ?? 0) + 1;
     this.#pointers.counts.set(author.key, count);
     if (count <= MAX_POINTER_UPDATES) this.deps.onPointer(tabId, sketchId, author, live);
+  }
+
+  // ── Agent API (called by canvas-tools.ts after its grant check) ─────────
+
+  listForAgent(tabId: string): AgentSheetSummary[] {
+    return this.#store.ofTab(tabId).map(agentSummary);
+  }
+
+  openForAgent(tabId: string, sketchId: SharedSketchId): AgentSheetSnapshot {
+    const sheet = this.#agentSheet(tabId, sketchId);
+    return { ...agentSummary(sheet), ...sheet.file.doc };
+  }
+
+  baseForAgent(tabId: string, sketchId: SharedSketchId): ImageAttachment | null {
+    this.#agentSheet(tabId, sketchId);
+    return this.#store.readBase(tabId, sketchId);
+  }
+
+  markViewed(tabId: string, sketchId: SharedSketchId, revision: number): void {
+    const { extra } = this.#agentSheet(tabId, sketchId);
+    extra.agentSeenRevision = Math.max(extra.agentSeenRevision, revision);
+  }
+
+  agentEdit(target: AgentEditTarget, edit: AgentEdit): AgentMutationResult {
+    return this.#agentCommit(target, edit);
+  }
+
+  agentHistory(target: AgentEditTarget, direction: "undo" | "redo"): AgentMutationResult {
+    return this.#agentCommit(target, direction);
+  }
+
+  /** Forgets the agent's undo history and what it has seen. Called when it loses access. */
+  clearAgentHistory(tabId: string): void {
+    for (const { extra } of this.#store.ofTab(tabId)) {
+      extra.agentHistory = createSketchHistory();
+      extra.agentSeenRevision = 0;
+    }
+  }
+
+  #agentSheet(tabId: string, sketchId: SharedSketchId): SharedSheet {
+    try {
+      return this.#store.getSheet(tabId, sketchId);
+    } catch (error) {
+      throw toCanvasEditError(error);
+    }
+  }
+
+  #agentCommit(
+    { tabId, sketchId, runtimeKey, opId }: AgentEditTarget,
+    input: AgentEdit | "undo" | "redo",
+  ): AgentMutationResult {
+    const inputHash = hashInput(input);
+    try {
+      return this.#store.commit(tabId, sketchId, `agent:${runtimeKey}`, opId, ({ sheet, seen }) => {
+        if (seen !== undefined && "inputHash" in seen) {
+          if (seen.inputHash !== inputHash) {
+            throw new CanvasEditError("conflict", "Operation ID reused with different input.");
+          }
+          return { result: seen.result };
+        }
+        const { epoch, extra, file } = sheet;
+        const othersEdited = file.revision > extra.agentSeenRevision;
+        const { delta, ids, history, skippedConflicts } = planAgentStep(file.doc, extra.agentHistory, input);
+        const doc = delta === null ? file.doc : applySketchDelta(file.doc, delta);
+        if (delta !== null && isSharedSketchFull(doc)) {
+          throw new CanvasEditError("full", "This canvas is full. Erase some marks, or ask the host to start a new one.");
+        }
+        const revision = delta === null ? file.revision : file.revision + 1;
+        const result: AgentMutationResult = {
+          epoch,
+          revision,
+          ids,
+          ...(skippedConflicts === undefined ? {} : { skippedConflicts }),
+          ...(othersEdited ? { othersEdited } : {}),
+        };
+        // Kept even when nothing changes, so skipped steps are not tried again.
+        extra.agentHistory = history;
+        if (delta === null) return { receipt: { inputHash, result }, result };
+        if (!othersEdited) extra.agentSeenRevision = revision;
+        return {
+          doc,
+          changed: true,
+          receipt: { inputHash, result },
+          result,
+          afterCommit: () =>
+            this.deps.onEdited(tabId, sketchId, {
+              epoch,
+              revision,
+              opId,
+              op: { type: "delta", ...delta },
+              author: SKETCH_AGENT,
+            }),
+        };
+      });
+    } catch (error) {
+      throw toCanvasEditError(error);
+    }
   }
 
   /** Deletes the sheets of deleted sessions. Runs after every state broadcast, so it never reads the disk. */
@@ -201,4 +329,8 @@ export class SharedSketches {
   flush(): void {
     this.#store.flush();
   }
+}
+
+function agentSummary({ epoch, file: { sketchId, number, title, revision } }: SharedSheet): AgentSheetSummary {
+  return { sketchId, number, ...(title === undefined ? {} : { title }), epoch, revision };
 }

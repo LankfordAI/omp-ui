@@ -10,11 +10,7 @@ import { splitDocumentContext, type DocumentRef } from "./document-context";
 import { turnDiffFields, type DiffRow } from "@omp-ui/core/diff-rows";
 import { parseVaultDetails, type VaultToolDetails } from "@omp-ui/core/vault-shared";
 import type { SessionReference } from "@omp-ui/core/types";
-import {
-  isSoloCanvasToolName,
-  parseSoloCanvasToolDetails,
-  type SoloCanvasToolDetails,
-} from "@omp-ui/core/solo-canvas-tools";
+import { parseCanvasToolDetails, type CanvasToolDetails } from "@omp-ui/core/canvas-tools";
 import { splitChatDigestContext, splitGuestPromptPrefix } from "@omp-ui/core/native-share";
 import { parseProviderRetries, type ProviderRetryEntry } from "@omp-ui/core/request-telemetry";
 import {
@@ -340,7 +336,7 @@ export interface ToolItem {
   /** omp-ui vault host tool result details (issue #767): the card and the rail's Vault notes read it. */
   vault?: VaultToolDetails;
   artifactDraft?: { version: 1; draftId: string; sourceHash: string };
-  soloCanvas?: SoloCanvasToolDetails;
+  canvas?: CanvasToolDetails;
   artifactCapture?: {version: 1; status: "captured"; captureId: string; artifactId: string; refreshRequestId: string} | {version: 1; status: "failed"; artifactId: string; refreshRequestId: string; message: string};
   /** Model is still generating this call's args — no tool_execution_start yet (issue #97). */
   argsStreaming?: boolean;
@@ -2630,9 +2626,8 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         ...(() => {
           if (event.isError === true) return {};
           const endName = item?.name ?? str(event.toolName);
-          if (!endName || !isSoloCanvasToolName(endName)) return {};
-          const sc = parseSoloCanvasToolDetails(details);
-          return sc ? { soloCanvas: sc } : {};
+          const canvas = endName ? parseCanvasToolDetails(endName, details) : null;
+          return canvas ? { canvas } : {};
         })(),
         ...detailFacts(details),
         ...(() => {
@@ -2984,9 +2979,8 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
         vault: parseVaultDetails(details) ?? undefined,
         ...(raw.isError === true ? {} : parseArtifactToolDetails(details)),
         ...(() => {
-          if (raw.isError === true || !isSoloCanvasToolName(item.name)) return {};
-          const sc = parseSoloCanvasToolDetails(details);
-          return sc ? { soloCanvas: sc } : {};
+          const canvas = raw.isError === true ? null : parseCanvasToolDetails(item.name, details);
+          return canvas ? { canvas } : {};
         })(),
         ...detailFacts(details),
         ...(() => {

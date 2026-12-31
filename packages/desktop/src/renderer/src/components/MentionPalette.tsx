@@ -10,7 +10,6 @@ import {
 import { Chip, Label } from "./ui";
 import { PaletteList, usePaletteNav } from "./palette";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
-import type { SoloSketchId, SoloSketchSummary } from "@omp-ui/core/solo-sketch";
 import type { AgentRef } from "@omp-ui/core/agents/types";
 import type { MentionablePerson } from "@omp-ui/core/native-share";
 import type { AgentAddress } from "./agents/AgentRecipientScope";
@@ -41,10 +40,17 @@ export interface MentionSession {
   title: string;
 }
 
+/** A canvas the agent can open: You + agent or shared, whichever it has access to. */
+export interface MentionCanvas {
+  id: string;
+  name: string;
+  number: number;
+}
+
 const NO_SESSIONS: readonly MentionSession[] = [];
 const NO_AGENTS: readonly AgentAddress[] = [];
 const NO_ARTIFACTS: readonly ArtifactRecord[] = [];
-const NO_CANVASES: readonly SoloSketchSummary[] = [];
+const NO_CANVASES: readonly MentionCanvas[] = [];
 const NO_INTEGRATIONS: readonly IntegrationMention[] = [];
 const NO_PEOPLE: readonly MentionablePerson[] = [];
 /** Session rows shown at most above the files. */
@@ -223,11 +229,11 @@ export function MentionPalette({
   onPickAgent?(ref: AgentRef): void;
   onPickPerson?(person: MentionablePerson): void;
   artifacts?: readonly ArtifactRecord[];
-  canvases?: readonly SoloSketchSummary[];
+  canvases?: readonly MentionCanvas[];
   /** Integration mentions (eval preludes + live MCP resources, issue #1720). */
   integrations?: readonly IntegrationMention[];
   onPickArtifact?(artifactId: string): void;
-  onPickCanvas?(sketchId: SoloSketchId): void;
+  onPickCanvas?(canvasId: string): void;
   onPick(relPath: string): void;
   /** A session row was picked: the composer swaps the @-word for a reference chip. */
   onPickSession?(tabId: string): void;
@@ -360,18 +366,14 @@ export function MentionPalette({
     if (query !== "") artifactRows.sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
     const canvasRows: Row[] = [];
     const nameCounts = new Map<string, number>();
-    for (const c of canvases) {
-      const label = c.title?.trim() || `Agent canvas ${c.number}`;
-      nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
-    }
-    for (const c of canvases) {
-      const baseLabel = c.title?.trim() || `Agent canvas ${c.number}`;
-      const display = (nameCounts.get(baseLabel) ?? 0) > 1 ? `${baseLabel} #${c.number}` : baseLabel;
+    for (const { name } of canvases) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+    for (const { id, name, number } of canvases) {
+      const display = (nameCounts.get(name) ?? 0) > 1 ? `${name} #${number}` : name;
       const hit = query === "" ? { hits: [] as number[], score: 0 } : fuzzyMatch(display, query);
       if (hit !== null) {
         canvasRows.push({
           kind: "canvas",
-          tabId: c.sketchId,
+          tabId: id,
           path: display,
           isDir: false,
           hits: hit.hits,

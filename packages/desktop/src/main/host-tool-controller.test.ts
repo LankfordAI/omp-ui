@@ -356,4 +356,19 @@ describe("HostToolController", () => {
     controller.forget(entry);
     expect(await forgotten).toBe(false);
   });
+
+  it("keeps the two canvas scopes apart", async () => {
+    const f = fixture();
+    f.controller.ready(f.entry);
+    f.ack(f.initial);
+    const setting = f.controller.setCanvas(f.entry, "shared", "view");
+    await Promise.resolve();
+    const command = f.sent.at(-1) as RpcFrame & { tools: { name: string }[] };
+    const canvasTools = command.tools.map((tool) => tool.name).filter((name) => name.includes("canvas_"));
+    expect(canvasTools).toHaveLength(4);
+    expect(canvasTools.every((name) => name.startsWith("omp-ui_shared_canvas_"))).toBe(true);
+    f.ack(command);
+    expect(await setting).toBe(true);
+    expect(f.entry.hostToolOptions).not.toHaveProperty("soloCanvas");
+  });
 });

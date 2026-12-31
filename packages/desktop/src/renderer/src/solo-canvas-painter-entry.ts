@@ -5,7 +5,7 @@
  * to 320px long side.
  */
 import type { SketchDoc } from "@omp-ui/core/sketch";
-import type { SoloSketchRegion } from "@omp-ui/core/solo-sketch";
+import type { SketchRegion } from "@omp-ui/core/sketch-delta";
 import type { ImageAttachment } from "@omp-ui/core/types";
 import { loadSketchBase } from "./lib/sketch-image";
 import { paintSketch } from "./lib/sketch-paint";
@@ -20,12 +20,12 @@ const MIN_TICK_PX = 96;
 interface PainterInput {
   readonly doc: SketchDoc;
   readonly base: ImageAttachment | null;
-  readonly region: SoloSketchRegion;
+  readonly region: SketchRegion;
 }
 
 interface PainterOutput {
   readonly image: ImageAttachment;
-  readonly contentRect: SoloSketchRegion;
+  readonly contentRect: SketchRegion;
   readonly scale: number;
   readonly origin: { readonly x: number; readonly y: number };
 }
@@ -41,7 +41,7 @@ function niceStep(minDocStep: number): number {
 
 function drawGuides(
   ctx: CanvasRenderingContext2D,
-  region: SoloSketchRegion,
+  region: SketchRegion,
   scale: number,
   contentW: number,
   contentH: number,

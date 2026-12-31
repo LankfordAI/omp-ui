@@ -93,7 +93,8 @@ export interface SketchSession {
   readonly redo: readonly SketchEdit[];
 }
 
-function compareItems(a: SketchItem, b: SketchItem): number {
+/** Stacking order: by layer, then id. */
+export function compareSketchItems(a: Pick<SketchItem, "z" | "id">, b: Pick<SketchItem, "z" | "id">): number {
   if (a.z !== b.z) return a.z - b.z;
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
@@ -112,7 +113,7 @@ export function applySketchOp(doc: SketchDoc, op: SketchOp): SketchDoc {
     seen.add(item.id);
     items.push(item);
   }
-  return items.length === doc.items.length ? doc : { ...doc, items: items.sort(compareItems) };
+  return items.length === doc.items.length ? doc : { ...doc, items: items.sort(compareSketchItems) };
 }
 
 export function startSketch(doc: SketchDoc): SketchSession {

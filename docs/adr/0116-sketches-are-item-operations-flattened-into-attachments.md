@@ -89,3 +89,12 @@ codecs remain unchanged. Solo mutations apply atomic deltas (`remove` + `put`)
 that permit in-place replacement of an existing mark while retaining its `id`,
 `kind`, and `z` layer. Private and shared canvases continue to use add/remove
 item operations unchanged.
+
+## Amendment (2026-12-31, [#2017](https://github.com/LankfordAI/omp-ui/issues/2017)): Shared sheets accept the extended shapes
+
+This supersedes the limits in the previous amendment for shared sheets. The
+shared codecs, including the saved sheet file, now accept the optional `shape`,
+`fill`, `rotation`, `heads`, and `size` fields. People have no controls for them,
+but a client must be able to send an agent's mark back when someone erases it
+and presses undo. The host also sends agent edits to shared sheets as deltas.
+People still send only `add` and `remove`. ADR-0117 has the reasons.

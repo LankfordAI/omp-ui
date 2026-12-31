@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NativeShareGuestAuth } from "@omp-ui/core/native-share";
-import { SHARED_SKETCH_MAX_PER_SESSION } from "@omp-ui/core/native-share-sketches";
+import { SHARED_SKETCH_MAX_MARKS, SHARED_SKETCH_MAX_PER_SESSION, SKETCH_AGENT } from "@omp-ui/core/native-share-sketches";
 import type { SketchOp } from "@omp-ui/core/sketch";
 import { SharedSketches, type SharedSketchesDeps } from "./shared-sketches";
 
@@ -104,5 +104,100 @@ describe("SharedSketches", () => {
     host.pointer(ANN, "t", sketchId, null);
     expect(deps.onPointer).toHaveBeenCalledTimes(41);
     vi.useRealTimers();
+  });
+});
+
+describe("SharedSketches agent edits", () => {
+  const box = { kind: "box", color: "blue", width: "thin", x: 10, y: 10, w: 20, h: 10, shape: "ellipse", fill: "tint", rotation: 30 } as const;
+
+  function agent() {
+    const { host, deps } = boot();
+    const { sketchId } = host.create(null, "t", SIZE, null);
+    let ops = 0;
+    const target = (opId = `a${(ops += 1)}`) => ({ tabId: "t", sketchId, runtimeKey: "rt", opId, stamp: null });
+    return {
+      host, deps, sketchId, target,
+      draw: (opId?: string) => host.agentEdit(target(opId), { kind: "draw", items: [box] }),
+      person: (opId: string, op: SketchOp) => host.edit(ANN, "t", sketchId, { opId, op }),
+      items: () => host.open(null, "t", sketchId).items,
+    };
+  }
+
+  it("draws above a person's newer mark and says others edited", () => {
+    const f = agent();
+    expect(f.draw()).toMatchObject({ revision: 1 });
+    expect(f.draw()).not.toHaveProperty("othersEdited");
+    f.person("p1", add("mine"));
+    const drawn = f.draw();
+    expect(drawn).toMatchObject({ revision: 4, othersEdited: true });
+    expect(f.draw().othersEdited).toBe(true); // It has still not looked.
+    f.host.markViewed("t", f.sketchId, 5);
+    f.host.markViewed("t", f.sketchId, 1); // Never lowers.
+    expect(f.draw()).not.toHaveProperty("othersEdited");
+    const layers = new Map(f.items().map((item) => [item.id, item.z]));
+    expect(layers.get(drawn.ids[0]!)).toBeGreaterThan(layers.get("mine")!);
+    expect(f.deps.onEdited).toHaveBeenLastCalledWith("t", f.sketchId, expect.objectContaining({
+      author: SKETCH_AGENT, op: expect.objectContaining({ type: "delta", remove: [] }),
+    }));
+  });
+
+  it("changes nothing when a target mark is gone, and names it", () => {
+    const f = agent();
+    const { ids } = f.draw();
+    const before = f.items();
+    for (const edit of [
+      { kind: "erase", ids: [ids[0]!, "gone"] },
+      { kind: "change", items: [{ id: ids[0]!, patch: { color: "red" } }, { id: "gone", patch: { color: "red" } }] },
+    ] as const) {
+      expect(() => f.host.agentEdit(f.target(), edit)).toThrow(expect.objectContaining({ code: "missing", details: { ids: ["gone"] } }));
+    }
+    expect(f.items()).toEqual(before);
+    expect(f.host.agentEdit(f.target(), { kind: "change", items: [{ id: ids[0]!, patch: { color: "red" } }] }).revision).toBe(2);
+    expect(f.items()[0]).toMatchObject({ color: "red", shape: "ellipse" });
+  });
+
+  it("undoes only its own steps, skips erased ones once, and forgets them on revoke", () => {
+    const f = agent();
+    f.draw();
+    const second = f.draw().ids[0]!;
+    f.person("p1", { type: "remove", ids: [second] });
+    f.person("p2", add("mine"));
+    expect(f.host.agentHistory(f.target(), "undo")).toMatchObject({ skippedConflicts: 1, revision: 5 });
+    expect(f.items().map((item) => item.id)).toEqual(["mine"]);
+    expect(f.host.agentHistory(f.target(), "undo")).toMatchObject({ skippedConflicts: 0, revision: 5, ids: [] });
+    expect(f.host.agentHistory(f.target(), "redo").revision).toBe(6);
+    f.host.clearAgentHistory("t");
+    expect(f.host.agentHistory(f.target(), "undo")).toMatchObject({ revision: 6, ids: [] });
+  });
+
+  it("counts a repeated call once and refuses its ID with other input", () => {
+    const f = agent();
+    const first = f.draw("same");
+    expect(f.draw("same")).toEqual(first);
+    expect(f.items()).toHaveLength(1);
+    expect(() => f.host.agentEdit(f.target("same"), { kind: "erase", ids: first.ids })).toThrow(
+      expect.objectContaining({ code: "conflict" }),
+    );
+  });
+
+  it("refuses to overfill a sheet and leaves it alone", () => {
+    const f = agent();
+    const items = Array.from({ length: SHARED_SKETCH_MAX_MARKS }, (_, i) => ({
+      id: `m${i}`, z: i, color: "red", width: "thin", kind: "pen", points: [1, 1],
+    }) as const);
+    f.person("fill", { type: "add", items });
+    expect(() => f.draw()).toThrow(expect.objectContaining({ code: "full" }));
+    expect(f.items()).toHaveLength(SHARED_SKETCH_MAX_MARKS);
+    expect(f.host.agentHistory(f.target(), "undo").ids).toEqual([]);
+  });
+
+  it("keeps the extended shapes across a restart, and reports a removed sheet as missing", () => {
+    const f = agent();
+    f.draw();
+    f.host.flush();
+    const { host: restarted } = boot();
+    expect(restarted.open(null, "t", f.sketchId).items).toEqual(f.items());
+    f.host.remove(null, "t", f.sketchId);
+    expect(() => f.draw()).toThrow(expect.objectContaining({ code: "missing" }));
   });
 });

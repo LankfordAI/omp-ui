@@ -77,6 +77,7 @@ import {
   type ProjectMcpOverrides,
   type Registry,
 } from "@omp-ui/core";
+import { sharedCanvasApprovalEntries } from "@omp-ui/core/canvas-tools";
 import { NO_GATE, type SpawnGate } from "./spawn-gate";
 
 /** Registry inputs the subagent overlay needs (ADR-0031), read synchronously off the registry. */
@@ -345,7 +346,7 @@ export function writeSessionOverlays(
     const overlay = writeApprovalOverlay(
       absLineageDir,
       record.approvalMode,
-      record.routine?.approvalEntries,
+      record.routine?.approvalEntries ?? sharedCanvasApprovalEntries(record.approvalMode),
     );
     if (overlay !== null) overlays.push(overlay);
   } catch (err) {
