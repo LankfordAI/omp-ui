@@ -928,7 +928,12 @@ function imagesFromDetails(
 }
 
 /** Conditional images/imageModel — content blocks first, then generate_image details. */
-function imagesField(content: unknown, details: unknown, text = ""): Pick<ToolItem, "images" | "imageModel"> {
+function imagesField(
+  content: unknown,
+  details: unknown,
+  text = "",
+  toolName?: string,
+): Pick<ToolItem, "images" | "imageModel"> {
   let images: NonNullable<ToolItem["images"]> = imagesFromContent(content);
   const detailImages = imagesFromDetails(details);
   const usedDetails = images.length === 0 && detailImages.length > 0;
@@ -938,7 +943,8 @@ function imagesField(content: unknown, details: unknown, text = ""): Pick<ToolIt
   }
   if (images.length > 0) {
     if (usedDetails) imageModel = strField(details, "model") ?? undefined;
-    if (text.length > 0) {
+    const isMediaTool = toolName === "eval" || toolName === "generate_image";
+    if (isMediaTool && text.length > 0) {
       const sizeMatches = Array.from(text.matchAll(/\b(\d{2,5}x\d{2,5})\b/g)).map((m) => m[1]!);
       const qualityMatches = Array.from(text.matchAll(/\bquality:\s*([a-zA-Z0-9_-]+)/gi)).map((m) => m[1]!);
       const modelMatch = /^Model:\s*(.+?)(?:\s+\(voice\s+[^)]+\))?$/m.exec(text);
@@ -2618,9 +2624,10 @@ export function reduceEvent(items: RenderItem[], event: unknown): RenderItem[] {
         ...detailFacts(details),
         ...(() => {
           const endText = result ? textFromContent(result.content) : "";
-          const media = parseEvalMedia(item?.name ?? str(event.toolName), details, endText);
+          const endName = item?.name ?? str(event.toolName);
+          const media = parseEvalMedia(endName, details, endText);
           return {
-            ...imagesField(result ? result.content : undefined, details, endText),
+            ...imagesField(result ? result.content : undefined, details, endText, endName),
             ...(media !== undefined ? { media } : item?.media !== undefined ? { media: item.media } : {}),
           };
         })(),
@@ -2968,7 +2975,7 @@ export function historyToItems(messages: unknown[]): RenderItem[] {
           const historyText = textFromContent(raw.content);
           const media = parseEvalMedia(item.name, details, historyText);
           return {
-            ...imagesField(raw.content, details, historyText),
+            ...imagesField(raw.content, details, historyText, item.name),
             ...(media !== undefined ? { media } : {}),
           };
         })(),

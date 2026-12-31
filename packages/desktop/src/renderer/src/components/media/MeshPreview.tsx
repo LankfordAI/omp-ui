@@ -47,7 +47,7 @@ export function MeshPreview({
               }
             } else {
               const text = new TextDecoder().decode(bytes);
-              if (!/^\s*solid\b/.test(text) || !/\bfacet\s+normal\b/.test(text) || !/\bendsolid\b/.test(text)) {
+              if (!/^\s*solid\b/i.test(text) || !/\bfacet\s+normal\b/i.test(text)) {
                 throw new Error("Invalid STL length");
               }
               let facets = 0;
