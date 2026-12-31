@@ -1507,6 +1507,11 @@ export class NativeShareManager {
     ).snapshot;
   }
 
+  /** True when `tabId` has any active share audience (links, guests, or effective named/group access). */
+  hasSessionAudience(tabId: string): boolean {
+    return this.#reviewCovered(tabId);
+  }
+
   #reviewCovered(tabId: string): boolean {
     if (!this.deps.enabled() || this.deps.sessionStatus(tabId) === "ineligible") return false;
     const session = this.deps.sessionEligibility(tabId);

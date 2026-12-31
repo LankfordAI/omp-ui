@@ -78,3 +78,14 @@ sheets are opaque charcoal with only the marks; on-screen blank repaints clear
 the transparent sheet to reveal the guides. One painter and ADR-0117's sharing
 rules remain in force, and no persistence, protocol, or permission changes were
 introduced.
+
+## Amendment — Solo ("You + agent") geometry and in-place replacement
+
+Solo ("You + agent") canvases extend `SketchBody` with optional fields on `box`
+(`shape: 'rect' | 'ellipse'`, `fill: 'none' | 'tint' | 'solid'`, `rotation`),
+`arrow` (`heads: 'none' | 'end' | 'both'`), and `text` (`size`, `rotation`),
+accepted only by the solo codecs so existing private and Multiplayer shared
+codecs remain unchanged. Solo mutations apply atomic deltas (`remove` + `put`)
+that permit in-place replacement of an existing mark while retaining its `id`,
+`kind`, and `z` layer. Private and shared canvases continue to use add/remove
+item operations unchanged.

@@ -110,9 +110,18 @@ function paintText(
   color: string,
   outline: string | null,
 ): void {
+  const fontSize = item.size ?? SKETCH_TEXT[item.width] * unit;
   const lines = item.text.split("\n");
-  const lineHeight = SKETCH_TEXT[item.width] * unit * SKETCH_LINE_HEIGHT;
-  ctx.font = sketchFont(size, item.width);
+  const lineHeight = fontSize * SKETCH_LINE_HEIGHT;
+  ctx.save();
+  if (item.rotation) {
+    ctx.translate(item.x, item.y);
+    ctx.rotate((item.rotation * Math.PI) / 180);
+    ctx.translate(-item.x, -item.y);
+  }
+  ctx.font = item.size !== undefined
+    ? `600 ${fontSize}px "Instrument Sans Variable", system-ui, sans-serif`
+    : sketchFont(size, item.width);
   if (outline !== null) {
     ctx.strokeStyle = outline;
     ctx.lineWidth = 2 * OUTLINE * unit;
@@ -120,6 +129,7 @@ function paintText(
   }
   ctx.fillStyle = color;
   lines.forEach((line, i) => ctx.fillText(line, item.x, item.y + i * lineHeight));
+  ctx.restore();
 }
 
 function paintShape(
@@ -137,32 +147,68 @@ function paintShape(
     return;
   }
 
+  ctx.save();
+  if (item.kind === "box" && item.rotation) {
+    const cx = item.x + item.w / 2;
+    const cy = item.y + item.h / 2;
+    ctx.translate(cx, cy);
+    ctx.rotate((item.rotation * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
+  }
+
   ctx.beginPath();
   switch (item.kind) {
     case "pen":
       tracePen(ctx, item.points);
       break;
     case "arrow": {
-      // atan2(0, 0) is 0, so an arrow with no length still has a finite head.
+      const heads = item.heads ?? "end";
       const angle = Math.atan2(item.y2 - item.y1, item.x2 - item.x1);
       const head = 4 * stroke + 8 * unit;
       ctx.moveTo(item.x1, item.y1);
       ctx.lineTo(item.x2, item.y2);
-      ctx.moveTo(
-        item.x2 - head * Math.cos(angle - HEAD_ANGLE),
-        item.y2 - head * Math.sin(angle - HEAD_ANGLE),
-      );
-      ctx.lineTo(item.x2, item.y2);
-      ctx.lineTo(
-        item.x2 - head * Math.cos(angle + HEAD_ANGLE),
-        item.y2 - head * Math.sin(angle + HEAD_ANGLE),
-      );
+      if (heads === "end" || heads === "both") {
+        ctx.moveTo(
+          item.x2 - head * Math.cos(angle - HEAD_ANGLE),
+          item.y2 - head * Math.sin(angle - HEAD_ANGLE),
+        );
+        ctx.lineTo(item.x2, item.y2);
+        ctx.lineTo(
+          item.x2 - head * Math.cos(angle + HEAD_ANGLE),
+          item.y2 - head * Math.sin(angle + HEAD_ANGLE),
+        );
+      }
+      if (heads === "both") {
+        const rev = angle + Math.PI;
+        ctx.moveTo(
+          item.x1 - head * Math.cos(rev - HEAD_ANGLE),
+          item.y1 - head * Math.sin(rev - HEAD_ANGLE),
+        );
+        ctx.lineTo(item.x1, item.y1);
+        ctx.lineTo(
+          item.x1 - head * Math.cos(rev + HEAD_ANGLE),
+          item.y1 - head * Math.sin(rev + HEAD_ANGLE),
+        );
+      }
       break;
     }
     case "box":
-      ctx.rect(item.x, item.y, item.w, item.h);
+      if (item.shape === "ellipse") {
+        ctx.ellipse(item.x + item.w / 2, item.y + item.h / 2, item.w / 2, item.h / 2, 0, 0, 2 * Math.PI);
+      } else {
+        ctx.rect(item.x, item.y, item.w, item.h);
+      }
       break;
   }
+
+  if (item.kind === "box" && (item.fill === "tint" || item.fill === "solid")) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = item.fill === "tint" ? 0.15 : 1;
+    ctx.fill();
+    ctx.restore();
+  }
+
   if (outline !== null) {
     ctx.strokeStyle = outline;
     ctx.lineWidth = stroke + 2 * OUTLINE * unit;
@@ -171,6 +217,7 @@ function paintShape(
   ctx.strokeStyle = color;
   ctx.lineWidth = stroke;
   ctx.stroke();
+  ctx.restore();
 }
 
 function fillDot(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, color: string): void {

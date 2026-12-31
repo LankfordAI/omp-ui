@@ -70,6 +70,7 @@ export default defineConfig({
           index: resolve("src/renderer/index.html"),
           planVerifier: resolve("src/renderer/plan-verifier.html"),
           clockStamper: resolve("src/renderer/clock-stamper.html"),
+          soloCanvasPainter: resolve("src/renderer/solo-canvas-painter.html"),
         },
       },
     },

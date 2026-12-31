@@ -11,6 +11,7 @@ import {
   type Ref,
 } from "react";
 import type { SketchPointer } from "@omp-ui/core/native-share-sketches";
+import type { SoloSketchRegion } from "@omp-ui/core/solo-sketch";
 import {
   applySketchOp,
   BLANK_SKETCH,
@@ -100,6 +101,8 @@ export interface SketchSurfaceHandle {
   /** Keeps the open text, or drops the unfinished mark. False when there was neither. */
   cancel(): boolean;
   focus(): void;
+  /** Currently visible document region in document pixels, or null if unmounted/hidden. */
+  visibleRegion(): SoloSketchRegion | null;
 }
 
 export interface SketchSurfaceProps {
@@ -128,6 +131,8 @@ export interface SketchSurfaceProps {
   onSubmit?: () => void;
   /** Other people's pointers and unfinished marks. */
   others?: readonly SketchPointer[];
+  /** Local agent preview cursor during short delta replay. */
+  agentPreview?: { readonly x: number; readonly y: number; readonly label?: string } | null;
   /** This person's pointer and unfinished mark. Null when the pointer leaves. */
   onLive?: (at: SketchPoint | null, mark: SketchItem | null) => void;
   /** A pen stroke this long continues as a new mark. */
@@ -194,6 +199,7 @@ export function SketchSurface({
   onTyping,
   onSubmit,
   others = NOBODY,
+  agentPreview = null,
   onLive,
   maxPoints = Infinity,
 }: SketchSurfaceProps): ReactNode {
@@ -389,6 +395,33 @@ export function SketchSurface({
     },
     focus() {
       surface.current?.focus({ preventScroll: true });
+    },
+    visibleRegion() {
+      const activeDoc = current();
+      const canvasEl = sheetCanvas.current;
+      const scrollEl = surface.current;
+      if (!activeDoc || !canvasEl || !scrollEl) return null;
+      const canvasRect = canvasEl.getBoundingClientRect();
+      const scrollRect = scrollEl.getBoundingClientRect();
+      if (canvasRect.width <= 0 || canvasRect.height <= 0 || scrollRect.width <= 0 || scrollRect.height <= 0) {
+        return null;
+      }
+      if (!actual) {
+        return { x: 0, y: 0, w: activeDoc.width, h: activeDoc.height };
+      }
+      const left = Math.max(canvasRect.left, scrollRect.left);
+      const top = Math.max(canvasRect.top, scrollRect.top);
+      const right = Math.min(canvasRect.right, scrollRect.right);
+      const bottom = Math.min(canvasRect.bottom, scrollRect.bottom);
+      if (right <= left || bottom <= top) return null;
+      const rx = activeDoc.width / canvasRect.width;
+      const ry = activeDoc.height / canvasRect.height;
+      const x1 = Math.max(0, Math.floor((left - canvasRect.left) * rx));
+      const y1 = Math.max(0, Math.floor((top - canvasRect.top) * ry));
+      const x2 = Math.min(activeDoc.width, Math.ceil((right - canvasRect.left) * rx));
+      const y2 = Math.min(activeDoc.height, Math.ceil((bottom - canvasRect.top) * ry));
+      if (x2 <= x1 || y2 <= y1) return null;
+      return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
     },
   }));
 
@@ -621,6 +654,19 @@ export function SketchSurface({
                     </span>
                   </span>
                 ))}
+                {agentPreview !== null && (
+                  <span
+                    aria-hidden
+                    data-testid="solo-agent-cursor"
+                    className="pointer-events-none absolute flex items-start"
+                    style={{ left: agentPreview.x * scale, top: agentPreview.y * scale }}
+                  >
+                    <span className="-ml-1 -mt-1 size-2 shrink-0 rounded-full border border-surface bg-signal" />
+                    <span className="mt-1 max-w-32 truncate rounded border border-line bg-raised px-1 text-[11px] text-ink">
+                      {agentPreview.label ?? "Agent"}
+                    </span>
+                  </span>
+                )}
                 {openText !== null && (
                   <textarea
                     autoFocus

@@ -941,6 +941,26 @@ const VALID_ARGS = {
     "sk_" + "a".repeat(32),
     { x: 5, y: 5, mark: { id: "m1", color: "red", width: "thin", kind: "pen", from: 2, points: [5, 5] } },
   ],
+  soloSketchList: ["tab-1"],
+  soloSketchOpen: ["tab-1", "sa_" + "b".repeat(32)],
+  soloSketchBase: ["tab-1", "sa_" + "b".repeat(32)],
+  soloSketchCreate: ["tab-1", { width: 1600, height: 1000, items: [] }, null, "Flow"],
+  soloSketchRename: ["tab-1", "sa_" + "b".repeat(32), "Updated flow"],
+  soloSketchRemove: ["tab-1", "sa_" + "b".repeat(32)],
+  soloSketchRetrySave: ["tab-1", "sa_" + "b".repeat(32)],
+  soloSketchEdit: [
+    "tab-1",
+    "sa_" + "b".repeat(32),
+    {
+      epoch: "ep-1",
+      opId: "op-1",
+      op: {
+        type: "add",
+        items: [{ id: "m1", z: 0, color: "blue", width: "medium", kind: "box", x: 10, y: 20, w: 100, h: 60, shape: "ellipse", fill: "tint", rotation: 15 }],
+      },
+    },
+  ],
+  soloSketchSetAccess: ["tab-1", "edit", "rt:0"],
 } satisfies { [Method in InboundMethod]: MethodArgs<Method> };
 
 function recordingTransport() {

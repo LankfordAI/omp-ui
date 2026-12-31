@@ -905,6 +905,49 @@ export function toolHeadline(item: ToolItem, fallback: string): string {
   return rawIntent !== undefined ? toolIntentLabel(rawIntent) : fallback;
 }
 
+function SoloCanvasCardBar({
+  tabId,
+  soloCanvas,
+}: {
+  tabId: string;
+  soloCanvas: NonNullable<ToolItem["soloCanvas"]>;
+}) {
+  const [unavailable, setUnavailable] = useState(false);
+  const handleOpen = async () => {
+    setUnavailable(false);
+    const store = useStore.getState();
+    let sheets = store.soloSketchesByTab[tabId];
+    if (!sheets?.some((s) => s.sketchId === soloCanvas.id)) {
+      await store.refreshSoloSketches(tabId);
+      sheets = useStore.getState().soloSketchesByTab[tabId];
+    }
+    if (!sheets?.some((s) => s.sketchId === soloCanvas.id)) {
+      setUnavailable(true);
+      return;
+    }
+    useStore.getState().openCanvas(tabId, { kind: "solo", id: soloCanvas.id });
+  };
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line/60 bg-raised/60 px-2 py-1 text-xs">
+      <span className="text-ink-mid">
+        Canvas · {soloCanvas.action} ({soloCanvas.count}) · r{soloCanvas.revision}
+      </span>
+      {unavailable ? (
+        <span className="text-[11px] text-ink-soft">Canvas unavailable</span>
+      ) : (
+        <button
+          type="button"
+          onClick={() => void handleOpen()}
+          className="rounded border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-ink hover:bg-raised"
+        >
+          Open canvas
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ToolCard({
   item,
   tabId,
@@ -1281,6 +1324,9 @@ export function ToolCard({
               toolCallId={item.toolCallId}
               media={item.media}
             />
+          )}
+          {item.soloCanvas && tabId && (
+            <SoloCanvasCardBar tabId={tabId} soloCanvas={item.soloCanvas} />
           )}
 
           {item.notes && item.notes.length > 0 && <AdvisoryNotes notes={item.notes} />}

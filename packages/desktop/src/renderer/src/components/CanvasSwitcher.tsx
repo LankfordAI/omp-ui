@@ -12,9 +12,15 @@ import { loadSketchBase } from "../lib/sketch-image";
 import { paintSketch, SKETCH_PREVIEW_BACKGROUND } from "../lib/sketch-paint";
 import { useStore } from "../store";
 import type { CanvasRef, PrivateSheet, SharedSketchActivity } from "../store/slices/shared-sketches";
+import type { SoloSketchAccessLevel, SoloSketchSummary } from "@omp-ui/core/solo-sketch";
 import { Button, Label } from "./ui";
 
 const NO_PRIVATE: readonly PrivateSheet[] = [];
+const NO_SOLO: readonly SoloSketchSummary[] = [];
+
+export function soloSheetDisplayName(sheet: Pick<SoloSketchSummary, "number" | "title">): string {
+  return sheet.title?.trim() ? sheet.title.trim() : `Agent canvas ${sheet.number}`;
+}
 const NO_SHARED: readonly SharedSketchSummary[] = [];
 const NO_ACTIVITY: readonly SharedSketchActivity[] = [];
 
@@ -258,6 +264,20 @@ export interface CanvasSwitcherProps {
 
 export function CanvasSwitcher({ tabId, isGuest = false, onClose, onSelected }: CanvasSwitcherProps) {
   const privateSheets = useStore((s) => s.privateSheetsByTab[tabId]) ?? NO_PRIVATE;
+  const soloSheets = useStore((s) => s.soloSketchesByTab[tabId]) ?? NO_SOLO;
+  const soloAccess = useStore((s) => s.soloSketchAccessByTab[tabId]);
+  const refreshSoloSketches = useStore((s) => s.refreshSoloSketches);
+  const createSoloSketch = useStore((s) => s.createSoloSketch);
+  const copyPrivateToSoloSketch = useStore((s) => s.copyPrivateToSoloSketch);
+  const renameSoloSketch = useStore((s) => s.renameSoloSketch);
+  const removeSoloSketch = useStore((s) => s.removeSoloSketch);
+  const setSoloSketchAccess = useStore((s) => s.setSoloSketchAccess);
+  const soloFileRef = useRef<HTMLInputElement>(null);
+  const [confirmCopyPrivate, setConfirmCopyPrivate] = useState<{ id: string; name: string } | null>(null);
+
+  useEffect(() => {
+    if (!isGuest) void refreshSoloSketches(tabId);
+  }, [isGuest, tabId, refreshSoloSketches]);
   const sharedSheets = useStore((s) => s.sharedSketchesByTab[tabId]) ?? NO_SHARED;
   const activities = useStore((s) => s.sharedSketchActivityByTab[tabId]) ?? NO_ACTIVITY;
   const selected = useStore((s) => s.canvasByTab[tabId]?.selected ?? null);
@@ -344,8 +364,17 @@ export function CanvasSwitcher({ tabId, isGuest = false, onClose, onSelected }: 
       setError(null);
       return;
     }
+    if (renaming.ref.kind === "solo") {
+      const targetId = renaming.ref.id;
+      await run(async () => {
+        await renameSoloSketch(tabId, targetId, check.title);
+        setRenaming(null);
+      });
+      return;
+    }
+    const targetId = renaming.ref.id;
     await run(async () => {
-      await renameSharedSketch(tabId, renaming.ref.id, check.title);
+      await renameSharedSketch(tabId, targetId, check.title);
       setRenaming(null);
     });
   };
@@ -358,8 +387,17 @@ export function CanvasSwitcher({ tabId, isGuest = false, onClose, onSelected }: 
       setConfirmRemove(null);
       return;
     }
+    if (target.kind === "solo") {
+      const targetId = target.id;
+      await run(async () => {
+        await removeSoloSketch(tabId, targetId);
+        setConfirmRemove(null);
+      });
+      return;
+    }
+    const targetId = target.id;
     await run(async () => {
-      await removeSharedSketch(tabId, target.id);
+      await removeSharedSketch(tabId, targetId);
       setConfirmRemove(null);
     });
   };
@@ -630,10 +668,220 @@ export function CanvasSwitcher({ tabId, isGuest = false, onClose, onSelected }: 
                           </button>
                           <button
                             type="button"
+                            className="rounded px-2 py-1 text-left hover:bg-raised"
+                            onClick={() => {
+                              setMenuFor(null);
+                              setConfirmCopyPrivate({ id: sheet.id, name });
+                            }}
+                          >
+                            Copy to You + agent…
+                          </button>
+                          <button
+                            type="button"
                             className="rounded px-2 py-1 text-left text-rose hover:bg-raised"
                             onClick={() => {
                               setMenuFor(null);
                               setConfirmRemove({ ref: { kind: "private", id: sheet.id }, label: name });
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </section>
+        )}
+
+        {!isGuest && (
+          <section className="flex flex-col gap-1.5 border-t border-line/50 pt-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label>You + agent</Label>
+              <div className="flex items-center gap-1" role="group" aria-label="All You + agent canvases in this session">
+                {(["off", "view", "edit"] as const satisfies readonly SoloSketchAccessLevel[]).map((lvl) => {
+                  const active = (soloAccess?.level ?? "off") === lvl;
+                  return (
+                    <Button
+                      key={lvl}
+                      size="xs"
+                      variant={active ? "solid" : "ghost"}
+                      disabled={busy || (lvl !== "off" && soloAccess?.blockedReason != null)}
+                      onClick={() =>
+                        void run(async () => {
+                          const res = await setSoloSketchAccess(tabId, lvl);
+                          if (res.error) setError(res.error);
+                        })
+                      }
+                    >
+                      {lvl === "off" ? "Off" : lvl === "view" ? "View" : "Edit"}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+            <p className="text-[10px] text-ink-soft">
+              All You + agent canvases in this session. Switching sessions drops agent access until re-enabled.
+            </p>
+            {soloAccess?.blockedReason && (
+              <p className="text-[10px] text-amber-500">{soloAccess.blockedReason}</p>
+            )}
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    await createSoloSketch(tabId, null, null);
+                    onClose();
+                    onSelected?.();
+                  })
+                }
+              >
+                New blank
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => soloFileRef.current?.click()}
+              >
+                From image…
+              </Button>
+              <input
+                ref={soloFileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files;
+                  e.target.value = "";
+                  if (!files || files.length === 0) return;
+                  void run(async () => {
+                    const { images, rejected } = await readImageFiles(files);
+                    if (images.length === 0 && rejected.length > 0) throw new Error(rejected[0]);
+                    if (images.length === 0) return;
+                    await createSoloSketch(tabId, images[0]!, null);
+                    onClose();
+                    onSelected?.();
+                  });
+                }}
+              />
+            </div>
+
+            {confirmCopyPrivate && (
+              <div className="flex flex-col gap-1.5 rounded border border-line bg-raised p-2 text-[11px]">
+                <p className="font-medium text-ink">Copy “{confirmCopyPrivate.name}” to You + agent?</p>
+                <p className="text-[10px] text-ink-soft">
+                  Copies individual marks and base image independently; your private canvas stays unchanged.
+                  Live agent access for all You + agent canvases in this session is currently{" "}
+                  <strong>{(soloAccess?.level ?? "off").toUpperCase()}</strong>.
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="solid"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await copyPrivateToSoloSketch(tabId, confirmCopyPrivate.id);
+                        setConfirmCopyPrivate(null);
+                        onClose();
+                        onSelected?.();
+                      })
+                    }
+                  >
+                    Copy
+                  </Button>
+                  {(soloAccess?.level ?? "off") === "off" && !soloAccess?.blockedReason && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={() =>
+                        void run(async () => {
+                          await copyPrivateToSoloSketch(tabId, confirmCopyPrivate.id);
+                          await setSoloSketchAccess(tabId, "edit");
+                          setConfirmCopyPrivate(null);
+                          onClose();
+                          onSelected?.();
+                        })
+                      }
+                    >
+                      Copy &amp; allow Edit
+                    </Button>
+                  )}
+                  <Button size="xs" variant="ghost" disabled={busy} onClick={() => setConfirmCopyPrivate(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {soloSheets.length === 0 ? (
+              <p className="py-1 text-[11px] text-ink-soft">No You + agent canvases yet.</p>
+            ) : (
+              soloSheets.map((sheet) => {
+                const name = soloSheetDisplayName(sheet);
+                const isSelected = selected?.kind === "solo" && selected.id === sheet.sketchId;
+                const rowKey = `solo:${sheet.sketchId}`;
+                return (
+                  <div
+                    key={sheet.sketchId}
+                    className={`flex items-center gap-2 rounded border px-1.5 py-1 ${
+                      isSelected ? "border-signal/60 bg-signal/10" : "border-transparent hover:bg-raised"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      onClick={() => selectSheet({ kind: "solo", id: sheet.sketchId })}
+                    >
+                      <div className="flex h-10 w-16 shrink-0 items-center justify-center rounded border border-line bg-sunken text-[10px] text-ink-soft">
+                        #{sheet.number}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium text-ink">{name}</div>
+                        <div className="text-[10px] text-ink-soft">
+                          You + agent · r{sheet.revision}
+                        </div>
+                      </div>
+                      {isSelected && (
+                        <span className="text-signal" aria-label="Current canvas">
+                          ✓
+                        </span>
+                      )}
+                    </button>
+                    <div className="relative shrink-0">
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        aria-label={`More actions for ${name}`}
+                        onClick={() => setMenuFor(menuFor === rowKey ? null : rowKey)}
+                      >
+                        ⋯
+                      </Button>
+                      {menuFor === rowKey && (
+                        <div className="absolute right-0 top-full z-20 mt-1 flex w-32 flex-col rounded border border-line bg-surface p-1 shadow-lg">
+                          <button
+                            type="button"
+                            className="rounded px-2 py-1 text-left hover:bg-raised"
+                            onClick={() => {
+                              setMenuFor(null);
+                              setRenaming({ ref: { kind: "solo", id: sheet.sketchId }, value: name });
+                            }}
+                          >
+                            Rename
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded px-2 py-1 text-left text-rose hover:bg-raised"
+                            onClick={() => {
+                              setMenuFor(null);
+                              setConfirmRemove({ ref: { kind: "solo", id: sheet.sketchId }, label: name });
                             }}
                           >
                             Remove

@@ -18,6 +18,7 @@ import type {
 } from "./types";
 import type { ReviewSelection } from "./native-share-review";
 import { parseModelPresetsState } from "./model-presets";
+import { isSoloCanvasToolName } from "./solo-canvas-tools";
 import {
   DOC_PROSE,
   isDocEpoch,
@@ -1254,6 +1255,14 @@ function redactMessageContent(content: unknown): unknown {
         return { ...rec, text: redacted };
       }
     } else if (rec.type === "tool_use" || rec.type === "toolCall") {
+      if (typeof rec.name === "string" && isSoloCanvasToolName(rec.name)) {
+        changed = true;
+        return {
+          ...rec,
+          ...(rec.input !== undefined ? { input: {} } : {}),
+          ...(rec.arguments !== undefined ? { arguments: {} } : {}),
+        };
+      }
       const nextInput = redactGuestStringsDeep(rec.input);
       const nextArgs = redactGuestStringsDeep(rec.arguments);
       if (nextInput !== rec.input || nextArgs !== rec.arguments) {
@@ -1284,9 +1293,19 @@ function stripMediaPathsFromDetails(details: unknown): unknown {
   return rest;
 }
 
+const SOLO_CANVAS_REDACTED_TEXT = "You + agent canvas";
+
 function redactMessageObject(msg: unknown): unknown {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
   const rec = msg as Record<string, unknown>;
+  if (rec.role === "toolResult" && typeof rec.toolName === "string" && isSoloCanvasToolName(rec.toolName)) {
+    const out: Record<string, unknown> = {
+      ...rec,
+      content: [{ type: "text", text: SOLO_CANVAS_REDACTED_TEXT }],
+    };
+    delete out.details;
+    return out;
+  }
   const nextContent = redactMessageContent(rec.content);
   const nextDetails =
     rec.role === "toolResult" ? stripMediaPathsFromDetails(rec.details) : rec.details;
@@ -1299,6 +1318,81 @@ function redactMessageObject(msg: unknown): unknown {
 }
 
 /**
+ * Transient per-source-tab correlation for suppressing streaming solo-canvas
+ * tool execution and argument-delta frames before iterating guest sockets.
+ */
+export class GuestRpcRedactionTracker {
+  readonly #soloToolCallIds = new Set<string>();
+  readonly #soloContentIndices = new Set<number>();
+
+  reset(): void {
+    this.#soloToolCallIds.clear();
+    this.#soloContentIndices.clear();
+  }
+
+  hasToolCallId(id: string): boolean {
+    return this.#soloToolCallIds.has(id);
+  }
+
+  hasContentIndex(index: number): boolean {
+    return this.#soloContentIndices.has(index);
+  }
+
+  observe(frame: unknown): void {
+    if (!frame || typeof frame !== "object" || Array.isArray(frame)) return;
+    const rec = frame as Record<string, unknown>;
+    const type = rec.type;
+    if (
+      type === "turn_start" ||
+      type === "turn_end" ||
+      type === "agent_start" ||
+      type === "agent_end" ||
+      type === "session_switch" ||
+      (type === "response" && rec.command === "switch_session")
+    ) {
+      this.reset();
+      return;
+    }
+    if (type === "host_tool_call") {
+      if (typeof rec.name === "string" && isSoloCanvasToolName(rec.name) && typeof rec.id === "string") {
+        this.#soloToolCallIds.add(rec.id);
+      }
+      return;
+    }
+    if (type === "tool_execution_start" || type === "tool_execution_update" || type === "tool_execution_end") {
+      if (typeof rec.toolName === "string" && isSoloCanvasToolName(rec.toolName) && typeof rec.toolCallId === "string") {
+        this.#soloToolCallIds.add(rec.toolCallId);
+      }
+      return;
+    }
+    if (type === "message_update" && rec.assistantMessageEvent && typeof rec.assistantMessageEvent === "object") {
+      const ev = rec.assistantMessageEvent as Record<string, unknown>;
+      const idx = typeof ev.contentIndex === "number" ? ev.contentIndex : null;
+      if (ev.toolCall && typeof ev.toolCall === "object") {
+        const tc = ev.toolCall as Record<string, unknown>;
+        if (typeof tc.name === "string" && isSoloCanvasToolName(tc.name)) {
+          if (typeof tc.id === "string") this.#soloToolCallIds.add(tc.id);
+          if (idx !== null) this.#soloContentIndices.add(idx);
+        }
+      }
+      if (ev.partial && typeof ev.partial === "object") {
+        const partial = ev.partial as Record<string, unknown>;
+        if (Array.isArray(partial.content) && idx !== null) {
+          const block = partial.content[idx];
+          if (block && typeof block === "object") {
+            const b = block as Record<string, unknown>;
+            if (typeof b.name === "string" && isSoloCanvasToolName(b.name)) {
+              this.#soloContentIndices.add(idx);
+              if (typeof b.id === "string") this.#soloToolCallIds.add(b.id);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
  * Projects an outbound `rpc:frame` for one guest recipient.
  * Returns `null` when the frame must NOT be delivered to `recipientGuestId`,
  * or the (possibly redacted) frame to send.
@@ -1307,10 +1401,57 @@ export function projectGuestRpcFrame(
   frame: unknown,
   recipientGuestId: string,
   rpcRequestOwner: (id: string) => string | null,
+  tracker?: GuestRpcRedactionTracker,
 ): unknown | null {
   if (!frame || typeof frame !== "object" || Array.isArray(frame)) return frame;
   const rec = frame as Record<string, unknown>;
   const type = rec.type;
+
+  // Suppress raw host tool frames for solo canvas tools.
+  if (type === "host_tool_call") {
+    if (typeof rec.name === "string" && isSoloCanvasToolName(rec.name)) return null;
+    return frame;
+  }
+  if (type === "host_tool_cancel" || type === "host_tool_result") {
+    if (typeof rec.id === "string" && tracker?.hasToolCallId(rec.id)) return null;
+    return frame;
+  }
+
+  // Suppress tool execution frames for solo canvas tools.
+  if (type === "tool_execution_start" || type === "tool_execution_update" || type === "tool_execution_end") {
+    const isSoloName = typeof rec.toolName === "string" && isSoloCanvasToolName(rec.toolName);
+    const isTracked = typeof rec.toolCallId === "string" && tracker?.hasToolCallId(rec.toolCallId) === true;
+    if (isSoloName || isTracked) return null;
+  }
+
+  if (type === "message_update") {
+    const ev =
+      rec.assistantMessageEvent && typeof rec.assistantMessageEvent === "object"
+        ? (rec.assistantMessageEvent as Record<string, unknown>)
+        : null;
+    if (ev) {
+      const evType = ev.type;
+      if (evType === "toolcall_start" || evType === "toolcall_delta" || evType === "toolcall_end") {
+        const idx = typeof ev.contentIndex === "number" ? ev.contentIndex : null;
+        const tc = ev.toolCall && typeof ev.toolCall === "object" ? (ev.toolCall as Record<string, unknown>) : null;
+        const isSoloTc =
+          (tc && typeof tc.name === "string" && isSoloCanvasToolName(tc.name)) ||
+          (tc && typeof tc.id === "string" && tracker?.hasToolCallId(tc.id) === true) ||
+          (idx !== null && tracker?.hasContentIndex(idx) === true);
+        if (isSoloTc) return null;
+      }
+    }
+    const nextMsg = rec.message !== undefined ? redactMessageObject(rec.message) : rec.message;
+    const nextPartial = ev && ev.partial !== undefined ? redactMessageObject(ev.partial) : ev?.partial;
+    if (nextMsg !== rec.message || (ev && nextPartial !== ev.partial)) {
+      return {
+        ...rec,
+        ...(nextMsg !== rec.message ? { message: nextMsg } : {}),
+        ...(ev && nextPartial !== ev.partial ? { assistantMessageEvent: { ...ev, partial: nextPartial } } : {}),
+      };
+    }
+    return frame;
+  }
 
   if (type === "response") {
     const command = rec.command;

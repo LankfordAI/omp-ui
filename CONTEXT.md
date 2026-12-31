@@ -1740,6 +1740,9 @@ remain script-free static previews in guest browsers (ADR-0082) with live
 read-only state updates.
 _Avoid_: shared library, live HTML guest script, synced artifact session
 
+**Solo sketch** (UI label: **You + agent** canvas):
+A host-persisted editable canvas (`sa_` + 32 hex digits) stored under the owned local native tab, separate from **Only you · This window** private canvases and **Shared with session** Multiplayer canvases. Creating a You + agent canvas saves the drawing without granting permanent agent access; the owner explicitly chooses **Off / View / Edit** for all You + agent canvases in the current live session. Access is revoked on session switch, teardown, or Multiplayer audience coverage; sheets outlive pane closure and restart until the tab is deleted.
+
 **Shared sketch** (UI label: **Shared with session** canvas):
 A host-saved drawing sheet that everyone in a shared session sees live (issues
 #1955, #1975, ADR-0117). Domain types and wire names retain `SharedSketch`;

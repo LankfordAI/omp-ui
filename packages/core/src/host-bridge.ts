@@ -8,6 +8,8 @@
 // malformed, and a URI scheme must match `^[a-z][a-z0-9+.-]*$`.
 
 import { deviceTool } from "./device-tool";
+import { soloCanvasTools } from "./solo-canvas-tools";
+import type { SoloSketchAccessLevel } from "./solo-sketch";
 import { firefoxTool } from "./firefox-tool";
 import { BROWSER_PANE_GUIDE_URI, DISPATCH_GUIDE_URI, VAULT_GUIDE_URI } from "./guides";
 import {
@@ -184,6 +186,8 @@ export interface HostToolOptions {
   secrets?: boolean;
   /** Registers omp-ui_firefox (essential) only when this local desktop session holds an active Firefox Companion grant. */
   firefox?: boolean;
+  /** Registers omp-ui_canvas_* (essential) for this local desktop session's You + agent canvas grant. */
+  soloCanvas?: SoloSketchAccessLevel;
 }
 /** The routine host tools (ADR-0100 amendments, extended by #1311): the full Routines surface; only create and an explicit update arm decision stay constrained. */
 export const ROUTINE_CREATE_TOOL_NAME = "omp-ui_routines_create";
@@ -240,6 +244,7 @@ export function hostToolsDefinition(
   if (opts.fleet) tools.push(...fleetTools({ projects }));
   if (opts.device) tools.push(deviceTool());
   if (opts.firefox === true) tools.push(firefoxTool());
+  if (opts.soloCanvas && opts.soloCanvas !== "off") tools.push(...soloCanvasTools(opts.soloCanvas));
   if (opts.theme) tools.push(themeTool(), themeSetTool(), themeListTool());
   if (opts.issues) tools.push(issueDraftTool(), issueFileTool());
   if (opts.artifacts && opts.artifactCapture === true) tools.push(artifactCaptureTool());

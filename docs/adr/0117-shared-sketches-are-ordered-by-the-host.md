@@ -53,3 +53,11 @@ them, never an edit.
 - The same person on two devices sees finished marks on both, but not their own
   live stroke on the other device.
 - The agent cannot draw yet. It would be one more author sending the same edits.
+
+## Amendment — Solo ("You + agent") canvases are isolated from Multiplayer
+
+Part 1 of agent canvas collaboration adds a separate host-ordered store
+(`solo-sketches/`, `sa_` IDs) for local desktop owner + session agent canvases.
+The shared-sketch protocol, roles, file format, `sk_` IDs, and Multiplayer
+purge/inventory remain untouched. Solo canvases are never exposed to guests, and
+enabling a Multiplayer audience on a tab revokes its live agent canvas grant.

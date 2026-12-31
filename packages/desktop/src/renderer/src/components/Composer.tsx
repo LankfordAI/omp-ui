@@ -2449,6 +2449,13 @@ export const Composer = memo(function Composer({
             onPick={pickMention}
             onPickSession={pickSessionMention}
             onPickIntegration={pickIntegrationMention}
+            canvases={
+              !isGuest &&
+              (useStore.getState().soloSketchAccessByTab[tabId]?.effectiveLevel ?? "off") !== "off"
+                ? (useStore.getState().soloSketchesByTab[tabId] ?? [])
+                : undefined
+            }
+            onPickCanvas={(sketchId) => pickIntegrationMention(`[Canvas ${sketchId}]`)}
             onPickNamespace={pickMentionNamespace}
             onClose={() => setMentionDismissedFor(mentionKey)}
           />

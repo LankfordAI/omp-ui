@@ -33,6 +33,7 @@ import {
   type SketchSession,
 } from "@omp-ui/core/sketch";
 import type { ImageAttachment } from "@omp-ui/core/types";
+import type { SoloSketchId } from "@omp-ui/core/solo-sketch";
 import { backend, displayMessage } from "../../backend";
 import { randomId } from "../../lib/random-id";
 import { loadSketchBase, sharedSketchBase, sketchSourceOf } from "../../lib/sketch-image";
@@ -45,6 +46,7 @@ export const PRIVATE_CANVAS_MAX_PER_SESSION = 20;
 
 export type CanvasRef =
   | { readonly kind: "private"; readonly id: string }
+  | { readonly kind: "solo"; readonly id: SoloSketchId }
   | { readonly kind: "shared"; readonly id: SharedSketchId };
 
 export type CanvasLayout = "hidden" | "beside" | "focus";
@@ -1015,6 +1017,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
 
     clearTabCanvasState(tabIds) {
       if (tabIds.length === 0) return;
+      get().clearTabSoloCanvasState(tabIds);
       const gone = new Set(tabIds);
       for (const tabId of gone) {
         bumpGen(tabId);

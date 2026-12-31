@@ -23,7 +23,9 @@ import {
   type CanvasRef,
   type PrivateSheet,
 } from "../store/slices/shared-sketches";
-import { CanvasSwitcher, privateSheetDisplayName, sharedSheetDisplayName } from "./CanvasSwitcher";
+import { CanvasSwitcher, privateSheetDisplayName, sharedSheetDisplayName, soloSheetDisplayName } from "./CanvasSwitcher";
+import type { SoloSketchAccessLevel } from "@omp-ui/core/solo-sketch";
+import { SOLO_SKETCH_MAX_POINTS } from "@omp-ui/core/solo-sketch";
 import { SketchSurface, type SketchSurfaceHandle } from "./SketchSurface";
 import { useTabPainting } from "./TabPaintingContext";
 import { Button, Modal, ResizeHandle, Sheet } from "./ui";
@@ -175,6 +177,28 @@ function CanvasPaneBody({
       ? (s.privateSheetsByTab[tabId] ?? []).find((sheet) => sheet.id === selected.id)
       : undefined,
   );
+  const soloSummary = useStore((s) =>
+    selected?.kind === "solo"
+      ? (s.soloSketchesByTab[tabId] ?? []).find((sheet) => sheet.sketchId === selected.id)
+      : undefined,
+  );
+  const soloView = useStore((s) => (selected?.kind === "solo" ? s.soloSketchViews[selected.id] : undefined));
+  const soloError = useStore((s) => (selected?.kind === "solo" ? s.soloSketchErrors[selected.id] : undefined));
+  const soloSave = useStore((s) => (selected?.kind === "solo" ? s.soloSketchSaveById[selected.id] : undefined));
+  const soloAccess = useStore((s) => s.soloSketchAccessByTab[tabId]);
+  const soloLastAgent = useStore((s) =>
+    selected?.kind === "solo" ? s.soloSketchLastAgentEvent[selected.id] : undefined,
+  );
+  const loadSoloSketch = useStore((s) => s.loadSoloSketch);
+  const editSoloSketch = useStore((s) => s.editSoloSketch);
+  const drainSoloSketchEdits = useStore((s) => s.drainSoloSketchEdits);
+  const retrySoloSketchSave = useStore((s) => s.retrySoloSketchSave);
+  const setSoloSketchAccess = useStore((s) => s.setSoloSketchAccess);
+  const sendPrompt = useStore((s) => s.sendPrompt);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendNote, setSendNote] = useState("");
+  const [sendingAgent, setSendingAgent] = useState(false);
+  const [agentCursor, setAgentCursor] = useState<{ x: number; y: number } | null>(null);
   const sharedSummary = useStore((s) =>
     selected?.kind === "shared"
       ? (s.sharedSketchesByTab[tabId] ?? []).find((sheet) => sheet.sketchId === selected.id)
@@ -279,12 +303,75 @@ function CanvasPaneBody({
   }, [loadSharedSketch, tabId, sharedId, tries]);
 
   // Decode base image for private or shared sheet (only active sheet holds decoded full-size image).
+  // Load solo sheet snapshot when selected.
+  const soloId = selected?.kind === "solo" ? selected.id : null;
+  useEffect(() => {
+    if (!soloId) return;
+    void loadSoloSketch(tabId, soloId);
+  }, [tabId, soloId, loadSoloSketch]);
+
+  // Brief local agent preview cursor on agent delta (respects reduced motion).
+  useEffect(() => {
+    if (!soloLastAgent || selected?.kind !== "solo" || selected.id !== soloLastAgent.sketchId) {
+      setAgentCursor(null);
+      return;
+    }
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setAgentCursor(null);
+      return;
+    }
+    const puts = soloLastAgent.event.delta.put.slice(0, 20);
+    if (puts.length === 0) {
+      setAgentCursor(null);
+      return;
+    }
+    let idx = 0;
+    const pointOf = (item: (typeof puts)[number]): { x: number; y: number } => {
+      if (item.kind === "pen") return { x: item.points[0] ?? 0, y: item.points[1] ?? 0 };
+      if (item.kind === "arrow") return { x: item.x2, y: item.y2 };
+      return { x: item.x, y: item.y };
+    };
+    setAgentCursor(pointOf(puts[0]!));
+    const stepMs = Math.min(100, Math.floor(2000 / Math.max(1, puts.length)));
+    const timer = window.setInterval(() => {
+      idx += 1;
+      if (idx >= puts.length) {
+        window.clearInterval(timer);
+        setAgentCursor(null);
+      } else {
+        setAgentCursor(pointOf(puts[idx]!));
+      }
+    }, stepMs);
+    return () => window.clearInterval(timer);
+  }, [soloLastAgent, selected]);
+
   const privateBase = privateSheet?.base ?? null;
   const sharedHasBase = sharedView?.hasBase === true;
+  const soloHasBase = soloView?.hasBase === true;
   useEffect(() => {
     let cancelled = false;
     setPicture(null);
     setFailure(null);
+
+    if (selected?.kind === "solo" && soloHasBase) {
+      void backend
+        .soloSketchBase(tabId, selected.id)
+        .then(async (base) => {
+          if (cancelled || !base) return;
+          const element = await loadSketchBase(base);
+          if (!cancelled) setPicture({ base, element });
+        })
+        .catch((err) => {
+          if (!cancelled) setFailure(displayMessage(err));
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
 
     if (selected?.kind === "private") {
       if (!privateBase) return;
@@ -323,7 +410,7 @@ function CanvasPaneBody({
       };
     }
     return undefined;
-  }, [selected, privateBase, sharedHasBase, tabId, tries, preloadedRef]);
+  }, [selected, privateBase, sharedHasBase, soloHasBase, tabId, tries, preloadedRef]);
 
   const handleBack = useCallback((): void => {
     if (switcherOpen) {
@@ -400,33 +487,47 @@ function CanvasPaneBody({
       ? privateSheet && (!privateSheet.base || picture !== null)
         ? privateSheet.session.doc
         : null
-      : selected?.kind === "shared"
-        ? sharedView && (!sharedHasBase || picture !== null)
-          ? sharedView.session.doc
+      : selected?.kind === "solo"
+        ? soloView && (!soloHasBase || picture !== null)
+          ? soloView.doc
           : null
-        : null;
+        : selected?.kind === "shared"
+          ? sharedView && (!sharedHasBase || picture !== null)
+            ? sharedView.session.doc
+            : null
+          : null;
 
   const canUndo =
     selected?.kind === "private"
       ? (privateSheet?.session.undo.length ?? 0) > 0
-      : (sharedView?.session.undo.length ?? 0) > 0;
+      : selected?.kind === "solo"
+        ? Boolean(soloView?.canUndo && !soloView.inFlight && soloView.pending.length === 0)
+        : (sharedView?.session.undo.length ?? 0) > 0;
   const canRedo =
     selected?.kind === "private"
       ? (privateSheet?.session.redo.length ?? 0) > 0
-      : (sharedView?.session.redo.length ?? 0) > 0;
+      : selected?.kind === "solo"
+        ? Boolean(soloView?.canRedo && !soloView.inFlight && soloView.pending.length === 0)
+        : (sharedView?.session.redo.length ?? 0) > 0;
 
   const title =
     selected?.kind === "private"
       ? privateSheet
         ? privateSheetDisplayName(privateSheet)
         : "Canvas"
-      : selected?.kind === "shared"
-        ? sharedSummary
-          ? sharedSheetDisplayName(sharedSummary)
-          : sharedView
-            ? sharedSheetDisplayName(sharedView)
-            : "Shared canvas"
-        : "Canvas";
+      : selected?.kind === "solo"
+        ? soloSummary
+          ? soloSheetDisplayName(soloSummary)
+          : soloView
+            ? soloSheetDisplayName(soloView)
+            : "You + agent canvas"
+        : selected?.kind === "shared"
+          ? sharedSummary
+            ? sharedSheetDisplayName(sharedSummary)
+            : sharedView
+              ? sharedSheetDisplayName(sharedView)
+              : "Shared canvas"
+          : "Canvas";
 
   // Move focus once on a newly opened, visible owner pane.
   useLayoutEffect(() => {
@@ -455,7 +556,10 @@ function CanvasPaneBody({
   const isUntouchedPrivateBlank =
     selected?.kind === "private" && privateSheet !== undefined && isUntouchedBlank(privateSheet);
   const isEmptyBlank = doc !== null && doc.items.length === 0 && picture === null;
-  const problem = failure ?? (selected?.kind === "shared" ? sharedError : undefined) ?? null;
+  const problem =
+    failure ??
+    (selected?.kind === "solo" ? soloError : selected?.kind === "shared" ? sharedError : undefined) ??
+    null;
 
   const canSubmitPrompt =
     canDraw &&
@@ -468,8 +572,11 @@ function CanvasPaneBody({
   const handleEdit = (change: SketchOp | "undo" | "redo"): void => {
     if (!selected || !canDraw) return;
     setStatusMessage(null);
+    setAgentCursor(null);
     if (selected.kind === "private") {
       editPrivateCanvas(tabId, selected.id, change);
+    } else if (selected.kind === "solo") {
+      editSoloSketch(tabId, selected.id, change);
     } else {
       editSharedSketch(selected.id, change);
     }
@@ -482,8 +589,61 @@ function CanvasPaneBody({
       const sheet = (s.privateSheetsByTab[tabId] ?? []).find((item) => item.id === selected.id);
       return sheet?.session.doc ?? null;
     }
+    if (selected.kind === "solo") {
+      return s.soloSketchViews[selected.id]?.doc ?? null;
+    }
     return s.sharedSketchViews[selected.id]?.session.doc ?? null;
   }, [selected, tabId]);
+
+  const canSendToAgent =
+    selected?.kind === "solo" &&
+    !isGuest &&
+    composerReady &&
+    soloView !== undefined &&
+    (soloAccess?.effectiveLevel ?? "off") !== "off" &&
+    soloAccess?.blockedReason == null &&
+    !sendingAgent;
+
+  const handleSendToAgent = async (): Promise<void> => {
+    if (!canSendToAgent || selected?.kind !== "solo") return;
+    surfaceRef.current?.finish();
+    setSendingAgent(true);
+    setFailure(null);
+    try {
+      await drainSoloSketchEdits(selected.id);
+      const state = useStore.getState();
+      const latestView = state.soloSketchViews[selected.id];
+      const latestAccess = state.soloSketchAccessByTab[tabId];
+      if (!latestView || !latestAccess || latestAccess.effectiveLevel === "off" || latestAccess.blockedReason) {
+        setFailure("Agent canvas access is no longer active.");
+        return;
+      }
+      const region = surfaceRef.current?.visibleRegion() ?? {
+        x: 0,
+        y: 0,
+        w: latestView.width,
+        h: latestView.height,
+      };
+      const payload = JSON.stringify({
+        epoch: latestView.epoch,
+        revision: latestView.revision,
+        region,
+        ...(sendNote.trim().length > 0 ? { note: sendNote.trim() } : {}),
+      });
+      const message =
+        `[Canvas ${selected.id}]\n` +
+        `${payload}\n` +
+        "Inspect the current region with omp-ui_canvas_view or omp-ui_canvas_read before answering, and reconcile any later revisions.";
+      await sendPrompt(tabId, message, "follow_up");
+      setSendNote("");
+      setSendOpen(false);
+      setStatusMessage("Sent to agent");
+    } catch (err) {
+      setFailure(displayMessage(err));
+    } finally {
+      setSendingAgent(false);
+    }
+  };
 
   const handlePromptAction = async (): Promise<void> => {
     if (!selected || !canDraw || adding) return;
@@ -498,8 +658,14 @@ function CanvasPaneBody({
       selected.kind === "private"
         ? (state.privateSheetsByTab[tabId] ?? []).find((s) => s.id === selected.id)
         : undefined;
+    const currentSolo = selected.kind === "solo" ? state.soloSketchViews[selected.id] : undefined;
     const currentShared = selected.kind === "shared" ? state.sharedSketchViews[selected.id] : undefined;
-    const latestDoc = selected.kind === "private" ? currentSheet?.session.doc : currentShared?.session.doc;
+    const latestDoc =
+      selected.kind === "private"
+        ? currentSheet?.session.doc
+        : selected.kind === "solo"
+          ? currentSolo?.doc
+          : currentShared?.session.doc;
     if (!latestDoc) return;
     if (latestDoc.items.length === 0 && picture === null) return;
 
@@ -848,6 +1014,33 @@ function CanvasPaneBody({
             <span>Only you · This window</span>
           </span>
         )}
+        {selected?.kind === "solo" && (
+          <div className="inline-flex shrink-0 items-center gap-1.5 rounded bg-signal/15 px-1.5 py-0.5 text-[11px] text-signal">
+            <span>You + agent</span>
+            <span className="text-ink-soft">·</span>
+            <div className="inline-flex items-center gap-0.5" role="group" aria-label="All You + agent canvases in this session">
+              {(["off", "view", "edit"] as const satisfies readonly SoloSketchAccessLevel[]).map((lvl) => (
+                <button
+                  key={lvl}
+                  type="button"
+                  disabled={lvl !== "off" && soloAccess?.blockedReason != null}
+                  onClick={() =>
+                    void setSoloSketchAccess(tabId, lvl).then((res) => {
+                      if (res.error) setFailure(res.error);
+                    })
+                  }
+                  className={`rounded px-1 text-[10px] ${
+                    (soloAccess?.level ?? "off") === lvl
+                      ? "bg-signal text-white"
+                      : "text-ink-mid hover:bg-raised"
+                  }`}
+                >
+                  {lvl === "off" ? "Off" : lvl === "view" ? "View" : "Edit"}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {selected?.kind === "shared" && (
           <span
             className="inline-flex shrink-0 items-center gap-1 rounded bg-signal/15 px-1.5 py-0.5 text-[11px] text-signal"
@@ -985,7 +1178,13 @@ function CanvasPaneBody({
             doc={doc}
             current={currentDoc}
             image={picture?.element ?? null}
-            blank={selected.kind === "private" ? privateSheet?.base === null : !sharedHasBase}
+            blank={
+              selected.kind === "private"
+                ? privateSheet?.base === null
+                : selected.kind === "solo"
+                  ? !soloHasBase
+                  : !sharedHasBase
+            }
             actual={actual}
             tools={canDraw}
             disabled={!canDraw || adding}
@@ -996,8 +1195,15 @@ function CanvasPaneBody({
             footer={null}
             onEdit={handleEdit}
             others={selected.kind === "shared" ? others : undefined}
+            agentPreview={selected.kind === "solo" ? agentCursor : null}
             onLive={selected.kind === "shared" && canDraw && live ? live.update : undefined}
-            maxPoints={selected.kind === "shared" ? SHARED_SKETCH_MAX_POINTS : undefined}
+            maxPoints={
+              selected.kind === "shared"
+                ? SHARED_SKETCH_MAX_POINTS
+                : selected.kind === "solo"
+                  ? SOLO_SKETCH_MAX_POINTS
+                  : undefined
+            }
             onSubmit={canSubmitPrompt ? () => void handlePromptAction() : undefined}
           />
         )}
@@ -1042,6 +1248,26 @@ function CanvasPaneBody({
             <span role="alert" className="text-rose">
               {problem}
             </span>
+          ) : selected?.kind === "solo" && soloSave?.failed ? (
+            <>
+              <span role="alert" className="text-rose">
+                Not saved
+              </span>
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={retryingSave}
+                onClick={() => {
+                  setRetryingSave(true);
+                  setFailure(null);
+                  void retrySoloSketchSave(tabId, selected.id)
+                    .catch((err) => setFailure(displayMessage(err)))
+                    .finally(() => setRetryingSave(false));
+                }}
+              >
+                {retryingSave ? "Retrying…" : "Retry save"}
+              </Button>
+            </>
           ) : selected?.kind === "shared" && sharedSave?.failed ? (
             <>
               <span role="alert" className="text-rose">
@@ -1091,6 +1317,45 @@ function CanvasPaneBody({
             <span className="shrink-0 text-ink-faint">· View only</span>
           )}
         </div>
+        {selected?.kind === "solo" && !isGuest && (
+          <div className="relative flex shrink-0 items-center gap-1.5">
+            {sendOpen && (
+              <div className="absolute bottom-full right-0 z-30 mb-2 flex w-72 flex-col gap-2 rounded-lg border border-line bg-surface p-2.5 shadow-xl">
+                <div className="text-[11px] font-medium text-ink">Send “{title}” to agent</div>
+                <textarea
+                  aria-label="Optional note for agent"
+                  maxLength={4000}
+                  rows={3}
+                  value={sendNote}
+                  onChange={(e) => setSendNote(e.target.value)}
+                  placeholder="Optional note (e.g. connect and label the flow)…"
+                  className="w-full resize-none rounded border border-line bg-sunken p-1.5 text-xs text-ink"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <Button size="xs" variant="ghost" onClick={() => setSendOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="solid"
+                    disabled={!canSendToAgent}
+                    onClick={() => void handleSendToAgent()}
+                  >
+                    {sendingAgent ? "Sending…" : "Send"}
+                  </Button>
+                </div>
+              </div>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={!canSendToAgent}
+              onClick={() => setSendOpen((v) => !v)}
+            >
+              Send to agent
+            </Button>
+          </div>
+        )}
         {canDraw && selected !== null && (
           <Button
             size="xs"

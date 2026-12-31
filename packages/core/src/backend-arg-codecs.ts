@@ -56,13 +56,27 @@ import {
 } from "./native-share-sketches";
 import {
   fitSketchSize,
+  SKETCH_ARROW_HEADS,
+  SKETCH_BOX_SHAPES,
   SKETCH_COLORS,
+  SKETCH_FILLS,
   SKETCH_MAX_SIDE,
+  SKETCH_TEXT_SIZE_MAX,
+  SKETCH_TEXT_SIZE_MIN,
   SKETCH_WIDTHS,
   type SketchDoc,
   type SketchItem,
   type SketchOp,
 } from "./sketch";
+import {
+  isSoloSketchId,
+  SOLO_SKETCH_MAX_MARKS,
+  SOLO_SKETCH_MAX_TEXT,
+  type SoloSketchAccessLevel,
+  type SoloSketchId,
+  type SoloSketchOwnerEdit,
+  type SoloSketchOwnerOp,
+} from "./solo-sketch";
 import { parseAgentCommand, parseAgentQuery } from "./agents/parse";
 import {
   SETTLED_RETENTION_MAX_DAYS,
@@ -2749,6 +2763,71 @@ export const sharedSketchLiveCodec: ArgCodec<SharedSketchLive> = objectOf<Shared
       box: objectOf({ ...liveHead, ...boxShape }),
     }),
   ),
+});
+
+// ── Solo sketches (You + agent) ───────────────────────────────────────────
+const rotationCodec = codec<number>(
+  "a rotation in degrees [0, 360)",
+  (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 360,
+);
+const textSizeCodec = codec<number>(
+  `a text size from ${SKETCH_TEXT_SIZE_MIN} to ${SKETCH_TEXT_SIZE_MAX}`,
+  (v) => typeof v === "number" && Number.isFinite(v) && v >= SKETCH_TEXT_SIZE_MIN && v <= SKETCH_TEXT_SIZE_MAX,
+);
+
+export const soloSketchItemCodec: ArgCodec<SketchItem> = byTag<SketchItem>("kind", {
+  pen: objectOf({ ...itemHead, kind: lit("pen"), points: penPointsCodec(2) }),
+  arrow: objectOf({ ...itemHead, ...arrowShape, heads: optional(oneOf(...SKETCH_ARROW_HEADS)) }),
+  box: objectOf({
+    ...itemHead,
+    ...boxShape,
+    shape: optional(oneOf(...SKETCH_BOX_SHAPES)),
+    fill: optional(oneOf(...SKETCH_FILLS)),
+    rotation: optional(rotationCodec),
+  }),
+  text: objectOf({
+    ...itemHead,
+    kind: lit("text"),
+    x: coordinateCodec,
+    y: coordinateCodec,
+    text: codec<string>(
+      `1 to ${SOLO_SKETCH_MAX_TEXT} characters`,
+      (v) => typeof v === "string" && v !== "" && v.length <= SOLO_SKETCH_MAX_TEXT,
+    ),
+    size: optional(textSizeCodec),
+    rotation: optional(rotationCodec),
+  }),
+});
+const soloSketchItemsCodec = shortArrayOf(soloSketchItemCodec, 0, SOLO_SKETCH_MAX_MARKS);
+
+export const soloSketchDocCodec: ArgCodec<SketchDoc> = {
+  expected: "a solo sketch document",
+  decode(value, path) {
+    const doc = objectOf<SketchDoc>({
+      width: wholeNumberCodec,
+      height: wholeNumberCodec,
+      items: soloSketchItemsCodec,
+    }).decode(value, path);
+    const fitted = fitSketchSize(doc.width, doc.height);
+    if (doc.width === 0 || doc.height === 0 || fitted.width !== doc.width || fitted.height !== doc.height) {
+      fail(path, "a solo sketch document with valid dimensions");
+    }
+    return doc;
+  },
+};
+
+export const soloSketchIdCodec = codec<SoloSketchId>("a solo sketch id", isSoloSketchId);
+export const soloSketchAccessLevelCodec: ArgCodec<SoloSketchAccessLevel> = oneOf("off", "view", "edit");
+
+export const soloSketchOwnerEditCodec: ArgCodec<SoloSketchOwnerEdit> = objectOf<SoloSketchOwnerEdit>({
+  epoch: codec<string>("a non-empty epoch", (v) => typeof v === "string" && v.length > 0),
+  opId: markIdCodec,
+  op: byTag<SoloSketchOwnerOp>("type", {
+    add: objectOf({ type: lit("add"), items: shortArrayOf(soloSketchItemCodec, 1, SOLO_SKETCH_MAX_MARKS) }),
+    remove: objectOf({ type: lit("remove"), items: shortArrayOf(soloSketchItemCodec, 1, SOLO_SKETCH_MAX_MARKS) }),
+    undo: objectOf({ type: lit("undo") }),
+    redo: objectOf({ type: lit("redo") }),
+  }),
 });
 
 export const guestUploadRequestCodec: ArgCodec<GuestUploadRequest> = {

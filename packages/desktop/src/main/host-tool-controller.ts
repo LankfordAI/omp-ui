@@ -6,6 +6,7 @@ import {
   type SwarmHostToolRole,
 } from "@omp-ui/core/host-bridge";
 import { normalizeControlFrame, type RpcFrame } from "@omp-ui/core";
+import type { SoloSketchAccessLevel } from "@omp-ui/core/solo-sketch";
 import type { RpcLiveEntry } from "./live-entry";
 
 interface PendingCommand {
@@ -15,6 +16,7 @@ interface PendingCommand {
   enabled: boolean;
   artifactCapture: boolean;
   firefox: boolean;
+  soloCanvas: SoloSketchAccessLevel;
   swarmRole: SwarmHostToolRole;
   planReviewRole: PlanReviewHostToolRole;
   timer: NodeJS.Timeout;
@@ -31,6 +33,7 @@ interface Registration {
   desiredEnabled: boolean;
   desiredArtifactCapture: boolean;
   desiredFirefox: boolean;
+  desiredSoloCanvas: SoloSketchAccessLevel;
   desiredSwarmRole: SwarmHostToolRole;
   desiredPlanReviewRole: PlanReviewHostToolRole;
   desiredRev: number;
@@ -89,13 +92,25 @@ export class HostToolController {
     const planReviewRole: PlanReviewHostToolRole = prePlanReview?.role ?? options.planReviewRole ?? "none";
     const artifactCapture = preCapture?.enabled ?? (options.artifactCapture === true);
     const firefox = options.firefox === true;
-    entry.hostToolOptions = { ...options, swarmRole, planReviewRole, artifactCapture, ...(firefox ? { firefox: true } : {}) };
+    const soloCanvas: SoloSketchAccessLevel = options.soloCanvas ?? "off";
+    const initOpts: HostToolOptions = {
+      ...options,
+      swarmRole,
+      planReviewRole,
+      artifactCapture,
+      ...(firefox ? { firefox: true } : {}),
+      ...(soloCanvas !== "off" ? { soloCanvas } : {}),
+    };
+    if (!firefox) delete initOpts.firefox;
+    if (soloCanvas === "off") delete initOpts.soloCanvas;
+    entry.hostToolOptions = initOpts;
     const registration: Registration = {
       entry,
       desiredEpoch: this.epoch,
       desiredEnabled: options.artifacts,
       desiredArtifactCapture: artifactCapture,
       desiredFirefox: firefox,
+      desiredSoloCanvas: soloCanvas,
       desiredSwarmRole: swarmRole,
       desiredPlanReviewRole: planReviewRole,
       desiredRev: 1,
@@ -286,6 +301,36 @@ export class HostToolController {
     return promise;
   }
 
+  /**
+   * Set the `omp-ui_canvas_*` tool level ("off" | "view" | "edit") for one live session.
+   * Refuses while booting (no registration yet). Resolves `true` only once OMP acknowledges
+   * `set_host_tools` with `success: true`.
+   */
+  setSoloCanvas(entry: RpcLiveEntry, level: SoloSketchAccessLevel): Promise<boolean> {
+    if (this.deps.current(entry.record.tabId) !== entry) {
+      return Promise.resolve(false);
+    }
+    const registration = this.entries.get(entry);
+    if (registration === undefined || !entry.hostToolsReady) {
+      return Promise.resolve(false);
+    }
+    if (
+      registration.desiredSoloCanvas === level &&
+      registration.ackedRev === registration.desiredRev &&
+      registration.ackedOk &&
+      registration.pending === null
+    ) {
+      return Promise.resolve(true);
+    }
+    registration.desiredSoloCanvas = level;
+    registration.desiredRev++;
+    const targetRev = registration.desiredRev;
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    registration.revWaiters.push({ targetRev, resolve });
+    this.schedule(registration);
+    return promise;
+  }
+
   observe(entry: RpcLiveEntry, frame: RpcFrame): void {
     const registration = this.entries.get(entry);
     const control = normalizeControlFrame(frame);
@@ -333,10 +378,13 @@ export class HostToolController {
       ...entry.hostToolOptions!,
       artifacts: registration.desiredEnabled,
       artifactCapture: registration.desiredArtifactCapture,
-      ...(registration.desiredFirefox ? { firefox: true } : {}),
       swarmRole: registration.desiredSwarmRole,
       planReviewRole: registration.desiredPlanReviewRole,
     };
+    if (registration.desiredFirefox) options.firefox = true;
+    else delete options.firefox;
+    if (registration.desiredSoloCanvas !== "off") options.soloCanvas = registration.desiredSoloCanvas;
+    else delete options.soloCanvas;
     entry.hostToolOptions = options;
     entry.artifactAuthoringError = options.artifacts
       ? "Artifact tool registration is pending"
@@ -349,6 +397,7 @@ export class HostToolController {
       enabled: options.artifacts,
       artifactCapture: registration.desiredArtifactCapture,
       firefox: registration.desiredFirefox,
+      soloCanvas: registration.desiredSoloCanvas,
       swarmRole: registration.desiredSwarmRole,
       planReviewRole: registration.desiredPlanReviewRole,
       timer: setTimeout(() => {

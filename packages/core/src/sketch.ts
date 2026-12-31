@@ -9,6 +9,14 @@ export const SKETCH_COLORS = ["ink", "white", "red", "orange", "green", "blue"] 
 export type SketchColor = (typeof SKETCH_COLORS)[number];
 export const SKETCH_WIDTHS = ["thin", "medium", "thick"] as const;
 export type SketchWidth = (typeof SKETCH_WIDTHS)[number];
+export const SKETCH_BOX_SHAPES = ["rect", "ellipse"] as const;
+export type SketchBoxShape = (typeof SKETCH_BOX_SHAPES)[number];
+export const SKETCH_FILLS = ["none", "tint", "solid"] as const;
+export type SketchFill = (typeof SKETCH_FILLS)[number];
+export const SKETCH_ARROW_HEADS = ["none", "end", "both"] as const;
+export type SketchArrowHeads = (typeof SKETCH_ARROW_HEADS)[number];
+export const SKETCH_TEXT_SIZE_MIN = 8;
+export const SKETCH_TEXT_SIZE_MAX = 256;
 
 /** Stroke width per name, before `sketchUnit`. */
 export const SKETCH_STROKE: Record<SketchWidth, number> = { thin: 2, medium: 4, thick: 8 };
@@ -29,9 +37,32 @@ const GLYPH_WIDTH = 0.6;
 /** Coordinates are document units: pixels of the (fitted) base image, y down. */
 export type SketchBody =
   | { readonly kind: "pen"; readonly points: readonly number[] } // [x0, y0, x1, y1, ...]
-  | { readonly kind: "arrow"; readonly x1: number; readonly y1: number; readonly x2: number; readonly y2: number }
-  | { readonly kind: "box"; readonly x: number; readonly y: number; readonly w: number; readonly h: number }
-  | { readonly kind: "text"; readonly x: number; readonly y: number; readonly text: string }; // "\n" = line break
+  | {
+      readonly kind: "arrow";
+      readonly x1: number;
+      readonly y1: number;
+      readonly x2: number;
+      readonly y2: number;
+      readonly heads?: SketchArrowHeads;
+    }
+  | {
+      readonly kind: "box";
+      readonly x: number;
+      readonly y: number;
+      readonly w: number;
+      readonly h: number;
+      readonly shape?: SketchBoxShape;
+      readonly fill?: SketchFill;
+      readonly rotation?: number;
+    }
+  | {
+      readonly kind: "text";
+      readonly x: number;
+      readonly y: number;
+      readonly text: string; // "\n" = line break
+      readonly size?: number;
+      readonly rotation?: number;
+    };
 
 export type SketchItem = {
   readonly id: string;
@@ -143,6 +174,114 @@ function segmentDistance(x: number, y: number, x1: number, y1: number, x2: numbe
   return Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy));
 }
 
+export interface SketchBounds {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+function rotatePoint(x: number, y: number, cx: number, cy: number, degrees: number): [number, number] {
+  if (!degrees) return [x, y];
+  const rad = (degrees * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = x - cx;
+  const dy = y - cy;
+  return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos];
+}
+
+function rotatedRectBounds(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  degrees: number,
+): SketchBounds {
+  const corners: [number, number][] = [
+    rotatePoint(x, y, cx, cy, degrees),
+    rotatePoint(x + w, y, cx, cy, degrees),
+    rotatePoint(x + w, y + h, cx, cy, degrees),
+    rotatePoint(x, y + h, cx, cy, degrees),
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [px, py] of corners) {
+    if (px < minX) minX = px;
+    if (py < minY) minY = py;
+    if (px > maxX) maxX = px;
+    if (py > maxY) maxY = py;
+  }
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
+/** Conservative axis-aligned bounds in document coordinates, including stroke/arrowhead reach. */
+export function sketchItemBounds(item: SketchItem, unit: number): SketchBounds {
+  const stroke = SKETCH_STROKE[item.width] * unit;
+  const halfStroke = stroke / 2;
+  switch (item.kind) {
+    case "pen": {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (let i = 0; i + 1 < item.points.length; i += 2) {
+        const px = item.points[i]!;
+        const py = item.points[i + 1]!;
+        if (px < minX) minX = px;
+        if (py < minY) minY = py;
+        if (px > maxX) maxX = px;
+        if (py > maxY) maxY = py;
+      }
+      if (!Number.isFinite(minX)) return { x: 0, y: 0, w: 0, h: 0 };
+      return {
+        x: minX - halfStroke,
+        y: minY - halfStroke,
+        w: maxX - minX + stroke,
+        h: maxY - minY + stroke,
+      };
+    }
+    case "arrow": {
+      const headReach = item.heads === "none" ? halfStroke : Math.max(halfStroke, Math.max(12 * unit, stroke * 3.5));
+      const minX = Math.min(item.x1, item.x2) - headReach;
+      const minY = Math.min(item.y1, item.y2) - headReach;
+      const maxX = Math.max(item.x1, item.x2) + headReach;
+      const maxY = Math.max(item.y1, item.y2) + headReach;
+      return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+    }
+    case "box": {
+      const cx = item.x + item.w / 2;
+      const cy = item.y + item.h / 2;
+      return rotatedRectBounds(
+        item.x - halfStroke,
+        item.y - halfStroke,
+        item.w + stroke,
+        item.h + stroke,
+        cx,
+        cy,
+        item.rotation ?? 0,
+      );
+    }
+    case "text": {
+      const size = item.size ?? SKETCH_TEXT[item.width] * unit;
+      const lines = item.text.split("\n");
+      const maxChars = Math.max(1, ...lines.map((line) => line.length));
+      // Conservative width (1.1x em per char) when exact glyph metrics are unavailable.
+      const width = maxChars * 1.1 * size;
+      const height = lines.length * SKETCH_LINE_HEIGHT * size;
+      return rotatedRectBounds(item.x, item.y, width, height, item.x, item.y, item.rotation ?? 0);
+    }
+  }
+}
+
+export function sketchBoundsIntersect(a: SketchBounds, b: SketchBounds): boolean {
+  return a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
+}
+
 function hits(item: SketchItem, unit: number, x: number, y: number, tolerance: number): boolean {
   const reach = tolerance + (SKETCH_STROKE[item.width] * unit) / 2;
   switch (item.kind) {
@@ -157,22 +296,46 @@ function hits(item: SketchItem, unit: number, x: number, y: number, tolerance: n
     case "arrow":
       return segmentDistance(x, y, item.x1, item.y1, item.x2, item.y2) <= reach;
     case "box": {
-      // Edges only: marks inside a box stay reachable.
+      const cx = item.x + item.w / 2;
+      const cy = item.y + item.h / 2;
+      const [lx, ly] = rotatePoint(x, y, cx, cy, -(item.rotation ?? 0));
+      const filled = item.fill === "tint" || item.fill === "solid";
+      if (item.shape === "ellipse") {
+        const rx = item.w / 2;
+        const ry = item.h / 2;
+        if (rx <= 0 || ry <= 0) return Math.hypot(lx - cx, ly - cy) <= reach;
+        const dx = lx - cx;
+        const dy = ly - cy;
+        const outerX = rx + reach;
+        const outerY = ry + reach;
+        const inOuter = (dx * dx) / (outerX * outerX) + (dy * dy) / (outerY * outerY) <= 1;
+        if (!inOuter) return false;
+        if (filled) return true;
+        const innerX = rx - reach;
+        const innerY = ry - reach;
+        if (innerX <= 0 || innerY <= 0) return true;
+        return (dx * dx) / (innerX * innerX) + (dy * dy) / (innerY * innerY) >= 1;
+      }
       const right = item.x + item.w;
       const bottom = item.y + item.h;
+      if (filled) {
+        return lx >= item.x - reach && lx <= right + reach && ly >= item.y - reach && ly <= bottom + reach;
+      }
+      // Hollow box: edges only, so marks inside stay reachable.
       return (
-        segmentDistance(x, y, item.x, item.y, right, item.y) <= reach ||
-        segmentDistance(x, y, right, item.y, right, bottom) <= reach ||
-        segmentDistance(x, y, item.x, bottom, right, bottom) <= reach ||
-        segmentDistance(x, y, item.x, item.y, item.x, bottom) <= reach
+        segmentDistance(lx, ly, item.x, item.y, right, item.y) <= reach ||
+        segmentDistance(lx, ly, right, item.y, right, bottom) <= reach ||
+        segmentDistance(lx, ly, item.x, bottom, right, bottom) <= reach ||
+        segmentDistance(lx, ly, item.x, item.y, item.x, bottom) <= reach
       );
     }
     case "text": {
-      const size = SKETCH_TEXT[item.width] * unit;
+      const size = item.size ?? SKETCH_TEXT[item.width] * unit;
+      const [lx, ly] = rotatePoint(x, y, item.x, item.y, -(item.rotation ?? 0));
       const lines = item.text.split("\n");
       const width = Math.max(...lines.map((line) => line.length)) * GLYPH_WIDTH * size;
       const height = lines.length * SKETCH_LINE_HEIGHT * size;
-      return x >= item.x && x <= item.x + width && y >= item.y && y <= item.y + height;
+      return lx >= item.x && lx <= item.x + width && ly >= item.y && ly <= item.y + height;
     }
   }
 }

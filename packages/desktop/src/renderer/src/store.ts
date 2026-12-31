@@ -45,6 +45,7 @@ import { createNativeShareSlice } from "./store/slices/native-share";
 import { createSharedDocsSlice } from "./store/slices/native-share-docs";
 import { createSharedArtifactsSlice } from "./store/slices/native-share-artifacts";
 import { createSharedSketchesSlice } from "./store/slices/shared-sketches";
+import { createSoloSketchesSlice } from "./store/slices/solo-sketches";
 import { createCommitRequestSlice, installCommitRequestRunner } from "./store/slices/commit-request";
 import { createFrameReductionSlice } from "./store/slices/frame-reduction";
 import { createStatsSlice } from "./store/slices/stats";
@@ -657,6 +658,7 @@ export const useStore = create<UiStore>()((set, get, api) => {
     ...createSharedDocsSlice(set, get),
     ...createSharedArtifactsSlice(set, get),
     ...createSharedSketchesSlice(set, get),
+    ...createSoloSketchesSlice(set, get),
     ...sideQuestions,
     ...migrate,
     ...handoff,
@@ -931,6 +933,15 @@ export const useStore = create<UiStore>()((set, get, api) => {
         get().handleSharedArtifactRevoked(tabId, shareArtifactId, reason);
       });
       backend.onSharedSketchEdited?.((tabId, sketchId, event) => get().receiveSharedSketchEdit(tabId, sketchId, event));
+      backend.onSoloSketchEdited?.((tabId, sketchId, event) => get().receiveSoloSketchEdit(tabId, sketchId, event));
+      backend.onSoloSketchList?.((tabId) => {
+        if (get().soloSketchesByTab[tabId] !== undefined || get().canvasByTab[tabId]?.selected?.kind === "solo") {
+          void get().refreshSoloSketches(tabId);
+        }
+      });
+      backend.onSoloSketchSave?.((tabId, sketchId, state) => get().receiveSoloSketchSave(tabId, sketchId, state));
+      backend.onSoloSketchAccess?.((tabId, state) => get().receiveSoloSketchAccess(tabId, state));
+      backend.onSoloSketchOpen?.((tabId, sketchId, generation) => get().receiveSoloSketchOpen(tabId, sketchId, generation));
       backend.onSharedSketchList?.((tabId) => void get().refreshSharedSketches(tabId));
       backend.onSharedSketchPointer?.((tabId, sketchId, author, live) =>
         get().receiveSharedSketchPointer(tabId, sketchId, author, live),
