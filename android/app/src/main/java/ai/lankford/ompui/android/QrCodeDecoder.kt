@@ -24,12 +24,14 @@ internal class QrCodeDecoder {
         height: Int,
         rowStride: Int = width,
         pixelStride: Int = 1,
+        yPlaneLength: Int = yPlane.size,
     ): String? {
-        if (width <= 0 || height <= 0 || pixelStride <= 0) return null
+        if (width <= 0 || height <= 0 || pixelStride <= 0 || yPlaneLength <= 0) return null
+        if (yPlaneLength > yPlane.size) return null
         val minRowBytes = (width - 1).toLong() * pixelStride + 1L
         if (rowStride.toLong() < minRowBytes) return null
         val requiredSize = (height - 1).toLong() * rowStride + minRowBytes
-        if (yPlane.size.toLong() < requiredSize) return null
+        if (yPlaneLength.toLong() < requiredSize) return null
 
         val data = if (rowStride == width && pixelStride == 1) {
             yPlane

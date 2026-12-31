@@ -87,5 +87,11 @@ class QrCodeDecoderTest {
         assertNull(decoder.decodeLuma(ByteArray(10), 10, 10, rowStride = 5))
         assertNull(decoder.decodeLuma(ByteArray(10), 10, 10, pixelStride = 0))
         assertNull(decoder.decodeLuma(ByteArray(50), 10, 10, rowStride = 10))
+
+        // Reusable oversized buffer whose current frame length is shorter than requiredSize must not decode stale bytes.
+        val payload = "https://192.168.1.20:4677/?fp=sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        val valid = renderLuma(payload, 320)
+        assertNull(decoder.decodeLuma(valid, 320, 320, yPlaneLength = valid.size - 1))
+        assertNull(decoder.decodeLuma(valid, 320, 320, yPlaneLength = valid.size + 1))
     }
 }

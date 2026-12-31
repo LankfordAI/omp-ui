@@ -240,6 +240,7 @@ internal class QrScannerOverlay(
                 height = image.height,
                 rowStride = plane.rowStride,
                 pixelStride = plane.pixelStride,
+                yPlaneLength = remaining,
             ) ?: return
 
             when (val outcome = QrPairingParser.parse(raw)) {
