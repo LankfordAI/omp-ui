@@ -110,7 +110,7 @@ function fakeHost() {
         chats: [{ tabId: "chat-1" }],
         remoteInstances: [{ id: "inst" }],
       }),
-      [CH.sharedSketchAgentAccess]: () => ({ level: "view", effectiveLevel: "view", blockedReason: null, generation: "" }),
+      [CH.sharedSketchAgentAccess]: () => ({ level: "view", blockedReason: null, generation: "" }),
       [CH.readPlanFile]: (tabId: string) => ({ tabId }),
       [CH.setPersistentAgentsEnabled]: () => true,
       [CH.settleSession]: () => "deleted",

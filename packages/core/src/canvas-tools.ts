@@ -39,7 +39,6 @@ export type CanvasAccessLevel = "off" | "view" | "edit";
 
 export interface CanvasAccessState {
   readonly level: CanvasAccessLevel;
-  readonly effectiveLevel: CanvasAccessLevel;
   readonly blockedReason: string | null;
   readonly generation: string;
   readonly registered?: boolean;

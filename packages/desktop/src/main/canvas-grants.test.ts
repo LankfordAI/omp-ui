@@ -12,7 +12,6 @@ function setup() {
   const world = {
     blocked: null as string | null,
     entry: liveEntry() as RpcLiveEntry | null,
-    plan: false,
     running: false,
   };
   const setTools = vi.fn<CanvasGrantsDeps["setTools"]>(async () => true);
@@ -21,7 +20,6 @@ function setup() {
   const grants = new CanvasGrants({
     blockedReason: () => world.blocked,
     liveEntry: () => world.entry,
-    inPlanMode: () => world.plan,
     turnRunning: () => world.running,
     setTools,
     onAccessChanged,
@@ -48,16 +46,16 @@ describe("CanvasGrants", () => {
     expect(f.grants.state(TAB).level).toBe("off");
   });
 
-  it("caps Edit at View in Plan mode and stays there afterwards", async () => {
+  it("keeps Edit across reconcile while eligible, and View refuses edit calls", async () => {
     const f = setup();
     await f.grants.set(TAB, "edit", "");
-    f.world.plan = true;
-    expect(f.grants.check(TAB, true).ok).toBe(false);
+    f.grants.reconcile();
+    expect(f.grants.state(TAB)).toMatchObject({ level: "edit", blockedReason: null });
+    expect(f.grants.check(TAB, true).ok).toBe(true);
+
+    await f.grants.set(TAB, "view", "");
     expect(f.grants.check(TAB, false).ok).toBe(true);
-    f.grants.reconcile();
-    f.world.plan = false;
-    f.grants.reconcile();
-    expect(f.grants.state(TAB)).toMatchObject({ level: "view", effectiveLevel: "view" });
+    expect(f.grants.check(TAB, true)).toEqual({ ok: false, reason: "Agent only has View access." });
   });
 
   it("refuses an increase during a turn but lowers at once, before OMP confirms", async () => {

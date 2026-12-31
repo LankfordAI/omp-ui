@@ -897,7 +897,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       if (genOf(tabId) !== gen || accessRequestSeq.get(tabId) !== seq) return;
       set((s) => ({
         sharedSketchAgentAccessByTab: { ...s.sharedSketchAgentAccessByTab, [tabId]: access },
-        ...(access === undefined || access.effectiveLevel === "off"
+        ...(access === undefined || access.level === "off"
           ? { sharedSketchRevealByTab: { ...s.sharedSketchRevealByTab, [tabId]: undefined } }
           : {}),
       }));
@@ -913,7 +913,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
     },
 
     receiveSharedSketchOpen(tabId, sketchId) {
-      if (get().sharedSketchAgentAccessByTab[tabId]?.effectiveLevel === "off") return;
+      if (get().sharedSketchAgentAccessByTab[tabId]?.level === "off") return;
       set((s) => ({
         sharedSketchRevealByTab: {
           ...s.sharedSketchRevealByTab,

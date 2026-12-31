@@ -66,7 +66,6 @@ export interface SoloSketchSnapshot extends SoloSketchSummary, SketchDoc {
 export interface SoloSketchListResult {
   readonly sheets: readonly SoloSketchSummary[];
   readonly access: CanvasAccessLevel;
-  readonly effectiveAccess: CanvasAccessLevel;
   readonly blockedReason: string | null;
   readonly generation: string;
 }

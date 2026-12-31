@@ -343,7 +343,7 @@ describe("CanvasPane", () => {
 
 describe("CanvasPane agent access on a shared sheet", () => {
   const open = async (guest: boolean, level: "off" | "view" | "edit", guestCanDraw = false): Promise<HTMLElement> => {
-    const access = { level, effectiveLevel: level, blockedReason: null, generation: "rt:1" };
+    const access = { level, blockedReason: null, generation: "rt:1" };
     h.mockBackend.sharedSketchAgentAccess.mockResolvedValue(access);
     h.mockBackend.sharedSketchOpen.mockResolvedValue({ ...SHARED_SUMMARY, ...BLANK_DOC, epoch: "e", revision: 0, hasBase: false });
     h.useStore.setState({

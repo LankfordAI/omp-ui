@@ -20,8 +20,8 @@ const COPY: Record<CanvasScope, { group: string; note: string | null }> = {
 
 /** "Agent: View" or "Agent: Edit", or null while the agent has no access. */
 export function agentAccessLabel(access: CanvasAccessState | undefined): string | null {
-  if (access === undefined || access.effectiveLevel === "off") return null;
-  return access.effectiveLevel === "edit" ? "Agent: Edit" : "Agent: View";
+  if (access === undefined || access.level === "off") return null;
+  return access.level === "edit" ? "Agent: Edit" : "Agent: View";
 }
 
 /** The host's Off / View / Edit choice for one canvas scope. */

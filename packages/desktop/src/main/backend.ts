@@ -4300,8 +4300,7 @@ export class MainBackend {
           this.nativeShare.authorizeSharedSketch(auth, tabId, "read");
           const state = this.sessions.getCanvasAccess("shared", tabId);
           if (auth?.kind !== "guest") return state;
-          const level = state.effectiveLevel;
-          return { level, effectiveLevel: level, blockedReason: null, generation: "" };
+          return { level: state.level, blockedReason: null, generation: "" };
         },
         [CH.sharedSketchSetAgentAccess]: (tabId, level, generation) => {
           this.nativeShare.authorizeSharedSketch(currentRemoteAuth(), tabId, "host");
@@ -4313,7 +4312,6 @@ export class MainBackend {
           return {
             sheets,
             access: accessState.level,
-            effectiveAccess: accessState.effectiveLevel,
             blockedReason: accessState.blockedReason,
             generation: accessState.generation,
           };

@@ -234,7 +234,6 @@ const mockBackend = {
   onSharedSketchOpen: vi.fn(),
   sharedSketchAgentAccess: vi.fn(async (): Promise<CanvasAccessState> => ({
     level: "off",
-    effectiveLevel: "off",
     blockedReason: null,
     generation: "none:0",
   })),
@@ -255,7 +254,6 @@ const mockBackend = {
   soloSketchList: vi.fn(async () => ({
     sheets: [],
     access: "off" as const,
-    effectiveAccess: "off" as const,
     blockedReason: null,
     generation: "none:0",
   })),
@@ -268,7 +266,6 @@ const mockBackend = {
   soloSketchEdit: vi.fn(),
   soloSketchSetAccess: vi.fn(async () => ({
     level: "off" as const,
-    effectiveLevel: "off" as const,
     blockedReason: null,
     generation: "none:0",
     registered: true,

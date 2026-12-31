@@ -10,7 +10,6 @@ import type { RpcLiveEntry } from "./live-entry";
 export interface CanvasGrantsDeps {
   blockedReason(tabId: string): string | null;
   liveEntry(tabId: string): RpcLiveEntry | null;
-  inPlanMode(tabId: string): boolean;
   turnRunning(tabId: string): boolean;
   /** Resolves true once OMP confirms the tool set. */
   setTools(entry: RpcLiveEntry, level: CanvasAccessLevel): Promise<boolean>;
@@ -45,7 +44,6 @@ export class CanvasGrants {
     const level = blockedReason === null && grant !== null ? grant.level : "off";
     return {
       level,
-      effectiveLevel: this.#effective(tabId, level),
       blockedReason,
       generation: this.#generation(tabId),
     };
@@ -56,14 +54,8 @@ export class CanvasGrants {
     if (blocked !== null) return { ok: false, reason: blocked };
     const grant = this.#liveGrant(tabId);
     if (grant === null) return { ok: false, reason: "Agent canvas access is Off for this session." };
-    if (requiresEdit && this.#effective(tabId, grant.level) !== "edit") {
-      return {
-        ok: false,
-        reason:
-          grant.level === "edit"
-            ? "Canvas editing is disabled in Plan mode (View only)."
-            : "Agent only has View access.",
-      };
+    if (requiresEdit && grant.level !== "edit") {
+      return { ok: false, reason: "Agent only has View access." };
     }
     return { ok: true, runtimeKey: grant.entry.runtimeKey, generation: grant.generation };
   }
@@ -89,7 +81,6 @@ export class CanvasGrants {
       return { ...this.state(tabId), registered: level === "off" };
     }
 
-    const effective = this.#effective(tabId, level);
     const sessionId = sessionIdOf(entry);
     const grant: CanvasGrant = { entry, sessionId, level, generation: `${entry.runtimeKey}:${seq}` };
     if (!increase) {
@@ -99,12 +90,12 @@ export class CanvasGrants {
         this.#grants.set(tabId, grant);
         this.#changed(tabId);
       }
-      const registered = await this.deps.setTools(entry, effective);
+      const registered = await this.deps.setTools(entry, level);
       return { ...this.state(tabId), registered };
     }
 
     // An increase waits for OMP, and holds only if nothing else changed meanwhile.
-    const registered = await this.deps.setTools(entry, effective);
+    const registered = await this.deps.setTools(entry, level);
     if (this.#latestSet.get(tabId) !== seq) return { ...this.state(tabId), registered: false };
     const blocked = this.deps.blockedReason(tabId);
     const sameSession =
@@ -114,12 +105,12 @@ export class CanvasGrants {
       if (this.deps.liveEntry(tabId) === entry) void this.deps.setTools(entry, "off");
       return refuse(blocked ?? "Could not register canvas tools with the session; access remains Off.");
     }
-    this.#grants.set(tabId, { ...grant, sessionId: sessionIdOf(entry), level: effective });
+    this.#grants.set(tabId, { ...grant, sessionId: sessionIdOf(entry), level });
     this.#changed(tabId);
     return { ...this.state(tabId), registered: true };
   }
 
-  /** Ends grants whose session no longer qualifies, and lowers Edit to View in Plan mode. Never raises one. */
+  /** Ends grants whose session no longer qualifies. Never raises one. */
   reconcile(): void {
     for (const [tabId, grant] of [...this.#grants]) {
       const { entry } = grant;
@@ -127,14 +118,7 @@ export class CanvasGrants {
       if (!live || this.deps.blockedReason(tabId) !== null) {
         this.#revoke(tabId);
         if (live) void this.deps.setTools(entry, "off");
-        continue;
       }
-      const effective = this.#effective(tabId, grant.level);
-      if (effective === grant.level) continue;
-      grant.level = effective;
-      grant.generation = `${entry.runtimeKey}:${++this.#seq}`;
-      void this.deps.setTools(entry, effective);
-      this.#changed(tabId);
     }
   }
 
@@ -158,9 +142,6 @@ export class CanvasGrants {
     return grant !== undefined && this.deps.liveEntry(tabId) === grant.entry ? grant : null;
   }
 
-  #effective(tabId: string, level: CanvasAccessLevel): CanvasAccessLevel {
-    return level === "edit" && this.deps.inPlanMode(tabId) ? "view" : level;
-  }
 
   #generation(tabId: string): string {
     const grant = this.#grants.get(tabId);
