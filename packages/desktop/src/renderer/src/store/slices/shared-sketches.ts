@@ -888,7 +888,12 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       const gen = genOf(tabId);
       const seq = (accessRequestSeq.get(tabId) ?? 0) + 1;
       accessRequestSeq.set(tabId, seq);
-      const access = await backend.sharedSketchAgentAccess(tabId).catch(() => undefined);
+      let access: CanvasAccessState | undefined;
+      try {
+        access = await backend.sharedSketchAgentAccess(tabId);
+      } catch {
+        // Left unset: the canvases still work without the agent.
+      }
       if (genOf(tabId) !== gen || accessRequestSeq.get(tabId) !== seq) return;
       set((s) => ({
         sharedSketchAgentAccessByTab: { ...s.sharedSketchAgentAccessByTab, [tabId]: access },
