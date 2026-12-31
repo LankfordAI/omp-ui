@@ -1,4 +1,4 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -168,6 +168,7 @@ export async function runCloudflaredLogin(
     // Windows chmod is a no-op
   }
 
+  let child: ChildProcess | null = null;
   try {
     if (opts.signal?.aborted) {
       throw new CloudflaredNamedError(
@@ -178,10 +179,11 @@ export async function runCloudflaredLogin(
     }
 
     const env = buildIsolatedLoginEnv(stagingDir, platform);
-    const child = spawnFn(opts.binaryPath, ["tunnel", "--no-autoupdate", "login"], {
+    const spawned = spawnFn(opts.binaryPath, ["tunnel", "--no-autoupdate", "login"], {
       env,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    child = spawned;
 
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     let settled = false;
@@ -197,7 +199,6 @@ export async function runCloudflaredLogin(
       if (settled) return;
       settled = true;
       cleanup();
-      void stopCloudflaredChild(child);
       reject(
         new CloudflaredNamedError(
           "cancelled",
@@ -212,7 +213,6 @@ export async function runCloudflaredLogin(
       if (settled) return;
       settled = true;
       cleanup();
-      void stopCloudflaredChild(child);
       reject(
         new CloudflaredNamedError(
           "login_failed",
@@ -255,10 +255,10 @@ export async function runCloudflaredLogin(
       });
     };
 
-    attachReader(child.stdout);
-    attachReader(child.stderr);
+    attachReader(spawned.stdout);
+    attachReader(spawned.stderr);
 
-    child.on("error", (err) => {
+    spawned.on("error", (err) => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -271,7 +271,7 @@ export async function runCloudflaredLogin(
       );
     });
 
-    child.on("exit", (code, signal) => {
+    spawned.on("exit", (code, signal) => {
       if (settled) return;
       settled = true;
       cleanup();
@@ -310,7 +310,14 @@ export async function runCloudflaredLogin(
       zoneHint: parsed.zoneHint,
     };
   } finally {
-    fs.rmSync(stagingDir, { recursive: true, force: true });
+    if (child) {
+      await stopCloudflaredChild(child).catch(() => {});
+    }
+    try {
+      fs.rmSync(stagingDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    } catch {
+      // Best-effort cleanup so a filesystem error never masks cancellation/login errors.
+    }
   }
 }
 
@@ -421,17 +428,17 @@ export async function provisionCloudflaredTunnel(
       );
       stdout = res.stdout;
     } catch (err) {
-      const detail = extractExecErrorDetail(err);
-      if (isAuthInvalidOutput(detail)) {
+      const { full, summary } = extractExecError(err);
+      if (isAuthInvalidOutput(full)) {
         throw new CloudflaredNamedError(
           "auth_invalid",
-          `Cloudflare rejected the origin certificate while creating a tunnel: ${detail}`,
+          `Cloudflare rejected the origin certificate while creating a tunnel: ${summary}`,
           "Your Cloudflare origin certificate may have been revoked. Click Sign out and sign in with Cloudflare again.",
         );
       }
       throw new CloudflaredNamedError(
         "provision_failed",
-        `Failed to create Cloudflare Named Tunnel: ${detail}`,
+        `Failed to create Cloudflare Named Tunnel: ${summary}`,
         "Verify your Cloudflare account and network connectivity, then try again.",
       );
     }
@@ -525,8 +532,8 @@ export async function routeCloudflaredDns(opts: RouteCloudflaredDnsOptions): Pro
         signal: opts.signal,
       });
     } catch (err) {
-      const detail = extractExecErrorDetail(err);
-      if (/\bcode:\s*1003\b|already exists/i.test(detail)) {
+      const { full, summary } = extractExecError(err);
+      if (/\bcode:\s*1003\b|already exists/i.test(full)) {
         throw new CloudflaredNamedError(
           "dns_conflict",
           `A DNS record for ${opts.hostname} already exists in Cloudflare.`,
@@ -535,7 +542,7 @@ export async function routeCloudflaredDns(opts: RouteCloudflaredDnsOptions): Pro
       }
       if (
         /outside|not in zone|different zone|does not belong|zone.*mismatch|invalid hostname.*zone/i.test(
-          detail,
+          full,
         )
       ) {
         throw new CloudflaredNamedError(
@@ -544,16 +551,16 @@ export async function routeCloudflaredDns(opts: RouteCloudflaredDnsOptions): Pro
           "Click Sign out, sign in with Cloudflare again, and authorize the domain matching this hostname.",
         );
       }
-      if (isAuthInvalidOutput(detail)) {
+      if (isAuthInvalidOutput(full)) {
         throw new CloudflaredNamedError(
           "auth_invalid",
-          `Cloudflare rejected the origin certificate while routing DNS: ${detail}`,
+          `Cloudflare rejected the origin certificate while routing DNS: ${summary}`,
           "Your Cloudflare origin certificate may have been revoked. Click Sign out and sign in with Cloudflare again.",
         );
       }
       throw new CloudflaredNamedError(
         "route_failed",
-        `Failed to route Cloudflare DNS for ${opts.hostname}: ${detail}`,
+        `Failed to route Cloudflare DNS for ${opts.hostname}: ${summary}`,
         "Verify the hostname belongs to your authorized Cloudflare domain and try again.",
       );
     }
@@ -595,14 +602,20 @@ function isAuthInvalidOutput(text: string): boolean {
   return /\b(?:401|403|10000)\b|authentication|invalid token|unauthorized/i.test(text);
 }
 
-function extractExecErrorDetail(err: unknown): string {
+function extractExecError(err: unknown): { full: string; summary: string } {
   const e = err as { stderr?: string; stdout?: string; message?: string };
-  const raw = (e?.stderr || e?.stdout || e?.message || String(err)).trim();
+  const combined = [e?.stderr, e?.stdout, e?.message]
+    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .join("\n")
+    .trim();
+  const raw = combined || String(err);
+  const full = scrubManagedShareLogLine(raw);
+  const primary = (e?.stderr || e?.stdout || e?.message || String(err)).trim();
   const lastLine =
-    raw
+    primary
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean)
-      .pop() ?? raw;
-  return scrubManagedShareLogLine(lastLine);
+      .pop() ?? primary;
+  return { full, summary: scrubManagedShareLogLine(lastLine) };
 }

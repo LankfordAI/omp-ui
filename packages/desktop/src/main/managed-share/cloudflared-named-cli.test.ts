@@ -220,7 +220,8 @@ describe("cloudflared-named-cli", () => {
           overwriteDns: false,
           execFileImpl: async () => {
             const err = new Error("failed") as Error & { stderr?: string };
-            err.stderr = "Failed to add route: code: 1003, reason: record already exists";
+            err.stderr =
+              "Failed to add route: code: 1003, reason: record already exists\nSee https://developers.cloudflare.com for details\n";
             throw err;
           },
         }),
