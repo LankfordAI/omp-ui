@@ -256,6 +256,31 @@ it("logs a bounded, credential-free cause for an unknown execution failure", asy
   }
 });
 
+it("sanitizes and bounds error names too when the message is empty", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    apply({ kind: "send", text: "Check status" });
+    const secretName = new Error("");
+    secretName.name = "ProviderError sk-123456789012345678901234567890";
+    run.mockRejectedValueOnce(secretName);
+    await advance();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("failed: ProviderError [redacted]"));
+    expect(log.mock.calls.flat().join(" ")).not.toContain("sk-123456789012345678901234567890");
+
+    log.mockClear();
+    apply({ kind: "send", text: "Check status again" });
+    const longName = new Error("");
+    longName.name = "N".repeat(400);
+    run.mockRejectedValueOnce(longName);
+    await advance();
+    const line = String(log.mock.calls.flat().join(" "));
+    expect(line).toContain("failed: " + "N".repeat(100));
+    expect(line).not.toContain("N".repeat(201));
+  } finally {
+    log.mockRestore();
+  }
+});
+
 it("distinguishes an unacknowledged abort from a confirmed stop and leaves other agents alone", async () => {
   const first = ref;
   apply({ kind: "send", text: "First" });
