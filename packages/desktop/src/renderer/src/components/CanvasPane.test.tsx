@@ -341,6 +341,50 @@ describe("CanvasPane", () => {
   });
 });
 
+describe("CanvasPane agent access on a shared sheet", () => {
+  const open = async (guest: boolean, level: "off" | "view" | "edit", guestCanDraw = false): Promise<HTMLElement> => {
+    const access = { level, effectiveLevel: level, blockedReason: null, generation: "rt:1" };
+    h.mockBackend.sharedSketchAgentAccess.mockResolvedValue(access);
+    h.mockBackend.sharedSketchOpen.mockResolvedValue({ ...SHARED_SUMMARY, ...BLANK_DOC, epoch: "e", revision: 0, hasBase: false });
+    h.useStore.setState({
+      state: guest ? ({ guestSession: { role: "participant" } } as never) : null,
+      sharedSketchesByTab: { [TAB]: [SHARED_SUMMARY] },
+      sharedSketchAgentAccessByTab: { [TAB]: access },
+      canvasByTab: { [TAB]: { selected: { kind: "shared", id: SHARED_ID }, layout: "beside" } },
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    mount(host, <CanvasPane tabId={TAB} placement="beside" guestCanDraw={guestCanDraw} />);
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+    return host;
+  };
+  const control = (host: HTMLElement) => host.querySelector('[role="group"][aria-label^="Agent access"]');
+  const sendButton = (host: HTMLElement) =>
+    [...host.querySelectorAll("button")].find((button) => button.textContent === "Send to agent");
+
+  afterEach(() => h.useStore.setState({ state: null }));
+
+  it("gives the host the control, and guests only the level", async () => {
+    const host = await open(false, "edit");
+    expect(control(host)).not.toBeNull();
+    act(() => root!.unmount());
+    root = null;
+    const guest = await open(true, "edit", true);
+    expect(control(guest)).toBeNull();
+    expect(guest.textContent).toContain("Agent: Edit");
+  });
+
+  it("offers Send to agent to people who can draw, while the agent has access", async () => {
+    expect(sendButton(await open(true, "view", true))).toBeDefined();
+    act(() => root!.unmount());
+    root = null;
+    expect(sendButton(await open(true, "view", false))).toBeUndefined();
+    act(() => root!.unmount());
+    root = null;
+    expect(sendButton(await open(false, "off"))).toBeUndefined();
+  });
+});
+
 describe("CanvasPane image paste", () => {
   const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 

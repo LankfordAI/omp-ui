@@ -195,9 +195,8 @@ import type {
   SharedSketchSummary,
 } from "./native-share-sketches";
 import type { SketchDoc } from "./sketch";
+import type { CanvasAccessLevel, CanvasAccessState } from "./canvas-tools";
 import type {
-  SoloSketchAccessLevel,
-  SoloSketchAccessState,
   SoloSketchEditResult,
   SoloSketchEvent,
   SoloSketchId,
@@ -528,7 +527,7 @@ import {
   sharedSketchLiveCodec,
   sharedSketchTitleCodec,
   sketchSizeCodec,
-  soloSketchAccessLevelCodec,
+  canvasAccessLevelCodec,
   soloSketchDocCodec,
   soloSketchIdCodec,
   soloSketchOwnerEditCodec,
@@ -3225,6 +3224,19 @@ export const BACKEND_CHANNELS = {
       nullable(sharedSketchLiveCodec),
     ]),
   },
+  /** The agent's access to shared sketches. Guests read it; only the host sets it. */
+  sharedSketchAgentAccess: {
+    channel: "shared-sketch:agentAccess",
+    ...request<[tabId: string], CanvasAccessState>([str()]),
+  },
+  sharedSketchSetAgentAccess: {
+    channel: "shared-sketch:setAgentAccess",
+    ...request<[tabId: string, level: CanvasAccessLevel, generation: string], CanvasAccessState>([
+      str(),
+      canvasAccessLevelCodec,
+      str(),
+    ]),
+  },
   onSharedSketchEdited: {
     channel: "shared-sketch:edited",
     ...event<[tabId: string, sketchId: SharedSketchId, event: SharedSketchEvent]>(),
@@ -3240,6 +3252,15 @@ export const BACKEND_CHANNELS = {
   onSharedSketchSave: {
     channel: "shared-sketch:save",
     ...event<[tabId: string, sketchId: SharedSketchId, state: SharedSketchSaveState]>(),
+  },
+  /** Carries no level, so each client reads what it is allowed to see. */
+  onSharedSketchAgentAccess: {
+    channel: "shared-sketch:agentAccessChanged",
+    ...event<[tabId: string]>(),
+  },
+  onSharedSketchOpen: {
+    channel: "shared-sketch:openRequested",
+    ...event<[tabId: string, sketchId: SharedSketchId]>(),
   },
   // ── Solo sketches (You + agent, desktop owner only) ─────────────────────
   soloSketchList: {
@@ -3287,9 +3308,9 @@ export const BACKEND_CHANNELS = {
   },
   soloSketchSetAccess: {
     channel: "solo-sketch:setAccess",
-    ...request<[tabId: string, level: SoloSketchAccessLevel, generation: string], SoloSketchAccessState>([
+    ...request<[tabId: string, level: CanvasAccessLevel, generation: string], CanvasAccessState>([
       str(),
-      soloSketchAccessLevelCodec,
+      canvasAccessLevelCodec,
       str(),
     ]),
   },
@@ -3307,7 +3328,7 @@ export const BACKEND_CHANNELS = {
   },
   onSoloSketchAccess: {
     channel: "solo-sketch:access",
-    ...event<[tabId: string, state: SoloSketchAccessState]>(),
+    ...event<[tabId: string, state: CanvasAccessState]>(),
   },
   onSoloSketchOpen: {
     channel: "solo-sketch:openRequested",

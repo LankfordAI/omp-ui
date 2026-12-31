@@ -4,7 +4,8 @@
  * accepted drawing plus its own edits the host has not confirmed yet.
  * No DOM and no `node:` imports.
  */
-import type { DocAuthor } from "./native-share-docs";
+import type { DocAuthor, DocAuthorKind } from "./native-share-docs";
+import { applySketchDelta, type SketchDelta } from "./sketch-delta";
 import {
   applySketchOp,
   commitSketch,
@@ -89,7 +90,21 @@ export interface SharedSketchAck {
   readonly revision: number;
 }
 
-export interface SharedSketchEvent extends SharedSketchAck, SharedSketchEdit {}
+export interface SketchAuthor {
+  readonly key: string;
+  readonly name: string;
+  readonly kind: DocAuthorKind | "agent";
+}
+export const SKETCH_AGENT: SketchAuthor = { key: "agent", name: "Agent", kind: "agent" };
+
+/** Sent only by the host, for agent edits. A client can never submit one. */
+export type SketchDeltaOp = { readonly type: "delta" } & SketchDelta;
+
+export interface SharedSketchEvent extends SharedSketchAck {
+  readonly opId: string;
+  readonly op: SketchOp | SketchDeltaOp;
+  readonly author: SketchAuthor;
+}
 
 export interface SharedSketchSaveState {
   readonly epoch: string;
@@ -112,14 +127,15 @@ function weightOf(items: readonly SketchItem[]): number {
   return weight;
 }
 
+/** Whether the drawing passes the mark or weight limit. */
+export function isSharedSketchFull(doc: SketchDoc): boolean {
+  return doc.items.length > SHARED_SKETCH_MAX_MARKS || weightOf(doc.items) > SHARED_SKETCH_MAX_WEIGHT;
+}
+
 /** `applySketchOp` within the sheet limits. Throws when an add would pass them. */
 export function applySharedSketchOp(doc: SketchDoc, op: SketchOp): SketchDoc {
   const next = applySketchOp(doc, op);
-  if (
-    op.type === "add" &&
-    next !== doc &&
-    (next.items.length > SHARED_SKETCH_MAX_MARKS || weightOf(next.items) > SHARED_SKETCH_MAX_WEIGHT)
-  ) {
+  if (op.type === "add" && next !== doc && isSharedSketchFull(next)) {
     throw new Error("This canvas is full. The host can start a new one.");
   }
   return next;
@@ -184,13 +200,20 @@ export function queueSketchEdit(
   return { ...view, session, pending: [...view.pending, { opId, op, revision: null }] };
 }
 
-/** Applies the host's next edit. Null means one was missed and the view needs a snapshot. */
+/** Applies the host's next edit. Null means the view missed one, or cannot apply this one, and needs a snapshot. */
 export function receiveSketchEdit(view: SharedSketchView, event: SharedSketchEvent): SharedSketchView | null {
   if (event.epoch !== view.epoch || event.revision > view.revision + 1) return null;
   if (event.revision <= view.revision) return view;
+  let accepted: SketchDoc;
+  try {
+    accepted =
+      event.op.type === "delta" ? applySketchDelta(view.accepted, event.op) : applySketchOp(view.accepted, event.op);
+  } catch {
+    return null;
+  }
   return rebuild(view, {
     revision: event.revision,
-    accepted: applySketchOp(view.accepted, event.op),
+    accepted,
     pending: view.pending.filter((edit) => edit.opId !== event.opId),
   });
 }

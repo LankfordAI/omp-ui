@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type MutableRefObject } from "react";
+import { canvasToolName, type CanvasScope } from "@omp-ui/core/canvas-tools";
 import { effectiveGuestViewRole, GUEST_MAX_ATTACHMENT_BYTES } from "@omp-ui/core/native-share";
 import { SHARED_SKETCH_MAX_POINTS, type SharedSketchSummary } from "@omp-ui/core/native-share-sketches";
 
@@ -24,7 +25,7 @@ import {
   type PrivateSheet,
 } from "../store/slices/shared-sketches";
 import { CanvasSwitcher, privateSheetDisplayName, sharedSheetDisplayName, soloSheetDisplayName } from "./CanvasSwitcher";
-import type { SoloSketchAccessLevel } from "@omp-ui/core/solo-sketch";
+import { AgentAccessControl, agentAccessLabel } from "./AgentAccessControl";
 import { SOLO_SKETCH_MAX_POINTS } from "@omp-ui/core/solo-sketch";
 import { SketchSurface, type SketchSurfaceHandle } from "./SketchSurface";
 import { useTabPainting } from "./TabPaintingContext";
@@ -63,6 +64,9 @@ function isEditableElement(node: EventTarget | Element | null): boolean {
 function pasteCapacityMessage(): string {
   return `This session can have up to ${PRIVATE_CANVAS_MAX_PER_SESSION} private canvases. Paste fewer images or remove a canvas from the switcher.`;
 }
+
+/** An agent edit older than this is not replayed when its canvas opens. */
+const AGENT_CURSOR_MAX_AGE_MS = 2_000;
 
 interface PreloadedBase {
   base: ImageAttachment;
@@ -193,7 +197,6 @@ function CanvasPaneBody({
   const editSoloSketch = useStore((s) => s.editSoloSketch);
   const drainSoloSketchEdits = useStore((s) => s.drainSoloSketchEdits);
   const retrySoloSketchSave = useStore((s) => s.retrySoloSketchSave);
-  const setSoloSketchAccess = useStore((s) => s.setSoloSketchAccess);
   const sendPrompt = useStore((s) => s.sendPrompt);
   const [sendOpen, setSendOpen] = useState(false);
   const [sendNote, setSendNote] = useState("");
@@ -216,6 +219,12 @@ function CanvasPaneBody({
   const sharedSave = useStore((s) =>
     selected?.kind === "shared" ? s.sharedSketchSaveById[selected.id] : undefined,
   );
+  const sharedAgentAccess = useStore((s) => s.sharedSketchAgentAccessByTab[tabId]);
+  const sharedLastAgent = useStore((s) =>
+    selected?.kind === "shared" ? s.sharedSketchLastAgentEdit[selected.id] : undefined,
+  );
+  const refreshSharedSketchAgentAccess = useStore((s) => s.refreshSharedSketchAgentAccess);
+  const drainSharedSketchEdits = useStore((s) => s.drainSharedSketchEdits);
   const sharedOffline = useStore((s) => s.sharedSketchOffline);
   const sharedRefreshing = useStore((s) =>
     selected?.kind === "shared" ? s.sharedSketchRefreshingById[selected.id] === true : false,
@@ -300,7 +309,8 @@ function CanvasPaneBody({
   useEffect(() => {
     if (!sharedId) return;
     void loadSharedSketch(tabId, sharedId);
-  }, [loadSharedSketch, tabId, sharedId, tries]);
+    void refreshSharedSketchAgentAccess(tabId);
+  }, [loadSharedSketch, refreshSharedSketchAgentAccess, tabId, sharedId, tries]);
 
   // Decode base image for private or shared sheet (only active sheet holds decoded full-size image).
   // Load solo sheet snapshot when selected.
@@ -311,8 +321,10 @@ function CanvasPaneBody({
   }, [tabId, soloId, loadSoloSketch]);
 
   // Brief local agent preview cursor on agent delta (respects reduced motion).
+  const agentPuts = soloLastAgent?.event.delta.put ?? sharedLastAgent?.puts;
+  const agentEditAt = soloLastAgent?.receivedAt ?? sharedLastAgent?.receivedAt ?? 0;
   useEffect(() => {
-    if (!soloLastAgent || selected?.kind !== "solo" || selected.id !== soloLastAgent.sketchId) {
+    if (agentPuts === undefined || Date.now() - agentEditAt > AGENT_CURSOR_MAX_AGE_MS) {
       setAgentCursor(null);
       return;
     }
@@ -324,7 +336,7 @@ function CanvasPaneBody({
       setAgentCursor(null);
       return;
     }
-    const puts = soloLastAgent.event.delta.put.slice(0, 20);
+    const puts = agentPuts.slice(0, 20);
     if (puts.length === 0) {
       setAgentCursor(null);
       return;
@@ -347,7 +359,7 @@ function CanvasPaneBody({
       }
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [soloLastAgent, selected]);
+  }, [agentPuts, agentEditAt]);
 
   const privateBase = privateSheet?.base ?? null;
   const sharedHasBase = sharedView?.hasBase === true;
@@ -595,46 +607,48 @@ function CanvasPaneBody({
     return s.sharedSketchViews[selected.id]?.session.doc ?? null;
   }, [selected, tabId]);
 
+  const agentScope: CanvasScope | null =
+    selected?.kind === "solo" && !isGuest ? "solo" : selected?.kind === "shared" && canDraw ? "shared" : null;
+  const agentAccess = agentScope === "solo" ? soloAccess : agentScope === "shared" ? sharedAgentAccess : undefined;
+  const agentHasAccess = agentAccess !== undefined && agentAccess.effectiveLevel !== "off";
   const canSendToAgent =
-    selected?.kind === "solo" &&
-    !isGuest &&
+    agentScope !== null &&
+    agentHasAccess &&
     composerReady &&
-    soloView !== undefined &&
-    (soloAccess?.effectiveLevel ?? "off") !== "off" &&
-    soloAccess?.blockedReason == null &&
+    (agentScope === "solo" ? soloView !== undefined : sharedView !== undefined) &&
     !sendingAgent;
 
   const handleSendToAgent = async (): Promise<void> => {
-    if (!canSendToAgent || selected?.kind !== "solo") return;
+    if (!canSendToAgent || agentScope === null || !selected) return;
     surfaceRef.current?.finish();
     setSendingAgent(true);
     setFailure(null);
     try {
-      await drainSoloSketchEdits(selected.id);
+      await (agentScope === "solo" ? drainSoloSketchEdits : drainSharedSketchEdits)(selected.id);
       const state = useStore.getState();
-      const latestView = state.soloSketchViews[selected.id];
-      const latestAccess = state.soloSketchAccessByTab[tabId];
-      if (!latestView || !latestAccess || latestAccess.effectiveLevel === "off" || latestAccess.blockedReason) {
+      const latestDoc = currentDoc();
+      const latest = (agentScope === "solo" ? state.soloSketchViews : state.sharedSketchViews)[selected.id];
+      const access = (agentScope === "solo" ? state.soloSketchAccessByTab : state.sharedSketchAgentAccessByTab)[tabId];
+      if (!latest || !latestDoc || access === undefined || access.effectiveLevel === "off") {
         setFailure("Agent canvas access is no longer active.");
         return;
       }
-      const region = surfaceRef.current?.visibleRegion() ?? {
-        x: 0,
-        y: 0,
-        w: latestView.width,
-        h: latestView.height,
-      };
+      const { width: w, height: h } = latestDoc;
       const payload = JSON.stringify({
-        epoch: latestView.epoch,
-        revision: latestView.revision,
-        region,
+        epoch: latest.epoch,
+        revision: latest.revision,
+        region: surfaceRef.current?.visibleRegion() ?? { x: 0, y: 0, w, h },
         ...(sendNote.trim().length > 0 ? { note: sendNote.trim() } : {}),
       });
       const message =
         `[Canvas ${selected.id}]\n` +
         `${payload}\n` +
-        "Inspect the current region with omp-ui_canvas_view or omp-ui_canvas_read before answering, and reconcile any later revisions.";
-      await sendPrompt(tabId, message, "follow_up");
+        `Inspect the current region with ${canvasToolName(agentScope, "view")} or ${canvasToolName(agentScope, "read")} ` +
+        "before answering, and reconcile any later revisions.";
+      if (!(await sendPrompt(tabId, message, "follow_up"))) {
+        setFailure("Could not send this canvas to the agent. Try again.");
+        return;
+      }
       setSendNote("");
       setSendOpen(false);
       setStatusMessage("Sent to agent");
@@ -1015,31 +1029,9 @@ function CanvasPaneBody({
           </span>
         )}
         {selected?.kind === "solo" && (
-          <div className="inline-flex shrink-0 items-center gap-1.5 rounded bg-signal/15 px-1.5 py-0.5 text-[11px] text-signal">
-            <span>You + agent</span>
-            <span className="text-ink-soft">·</span>
-            <div className="inline-flex items-center gap-0.5" role="group" aria-label="All You + agent canvases in this session">
-              {(["off", "view", "edit"] as const satisfies readonly SoloSketchAccessLevel[]).map((lvl) => (
-                <button
-                  key={lvl}
-                  type="button"
-                  disabled={lvl !== "off" && soloAccess?.blockedReason != null}
-                  onClick={() =>
-                    void setSoloSketchAccess(tabId, lvl).then((res) => {
-                      if (res.error) setFailure(res.error);
-                    })
-                  }
-                  className={`rounded px-1 text-[10px] ${
-                    (soloAccess?.level ?? "off") === lvl
-                      ? "bg-signal text-white"
-                      : "text-ink-mid hover:bg-raised"
-                  }`}
-                >
-                  {lvl === "off" ? "Off" : lvl === "view" ? "View" : "Edit"}
-                </button>
-              ))}
-            </div>
-          </div>
+          <span className="inline-flex shrink-0 items-center rounded bg-signal/15 px-1.5 py-0.5 text-[11px] text-signal">
+            You + agent
+          </span>
         )}
         {selected?.kind === "shared" && (
           <span
@@ -1053,6 +1045,11 @@ function CanvasPaneBody({
               <path d="M10.5 9.8c1.7.3 3 1.4 3 3.2" />
             </svg>
             <span>Shared with session</span>
+          </span>
+        )}
+        {selected?.kind === "shared" && isGuest && agentAccessLabel(sharedAgentAccess) !== null && (
+          <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-[11px] text-ink-mid">
+            {agentAccessLabel(sharedAgentAccess)}
           </span>
         )}
 
@@ -1102,6 +1099,12 @@ function CanvasPaneBody({
           </Button>
         </div>
       </header>
+
+      {!isGuest && (selected?.kind === "solo" || selected?.kind === "shared") && (
+        <div className="shrink-0 border-b border-line bg-sunken px-3 py-1.5">
+          <AgentAccessControl tabId={tabId} scope={selected.kind} />
+        </div>
+      )}
 
       {/* Share a copy confirmation */}
       {shareConfirm && (
@@ -1195,7 +1198,7 @@ function CanvasPaneBody({
             footer={null}
             onEdit={handleEdit}
             others={selected.kind === "shared" ? others : undefined}
-            agentPreview={selected.kind === "solo" ? agentCursor : null}
+            agentPreview={agentCursor}
             onLive={selected.kind === "shared" && canDraw && live ? live.update : undefined}
             maxPoints={
               selected.kind === "shared"
@@ -1317,7 +1320,7 @@ function CanvasPaneBody({
             <span className="shrink-0 text-ink-faint">· View only</span>
           )}
         </div>
-        {selected?.kind === "solo" && !isGuest && (
+        {(agentScope === "solo" || (agentScope === "shared" && agentHasAccess)) && (
           <div className="relative flex shrink-0 items-center gap-1.5">
             {sendOpen && (
               <div className="absolute bottom-full right-0 z-30 mb-2 flex w-72 flex-col gap-2 rounded-lg border border-line bg-surface p-2.5 shadow-xl">

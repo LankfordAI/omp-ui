@@ -940,6 +940,8 @@ const VALID_ARGS = {
   sharedSketchRename: ["tab-1", "sk_" + "a".repeat(32), "Player layout"],
   sharedSketchRemove: ["tab-1", "sk_" + "a".repeat(32)],
   sharedSketchRetrySave: ["tab-1", "sk_" + "a".repeat(32)],
+  sharedSketchAgentAccess: ["tab-1"],
+  sharedSketchSetAgentAccess: ["tab-1", "edit", "rt:0"],
   sharedSketchPointer: [
     "tab-1",
     "sk_" + "a".repeat(32),
@@ -1487,5 +1489,23 @@ describe("Editor pane outside-project channels (#1693)", () => {
     await expect(
       dispatchRequest(table, CH.writeProjectFile, ["/project", "src/a.ts", "hi", null, 42]),
     ).rejects.toThrow("argument 4");
+  });
+});
+
+describe("shared sketch edits", () => {
+  it("accepts the extended shapes and refuses a client delta", async () => {
+    const { table, calls } = recordingTable();
+    const id = "sk_" + "a".repeat(32);
+    const head = { z: 0, color: "blue", width: "thin" } as const;
+    const items = [
+      { ...head, id: "e", kind: "box", x: 1, y: 1, w: 8, h: 4, shape: "ellipse", fill: "solid", rotation: 30 },
+      { ...head, id: "l", kind: "arrow", x1: 0, y1: 0, x2: 5, y2: 5, heads: "both" },
+      { ...head, id: "t", kind: "text", x: 1, y: 1, text: "API", size: 32, rotation: 90 },
+    ] as const;
+    const edit = { opId: "op1", op: { type: "add", items } } as const;
+    await dispatchRequest(table, CH.sharedSketchEdit, ["tab-1", id, edit]);
+    expect(calls).toEqual([{ channel: "shared-sketch:edit", args: ["tab-1", id, edit] }]);
+    const delta = { opId: "op2", op: { type: "delta", remove: [], put: items } } as never;
+    await expect(dispatchRequest(table, CH.sharedSketchEdit, ["tab-1", id, delta])).rejects.toThrow("argument 2");
   });
 });

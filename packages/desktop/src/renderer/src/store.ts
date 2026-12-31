@@ -849,7 +849,13 @@ export const useStore = create<UiStore>()((set, get, api) => {
         get().replaceProviderOAuth(s);
       });
       backend.onCollabChanged((tabId, state) => get().applyCollabState(tabId, state));
-      backend.onNativeShareState?.((shares) => get().replaceNativeShares(shares));
+      backend.onNativeShareState?.((shares) => {
+        get().replaceNativeShares(shares);
+        // Agent access to shared canvases depends on whether the session has an audience.
+        for (const tabId of Object.keys(get().sharedSketchAgentAccessByTab)) {
+          void get().refreshSharedSketchAgentAccess(tabId);
+        }
+      });
       backend.onManagedShareState?.((ms) => get().replaceManagedShareState(ms));
       backend.onNativeShareProjectsState?.((projects) => get().replaceNativeProjectShares(projects));
       backend.onSharePeopleState?.((peopleState) => get().replaceSharePeopleState(peopleState));
@@ -942,6 +948,8 @@ export const useStore = create<UiStore>()((set, get, api) => {
       backend.onSoloSketchSave?.((tabId, sketchId, state) => get().receiveSoloSketchSave(tabId, sketchId, state));
       backend.onSoloSketchAccess?.((tabId, state) => get().receiveSoloSketchAccess(tabId, state));
       backend.onSoloSketchOpen?.((tabId, sketchId, generation) => get().receiveSoloSketchOpen(tabId, sketchId, generation));
+      backend.onSharedSketchAgentAccess?.((tabId) => void get().refreshSharedSketchAgentAccess(tabId));
+      backend.onSharedSketchOpen?.((tabId, sketchId) => get().receiveSharedSketchOpen(tabId, sketchId));
       backend.onSharedSketchList?.((tabId) => void get().refreshSharedSketches(tabId));
       backend.onSharedSketchPointer?.((tabId, sketchId, author, live) =>
         get().receiveSharedSketchPointer(tabId, sketchId, author, live),

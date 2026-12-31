@@ -4,6 +4,7 @@
  * optimistic owner edits, serial send queue, ack/push reconciliation, save
  * status, and agent reveal requests.
  */
+import type { CanvasAccessLevel, CanvasAccessState } from "@omp-ui/core/canvas-tools";
 import {
   applySketchOp,
   BLANK_SKETCH,
@@ -14,8 +15,6 @@ import {
 } from "@omp-ui/core/sketch";
 import {
   applySoloDelta,
-  type SoloSketchAccessLevel,
-  type SoloSketchAccessState,
   type SoloSketchEvent,
   type SoloSketchId,
   type SoloSketchOwnerOp,
@@ -70,7 +69,7 @@ export interface SoloAgentDeltaNotice {
 
 export interface SoloSketchesSlice {
   soloSketchesByTab: Record<string, readonly SoloSketchSummary[] | undefined>;
-  soloSketchAccessByTab: Record<string, SoloSketchAccessState | undefined>;
+  soloSketchAccessByTab: Record<string, CanvasAccessState | undefined>;
   soloSketchViews: Record<SoloSketchId, SoloSketchView | undefined>;
   soloSketchErrors: Record<SoloSketchId, string | undefined>;
   soloSketchSaveById: Record<SoloSketchId, SoloSketchSaveState | undefined>;
@@ -89,10 +88,10 @@ export interface SoloSketchesSlice {
   retrySoloSketchSave(tabId: string, sketchId: SoloSketchId): Promise<void>;
   editSoloSketch(tabId: string, sketchId: SoloSketchId, change: SketchOp | "undo" | "redo"): void;
   drainSoloSketchEdits(sketchId: SoloSketchId): Promise<void>;
-  setSoloSketchAccess(tabId: string, level: SoloSketchAccessLevel): Promise<SoloSketchAccessState>;
+  setSoloSketchAccess(tabId: string, level: CanvasAccessLevel): Promise<CanvasAccessState>;
   receiveSoloSketchEdit(tabId: string, sketchId: SoloSketchId, event: SoloSketchEvent): void;
   receiveSoloSketchSave(tabId: string, sketchId: SoloSketchId, state: SoloSketchSaveState): void;
-  receiveSoloSketchAccess(tabId: string, state: SoloSketchAccessState): void;
+  receiveSoloSketchAccess(tabId: string, state: CanvasAccessState): void;
   receiveSoloSketchOpen(tabId: string, sketchId: SoloSketchId, generation: string): void;
   dismissSoloSketchReveal(tabId: string): void;
   clearTabSoloCanvasState(tabIds: readonly string[]): void;

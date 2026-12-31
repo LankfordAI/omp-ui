@@ -103,7 +103,8 @@ import { ComposerSheet } from "./ComposerSheet";
 import { MediaRequestCard } from "./media/MediaRequestCard";
 import type { BranchChipExternalRequest } from "./BranchChip";
 import { answerPendingQuestion, freeTextTarget, skipPendingQuestion } from "./ExtensionDialogHost";
-import { MentionPalette, type MentionPaletteHandle, type MentionSession } from "./MentionPalette";
+import { sharedSheetDisplayName, soloSheetDisplayName } from "./CanvasSwitcher";
+import { MentionPalette, type MentionCanvas, type MentionPaletteHandle, type MentionSession } from "./MentionPalette";
 import { AgentRecipient } from "./agents/AgentRecipient";
 import { currentAgent, useAgentAddresses, type AgentAddress } from "./agents/AgentRecipientScope";
 import { AgentSidecar } from "./agents/AgentSidecar";
@@ -787,6 +788,27 @@ export const Composer = memo(function Composer({
     !unavailable &&
     mentionKey !== null &&
     mentionKey !== mentionDismissedFor;
+  const soloMentionSheets = useStore((s) =>
+    !isGuest && (s.soloSketchAccessByTab[tabId]?.effectiveLevel ?? "off") !== "off" ? s.soloSketchesByTab[tabId] : undefined,
+  );
+  const sharedMentionSheets = useStore((s) =>
+    (s.sharedSketchAgentAccessByTab[tabId]?.effectiveLevel ?? "off") !== "off" ? s.sharedSketchesByTab[tabId] : undefined,
+  );
+  const mentionCanvases = useMemo(
+    (): readonly MentionCanvas[] =>
+      sharedMentionSheets?.map((sheet) => ({
+        id: sheet.sketchId,
+        name: sharedSheetDisplayName(sheet),
+        number: sheet.number,
+      })) ??
+      soloMentionSheets?.map((sheet) => ({
+        id: sheet.sketchId,
+        name: soloSheetDisplayName(sheet),
+        number: sheet.number,
+      })) ??
+      [],
+    [sharedMentionSheets, soloMentionSheets],
+  );
   const agentAddresses = useAgentAddresses(tabId, active && mentionOpen && mentionOrigin !== null &&
     mentionOrigin === recordSessionId && !literal && !pendingAsk && !converting && moving === null && !recipient && !suspended);
   /**
@@ -2449,12 +2471,7 @@ export const Composer = memo(function Composer({
             onPick={pickMention}
             onPickSession={pickSessionMention}
             onPickIntegration={pickIntegrationMention}
-            canvases={
-              !isGuest &&
-              (useStore.getState().soloSketchAccessByTab[tabId]?.effectiveLevel ?? "off") !== "off"
-                ? (useStore.getState().soloSketchesByTab[tabId] ?? [])
-                : undefined
-            }
+            canvases={mentionCanvases}
             onPickCanvas={(sketchId) => pickIntegrationMention(`[Canvas ${sketchId}]`)}
             onPickNamespace={pickMentionNamespace}
             onClose={() => setMentionDismissedFor(mentionKey)}

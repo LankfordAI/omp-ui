@@ -4,14 +4,15 @@ import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BLANK_SKETCH } from "@omp-ui/core/sketch";
 import {
-  encodeSoloCanvasCursor,
-  SOLO_CANVAS_CREATE_TOOL,
-  SOLO_CANVAS_DRAW_TOOL,
-  SOLO_CANVAS_READ_TOOL,
-  SOLO_CANVAS_VIEW_TOOL,
-} from "@omp-ui/core/solo-canvas-tools";
+  canvasToolName,
+  encodeCanvasCursor,
+  SHARED_CANVAS,
+  SOLO_CANVAS,
+  type CanvasToolAction,
+} from "@omp-ui/core/canvas-tools";
 import { SoloCanvasPainter, type PainterPage } from "./solo-canvas-painter";
-import { SoloCanvasToolExecutor } from "./solo-canvas-tools";
+import { CanvasToolExecutor, type CanvasToolRunResult } from "./canvas-tools";
+import { SharedSketches } from "./shared-sketches";
 import { SoloSketches } from "./solo-sketches";
 
 const tmpDirs: string[] = [];
@@ -141,7 +142,8 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
       dispose: vi.fn(),
     };
     const painter = new SoloCanvasPainter({ createPage: async () => fakePage });
-    const executor = new SoloCanvasToolExecutor({
+    const executor = new CanvasToolExecutor({
+      profile: SOLO_CANVAS,
       store,
       painter,
       checkGrant: () => (granted ? { ok: true, runtimeKey: "rt-1", generation: "rt-1:1" } : { ok: false, reason: "Off" }),
@@ -151,7 +153,7 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
     const ac = new AbortController();
     const created = await executor.run(
       "tab-1",
-      { id: "c1", toolCallId: "tc1", toolName: SOLO_CANVAS_CREATE_TOOL, args: { title: "Arch" } },
+      { id: "c1", toolCallId: "tc1", toolName: canvasToolName("solo", "create"), args: { title: "Arch" } },
       ac.signal,
     );
     expect(created.isError).toBeUndefined();
@@ -162,7 +164,7 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
       {
         id: "c2",
         toolCallId: "tc2",
-        toolName: SOLO_CANVAS_DRAW_TOOL,
+        toolName: canvasToolName("solo", "draw"),
         args: {
           id: createdBody.id,
           epoch: createdBody.epoch,
@@ -182,7 +184,7 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
       {
         id: "c3",
         toolCallId: "tc3",
-        toolName: SOLO_CANVAS_DRAW_TOOL,
+        toolName: canvasToolName("solo", "draw"),
         args: {
           id: createdBody.id,
           epoch: createdBody.epoch,
@@ -196,17 +198,18 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
     expect((stale.content[0] as { text: string }).text).toContain("stale");
 
     // Out-of-range cursor pointOffset is rejected as malformed instead of livelocking.
-    const badCursor = encodeSoloCanvasCursor({
+    const badCursor = encodeCanvasCursor({
       id: createdBody.id,
       epoch: drawnBody.epoch,
       revision: drawnBody.revision,
       region: { x: 0, y: 0, w: BLANK_SKETCH.width, h: BLANK_SKETCH.height },
-      index: 0,
+      markZ: 0,
+      markId: drawnBody.ids[0],
       pointOffset: 100,
     });
     const badRead = await executor.run(
       "tab-1",
-      { id: "c3b", toolCallId: "tc3b", toolName: SOLO_CANVAS_READ_TOOL, args: { id: createdBody.id, after: badCursor } },
+      { id: "c3b", toolCallId: "tc3b", toolName: canvasToolName("solo", "read"), args: { id: createdBody.id, after: badCursor } },
       ac.signal,
     );
     expect(badRead.isError).toBe(true);
@@ -215,7 +218,7 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
     // View returns both JSON text and PNG image block.
     const viewed = await executor.run(
       "tab-1",
-      { id: "c4", toolCallId: "tc4", toolName: SOLO_CANVAS_VIEW_TOOL, args: { id: createdBody.id } },
+      { id: "c4", toolCallId: "tc4", toolName: canvasToolName("solo", "view"), args: { id: createdBody.id } },
       ac.signal,
     );
     expect(viewed.isError).toBeUndefined();
@@ -226,12 +229,117 @@ describe("SoloSketches persistence, receipts, and concurrency", () => {
     granted = false;
     const denied = await executor.run(
       "tab-1",
-      { id: "c5", toolCallId: "tc5", toolName: SOLO_CANVAS_VIEW_TOOL, args: { id: createdBody.id } },
+      { id: "c5", toolCallId: "tc5", toolName: canvasToolName("solo", "view"), args: { id: createdBody.id } },
       ac.signal,
     );
     expect(denied.isError).toBe(true);
     expect((denied.content[0] as { text: string }).text).toContain("access");
 
     painter.dispose();
+  });
+});
+
+describe("shared canvas tools", () => {
+  const bodyOf = (result: CanvasToolRunResult) => JSON.parse((result.content[0] as { text: string }).text);
+
+  function setup() {
+    const store = new SharedSketches({
+      dir: path.join(makeTmpDir(), "sheets"),
+      authorize: () => ({ key: "host", name: "Host", kind: "host" }),
+      ownerOf: () => null,
+      sessionExists: () => true,
+      onEdited: () => {},
+      onListChanged: () => {},
+      onPointer: () => {},
+    });
+    const { sketchId: id } = store.create(null, "tab-1", BLANK_SKETCH, null);
+    let generation = "rt-1:1";
+    let duringRender = (): void => {};
+    const painter = new SoloCanvasPainter({
+      createPage: async () => ({
+        ready: async () => {},
+        invoke: async () => {
+          duringRender();
+          return {
+            image: { type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" },
+            contentRect: { x: 0, y: 0, w: 800, h: 500 },
+            scale: 0.5,
+            origin: { x: 0, y: 0 },
+          };
+        },
+        dispose: () => {},
+      }),
+    });
+    const executor = new CanvasToolExecutor({
+      profile: SHARED_CANVAS,
+      store,
+      painter,
+      checkGrant: () => ({ ok: true, runtimeKey: "rt-1", generation }),
+      onOpenRequested: () => {},
+    });
+    let calls = 0;
+    const run = (action: CanvasToolAction, args: Record<string, unknown> = {}) => {
+      calls += 1;
+      const call = { id: `c${calls}`, toolCallId: `tc${calls}`, toolName: canvasToolName("shared", action), args: { id, ...args } };
+      return executor.run("tab-1", call, new AbortController().signal);
+    };
+    const personAdds = (markId: string, z = 0, points: number[] = [1, 1]): void => {
+      const items = [{ id: markId, z, color: "red", width: "thin", kind: "pen", points }] as const;
+      store.edit(null, "tab-1", id, { opId: `op-${markId}`, op: { type: "add", items } });
+    };
+    return {
+      store, id, executor, run, personAdds,
+      whileRendering: (action: () => void) => { duringRender = action; },
+      regrant: () => { generation = "rt-1:2"; },
+    };
+  }
+
+  it("returns the picture it rendered when someone draws meanwhile", async () => {
+    const f = setup();
+    f.personAdds("before");
+    f.whileRendering(() => f.personAdds("during", 1));
+    const viewed = await f.run("view");
+    expect(viewed.isError).toBeUndefined();
+    expect(bodyOf(viewed)).toMatchObject({ revision: 1, items: [{ id: "before" }] });
+    expect(viewed.content[1]).toMatchObject({ type: "image" });
+    const drawn = bodyOf(await f.run("draw", { items: [{ kind: "text", x: 5, y: 5, text: "API" }] }));
+    expect(drawn).toMatchObject({ revision: 3, othersEdited: true });
+  });
+
+  it("fails a view whose access or sheet went away during the render", async () => {
+    const f = setup();
+    f.whileRendering(f.regrant);
+    expect(bodyOf(await f.run("view")).error).toBe("access");
+    f.whileRendering(() => f.store.remove(null, "tab-1", f.id));
+    expect(bodyOf(await f.run("view")).error).toBe("missing");
+  });
+
+  it("keeps paging after other edits, and past an erased mark it stopped in", async () => {
+    const f = setup();
+    const points = Array.from({ length: 4_000 }, (_, i) => (i % 1_000) + 0.123456789);
+    for (let i = 0; i < 4; i += 1) f.personAdds(`m${i}`, i, points);
+    const seen: string[] = [];
+    let after: string | undefined;
+    let pages = 0;
+    do {
+      const page = bodyOf(await f.run("read", after ? { after } : {}));
+      expect(page.error).toBeUndefined();
+      seen.push(...page.items.map((item: { id: string }) => item.id));
+      after = page.next;
+      pages += 1;
+      if (pages === 1) {
+        f.store.edit(null, "tab-1", f.id, { opId: "erase", op: { type: "remove", ids: [seen.at(-1)!, "m0"] } });
+        f.personAdds("late", 9);
+      }
+      expect(pages).toBeLessThan(20);
+    } while (after);
+    expect(pages).toBeGreaterThan(1);
+    expect(new Set(seen)).toEqual(new Set(["m0", "m1", "m2", "m3", "late"]));
+  });
+
+  it("refuses a call from the other scope", async () => {
+    const f = setup();
+    const call = { id: "x", toolCallId: "x", toolName: canvasToolName("solo", "list"), args: {} };
+    expect((await f.executor.run("tab-1", call, new AbortController().signal)).isError).toBe(true);
   });
 });

@@ -4,6 +4,7 @@
  * - Shared sheets are host-saved (`sharedSketchesByTab`, `sharedSketchViews`, `sharedSketchPointers`).
  * - Each tab has at most one `CanvasView` (`selected` + `layout: "hidden" | "beside" | "focus"`).
  */
+import type { CanvasAccessLevel, CanvasAccessState } from "@omp-ui/core/canvas-tools";
 import {
   confirmSketchEdit,
   dropSketchEdit,
@@ -18,6 +19,7 @@ import {
   type SharedSketchSaveState,
   type SharedSketchSummary,
   type SharedSketchView,
+  type SketchAuthor,
   type SketchPointer,
 } from "@omp-ui/core/native-share-sketches";
 import type { DocAuthor } from "@omp-ui/core/native-share-docs";
@@ -29,6 +31,7 @@ import {
   startSketch,
   undoSketch,
   type SketchDoc,
+  type SketchItem,
   type SketchOp,
   type SketchSession,
 } from "@omp-ui/core/sketch";
@@ -74,6 +77,18 @@ export interface SharedSketchActivity {
   readonly updatedAt: number;
 }
 
+/** The marks of the agent's latest edit on a sheet, for the brief agent cursor. */
+export interface SharedAgentEditNotice {
+  readonly puts: readonly SketchItem[];
+  readonly receivedAt: number;
+}
+
+/** The agent asked to show a shared sheet. Nobody's canvas switches by itself. */
+export interface SharedRevealRequest {
+  readonly sketchId: SharedSketchId;
+  readonly receivedAt: number;
+}
+
 export interface SharedSketchesSlice {
   canvasByTab: Record<string, CanvasView | undefined>;
   privateSheetsByTab: Record<string, readonly PrivateSheet[] | undefined>;
@@ -96,6 +111,10 @@ export interface SharedSketchesSlice {
   /** Per-tab list fetch status so failed reads stay distinct from authoritative empty lists. */
   sharedSketchListStatusByTab: Record<string, "idle" | "loading" | "ready" | "error" | undefined>;
   sharedSketchListErrorByTab: Record<string, string | undefined>;
+  /** The agent's access to this session's shared sheets. Unset until read, or when the read fails. */
+  sharedSketchAgentAccessByTab: Record<string, CanvasAccessState | undefined>;
+  sharedSketchRevealByTab: Record<string, SharedRevealRequest | undefined>;
+  sharedSketchLastAgentEdit: Record<SharedSketchId, SharedAgentEditNotice | undefined>;
 
   registerCanvasFinisher(tabId: string, ref: CanvasRef, finish: () => void): () => void;
   finishActiveCanvas(tabId: string): void;
@@ -115,7 +134,12 @@ export interface SharedSketchesSlice {
   removePrivateCanvas(tabId: string, id: string): void;
   advancePrivateCanvasSaved(tabId: string, id: string, nextReplace: ImageAttachment | null, savedDoc: SketchDoc): void;
 
+  /** Fetches the sheet list and the agent's access. */
   refreshSharedSketches(tabId: string): Promise<void>;
+  refreshSharedSketchAgentAccess(tabId: string): Promise<void>;
+  setSharedSketchAgentAccess(tabId: string, level: CanvasAccessLevel): Promise<CanvasAccessState>;
+  receiveSharedSketchOpen(tabId: string, sketchId: SharedSketchId): void;
+  dismissSharedSketchReveal(tabId: string): void;
   /** Fetches the sheet and sends edits that are still waiting. */
   loadSharedSketch(tabId: string, sketchId: SharedSketchId): Promise<void>;
   /** Starts a shared sheet, blank or over a picture, and selects it on success. Throws a message for the user. */
@@ -123,6 +147,8 @@ export interface SharedSketchesSlice {
   renameSharedSketch(tabId: string, sketchId: SharedSketchId, title: string): Promise<void>;
   removeSharedSketch(tabId: string, sketchId: SharedSketchId): Promise<void>;
   editSharedSketch(sketchId: SharedSketchId, change: SketchOp | "undo" | "redo"): void;
+  /** Resolves once the host has every edit made here. Throws a message for the user when it cannot. */
+  drainSharedSketchEdits(sketchId: SharedSketchId): Promise<void>;
   receiveSharedSketchEdit(tabId: string, sketchId: SharedSketchId, event: SharedSketchEvent): void;
   receiveSharedSketchPointer(tabId: string, sketchId: SharedSketchId, author: DocAuthor, live: SharedSketchLive | null): void;
   receiveSharedSketchSave(tabId: string, sketchId: SharedSketchId, state: SharedSketchSaveState): void;
@@ -174,7 +200,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
   const loads = new Map<SharedSketchId, Promise<void>>();
   /** Sheets asked for again while a load was running. That load may already hold an older drawing. */
   const again = new Set<SharedSketchId>();
-  const sending = new Set<SharedSketchId>();
+  const sending = new Map<SharedSketchId, Promise<void>>();
   const pointerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const activityTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Monotonically increasing private sheet number per tab. */
@@ -183,6 +209,8 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
   const tabGeneration = new Map<string, number>();
   /** Per-tab list refresh request sequence to ignore stale list completions. */
   const listRequestSeq = new Map<string, number>();
+  /** Per-tab agent access request sequence. The newest answer wins. */
+  const accessRequestSeq = new Map<string, number>();
   /** Tab-and-selection-scoped finish callback registered by the mounted CanvasPane. */
   const finishers = new Map<string, { ref: CanvasRef; finish: () => void }>();
 
@@ -281,7 +309,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
   const upsertActivity = (
     tabId: string,
     sketchId: SharedSketchId,
-    author: DocAuthor,
+    author: SketchAuthor,
     drawing: boolean,
   ): void => {
     const cur = get().sharedSketchActivityByTab[tabId] ?? [];
@@ -316,6 +344,20 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         [tabId]: next.length > 0 ? next : undefined,
       },
     }));
+  };
+
+  /** Shows someone at work on a sheet until they stop for `POINTER_LIFE_MS`. */
+  const noteActivity = (tabId: string, sketchId: SharedSketchId, author: SketchAuthor, drawing: boolean): void => {
+    const key = `${tabId}\0${sketchId}\0${author.key}`;
+    clearTimeout(activityTimers.get(key));
+    upsertActivity(tabId, sketchId, author, drawing);
+    activityTimers.set(
+      key,
+      setTimeout(() => {
+        activityTimers.delete(key);
+        removeActivity(tabId, sketchId, author.key);
+      }, POINTER_LIFE_MS),
+    );
   };
 
   function mergeSaveState(
@@ -394,10 +436,18 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
     return running;
   }
 
-  /** Sends waiting edits one at a time, so the host sees them in the order they were made. */
-  async function send(sketchId: SharedSketchId): Promise<void> {
-    if (sending.has(sketchId)) return;
-    sending.add(sketchId);
+  /** Sends waiting edits. Returns the run already in progress when there is one. */
+  function send(sketchId: SharedSketchId): Promise<void> {
+    const running = sending.get(sketchId);
+    if (running !== undefined) return running;
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    sending.set(sketchId, promise);
+    void sendWaiting(sketchId).then(resolve, reject);
+    return promise;
+  }
+
+  /** One at a time, so the host sees edits in the order they were made. */
+  async function sendWaiting(sketchId: SharedSketchId): Promise<void> {
     try {
       for (;;) {
         const view = viewOf(sketchId);
@@ -419,8 +469,83 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         else await load(view.tabId, sketchId);
       }
     } finally {
+      // Here and not after `send` settles, so an edit queued in between starts a new run.
       sending.delete(sketchId);
     }
+  }
+
+  async function refreshList(tabId: string): Promise<void> {
+    const gen = genOf(tabId);
+    const seq = (listRequestSeq.get(tabId) ?? 0) + 1;
+    listRequestSeq.set(tabId, seq);
+    set((s) => ({
+      sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "loading" },
+      sharedSketchListErrorByTab: { ...s.sharedSketchListErrorByTab, [tabId]: undefined },
+    }));
+    let list: readonly SharedSketchSummary[];
+    try {
+      list = await backend.sharedSketchList(tabId);
+    } catch (error) {
+      if (genOf(tabId) !== gen || listRequestSeq.get(tabId) !== seq) return;
+      set((s) => ({
+        sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "error" },
+        sharedSketchListErrorByTab: {
+          ...s.sharedSketchListErrorByTab,
+          [tabId]: displayMessage(error),
+        },
+      }));
+      return; // Offline, asleep, or sharing is off. Keep last good list.
+    }
+    if (genOf(tabId) !== gen || listRequestSeq.get(tabId) !== seq) return;
+    const ids = new Set(list.map((sheet) => sheet.sketchId));
+    set((s) => {
+      const views = { ...s.sharedSketchViews };
+      const pointers = { ...s.sharedSketchPointers };
+      const errors = { ...s.sharedSketchErrors };
+      const saves = { ...s.sharedSketchSaveById };
+      const refreshing = { ...s.sharedSketchRefreshingById };
+      const agentEdits = { ...s.sharedSketchLastAgentEdit };
+      const reveal = s.sharedSketchRevealByTab[tabId];
+      for (const view of Object.values(views)) {
+        if (view !== undefined && view.tabId === tabId && !ids.has(view.sketchId)) {
+          delete views[view.sketchId];
+          delete pointers[view.sketchId];
+          delete errors[view.sketchId];
+          delete saves[view.sketchId];
+          delete refreshing[view.sketchId];
+          delete agentEdits[view.sketchId];
+        }
+      }
+      const cur = s.canvasByTab[tabId];
+      const missingSelected = cur?.selected?.kind === "shared" && !ids.has(cur.selected.id);
+      const existingActivity = s.sharedSketchActivityByTab[tabId];
+      const nextActivity = existingActivity?.filter((a) => ids.has(a.sketchId));
+      return {
+        sharedSketchesByTab: { ...s.sharedSketchesByTab, [tabId]: list },
+        sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "ready" },
+        sharedSketchListErrorByTab: { ...s.sharedSketchListErrorByTab, [tabId]: undefined },
+        sharedSketchViews: views,
+        sharedSketchPointers: pointers,
+        sharedSketchErrors: errors,
+        sharedSketchSaveById: saves,
+        sharedSketchRefreshingById: refreshing,
+        sharedSketchLastAgentEdit: agentEdits,
+        ...(reveal !== undefined && !ids.has(reveal.sketchId)
+          ? { sharedSketchRevealByTab: { ...s.sharedSketchRevealByTab, [tabId]: undefined } }
+          : {}),
+        ...(existingActivity !== undefined
+          ? {
+              sharedSketchActivityByTab: {
+                ...s.sharedSketchActivityByTab,
+                [tabId]: nextActivity && nextActivity.length > 0 ? nextActivity : undefined,
+              },
+            }
+          : {}),
+        ...(missingSelected
+          ? { canvasByTab: { ...s.canvasByTab, [tabId]: { selected: null, layout: "hidden" } } }
+          : {}),
+      };
+    });
   }
 
   return {
@@ -437,6 +562,9 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
     sharedSketchRefreshingById: {},
     sharedSketchListStatusByTab: {},
     sharedSketchListErrorByTab: {},
+    sharedSketchAgentAccessByTab: {},
+    sharedSketchRevealByTab: {},
+    sharedSketchLastAgentEdit: {},
 
     registerCanvasFinisher(tabId, ref, finish) {
       finishers.set(tabId, { ref, finish });
@@ -753,70 +881,51 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
     loadSharedSketch: load,
 
     async refreshSharedSketches(tabId) {
+      await Promise.all([refreshList(tabId), get().refreshSharedSketchAgentAccess(tabId)]);
+    },
+
+    async refreshSharedSketchAgentAccess(tabId) {
       const gen = genOf(tabId);
-      const seq = (listRequestSeq.get(tabId) ?? 0) + 1;
-      listRequestSeq.set(tabId, seq);
-      set((s) => ({
-        sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "loading" },
-        sharedSketchListErrorByTab: { ...s.sharedSketchListErrorByTab, [tabId]: undefined },
-      }));
-      let list: readonly SharedSketchSummary[];
+      const seq = (accessRequestSeq.get(tabId) ?? 0) + 1;
+      accessRequestSeq.set(tabId, seq);
+      let access: CanvasAccessState | undefined;
       try {
-        list = await backend.sharedSketchList(tabId);
-      } catch (error) {
-        if (genOf(tabId) !== gen || listRequestSeq.get(tabId) !== seq) return;
-        set((s) => ({
-          sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "error" },
-          sharedSketchListErrorByTab: {
-            ...s.sharedSketchListErrorByTab,
-            [tabId]: displayMessage(error),
-          },
-        }));
-        return; // Offline, asleep, or sharing is off. Keep last good list.
+        access = await backend.sharedSketchAgentAccess(tabId);
+      } catch {
+        // Left unset: the canvases still work without the agent.
       }
-      if (genOf(tabId) !== gen || listRequestSeq.get(tabId) !== seq) return;
-      const ids = new Set(list.map((sheet) => sheet.sketchId));
-      set((s) => {
-        const views = { ...s.sharedSketchViews };
-        const pointers = { ...s.sharedSketchPointers };
-        const errors = { ...s.sharedSketchErrors };
-        const saves = { ...s.sharedSketchSaveById };
-        const refreshing = { ...s.sharedSketchRefreshingById };
-        for (const view of Object.values(views)) {
-          if (view !== undefined && view.tabId === tabId && !ids.has(view.sketchId)) {
-            delete views[view.sketchId];
-            delete pointers[view.sketchId];
-            delete errors[view.sketchId];
-            delete saves[view.sketchId];
-            delete refreshing[view.sketchId];
-          }
-        }
-        const cur = s.canvasByTab[tabId];
-        const missingSelected = cur?.selected?.kind === "shared" && !ids.has(cur.selected.id);
-        const existingActivity = s.sharedSketchActivityByTab[tabId];
-        const nextActivity = existingActivity?.filter((a) => ids.has(a.sketchId));
-        return {
-          sharedSketchesByTab: { ...s.sharedSketchesByTab, [tabId]: list },
-          sharedSketchListStatusByTab: { ...s.sharedSketchListStatusByTab, [tabId]: "ready" },
-          sharedSketchListErrorByTab: { ...s.sharedSketchListErrorByTab, [tabId]: undefined },
-          sharedSketchViews: views,
-          sharedSketchPointers: pointers,
-          sharedSketchErrors: errors,
-          sharedSketchSaveById: saves,
-          sharedSketchRefreshingById: refreshing,
-          ...(existingActivity !== undefined
-            ? {
-                sharedSketchActivityByTab: {
-                  ...s.sharedSketchActivityByTab,
-                  [tabId]: nextActivity && nextActivity.length > 0 ? nextActivity : undefined,
-                },
-              }
-            : {}),
-          ...(missingSelected
-            ? { canvasByTab: { ...s.canvasByTab, [tabId]: { selected: null, layout: "hidden" } } }
-            : {}),
-        };
-      });
+      if (genOf(tabId) !== gen || accessRequestSeq.get(tabId) !== seq) return;
+      set((s) => ({
+        sharedSketchAgentAccessByTab: { ...s.sharedSketchAgentAccessByTab, [tabId]: access },
+        ...(access === undefined || access.effectiveLevel === "off"
+          ? { sharedSketchRevealByTab: { ...s.sharedSketchRevealByTab, [tabId]: undefined } }
+          : {}),
+      }));
+    },
+
+    async setSharedSketchAgentAccess(tabId, level) {
+      const generation = get().sharedSketchAgentAccessByTab[tabId]?.generation ?? "";
+      const state = await backend.sharedSketchSetAgentAccess(tabId, level, generation);
+      set((s) => ({
+        sharedSketchAgentAccessByTab: { ...s.sharedSketchAgentAccessByTab, [tabId]: state },
+      }));
+      return state;
+    },
+
+    receiveSharedSketchOpen(tabId, sketchId) {
+      if (get().sharedSketchAgentAccessByTab[tabId]?.effectiveLevel === "off") return;
+      set((s) => ({
+        sharedSketchRevealByTab: {
+          ...s.sharedSketchRevealByTab,
+          [tabId]: { sketchId, receivedAt: Date.now() },
+        },
+      }));
+    },
+
+    dismissSharedSketchReveal(tabId) {
+      set((s) => ({
+        sharedSketchRevealByTab: { ...s.sharedSketchRevealByTab, [tabId]: undefined },
+      }));
     },
 
     async createSharedSketch(tabId, picture) {
@@ -874,6 +983,13 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       void send(sketchId);
     },
 
+    async drainSharedSketchEdits(sketchId) {
+      const waiting = (): boolean => viewOf(sketchId)?.pending.some((edit) => edit.revision === null) === true;
+      if (!waiting() && !sending.has(sketchId)) return;
+      await send(sketchId);
+      if (waiting()) throw new Error("Could not sync your latest marks. Try again.");
+    },
+
     receiveSharedSketchEdit(tabId, sketchId, event) {
       // Invalidate visible previews even when no view exists.
       set((s) => ({
@@ -882,6 +998,18 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
           [sketchId]: (s.sharedSketchPreviewTick[sketchId] ?? 0) + 1,
         },
       }));
+      if (event.author.kind === "agent" && event.op.type === "delta") {
+        const { put: puts } = event.op;
+        set((s) => ({
+          sharedSketchLastAgentEdit: {
+            ...s.sharedSketchLastAgentEdit,
+            [sketchId]: { puts, receivedAt: Date.now() },
+          },
+        }));
+        if (get().sharedSketchesByTab[tabId]?.some((sheet) => sheet.sketchId === sketchId)) {
+          noteActivity(tabId, sketchId, event.author, true);
+        }
+      }
       const view = viewOf(sketchId);
       if (view === undefined) {
         if (loads.has(sketchId)) again.add(sketchId);
@@ -910,20 +1038,13 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       if (!known) return;
 
       // Track pre-open activity for known, authorized sheets.
-      const actKey = `${tabId}\0${sketchId}\0${author.key}`;
-      clearTimeout(activityTimers.get(actKey));
       if (live === null) {
+        const actKey = `${tabId}\0${sketchId}\0${author.key}`;
+        clearTimeout(activityTimers.get(actKey));
         activityTimers.delete(actKey);
         removeActivity(tabId, sketchId, author.key);
       } else {
-        upsertActivity(tabId, sketchId, author, live.mark !== null);
-        activityTimers.set(
-          actKey,
-          setTimeout(() => {
-            activityTimers.delete(actKey);
-            removeActivity(tabId, sketchId, author.key);
-          }, POINTER_LIFE_MS),
-        );
+        noteActivity(tabId, sketchId, author, live.mark !== null);
       }
 
       // Full pointer and transient marks are kept for open views only.
@@ -1023,6 +1144,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         bumpGen(tabId);
         nextPrivateNumber.delete(tabId);
         listRequestSeq.delete(tabId);
+        accessRequestSeq.delete(tabId);
         finishers.delete(tabId);
       }
       for (const [k, timer] of activityTimers) {
@@ -1040,6 +1162,9 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         const sharedSketchViews = { ...s.sharedSketchViews };
         const sharedSketchErrors = { ...s.sharedSketchErrors };
         const sharedSketchPointers = { ...s.sharedSketchPointers };
+        const sharedSketchAgentAccessByTab = { ...s.sharedSketchAgentAccessByTab };
+        const sharedSketchRevealByTab = { ...s.sharedSketchRevealByTab };
+        const sharedSketchLastAgentEdit = { ...s.sharedSketchLastAgentEdit };
 
         const removedSketchIds = new Set<SharedSketchId>();
         for (const tabId of gone) {
@@ -1048,6 +1173,8 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
           delete privateSheetsByTab[tabId];
           delete sharedSketchesByTab[tabId];
           delete sharedSketchActivityByTab[tabId];
+          delete sharedSketchAgentAccessByTab[tabId];
+          delete sharedSketchRevealByTab[tabId];
         }
         for (const view of Object.values(sharedSketchViews)) {
           if (view && gone.has(view.tabId)) removedSketchIds.add(view.sketchId);
@@ -1056,6 +1183,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
           delete sharedSketchViews[sketchId];
           delete sharedSketchErrors[sketchId];
           delete sharedSketchPointers[sketchId];
+          delete sharedSketchLastAgentEdit[sketchId];
           for (const [k, timer] of pointerTimers) {
             if (k.startsWith(`${sketchId}\0`)) {
               clearTimeout(timer);
@@ -1071,6 +1199,9 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
           sharedSketchViews,
           sharedSketchErrors,
           sharedSketchPointers,
+          sharedSketchAgentAccessByTab,
+          sharedSketchRevealByTab,
+          sharedSketchLastAgentEdit,
         };
       });
     },
@@ -1080,6 +1211,7 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
       pointerTimers.clear();
       for (const timer of activityTimers.values()) clearTimeout(timer);
       activityTimers.clear();
+      for (const [tabId, seq] of accessRequestSeq) accessRequestSeq.set(tabId, seq + 1);
       set((s) => {
         const canvasByTab = { ...s.canvasByTab };
         for (const [tabId, cv] of Object.entries(canvasByTab)) {
@@ -1099,6 +1231,9 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
           sharedSketchListErrorByTab: {},
           sharedSketchPointers: {},
           sharedSketchActivityByTab: {},
+          sharedSketchAgentAccessByTab: {},
+          sharedSketchRevealByTab: {},
+          sharedSketchLastAgentEdit: {},
         };
       });
     },
@@ -1121,6 +1256,9 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         const sharedSketchViews = { ...s.sharedSketchViews };
         const sharedSketchErrors = { ...s.sharedSketchErrors };
         const sharedSketchPointers = { ...s.sharedSketchPointers };
+        const sharedSketchAgentAccessByTab = { ...s.sharedSketchAgentAccessByTab };
+        const sharedSketchRevealByTab = { ...s.sharedSketchRevealByTab };
+        const sharedSketchLastAgentEdit = { ...s.sharedSketchLastAgentEdit };
         const canvasByTab = { ...s.canvasByTab };
 
         const removedIds = new Set<SharedSketchId>();
@@ -1130,10 +1268,13 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         }
         delete sharedSketchesByTab[tabId];
         delete sharedSketchActivityByTab[tabId];
+        delete sharedSketchAgentAccessByTab[tabId];
+        delete sharedSketchRevealByTab[tabId];
         for (const sketchId of removedIds) {
           delete sharedSketchViews[sketchId];
           delete sharedSketchErrors[sketchId];
           delete sharedSketchPointers[sketchId];
+          delete sharedSketchLastAgentEdit[sketchId];
           for (const [k, timer] of pointerTimers) {
             if (k.startsWith(`${sketchId}\0`)) {
               clearTimeout(timer);
@@ -1151,6 +1292,9 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
           sharedSketchViews,
           sharedSketchErrors,
           sharedSketchPointers,
+          sharedSketchAgentAccessByTab,
+          sharedSketchRevealByTab,
+          sharedSketchLastAgentEdit,
         };
       });
     },

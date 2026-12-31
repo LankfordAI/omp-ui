@@ -905,33 +905,28 @@ export function toolHeadline(item: ToolItem, fallback: string): string {
   return rawIntent !== undefined ? toolIntentLabel(rawIntent) : fallback;
 }
 
-function SoloCanvasCardBar({
-  tabId,
-  soloCanvas,
-}: {
-  tabId: string;
-  soloCanvas: NonNullable<ToolItem["soloCanvas"]>;
-}) {
+function CanvasCardBar({ tabId, canvas }: { tabId: string; canvas: NonNullable<ToolItem["canvas"]> }) {
   const [unavailable, setUnavailable] = useState(false);
+  const { scope, id } = canvas;
   const handleOpen = async () => {
     setUnavailable(false);
-    const store = useStore.getState();
-    let sheets = store.soloSketchesByTab[tabId];
-    if (!sheets?.some((s) => s.sketchId === soloCanvas.id)) {
-      await store.refreshSoloSketches(tabId);
-      sheets = useStore.getState().soloSketchesByTab[tabId];
+    const known = (): boolean => {
+      const { soloSketchesByTab, sharedSketchesByTab } = useStore.getState();
+      const sheets = scope === "solo" ? soloSketchesByTab[tabId] : sharedSketchesByTab[tabId];
+      return sheets?.some((sheet) => sheet.sketchId === id) === true;
+    };
+    if (!known()) {
+      const { refreshSoloSketches, refreshSharedSketches } = useStore.getState();
+      await (scope === "solo" ? refreshSoloSketches : refreshSharedSketches)(tabId);
     }
-    if (!sheets?.some((s) => s.sketchId === soloCanvas.id)) {
-      setUnavailable(true);
-      return;
-    }
-    useStore.getState().openCanvas(tabId, { kind: "solo", id: soloCanvas.id });
+    if (known()) useStore.getState().openCanvas(tabId, { kind: scope, id });
+    else setUnavailable(true);
   };
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-line/60 bg-raised/60 px-2 py-1 text-xs">
       <span className="text-ink-mid">
-        Canvas · {soloCanvas.action} ({soloCanvas.count}) · r{soloCanvas.revision}
+        Canvas · {canvas.action} ({canvas.count}) · r{canvas.revision}
       </span>
       {unavailable ? (
         <span className="text-[11px] text-ink-soft">Canvas unavailable</span>
@@ -1325,8 +1320,8 @@ export function ToolCard({
               media={item.media}
             />
           )}
-          {item.soloCanvas && tabId && (
-            <SoloCanvasCardBar tabId={tabId} soloCanvas={item.soloCanvas} />
+          {item.canvas && tabId && (
+            <CanvasCardBar tabId={tabId} canvas={item.canvas} />
           )}
 
           {item.notes && item.notes.length > 0 && <AdvisoryNotes notes={item.notes} />}

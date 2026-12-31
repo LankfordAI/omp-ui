@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { BrowserWindow, session, type Session } from "electron";
 import type { SketchDoc } from "@omp-ui/core/sketch";
-import { intersectRegionWithDoc, type SoloSketchRegion } from "@omp-ui/core/solo-sketch";
+import { intersectRegionWithDoc, type SketchRegion } from "@omp-ui/core/sketch-delta";
 import type { ImageAttachment } from "@omp-ui/core/types";
 
 export const SOLO_PAINTER_DEADLINE_MS = 15_000;
@@ -16,7 +16,7 @@ export const SOLO_PAINTER_MAX_QUEUE = 4;
 
 export interface SoloCanvasRenderResult {
   readonly image: ImageAttachment;
-  readonly contentRect: SoloSketchRegion;
+  readonly contentRect: SketchRegion;
   readonly scale: number;
   readonly origin: { readonly x: number; readonly y: number };
 }
@@ -24,7 +24,7 @@ export interface SoloCanvasRenderResult {
 export interface SoloPainterArgs {
   readonly doc: SketchDoc;
   readonly base: ImageAttachment | null;
-  readonly region: SoloSketchRegion;
+  readonly region: SketchRegion;
 }
 
 export interface PainterPage {
@@ -66,7 +66,7 @@ export class SoloCanvasPainter {
   render(
     doc: SketchDoc,
     base: ImageAttachment | null,
-    region: SoloSketchRegion | null,
+    region: SketchRegion | null,
     signal: AbortSignal,
   ): Promise<SoloCanvasRenderResult> {
     if (this.#disposed) {
@@ -75,7 +75,7 @@ export class SoloCanvasPainter {
     if (signal.aborted) {
       return Promise.reject(new Error("Canvas render cancelled."));
     }
-    const targetRegion: SoloSketchRegion = region
+    const targetRegion: SketchRegion = region
       ? (() => {
           const clipped = intersectRegionWithDoc(doc, region);
           if (!clipped) throw new Error("Requested region does not intersect the canvas.");

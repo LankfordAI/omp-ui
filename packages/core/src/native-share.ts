@@ -18,7 +18,7 @@ import type {
 } from "./types";
 import type { ReviewSelection } from "./native-share-review";
 import { parseModelPresetsState } from "./model-presets";
-import { isSoloCanvasToolName } from "./solo-canvas-tools";
+import { isSoloCanvasToolName } from "./canvas-tools";
 import {
   DOC_PROSE,
   isDocEpoch,
@@ -540,6 +540,7 @@ export const GUEST_READ_CHANNELS: ReadonlySet<string> = new Set([
   "shared-sketch:list",
   "shared-sketch:open",
   "shared-sketch:base",
+  "shared-sketch:agentAccess",
 ]);
 
 /** Request channels for mutating a shared artifact (requires edit_shared_content + interact grant). */
@@ -599,6 +600,8 @@ export const GUEST_ALLOWED_EVENTS: ReadonlySet<string> = new Set([
   "shared-sketch:listChanged",
   "shared-sketch:pointerMoved",
   "shared-sketch:save",
+  "shared-sketch:agentAccessChanged",
+  "shared-sketch:openRequested",
 ]);
 
 export const REVIEW_PROSE = "Please address the selected review feedback.";
@@ -1297,6 +1300,11 @@ const SOLO_CANVAS_REDACTED_TEXT = "You + agent canvas";
 
 function redactMessageObject(msg: unknown): unknown {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return msg;
+  if ("providerPayload" in msg) {
+    // OMP's raw provider copy repeats everything redacted below, and no client reads it.
+    const { providerPayload: _raw, ...shown } = msg;
+    return redactMessageObject(shown);
+  }
   const rec = msg as Record<string, unknown>;
   if (rec.role === "toolResult" && typeof rec.toolName === "string" && isSoloCanvasToolName(rec.toolName)) {
     const out: Record<string, unknown> = {

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store";
+import type { CanvasRef } from "../store/slices/shared-sketches";
+import { agentAccessLabel } from "./AgentAccessControl";
 import { CanvasSwitcher, sharedSheetDisplayName } from "./CanvasSwitcher";
 import { Button, Sheet } from "./ui";
 
@@ -25,6 +27,16 @@ export function CanvasLauncher({
   const soloAccess = useStore((s) => s.soloSketchAccessByTab[tabId]);
   const soloReveal = useStore((s) => s.soloSketchRevealByTab[tabId]);
   const dismissSoloSketchReveal = useStore((s) => s.dismissSoloSketchReveal);
+  const sharedAccess = useStore((s) => s.sharedSketchAgentAccessByTab[tabId]);
+  const sharedReveal = useStore((s) => s.sharedSketchRevealByTab[tabId]);
+  const dismissSharedSketchReveal = useStore((s) => s.dismissSharedSketchReveal);
+  // Only one scope can be on at a time.
+  const accessLabel = agentAccessLabel(sharedAccess) ?? (isGuest ? null : agentAccessLabel(soloAccess));
+  const reveal: CanvasRef | null = sharedReveal
+    ? { kind: "shared", id: sharedReveal.sketchId }
+    : soloReveal && !isGuest
+      ? { kind: "solo", id: soloReveal.sketchId }
+      : null;
 
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -77,16 +89,17 @@ export function CanvasLauncher({
 
   return (
     <div ref={containerRef} className="relative flex shrink-0 items-center gap-1 [app-region:no-drag]">
-      {!compact && !isGuest && soloReveal && (
+      {!compact && reveal && (
         <Button
           size="xs"
           variant="ghost"
           onClick={() => {
             onBeforeOpen?.();
-            dismissSoloSketchReveal(tabId);
-            openCanvas(tabId, { kind: "solo", id: soloReveal.sketchId });
+            if (reveal.kind === "shared") dismissSharedSketchReveal(tabId);
+            else dismissSoloSketchReveal(tabId);
+            openCanvas(tabId, reveal);
           }}
-          title="Agent requested to open a You + agent canvas"
+          title={`Agent requested to open a ${reveal.kind === "shared" ? "shared" : "You + agent"} canvas`}
           className="max-w-44 truncate text-signal"
         >
           <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-signal" aria-hidden="true" />
@@ -129,9 +142,9 @@ export function CanvasLauncher({
             <path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z" strokeLinejoin="round" />
           </svg>
           {!compact && <span>Canvas</span>}
-          {!compact && !isGuest && soloAccess && soloAccess.effectiveLevel !== "off" && (
+          {!compact && accessLabel !== null && (
             <span className="ml-0.5 rounded bg-signal/15 px-1 text-[10px] font-medium text-signal">
-              {soloAccess.effectiveLevel === "edit" ? "Agent: Edit" : "Agent: View"}
+              {accessLabel}
             </span>
           )}
           {isGuest && sharedCount > 0 && (

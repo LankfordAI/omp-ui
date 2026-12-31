@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SharedSketchSnapshot } from "@omp-ui/core/native-share-sketches";
+import { SKETCH_AGENT, type SharedSketchSnapshot } from "@omp-ui/core/native-share-sketches";
 import type { SketchOp } from "@omp-ui/core/sketch";
 import { h } from "../../test/store-harness";
 
@@ -14,6 +14,7 @@ const snapshot = (patch: Partial<SharedSketchSnapshot> = {}): SharedSketchSnapsh
   sketchId: ID, tabId: TAB, number: 1, epoch: "e1", revision: 0, hasBase: false, width: 100, height: 100, items: [],
   ...patch,
 });
+const access = (level: "off" | "view" | "edit") => ({ level, effectiveLevel: level, blockedReason: null, generation: "rt:1" });
 const store = () => h.useStore.getState();
 const shown = () => store().sharedSketchViews[ID]?.session.doc.items.map((item) => item.id);
 
@@ -28,7 +29,11 @@ beforeEach(() => {
     sharedSketchActivityByTab: {},
     sharedSketchPreviewTick: {},
     sharedArtifactPaneOpenByTab: {},
+    sharedSketchAgentAccessByTab: {},
+    sharedSketchRevealByTab: {},
+    sharedSketchLastAgentEdit: {},
   });
+  h.mockBackend.sharedSketchAgentAccess.mockReset().mockResolvedValue(access("view"));
   h.mockBackend.sharedSketchOpen.mockReset().mockResolvedValue(snapshot());
   h.mockBackend.sharedSketchList.mockReset().mockResolvedValue([{ sketchId: ID, tabId: TAB, number: 1 }]);
   h.mockBackend.sharedSketchEdit.mockReset();
@@ -79,7 +84,7 @@ describe("shared sketches and canvas slice", () => {
     h.mockBackend.sharedSketchOpen.mockReset().mockReturnValueOnce(first.promise)
       .mockResolvedValue(snapshot({ revision: 1, items: [{ id: "theirs", z: 0, color: "red", width: "thin", kind: "pen", points: [1, 1] }] }));
     const loading = store().loadSharedSketch(TAB, ID);
-    store().receiveSharedSketchEdit(TAB, ID, { epoch: "e1", revision: 1, opId: "x", op: add("theirs") });
+    store().receiveSharedSketchEdit(TAB, ID, { epoch: "e1", revision: 1, opId: "x", op: add("theirs"), author: BOB });
     first.resolve(snapshot());
     await loading;
     expect(shown()).toEqual(["theirs"]);
@@ -112,9 +117,58 @@ describe("shared sketches and canvas slice", () => {
     expect(store().sharedSketchPointers[ID]).toBeUndefined();
     store().receiveSharedSketchPointer(TAB, ID, BOB, live);
     expect(store().sharedSketchPointers[ID]?.[BOB.key]?.mark?.id).toBe("m");
-    store().receiveSharedSketchEdit(TAB, ID, { epoch: "e1", revision: 1, opId: "x", op: add("m") });
+    store().receiveSharedSketchEdit(TAB, ID, { epoch: "e1", revision: 1, opId: "x", op: add("m"), author: BOB });
     expect(store().sharedSketchPointers[ID]?.[BOB.key]).toMatchObject({ x: 1, mark: null });
     expect(shown()).toEqual(["m"]);
+  });
+
+  it("reads agent access with the list, and keeps the list when that fails", async () => {
+    await store().refreshSharedSketches(TAB);
+    expect(store().sharedSketchAgentAccessByTab[TAB]?.level).toBe("view");
+    h.mockBackend.sharedSketchAgentAccess.mockRejectedValue(new Error("Forbidden"));
+    await store().refreshSharedSketches(TAB);
+    expect(store().sharedSketchAgentAccessByTab[TAB]).toBeUndefined();
+    expect(store().sharedSketchesByTab[TAB]).toHaveLength(1);
+  });
+
+  it("offers a sheet the agent asks to show, never opens it, and drops the offer when access ends", async () => {
+    await store().refreshSharedSketches(TAB);
+    store().receiveSharedSketchOpen(TAB, ID);
+    expect(store().sharedSketchRevealByTab[TAB]?.sketchId).toBe(ID);
+    expect(store().canvasByTab[TAB]).toBeUndefined();
+    h.mockBackend.sharedSketchAgentAccess.mockResolvedValue(access("off"));
+    await store().refreshSharedSketchAgentAccess(TAB);
+    expect(store().sharedSketchRevealByTab[TAB]).toBeUndefined();
+    store().receiveSharedSketchOpen(TAB, ID);
+    expect(store().sharedSketchRevealByTab[TAB]).toBeUndefined();
+  });
+
+  it("shows an agent edit and names the agent as drawing", async () => {
+    await store().refreshSharedSketches(TAB);
+    await store().loadSharedSketch(TAB, ID);
+    const put = [{ id: "a", z: 0, color: "red", width: "thin", kind: "pen", points: [1, 1] }] as const;
+    store().receiveSharedSketchEdit(TAB, ID, {
+      epoch: "e1", revision: 1, opId: "x", op: { type: "delta", remove: [], put }, author: SKETCH_AGENT,
+    });
+    expect(shown()).toEqual(["a"]);
+    expect(store().sharedSketchLastAgentEdit[ID]?.puts).toEqual(put);
+    expect(store().sharedSketchActivityByTab[TAB]?.[0]).toMatchObject({ authorName: "Agent", drawing: true });
+  });
+
+  it("drains waiting edits, including one queued during the send, and fails while offline", async () => {
+    await store().loadSharedSketch(TAB, ID);
+    const first = Promise.withResolvers<{ epoch: string; revision: number }>();
+    h.mockBackend.sharedSketchEdit.mockReturnValueOnce(first.promise).mockResolvedValue({ epoch: "e1", revision: 2 });
+    store().editSharedSketch(ID, add("one"));
+    const draining = store().drainSharedSketchEdits(ID);
+    store().editSharedSketch(ID, add("two"));
+    first.resolve({ epoch: "e1", revision: 1 });
+    await draining;
+    expect(h.mockBackend.sharedSketchEdit).toHaveBeenCalledTimes(2);
+
+    h.mockBackend.sharedSketchEdit.mockRejectedValue(new Error("remote connection lost"));
+    store().editSharedSketch(ID, add("three"));
+    await expect(store().drainSharedSketchEdits(ID)).rejects.toThrow("Could not sync your latest marks. Try again.");
   });
 
   it("clears shared state on Multiplayer disable while keeping private sheets", async () => {

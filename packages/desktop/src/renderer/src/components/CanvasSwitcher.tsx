@@ -12,7 +12,8 @@ import { loadSketchBase } from "../lib/sketch-image";
 import { paintSketch, SKETCH_PREVIEW_BACKGROUND } from "../lib/sketch-paint";
 import { useStore } from "../store";
 import type { CanvasRef, PrivateSheet, SharedSketchActivity } from "../store/slices/shared-sketches";
-import type { SoloSketchAccessLevel, SoloSketchSummary } from "@omp-ui/core/solo-sketch";
+import type { SoloSketchSummary } from "@omp-ui/core/solo-sketch";
+import { AgentAccessControl } from "./AgentAccessControl";
 import { Button, Label } from "./ui";
 
 const NO_PRIVATE: readonly PrivateSheet[] = [];
@@ -698,36 +699,11 @@ export function CanvasSwitcher({ tabId, isGuest = false, onClose, onSelected }: 
 
         {!isGuest && (
           <section className="flex flex-col gap-1.5 border-t border-line/50 pt-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label>You + agent</Label>
-              <div className="flex items-center gap-1" role="group" aria-label="All You + agent canvases in this session">
-                {(["off", "view", "edit"] as const satisfies readonly SoloSketchAccessLevel[]).map((lvl) => {
-                  const active = (soloAccess?.level ?? "off") === lvl;
-                  return (
-                    <Button
-                      key={lvl}
-                      size="xs"
-                      variant={active ? "solid" : "ghost"}
-                      disabled={busy || (lvl !== "off" && soloAccess?.blockedReason != null)}
-                      onClick={() =>
-                        void run(async () => {
-                          const res = await setSoloSketchAccess(tabId, lvl);
-                          if (res.error) setError(res.error);
-                        })
-                      }
-                    >
-                      {lvl === "off" ? "Off" : lvl === "view" ? "View" : "Edit"}
-                    </Button>
-                  );
-                })}
-              </div>
-            </div>
+            <Label>You + agent</Label>
+            <AgentAccessControl tabId={tabId} scope="solo" />
             <p className="text-[10px] text-ink-soft">
               All You + agent canvases in this session. Switching sessions drops agent access until re-enabled.
             </p>
-            {soloAccess?.blockedReason && (
-              <p className="text-[10px] text-amber-500">{soloAccess.blockedReason}</p>
-            )}
             <div className="flex flex-wrap gap-1.5">
               <Button
                 size="xs"
@@ -913,6 +889,7 @@ export function CanvasSwitcher({ tabId, isGuest = false, onClose, onSelected }: 
                 </button>
               )}
             </div>
+            {canManageShared && <AgentAccessControl tabId={tabId} scope="shared" />}
             {sharedOrdered.length === 0 ? (
               <p className="py-1 text-[11px] text-ink-soft">
                 {isGuest ? "The host hasn’t shared a canvas yet." : "No shared canvases yet."}

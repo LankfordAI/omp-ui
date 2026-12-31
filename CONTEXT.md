@@ -1741,13 +1741,16 @@ read-only state updates.
 _Avoid_: shared library, live HTML guest script, synced artifact session
 
 **Solo sketch** (UI label: **You + agent** canvas):
-A host-persisted editable canvas (`sa_` + 32 hex digits) stored under the owned local native tab, separate from **Only you · This window** private canvases and **Shared with session** Multiplayer canvases. Creating a You + agent canvas saves the drawing without granting permanent agent access; the owner explicitly chooses **Off / View / Edit** for all You + agent canvases in the current live session. Access is revoked on session switch, teardown, or Multiplayer audience coverage; sheets outlive pane closure and restart until the tab is deleted.
+A host-persisted editable canvas (`sa_` + 32 hex digits) stored under the owned local native tab, separate from **Only you · This window** private canvases and **Shared with session** Multiplayer canvases. Creating a You + agent canvas saves the drawing without granting permanent agent access; the owner explicitly chooses **Off / View / Edit** for all You + agent canvases in the current live session. Access is revoked on session switch, teardown, or Multiplayer audience coverage; sheets outlive pane closure and restart until the tab is deleted. Guests never see these canvases or the agent's calls on them.
 
 **Shared sketch** (UI label: **Shared with session** canvas):
 A host-saved drawing sheet that everyone in a shared session sees live (issues
 #1955, #1975, ADR-0117). Domain types and wire names retain `SharedSketch`;
 user-facing UI calls it **Canvas** / **Shared with session**. Only the host
 creates, renames, and deletes sheets; participants draw and viewers watch.
+The session agent is one more author when the host sets its access to **View** or
+**Edit** (#2017). Access starts at **Off**, covers all shared sheets of the
+session, and ends with the audience, the process, or a session switch.
 Sharing a copy from a private canvas is one-way. **Add to prompt** flattens a
 snapshot into an Attachment, like a **Sketch**.
 _Avoid_: whiteboard, collaborative sketch

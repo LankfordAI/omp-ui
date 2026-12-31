@@ -682,6 +682,20 @@ describe("writeSessionOverlays — routine approval entries & spend cap (U7, ADR
   });
 });
 
+describe("writeSessionOverlays shared canvas approvals", () => {
+  it("allows only the shared canvas tools, and only in write mode", () => {
+    const dir = tmp();
+    writeSessionOverlays(ownedSessionRecord({ approvalMode: "write", routine: null }), dir);
+    const lines = fs.readFileSync(approvalOverlayPath(dir), "utf8").trimEnd().split("\n");
+    expect(lines.slice(0, 3)).toEqual(["tools:", "  approvalMode: write", "  approval:"]);
+    expect(lines.slice(3)).toHaveLength(9);
+    for (const line of lines.slice(3)) expect(line).toMatch(/^ {4}"omp-ui_shared_canvas_[a-z]+": allow$/);
+
+    writeSessionOverlays(ownedSessionRecord({ approvalMode: "always-ask", routine: null }), dir);
+    expect(fs.readFileSync(approvalOverlayPath(dir), "utf8")).toBe("tools:\n  approvalMode: always-ask\n");
+  });
+});
+
 describe("readGoalContinuationModesCached", () => {
   it("probes once per identical config and re-probes when a layer changes", async () => {
     const home = tmp();

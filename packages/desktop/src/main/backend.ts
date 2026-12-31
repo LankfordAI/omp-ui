@@ -355,7 +355,8 @@ import {
 import { SharedSketches } from "./shared-sketches";
 import { SoloSketches } from "./solo-sketches";
 import { SoloCanvasPainter } from "./solo-canvas-painter";
-import { SoloCanvasToolExecutor } from "./solo-canvas-tools";
+import { canvasToolOf, SHARED_CANVAS, SOLO_CANVAS, type CanvasScope } from "@omp-ui/core/canvas-tools";
+import { CanvasToolExecutor } from "./canvas-tools";
 import {
   guestCanAccessTab,
   guestCanParticipateTab,
@@ -570,7 +571,7 @@ export class MainBackend {
   private readonly sharedSketches: SharedSketches;
   private readonly soloSketches: SoloSketches;
   private readonly soloCanvasPainter: SoloCanvasPainter;
-  private readonly soloCanvasTools: SoloCanvasToolExecutor;
+  private readonly canvasTools: Record<CanvasScope, CanvasToolExecutor>;
   #nativeShareTransitionInFlight = false;
 
   #computeNativeShareInventory(): NativeShareInventory {
@@ -999,12 +1000,17 @@ export class MainBackend {
         registryFile,
         artifacts: this.artifacts,
         firefox: this.firefoxHost,
-        soloCanvas: {
+        canvas: {
           hasSessionAudience: (tabId) => this.nativeShare.hasSessionAudience(tabId),
-          onAccessChanged: (tabId, state) => this.send(CH.onSoloSketchAccess, tabId, state),
-          onRevoked: (tabId) => this.soloSketches.clearAgentHistory(tabId),
+          onAccessChanged: (scope, tabId, state) => {
+            if (scope === "solo") this.send(CH.onSoloSketchAccess, tabId, state);
+            else this.send(CH.onSharedSketchAgentAccess, tabId);
+          },
+          onRevoked: (scope, tabId) =>
+            (scope === "solo" ? this.soloSketches : this.sharedSketches).clearAgentHistory(tabId),
           onTabDeleted: (tabId) => this.soloSketches.removeTab(tabId),
-          run: (tabId, call, signal) => this.soloCanvasTools.run(tabId, call, signal),
+          run: (tabId, call, signal) =>
+            this.canvasTools[canvasToolOf(call.toolName)?.scope ?? "solo"].run(tabId, call, signal),
         },
         providerKeys: this.providerKeys,
         hasOAuthProvider: () => this.providerOAuth.hasModelAccount(),
@@ -1560,8 +1566,11 @@ export class MainBackend {
       storeFile: path.join(path.dirname(registryFile), "native-shares.json"),
       // Active share summaries carry copyable `#secret` URLs: send only to the
       // local desktop renderer, never to remote/peer WS sinks.
-      publishState: (tabs: NativeShareTabSummary[]) =>
-        this.sendToRenderers(CH.onNativeShareState, [tabs]),
+      publishState: (tabs: NativeShareTabSummary[]) => {
+        // An audience came or went, which agent canvas access depends on.
+        this.sessions.reconcileCanvasGrants?.();
+        this.sendToRenderers(CH.onNativeShareState, [tabs]);
+      },
       publishProjectsState: (projects: NativeShareProjectSummary[]) =>
         this.sendToRenderers(CH.onNativeShareProjectsState, [projects]),
       publishPeopleState: (peopleState) =>
@@ -1642,13 +1651,6 @@ export class MainBackend {
       onListChanged: (tabId) => this.send(CH.onSoloSketchList, tabId),
       onSave: (tabId, sketchId, state) => this.send(CH.onSoloSketchSave, tabId, sketchId, state),
     });
-    this.soloCanvasTools = new SoloCanvasToolExecutor({
-      store: this.soloSketches,
-      painter: this.soloCanvasPainter,
-      checkGrant: (tabId, requiresEdit) => this.sessions.checkSoloCanvasGrant(tabId, requiresEdit),
-      onOpenRequested: (tabId, sketchId, generation) =>
-        this.send(CH.onSoloSketchOpen, tabId, sketchId, generation),
-    });
     this.sharedSketches = new SharedSketches({
       dir: path.join(path.dirname(registryFile), "native-shared-sketches"),
       authorize: (auth, tabId, action) => this.nativeShare.authorizeSharedSketch(auth, tabId, action),
@@ -1664,6 +1666,23 @@ export class MainBackend {
       onSave: (tabId, sketchId, state) =>
         this.send(CH.onSharedSketchSave, tabId, sketchId, state),
     });
+    this.canvasTools = {
+      solo: new CanvasToolExecutor({
+        profile: SOLO_CANVAS,
+        store: this.soloSketches,
+        painter: this.soloCanvasPainter,
+        checkGrant: (tabId, requiresEdit) => this.sessions.checkCanvasGrant("solo", tabId, requiresEdit),
+        onOpenRequested: (tabId, sketchId, generation) =>
+          this.send(CH.onSoloSketchOpen, tabId, sketchId, generation),
+      }),
+      shared: new CanvasToolExecutor({
+        profile: SHARED_CANVAS,
+        store: this.sharedSketches,
+        painter: this.soloCanvasPainter,
+        checkGrant: (tabId, requiresEdit) => this.sessions.checkCanvasGrant("shared", tabId, requiresEdit),
+        onOpenRequested: (tabId, sketchId) => this.send(CH.onSharedSketchOpen, tabId, sketchId),
+      }),
+    };
     this.managedShare = new ManagedShareController({
       dataDir: path.dirname(registryFile),
       cipher: electronKeyCipher(),
@@ -4276,9 +4295,21 @@ export class MainBackend {
           this.sharedSketches.remove(currentRemoteAuth(), tabId, sketchId),
         [CH.sharedSketchRetrySave]: (tabId, sketchId) =>
           this.sharedSketches.retrySave(currentRemoteAuth(), tabId, sketchId),
+        [CH.sharedSketchAgentAccess]: (tabId) => {
+          const auth = currentRemoteAuth();
+          this.nativeShare.authorizeSharedSketch(auth, tabId, "read");
+          const state = this.sessions.getCanvasAccess("shared", tabId);
+          if (auth?.kind !== "guest") return state;
+          const level = state.effectiveLevel;
+          return { level, effectiveLevel: level, blockedReason: null, generation: "" };
+        },
+        [CH.sharedSketchSetAgentAccess]: (tabId, level, generation) => {
+          this.nativeShare.authorizeSharedSketch(currentRemoteAuth(), tabId, "host");
+          return this.sessions.setCanvasAccess("shared", tabId, level, generation);
+        },
         [CH.soloSketchList]: (tabId) => {
           const sheets = this.soloSketches.list(currentRemoteAuth(), tabId);
-          const accessState = this.sessions.getSoloCanvasAccess(tabId);
+          const accessState = this.sessions.getCanvasAccess("solo", tabId);
           return {
             sheets,
             access: accessState.level,
@@ -4304,7 +4335,7 @@ export class MainBackend {
           if (!this.registry.sessions.some((s) => s.tabId === tabId)) {
             throw new Error("You + agent canvases are only available on local desktop sessions.");
           }
-          return this.sessions.setSoloCanvasAccess(tabId, level, generation);
+          return this.sessions.setCanvasAccess("solo", tabId, level, generation);
         },
         [CH.nativeShareGetQueueOwners]: (tabId: string) => this.nativeShare.getQueueOwners(tabId),
         [CH.nativeShareStartSession]: async (
@@ -7211,7 +7242,7 @@ export class MainBackend {
             if (!this.disposed) {
               this.nativeShare.revokeIneligible();
               this.sharedSketches.sweep();
-              this.sessions.reconcileSoloCanvasGrants?.();
+              this.sessions.reconcileCanvasGrants?.();
               this.send(CH.onStateChanged, state);
               this.fleetWake.observe(state);
               this.#releaseBroadcastWaiters();

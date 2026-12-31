@@ -11,7 +11,7 @@ import {
   type Ref,
 } from "react";
 import type { SketchPointer } from "@omp-ui/core/native-share-sketches";
-import type { SoloSketchRegion } from "@omp-ui/core/solo-sketch";
+import type { SketchRegion } from "@omp-ui/core/sketch-delta";
 import {
   applySketchOp,
   BLANK_SKETCH,
@@ -102,7 +102,7 @@ export interface SketchSurfaceHandle {
   cancel(): boolean;
   focus(): void;
   /** Currently visible document region in document pixels, or null if unmounted/hidden. */
-  visibleRegion(): SoloSketchRegion | null;
+  visibleRegion(): SketchRegion | null;
 }
 
 export interface SketchSurfaceProps {

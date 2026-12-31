@@ -110,6 +110,7 @@ function fakeHost() {
         chats: [{ tabId: "chat-1" }],
         remoteInstances: [{ id: "inst" }],
       }),
+      [CH.sharedSketchAgentAccess]: () => ({ level: "view", effectiveLevel: "view", blockedReason: null, generation: "" }),
       [CH.readPlanFile]: (tabId: string) => ({ tabId }),
       [CH.setPersistentAgentsEnabled]: () => true,
       [CH.settleSession]: () => "deleted",
@@ -451,6 +452,20 @@ describe("native share transport", () => {
     expect(seen.filter((frame) => frame.ch?.startsWith("shared-sketch:"))).toMatchObject([{ args: ["tab-1"] }]);
     const refused = await sendRequest(ws, 71, CH.sharedSketchCreate, ["tab-1", { width: 10, height: 10 }, null]);
     expect(refused.ok).toBe(false);
+  });
+
+  it("lets a guest read the agent's shared canvas access for their session, and never set it", async () => {
+    const { base, host } = await serve();
+    const ws = await connectWs(`ws://${base.slice(7)}${REMOTE_WS_PATH}`, `${NATIVE_SHARE_COOKIE}=${GUEST_TOKEN}`);
+    host.emit(CH.onSharedSketchAgentAccess, ["tab-2"]);
+    host.emit(CH.onSharedSketchOpen, ["tab-2", "sk_" + "a".repeat(32)]);
+    host.emit(CH.onSharedSketchAgentAccess, ["tab-1"]);
+    await waitForFrame(ws, (frame) => frame.ch === CH.onSharedSketchAgentAccess);
+    const seen = frames.get(ws)!.map((raw) => JSON.parse(raw) as { ch?: string; args?: unknown[] });
+    expect(seen.filter((frame) => frame.ch?.startsWith("shared-sketch:"))).toMatchObject([{ args: ["tab-1"] }]);
+    expect((await sendRequest(ws, 81, CH.sharedSketchAgentAccess, ["tab-1"])).ok).toBe(true);
+    expect((await sendRequest(ws, 82, CH.sharedSketchAgentAccess, ["tab-2"])).ok).toBe(false);
+    expect((await sendRequest(ws, 83, CH.sharedSketchSetAgentAccess, ["tab-1", "edit", ""])).ok).toBe(false);
   });
 
   it("closes guest sockets with 4001 on kick and disconnectAllGuests", async () => {
