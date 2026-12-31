@@ -556,7 +556,20 @@ export function SketchSurface({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 bg-sunken p-3">
+      <div
+        className="flex min-h-0 flex-1 bg-sunken p-3"
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          const target = event.target;
+          if (
+            target instanceof Element &&
+            target.closest("canvas, textarea, input, select, button, [contenteditable='true'], [role='button']")
+          ) {
+            return;
+          }
+          surface.current?.focus({ preventScroll: true });
+        }}
+      >
         {/* Clip, not hidden, when fitted: focusing the text box must not scroll it. */}
         <div
           ref={area}

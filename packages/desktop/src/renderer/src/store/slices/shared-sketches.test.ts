@@ -127,3 +127,123 @@ describe("shared sketches and canvas slice", () => {
     expect(store().canvasByTab[TAB]?.selected).toEqual({ kind: "private", id: privId });
   });
 });
+
+describe("pastePrivateCanvases", () => {
+  const img = (id: string, width = 800, height = 400) => ({
+    base: { type: "image" as const, data: id, mimeType: "image/png" },
+    width,
+    height,
+  });
+
+  it("reuses a renamed untouched private blank and preserves its identity", () => {
+    store().openCanvas(TAB);
+    const first = store().privateSheetsByTab[TAB]![0]!;
+    store().renamePrivateCanvas(TAB, first.id, "Notes");
+    const expected = { kind: "private" as const, id: first.id };
+
+    const ok = store().pastePrivateCanvases(TAB, expected, [img("a", 800, 400)]);
+    expect(ok).toBe(true);
+    const sheets = store().privateSheetsByTab[TAB]!;
+    expect(sheets).toHaveLength(1);
+    expect(sheets[0]!.id).toBe(first.id);
+    expect(sheets[0]!.number).toBe(first.number);
+    expect(sheets[0]!.title).toBe("Notes");
+    expect(sheets[0]!.base?.data).toBe("a");
+    expect(sheets[0]!.session.undo).toEqual([]);
+    expect(sheets[0]!.session.redo).toEqual([]);
+    expect(sheets[0]!.session.doc.width).toBeGreaterThan(sheets[0]!.session.doc.height);
+    expect(store().canvasByTab[TAB]?.selected).toEqual(expected);
+  });
+
+  it("appends in order when reusing blank for first image of a multi-image paste and preserves Focus", () => {
+    store().openCanvas(TAB);
+    store().setCanvasFocus(TAB, true);
+    const first = store().privateSheetsByTab[TAB]![0]!;
+    const expected = { kind: "private" as const, id: first.id };
+
+    const ok = store().pastePrivateCanvases(TAB, expected, [img("a"), img("b"), img("c")]);
+    expect(ok).toBe(true);
+    const sheets = store().privateSheetsByTab[TAB]!;
+    expect(sheets.map((s) => s.base?.data)).toEqual(["a", "b", "c"]);
+    expect(store().canvasByTab[TAB]).toEqual({
+      selected: { kind: "private", id: first.id },
+      layout: "focus",
+    });
+  });
+
+  it("preserves an undone sheet and creates a new private canvas", () => {
+    store().openCanvas(TAB);
+    const first = store().privateSheetsByTab[TAB]![0]!;
+    store().editPrivateCanvas(TAB, first.id, add("s1"));
+    store().editPrivateCanvas(TAB, first.id, "undo");
+    const expected = { kind: "private" as const, id: first.id };
+
+    const ok = store().pastePrivateCanvases(TAB, expected, [img("b")]);
+    expect(ok).toBe(true);
+    const sheets = store().privateSheetsByTab[TAB]!;
+    expect(sheets).toHaveLength(2);
+    expect(sheets[0]!.base).toBeNull();
+    expect(sheets[1]!.base?.data).toBe("b");
+    expect(store().canvasByTab[TAB]?.selected).toEqual({ kind: "private", id: sheets[1]!.id });
+  });
+
+  it("runs the registered finisher before checking reuse so an in-flight mark survives", () => {
+    store().openCanvas(TAB);
+    const first = store().privateSheetsByTab[TAB]![0]!;
+    const expected = { kind: "private" as const, id: first.id };
+    const unregister = store().registerCanvasFinisher(TAB, expected, () => {
+      store().editPrivateCanvas(TAB, first.id, add("live-stroke"));
+    });
+
+    const ok = store().pastePrivateCanvases(TAB, expected, [img("after-stroke")]);
+    unregister();
+    expect(ok).toBe(true);
+    const sheets = store().privateSheetsByTab[TAB]!;
+    expect(sheets).toHaveLength(2);
+    expect(sheets[0]!.session.doc.items.map((i) => i.id)).toEqual(["live-stroke"]);
+    expect(sheets[1]!.base?.data).toBe("after-stroke");
+  });
+
+  it("refuses stale selection, hidden layout, empty input, and guest", () => {
+    store().openCanvas(TAB);
+    const first = store().privateSheetsByTab[TAB]![0]!;
+    const expected = { kind: "private" as const, id: first.id };
+    expect(store().pastePrivateCanvases(TAB, expected, [])).toBe(false);
+    expect(store().pastePrivateCanvases(TAB, { kind: "private", id: "missing" }, [img("a")])).toBe(false);
+
+    store().hideCanvas(TAB);
+    expect(store().pastePrivateCanvases(TAB, expected, [img("a")])).toBe(false);
+
+    store().openCanvas(TAB, expected);
+    h.useStore.setState({ state: { guestSession: { role: "participant" } } as never });
+    expect(store().pastePrivateCanvases(TAB, expected, [img("a")])).toBe(false);
+    h.useStore.setState({ state: null });
+  });
+
+  it("allows 1 image at 20 sheets when selected sheet is untouched blank, throws when non-blank", () => {
+    store().openCanvas(TAB);
+    const blank = store().privateSheetsByTab[TAB]![0]!;
+    const filler = Array.from({ length: 19 }, (_, idx) => ({
+      id: `filler-${idx}`,
+      number: idx + 2,
+      title: `Canvas ${idx + 2}`,
+      base: { type: "image" as const, data: `f${idx}`, mimeType: "image/png" },
+      session: blank.session,
+      replace: null,
+      savedDoc: blank.savedDoc,
+    }));
+    h.useStore.setState({ privateSheetsByTab: { [TAB]: [blank, ...filler] } });
+
+    expect(() =>
+      store().pastePrivateCanvases(TAB, { kind: "private", id: blank.id }, [img("a"), img("b")]),
+    ).toThrow(/up to 20 private canvases/i);
+    expect(store().privateSheetsByTab[TAB]).toHaveLength(20);
+
+    expect(store().pastePrivateCanvases(TAB, { kind: "private", id: blank.id }, [img("a")])).toBe(true);
+    expect(store().privateSheetsByTab[TAB]).toHaveLength(20);
+
+    expect(() =>
+      store().pastePrivateCanvases(TAB, { kind: "private", id: blank.id }, [img("b")]),
+    ).toThrow(/up to 20 private canvases/i);
+  });
+});

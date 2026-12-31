@@ -257,8 +257,15 @@ export function hasClipboardDocument(data: DataTransfer | null): boolean {
  * clipboard arrives as an item with an empty `files` list in some Chromium
  * paths, and `getAsFile()` is the only accessor that sees it.
  */
-export async function readClipboardImages(data: DataTransfer | null): Promise<ClipboardImages> {
-  if (data === null) return { images: [], rejected: [] };
+/**
+ * Synchronously collect every image file on a DataTransfer, in clipboard order.
+ *
+ * Reads `items` rather than `files` first and falls back to `files` only when
+ * `items` yielded no files, so dual representations of one screenshot are never
+ * imported twice.
+ */
+export function clipboardImageFiles(data: DataTransfer | null): File[] {
+  if (data === null) return [];
 
   const files: File[] = [];
   for (const item of data.items) {
@@ -273,8 +280,11 @@ export async function readClipboardImages(data: DataTransfer | null): Promise<Cl
       if (file.type.startsWith("image/")) files.push(file);
     }
   }
+  return files;
+}
 
-  return readImageFiles(files);
+export async function readClipboardImages(data: DataTransfer | null): Promise<ClipboardImages> {
+  return readImageFiles(clipboardImageFiles(data));
 }
 
 /** Whether a paste/drop carries at least one image, without reading the bytes. */

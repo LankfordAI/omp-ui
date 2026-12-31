@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type MutableRefObject } from "react";
 import { effectiveGuestViewRole, GUEST_MAX_ATTACHMENT_BYTES } from "@omp-ui/core/native-share";
 import { SHARED_SKETCH_MAX_POINTS, type SharedSketchSummary } from "@omp-ui/core/native-share-sketches";
 
@@ -7,6 +7,7 @@ import type { SketchDoc, SketchOp } from "@omp-ui/core/sketch";
 import type { ImageAttachment } from "@omp-ui/core/types";
 import { backend, displayMessage } from "../backend";
 import { useAndroidBack } from "../lib/android-back";
+import { clipboardImageFiles, hasClipboardImage, readImageFiles } from "../lib/clipboard-image";
 import { cn } from "../lib/cn";
 import { nativeShareEligibility } from "../lib/native-share-eligibility";
 import { CANVAS_PANE_MIN_WIDTH, canvasPaneDefaultWidth } from "../lib/panel-layout";
@@ -14,9 +15,17 @@ import { useViewportWidth } from "../lib/responsive";
 import { exportSketch, exportSketchPng, loadSketchBase } from "../lib/sketch-image";
 import { createLiveSender } from "../lib/sketch-live";
 import { useStore } from "../store";
-import type { CanvasRef, PrivateSheet } from "../store/slices/shared-sketches";
+import {
+  isUntouchedBlank,
+  PRIVATE_CANVAS_MAX_PER_SESSION,
+  privatePasteRoom,
+  type CanvasPasteImage,
+  type CanvasRef,
+  type PrivateSheet,
+} from "../store/slices/shared-sketches";
 import { CanvasSwitcher, privateSheetDisplayName, sharedSheetDisplayName } from "./CanvasSwitcher";
 import { SketchSurface, type SketchSurfaceHandle } from "./SketchSurface";
+import { useTabPainting } from "./TabPaintingContext";
 import { Button, Modal, ResizeHandle, Sheet } from "./ui";
 
 export interface CanvasPaneProps {
@@ -36,6 +45,28 @@ export interface CanvasPaneProps {
   suppressed?: boolean;
 }
 
+function hasExternalModal(root: HTMLElement): boolean {
+  const modals = document.querySelectorAll('[aria-modal="true"]');
+  for (const modal of modals) {
+    if (!root.contains(modal)) return true;
+  }
+  return false;
+}
+
+function isEditableElement(node: EventTarget | Element | null): boolean {
+  if (!(node instanceof Element)) return false;
+  return node.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]') !== null;
+}
+
+function pasteCapacityMessage(): string {
+  return `This session can have up to ${PRIVATE_CANVAS_MAX_PER_SESSION} private canvases. Paste fewer images or remove a canvas from the switcher.`;
+}
+
+interface PreloadedBase {
+  base: ImageAttachment;
+  element: HTMLImageElement;
+}
+
 export function CanvasPane({
   tabId,
   placement,
@@ -49,11 +80,36 @@ export function CanvasPane({
   const canvas = useStore((s) => s.canvasByTab[tabId]);
   const isGuest = useStore((s) => s.state?.guestSession != null);
   const hideCanvas = useStore((s) => s.hideCanvas);
+  const selectedHasPrivateBase = useStore((s) =>
+    canvas?.selected?.kind === "private"
+      ? (s.privateSheetsByTab[tabId] ?? []).some(
+          (sheet) => sheet.id === canvas.selected!.id && sheet.base !== null,
+        )
+      : false,
+  );
+  const preloadedRef = useRef<PreloadedBase | null>(null);
+  const selectedPrivateBase = useStore((s) =>
+    canvas?.selected?.kind === "private"
+      ? ((s.privateSheetsByTab[tabId] ?? []).find((sheet) => sheet.id === canvas.selected!.id)?.base ?? null)
+      : null,
+  );
+
+  useEffect(() => {
+    if (!canvas || canvas.layout === "hidden" || canvas.selected?.kind !== "private") {
+      preloadedRef.current = null;
+      return;
+    }
+    if (preloadedRef.current && preloadedRef.current.base !== selectedPrivateBase) {
+      preloadedRef.current = null;
+    }
+  }, [canvas, selectedPrivateBase]);
 
   if (!canvas || canvas.layout === "hidden") return null;
 
   const selected = canvas.selected;
-  const key = selected ? `${tabId}:${selected.kind}:${selected.id}` : `${tabId}:empty`;
+  const key = selected
+    ? `${tabId}:${selected.kind}:${selected.id}${selected.kind === "private" ? (selectedHasPrivateBase ? ":image" : ":blank") : ""}`
+    : `${tabId}:empty`;
 
   return (
     <CanvasPaneBody
@@ -69,6 +125,7 @@ export function CanvasPane({
       canDraw={isGuest ? guestCanDraw : true}
       compact={compact}
       suppressed={suppressed}
+      preloadedRef={preloadedRef}
       onHide={() => hideCanvas(tabId)}
     />
   );
@@ -86,6 +143,7 @@ interface CanvasPaneBodyProps {
   canDraw: boolean;
   compact: boolean;
   suppressed: boolean;
+  preloadedRef: MutableRefObject<PreloadedBase | null>;
   onHide: () => void;
 }
 
@@ -101,11 +159,16 @@ function CanvasPaneBody({
   canDraw,
   compact,
   suppressed,
+  preloadedRef,
   onHide,
 }: CanvasPaneBodyProps) {
+  const isPainting = useTabPainting();
   const headingId = useId();
   const rootRef = useRef<HTMLElement>(null);
   const surfaceRef = useRef<SketchSurfaceHandle>(null);
+  const pasteRequestRef = useRef(0);
+  const pasteBusyRef = useRef(false);
+  const initialFocusDoneRef = useRef(false);
 
   const privateSheet = useStore((s) =>
     selected?.kind === "private"
@@ -143,6 +206,7 @@ function CanvasPaneBody({
   const setCanvasFocus = useStore((s) => s.setCanvasFocus);
   const registerCanvasFinisher = useStore((s) => s.registerCanvasFinisher);
   const editPrivateCanvas = useStore((s) => s.editPrivateCanvas);
+  const pastePrivateCanvases = useStore((s) => s.pastePrivateCanvases);
   const advancePrivateCanvasSaved = useStore((s) => s.advancePrivateCanvasSaved);
   const openCanvas = useStore((s) => s.openCanvas);
   const refreshSharedSketches = useStore((s) => s.refreshSharedSketches);
@@ -178,6 +242,8 @@ function CanvasPaneBody({
     expectedTarget: "people-draft";
   } | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [pasteStatus, setPasteStatus] = useState<string | null>(null);
+  const [pasteAlert, setPasteAlert] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
   const [picture, setPicture] = useState<{ base: ImageAttachment; element: HTMLImageElement } | null>(null);
@@ -222,6 +288,13 @@ function CanvasPaneBody({
 
     if (selected?.kind === "private") {
       if (!privateBase) return;
+      const preloaded = preloadedRef.current;
+      if (preloaded && preloaded.base === privateBase) {
+        preloadedRef.current = null;
+        setPicture({ base: privateBase, element: preloaded.element });
+        return undefined;
+      }
+      preloadedRef.current = null;
       void loadSketchBase(privateBase)
         .then((element) => {
           if (!cancelled) setPicture({ base: privateBase, element });
@@ -250,7 +323,7 @@ function CanvasPaneBody({
       };
     }
     return undefined;
-  }, [selected, privateBase, sharedHasBase, tabId, tries]);
+  }, [selected, privateBase, sharedHasBase, tabId, tries, preloadedRef]);
 
   const handleBack = useCallback((): void => {
     if (switcherOpen) {
@@ -299,6 +372,29 @@ function CanvasPaneBody({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [suppressed, layout, handleBack]);
 
+  // Invalidate any in-flight paste operation when ownership, visibility, or UI state changes.
+  useLayoutEffect(() => {
+    const invalidate = (): void => {
+      pasteRequestRef.current += 1;
+      pasteBusyRef.current = false;
+      setPasteStatus(null);
+    };
+    if (
+      !isPainting ||
+      suppressed ||
+      isGuest ||
+      switcherOpen ||
+      shareConfirm !== null ||
+      pendingHandoff !== null ||
+      adding ||
+      savingImage ||
+      sharing
+    ) {
+      invalidate();
+    }
+    return invalidate;
+  }, [isPainting, suppressed, isGuest, switcherOpen, shareConfirm, pendingHandoff, adding, savingImage, sharing]);
+
   const doc: SketchDoc | null =
     selected?.kind === "private"
       ? privateSheet && (!privateSheet.base || picture !== null)
@@ -332,7 +428,32 @@ function CanvasPaneBody({
             : "Shared canvas"
         : "Canvas";
 
+  // Move focus once on a newly opened, visible owner pane.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || !isPainting || suppressed || isGuest) return;
+    if (switcherOpen || shareConfirm !== null || pendingHandoff !== null) return;
+    if (hasExternalModal(root)) return;
+    if (isEditableElement(document.activeElement)) return;
+
+    if (!initialFocusDoneRef.current) {
+      initialFocusDoneRef.current = true;
+      if (doc !== null && surfaceRef.current) {
+        surfaceRef.current.focus();
+      } else {
+        root.focus({ preventScroll: true });
+      }
+      return;
+    }
+
+    if (doc !== null && document.activeElement === root && surfaceRef.current) {
+      surfaceRef.current.focus();
+    }
+  }, [isPainting, suppressed, isGuest, switcherOpen, shareConfirm, pendingHandoff, doc]);
+
   const isPrivateReplace = selected?.kind === "private" && privateSheet?.replace != null;
+  const isUntouchedPrivateBlank =
+    selected?.kind === "private" && privateSheet !== undefined && isUntouchedBlank(privateSheet);
   const isEmptyBlank = doc !== null && doc.items.length === 0 && picture === null;
   const problem = failure ?? (selected?.kind === "shared" ? sharedError : undefined) ?? null;
 
@@ -502,6 +623,118 @@ function CanvasPaneBody({
     setShareConfirm({ sheetId: privateSheet.id });
   };
 
+  const handlePaste = (event: ReactClipboardEvent<HTMLElement>): void => {
+    if (event.defaultPrevented) return;
+    if (!isPainting || suppressed || isGuest || !selected || doc === null) return;
+    if (switcherOpen || shareConfirm !== null || pendingHandoff !== null) return;
+    if (adding || savingImage || sharing) return;
+    const root = rootRef.current;
+    if (!root || hasExternalModal(root)) return;
+
+    const target = event.target;
+    const active = document.activeElement;
+    if (!(target instanceof Node) || !root.contains(target)) return;
+    if (!(active instanceof Node) || !root.contains(active)) return;
+    if (isEditableElement(target) || isEditableElement(active)) return;
+
+    if (!hasClipboardImage(event.clipboardData)) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (pasteBusyRef.current) {
+      setPasteAlert("Still loading images. Paste again when ready.");
+      return;
+    }
+
+    const files = clipboardImageFiles(event.clipboardData);
+    if (files.length === 0) {
+      setPasteAlert("Could not read the clipboard image.");
+      return;
+    }
+
+    const expected = selected;
+    const initialSheets = useStore.getState().privateSheetsByTab[tabId] ?? [];
+    if (files.length > privatePasteRoom(initialSheets, expected)) {
+      setPasteAlert(pasteCapacityMessage());
+      return;
+    }
+
+    const token = pasteRequestRef.current + 1;
+    pasteRequestRef.current = token;
+    pasteBusyRef.current = true;
+    setPasteAlert(null);
+    setPasteStatus("Loading images…");
+
+    const isStillCurrent = (): boolean => {
+      if (pasteRequestRef.current !== token) return false;
+      const curRoot = rootRef.current;
+      if (!curRoot || !curRoot.isConnected) return false;
+      const state = useStore.getState();
+      if (state.state?.guestSession != null) return false;
+      const canvasState = state.canvasByTab[tabId];
+      if (!canvasState || canvasState.layout === "hidden") return false;
+      const curSel = canvasState.selected;
+      if (!curSel || curSel.kind !== expected.kind || curSel.id !== expected.id) return false;
+      const curActive = document.activeElement;
+      if (!(curActive instanceof Node) || !curRoot.contains(curActive)) return false;
+      return true;
+    };
+
+    void (async () => {
+      try {
+        const prepared = new Array<CanvasPasteImage>(files.length);
+        let firstElement: PreloadedBase | null = null;
+        // Decode index 0 last so only its element needs to survive for display.
+        for (let i = files.length - 1; i >= 0; i -= 1) {
+          const file = files[i]!;
+          const read = await readImageFiles([file]);
+          if (!isStillCurrent()) return;
+          if (read.images.length === 0) {
+            setPasteAlert(read.rejected[0] ?? "Could not read the clipboard image.");
+            return;
+          }
+          const image = read.images[0]!;
+          let element: HTMLImageElement;
+          try {
+            element = await loadSketchBase(image);
+          } catch {
+            if (!isStillCurrent()) return;
+            setPasteAlert("Could not open this image. Try a PNG or JPEG.");
+            return;
+          }
+          if (!isStillCurrent()) return;
+          prepared[i] = {
+            base: image,
+            width: element.naturalWidth,
+            height: element.naturalHeight,
+          };
+          if (i === 0) {
+            firstElement = { base: image, element };
+          }
+        }
+
+        if (!isStillCurrent()) return;
+        preloadedRef.current = firstElement;
+        try {
+          const committed = pastePrivateCanvases(tabId, expected, prepared);
+          if (!committed) {
+            preloadedRef.current = null;
+            return;
+          }
+          setPasteAlert(null);
+        } catch (err) {
+          preloadedRef.current = null;
+          if (isStillCurrent()) setPasteAlert(displayMessage(err));
+        }
+      } finally {
+        if (pasteRequestRef.current === token) {
+          pasteBusyRef.current = false;
+          setPasteStatus(null);
+        }
+      }
+    })();
+  };
+
   const handleConfirmShareCopy = async (): Promise<void> => {
     if (!shareConfirm || sharing) return;
     surfaceRef.current?.finish();
@@ -550,8 +783,10 @@ function CanvasPaneBody({
   return (
     <aside
       ref={rootRef}
+      tabIndex={-1}
       aria-labelledby={headingId}
       hidden={suppressed}
+      onPaste={handlePaste}
       className={cn(containerClass, suppressed && "hidden")}
       style={containerStyle}
       data-canvas-placement={placement}
@@ -788,6 +1023,18 @@ function CanvasPaneBody({
         </Modal>
       )}
 
+      {pasteAlert && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-start justify-between gap-2 border-t border-line bg-raised px-3 py-1.5 text-xs text-rose"
+        >
+          <span className="min-w-0 flex-1 whitespace-normal break-words">{pasteAlert}</span>
+          <Button size="xs" variant="ghost" aria-label="Dismiss paste error" onClick={() => setPasteAlert(null)}>
+            ✕
+          </Button>
+        </div>
+      )}
+
       {/* Footer */}
       <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-line bg-sunken px-3 py-1.5 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2 truncate text-ink-mid">
@@ -825,10 +1072,12 @@ function CanvasPaneBody({
                 ? `Waiting to reconnect${(sharedView?.pending.length ?? 0) > 0 ? ` · ${sharedView!.pending.length} pending` : ""}`
                 : "Syncing…"}
             </span>
+          ) : pasteStatus ? (
+            <span aria-live="polite">{pasteStatus}</span>
           ) : statusMessage ? (
             <span className="text-signal">{statusMessage}</span>
           ) : selected === null ? null : selected.kind === "private" ? (
-            <span>Unsent private canvas</span>
+            <span>{isUntouchedPrivateBlank ? "Draw or paste an image" : "Unsent private canvas"}</span>
           ) : sharedSave &&
             sharedView &&
             sharedSave.epoch === sharedView.epoch &&

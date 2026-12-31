@@ -103,6 +103,11 @@ export interface SharedSketchesSlice {
   setCanvasFocus(tabId: string, on: boolean): void;
 
   newPrivateCanvas(tabId: string, base: ImageAttachment | null, replace?: ImageAttachment): Promise<PrivateSheet>;
+  pastePrivateCanvases(
+    tabId: string,
+    expected: CanvasRef,
+    images: readonly CanvasPasteImage[],
+  ): boolean;
   editPrivateCanvas(tabId: string, id: string, change: SketchOp | "undo" | "redo"): void;
   renamePrivateCanvas(tabId: string, id: string, title: string): void;
   removePrivateCanvas(tabId: string, id: string): void;
@@ -137,7 +142,13 @@ function sameRef(a: CanvasRef | null | undefined, b: CanvasRef | null | undefine
   return a.kind === b.kind && a.id === b.id;
 }
 
-function isUntouchedBlank(sheet: PrivateSheet): boolean {
+export interface CanvasPasteImage {
+  readonly base: ImageAttachment;
+  readonly width: number;
+  readonly height: number;
+}
+
+export function isUntouchedBlank(sheet: PrivateSheet): boolean {
   return (
     sheet.base === null &&
     sheet.replace === null &&
@@ -145,6 +156,16 @@ function isUntouchedBlank(sheet: PrivateSheet): boolean {
     sheet.session.undo.length === 0 &&
     sheet.session.redo.length === 0
   );
+}
+
+/** How many pasted images fit in `sheets`, counting one reusable selected untouched blank. */
+export function privatePasteRoom(sheets: readonly PrivateSheet[], selected: CanvasRef): number {
+  const reusable =
+    selected.kind === "private" &&
+    sheets.some((sheet) => sheet.id === selected.id && isUntouchedBlank(sheet))
+      ? 1
+      : 0;
+  return PRIVATE_CANVAS_MAX_PER_SESSION - sheets.length + reusable;
 }
 
 export function createSharedSketchesSlice(set: SetState, get: GetState): SharedSketchesSlice {
@@ -595,6 +616,70 @@ export function createSharedSketchesSlice(set: SetState, get: GetState): SharedS
         sharedArtifactPaneOpenByTab: { ...s.sharedArtifactPaneOpenByTab, [tabId]: false },
       }));
       return sheet;
+    },
+
+    pastePrivateCanvases(tabId, expected, images) {
+      if (images.length === 0) return false;
+      const before = get();
+      if (before.state?.guestSession != null) return false;
+      const viewBefore = before.canvasByTab[tabId];
+      if (!viewBefore || viewBefore.layout === "hidden") return false;
+      if (!sameRef(viewBefore.selected, expected)) return false;
+      if (!isSelectionValid(tabId, expected)) return false;
+
+      finishActiveCanvas(tabId);
+
+      const after = get();
+      if (after.state?.guestSession != null) return false;
+      const viewAfter = after.canvasByTab[tabId];
+      if (!viewAfter || viewAfter.layout === "hidden") return false;
+      if (!sameRef(viewAfter.selected, expected)) return false;
+      if (!isSelectionValid(tabId, expected)) return false;
+
+      const sheets = after.privateSheetsByTab[tabId] ?? [];
+      if (images.length > privatePasteRoom(sheets, expected)) {
+        throw new Error(
+          `This session can have up to ${PRIVATE_CANVAS_MAX_PER_SESSION} private canvases. Paste fewer images or remove a canvas from the switcher.`,
+        );
+      }
+
+      const reuseIndex =
+        expected.kind === "private"
+          ? sheets.findIndex((sheet) => sheet.id === expected.id && isUntouchedBlank(sheet))
+          : -1;
+
+      const nextList = sheets.slice();
+      let firstId: string | null = null;
+      for (let i = 0; i < images.length; i += 1) {
+        const { base, width, height } = images[i]!;
+        const session = startSketch({ ...fitSketchSize(width, height), items: [] });
+        if (i === 0 && reuseIndex !== -1) {
+          const existing = nextList[reuseIndex]!;
+          nextList[reuseIndex] = {
+            ...existing,
+            base,
+            session,
+            replace: null,
+            savedDoc: session.doc,
+          };
+          firstId = existing.id;
+        } else {
+          const created = allocatePrivateSheet(tabId, base, session, null);
+          nextList.push(created);
+          if (i === 0) firstId = created.id;
+        }
+      }
+
+      if (firstId === null) return false;
+      set((s) => ({
+        privateSheetsByTab: { ...s.privateSheetsByTab, [tabId]: nextList },
+        canvasByTab: {
+          ...s.canvasByTab,
+          [tabId]: { selected: { kind: "private", id: firstId }, layout: viewAfter.layout },
+        },
+        sharedArtifactPaneOpenByTab: { ...s.sharedArtifactPaneOpenByTab, [tabId]: false },
+      }));
+      return true;
     },
 
     editPrivateCanvas(tabId, id, change) {
