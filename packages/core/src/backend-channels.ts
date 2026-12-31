@@ -175,6 +175,9 @@ import type {
   NativeShareTabSummary,
 } from "./native-share";
 import type {
+  ManagedShareCloudflaredDisconnectInput,
+  ManagedShareCloudflaredLoginInput,
+  ManagedShareCloudflaredNamedConfigureInput,
   ManagedShareCloudflaredView,
   ManagedShareRelayConfigureInput,
   ManagedShareStartInput,
@@ -487,6 +490,9 @@ import {
   customizationsSkillshareActionCodec,
   guestUploadRequestCodec,
   nativeShareCreateOptionsCodec,
+  managedShareCloudflaredDisconnectInputCodec,
+  managedShareCloudflaredLoginInputCodec,
+  managedShareCloudflaredNamedConfigureInputCodec,
   managedShareRelayConfigureInputCodec,
   managedShareStartInputCodec,
   reviewEditCodec,
@@ -3639,6 +3645,28 @@ export const BACKEND_CHANNELS = {
   managedShareCheckCloudflared: {
     channel: "managed-share:checkCloudflared",
     ...request<[], ManagedShareCloudflaredView>([]),
+  },
+  managedShareConfigureCloudflaredNamed: {
+    channel: "managed-share:configureCloudflaredNamed",
+    ...request<[input: ManagedShareCloudflaredNamedConfigureInput], ManagedShareState>([
+      managedShareCloudflaredNamedConfigureInputCodec,
+    ]),
+  },
+  managedShareCloudflaredLogin: {
+    channel: "managed-share:cloudflaredLogin",
+    ...request<[input: ManagedShareCloudflaredLoginInput], ManagedShareState>([
+      managedShareCloudflaredLoginInputCodec,
+    ]),
+  },
+  managedShareCloudflaredCancelLogin: {
+    channel: "managed-share:cloudflaredCancelLogin",
+    ...request<[], ManagedShareState>([]),
+  },
+  managedShareCloudflaredDisconnect: {
+    channel: "managed-share:cloudflaredDisconnect",
+    ...request<[input: ManagedShareCloudflaredDisconnectInput], ManagedShareState>([
+      managedShareCloudflaredDisconnectInputCodec,
+    ]),
   },
   onManagedShareState: {
     channel: "managed-share:state",

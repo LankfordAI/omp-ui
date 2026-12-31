@@ -131,6 +131,9 @@ import type {
 } from "@omp-ui/core/types";
 import type { SwarmSlice } from "./slices/swarm";
 import type {
+  ManagedShareCloudflaredDisconnectInput,
+  ManagedShareCloudflaredLoginInput,
+  ManagedShareCloudflaredNamedConfigureInput,
   ManagedShareCloudflaredView,
   ManagedShareRelayConfigureInput,
   ManagedShareStartInput,
@@ -1561,6 +1564,16 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   startManagedShare(input: ManagedShareStartInput): Promise<ManagedShareState | null>;
   stopManagedShare(): Promise<ManagedShareState | null>;
   checkManagedShareCloudflared(): Promise<ManagedShareCloudflaredView | null>;
+  configureManagedShareCloudflaredNamed(
+    input: ManagedShareCloudflaredNamedConfigureInput,
+  ): Promise<ManagedShareState | null>;
+  startManagedShareCloudflaredLogin(
+    input: ManagedShareCloudflaredLoginInput,
+  ): Promise<ManagedShareState | null>;
+  cancelManagedShareCloudflaredLogin(): Promise<ManagedShareState | null>;
+  disconnectManagedShareCloudflared(
+    input: ManagedShareCloudflaredDisconnectInput,
+  ): Promise<ManagedShareState | null>;
   nativeProjectShares: NativeShareProjectSummary[];
   sharePeopleState: SharePeopleSnapshot;
   nativeSharePresence: Record<string, NativeSharePresenceEntry[]>;

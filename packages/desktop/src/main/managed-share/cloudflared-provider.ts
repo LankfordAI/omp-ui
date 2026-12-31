@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { withoutAgentEnv } from "@omp-ui/core/child-env";
-import { installManagedCloudflared } from "@omp-ui/core/cloudflared-install";
 import {
   parseCloudflaredQuickTunnelUrl,
   scrubManagedShareLogLine,
@@ -8,9 +7,12 @@ import {
 } from "@omp-ui/core/managed-share";
 import { resolveCloudflaredBinary } from "@omp-ui/core";
 import type { ManagedShareProvider, ManagedShareProviderCallbacks } from "./provider";
-
-const CLOUDFLARED_REGISTERED_RE = /\bRegistered tunnel connection\b/i;
-const CLOUDFLARED_EDGE_LOCATION_RE = /\blocation=([a-z]{3}\d{2})\b/i;
+import {
+  CLOUDFLARED_EDGE_LOCATION_RE,
+  CLOUDFLARED_REGISTERED_RE,
+  ensureCloudflaredBinary,
+  stopCloudflaredChild,
+} from "./cloudflared-shared";
 
 export interface CloudflaredProviderOptions {
   allowBinaryDownload?: boolean;
@@ -48,25 +50,16 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     this.stopping = false;
     const abort = new AbortController();
     this.startAbort = abort;
-    let resolved = (this.opts.resolveBinary ?? resolveCloudflaredBinary)();
-    if (!resolved) {
-      if (!this.opts.allowBinaryDownload) {
-        throw new Error(
-          "cloudflared binary was not found on PATH. Confirm download in the disclosure dialog or install cloudflared.",
-        );
-      }
-      callbacks.onPhase("Downloading verified cloudflared binary…");
-      try {
-        const installed = await installManagedCloudflared({
-          signal: abort.signal,
-          onProgress: (p) => this.opts.onDownloadProgress?.(p),
-        });
-        resolved = { path: installed.binaryPath, source: "managed" };
-        this.opts.onBinaryInstalled?.();
-      } finally {
-        this.opts.onDownloadProgress?.(null);
-      }
-    }
+    const resolved =
+      (this.opts.resolveBinary ?? resolveCloudflaredBinary)() ??
+      (await ensureCloudflaredBinary({
+        allowBinaryDownload: this.opts.allowBinaryDownload,
+        signal: abort.signal,
+        onPhase: callbacks.onPhase,
+        onDownloadProgress: this.opts.onDownloadProgress,
+        onBinaryInstalled: this.opts.onBinaryInstalled,
+        resolveBinary: () => null,
+      }));
 
     if (this.stopping || abort.signal.aborted) {
       throw new Error("Cloudflare Quick Tunnel startup cancelled");
@@ -232,26 +225,6 @@ export class CloudflaredManagedShareProvider implements ManagedShareProvider {
     this.startAbort = null;
     const child = this.child;
     this.child = null;
-    if (!child || child.exitCode !== null) return;
-
-    const { promise, resolve } = Promise.withResolvers<void>();
-    const killTimer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // already exited
-      }
-    }, 2_000);
-    child.once("exit", () => {
-      clearTimeout(killTimer);
-      resolve();
-    });
-    try {
-      child.kill("SIGTERM");
-    } catch {
-      clearTimeout(killTimer);
-      resolve();
-    }
-    await promise;
+    await stopCloudflaredChild(child);
   }
 }

@@ -70,6 +70,62 @@ describe("managed-share validators and helpers", () => {
     expect(scrubbed).not.toContain("?t=1");
   });
 
+  it("validates and normalizes custom Cloudflare Named Tunnel hostnames", async () => {
+    const {
+      buildCloudflaredNamedPublicOrigin,
+      parseCloudflaredLoginUrl,
+      parseManagedCloudflaredHostname,
+    } = await import("./managed-share");
+
+    expect(parseManagedCloudflaredHostname("")).toBeNull();
+    expect(parseManagedCloudflaredHostname("  SHARE.Example.COM  ")).toBe("share.example.com");
+    expect(parseManagedCloudflaredHostname("https://share.example.com/")).toBe("share.example.com");
+    expect(parseManagedCloudflaredHostname("https://share.example.com:443")).toBe(
+      "share.example.com",
+    );
+    expect(buildCloudflaredNamedPublicOrigin("share.example.com")).toBe(
+      "https://share.example.com",
+    );
+
+    for (const bad of [
+      "http://share.example.com",
+      "https://user:pass@share.example.com",
+      "https://share.example.com/path",
+      "https://share.example.com?x=1",
+      "https://share.example.com:8443",
+      "localhost",
+      "127.0.0.1",
+      "192.168.1.5",
+      "[::1]",
+      "*.example.com",
+      "singlelabel",
+      "foo.trycloudflare.com",
+      "foo.cfargotunnel.com",
+    ]) {
+      expect(parseManagedCloudflaredHostname(bad)).toBe("invalid");
+    }
+
+    expect(
+      parseCloudflaredLoginUrl(
+        "Open https://dash.cloudflare.com/argotunnel?callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Fabc",
+      ),
+    ).toBe(
+      "https://dash.cloudflare.com/argotunnel?callback=https%3A%2F%2Flogin.cloudflareaccess.org%2Fabc",
+    );
+    expect(parseCloudflaredLoginUrl("https://evil.example.com/argotunnel?a=1")).toBeNull();
+  });
+
+  it("scrubs PEM blocks, TunnelSecret, apiToken, and TUNNEL_CRED_CONTENTS", () => {
+    const raw =
+      '-----BEGIN ARGO TUNNEL TOKEN-----\nabc123\n-----END ARGO TUNNEL TOKEN----- {"TunnelSecret":"sec1","apiToken":"tok2"} TUNNEL_CRED_CONTENTS=secretval';
+    const scrubbed = scrubManagedShareLogLine(raw);
+    expect(scrubbed).toContain("[redacted-pem]");
+    expect(scrubbed).not.toContain("abc123");
+    expect(scrubbed).not.toContain("sec1");
+    expect(scrubbed).not.toContain("tok2");
+    expect(scrubbed).not.toContain("secretval");
+  });
+
   it("returns complete 5-section disclosure descriptors", () => {
     const relay = managedShareDisclosure("relay", "https://share.example.com", false);
     expect(relay.operator).toContain("https://share.example.com");
@@ -82,6 +138,12 @@ describe("managed-share validators and helpers", () => {
     const cfDownload = managedShareDisclosure("cloudflared", "", true);
     expect(cfDownload.operator).toContain("Cloudflare");
     expect(cfDownload.binaryDownloadNote).toContain("SHA-256");
+
+    const cfNamed = managedShareDisclosure("cloudflared-named", "https://share.example.com", false);
+    expect(cfNamed.title).toContain("Named Tunnel");
+    expect(cfNamed.operator).toContain("https://share.example.com");
+    expect(cfNamed.lifetime).toContain("Stable hostname");
+    expect(cfNamed.binaryDownloadNote).toBeNull();
   });
 
   it("resolves cloudflared binary in env > system > managed precedence", () => {

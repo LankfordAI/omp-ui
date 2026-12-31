@@ -544,4 +544,74 @@ describe("ManagedShareController", () => {
     await controller.start({ provider: "cloudflared", disclosureAccepted: true });
     expect(activeProbeDuringDnsWait).toBe(false);
   });
+
+  it("skips waitForCloudflaredDns for cloudflared-named and supports login, configure, and disconnect", async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-ms-cf-named-"));
+    const waitForDns = vi.fn(async () => ({ status: "ready" as const, elapsedMs: 1 }));
+    const deleteRemote = vi.fn(async () => {});
+    const fakeProvider: ManagedShareProvider = {
+      kind: "cloudflared-named",
+      async start(_guestPort, callbacks) {
+        callbacks.onReady("https://share.example.com");
+        return { publicOrigin: "https://share.example.com" };
+      },
+      async stop() {},
+    };
+
+    controller = new ManagedShareController({
+      dataDir: tmpDir,
+      cipher: makeCipher(true),
+      host: {
+        handlers: () => ({ request: {}, notify: {} }) as unknown as ChannelTable,
+        addSink: () => () => {},
+      },
+      webRoot: "",
+      nativeShare: {
+        enabled: () => true,
+        lookupShare: () => null,
+        redeem: () => ({ status: 404, error: "not found" }),
+        resolveGuestToken: () => null,
+      },
+      onStateChanged: () => {},
+      createProvider: () => fakeProvider,
+      verifyOrigin: async () => ({
+        ok: true,
+        verification: { guestPage: "ok", redeemPath: "ok", liveSocket: "ok" },
+      }),
+      waitForCloudflaredDns: waitForDns,
+      resolveCloudflaredBinaryImpl: () => ({ path: "/usr/bin/cloudflared", source: "system" }),
+      runCloudflaredLoginImpl: async () => ({
+        certPem: "cert-pem-body",
+        accountId: "acc-1",
+        zoneId: "zone-1",
+        zoneHint: "example.com",
+      }),
+      deleteCloudflaredTunnelImpl: deleteRemote,
+      livenessIntervalMs: 0,
+    });
+
+    const loggedIn = await controller.startCloudflaredLogin({});
+    expect(loggedIn.cloudflaredNamedConfig.signedIn).toBe(true);
+    expect(loggedIn.cloudflaredNamedConfig.zoneHint).toBe("example.com");
+
+    const configured = await controller.configureCloudflaredNamed({
+      hostname: "share.example.com",
+      overwriteDns: false,
+    });
+    expect(configured.cloudflaredNamedConfig.hostname).toBe("share.example.com");
+
+    const started = await controller.start({
+      provider: "cloudflared-named",
+      disclosureAccepted: true,
+    });
+    expect(started.status).toBe("reachable");
+    expect(started.activeProvider).toBe("cloudflared-named");
+    expect(started.publicOrigin).toBe("https://share.example.com");
+    expect(waitForDns).not.toHaveBeenCalled();
+
+    const disconnected = await controller.disconnectCloudflared({ scope: "account" });
+    expect(disconnected.status).toBe("stopped");
+    expect(disconnected.cloudflaredNamedConfig.signedIn).toBe(false);
+    expect(disconnected.cloudflaredNamedConfig.accountId).toBeNull();
+  });
 });

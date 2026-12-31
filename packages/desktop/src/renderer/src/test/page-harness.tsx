@@ -26,6 +26,10 @@ export const backendMock = {
   getBranchDiffStat: vi.fn(async () => ({ added: 12, removed: 3, uncommittedFiles: 1 })),
   getProjectOpenAvailability: vi.fn(async () => ({ vscode: false, files: false, terminal: false })),
   managedShareCheckCloudflared: vi.fn(async () => ({ installed: false, source: "none" as const })),
+  managedShareConfigureCloudflaredNamed: vi.fn(),
+  managedShareCloudflaredLogin: vi.fn(),
+  managedShareCloudflaredCancelLogin: vi.fn(),
+  managedShareCloudflaredDisconnect: vi.fn(),
   hostStats: vi.fn(async () => ({
     cpuUtilization: 0.4,
     cpuCount: 8,

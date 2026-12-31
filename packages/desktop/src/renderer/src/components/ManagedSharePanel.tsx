@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import type {
-  ManagedShareProviderKind,
-  ManagedShareRelayRoutingMode,
+import {
+  buildCloudflaredNamedPublicOrigin,
+  type ManagedShareProviderKind,
+  type ManagedShareRelayRoutingMode,
 } from "@omp-ui/core/managed-share";
 import {
   AlertTriangle,
@@ -14,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  managedShareProviderLabel,
   managedShareSteps,
   pendingDnsWait,
   slowDnsNote,
@@ -67,6 +69,10 @@ export function ManagedSharePanel({
 }: ManagedSharePanelProps) {
   const managedShare = useStore((s) => s.managedShare);
   const configureRelay = useStore((s) => s.configureManagedShareRelay);
+  const configureCloudflaredNamed = useStore((s) => s.configureManagedShareCloudflaredNamed);
+  const startCloudflaredLogin = useStore((s) => s.startManagedShareCloudflaredLogin);
+  const cancelCloudflaredLogin = useStore((s) => s.cancelManagedShareCloudflaredLogin);
+  const disconnectCloudflared = useStore((s) => s.disconnectManagedShareCloudflared);
   const startManagedShare = useStore((s) => s.startManagedShare);
   const stopManagedShare = useStore((s) => s.stopManagedShare);
   const checkCloudflared = useStore((s) => s.checkManagedShareCloudflared);
@@ -81,7 +87,16 @@ export function ManagedSharePanel({
   const [sessionOnlyToken, setSessionOnlyToken] = useState(
     Boolean(managedShare.relayConfig.sessionOnlyToken),
   );
+  const [namedHostname, setNamedHostname] = useState(managedShare.cloudflaredNamedConfig.hostname);
+  const [overwriteDns, setOverwriteDns] = useState(
+    managedShare.cloudflaredNamedConfig.overwriteDns,
+  );
+  const [sessionOnlyNamed, setSessionOnlyNamed] = useState(
+    managedShare.cloudflaredNamedConfig.sessionOnlySecrets,
+  );
   const [savingRelay, setSavingRelay] = useState(false);
+  const [savingNamed, setSavingNamed] = useState(false);
+  const [disconnectingNamed, setDisconnectingNamed] = useState(false);
   const [showDisclosure, setShowDisclosure] = useState(false);
   const [starting, setStarting] = useState(false);
   const [expanded, setExpanded] = useState(!defaultCollapsed);
@@ -97,7 +112,17 @@ export function ManagedSharePanel({
   ]);
 
   useEffect(() => {
-    if (provider === "cloudflared") {
+    setNamedHostname(managedShare.cloudflaredNamedConfig.hostname);
+    setOverwriteDns(managedShare.cloudflaredNamedConfig.overwriteDns);
+    setSessionOnlyNamed(managedShare.cloudflaredNamedConfig.sessionOnlySecrets);
+  }, [
+    managedShare.cloudflaredNamedConfig.hostname,
+    managedShare.cloudflaredNamedConfig.overwriteDns,
+    managedShare.cloudflaredNamedConfig.sessionOnlySecrets,
+  ]);
+
+  useEffect(() => {
+    if (provider === "cloudflared" || provider === "cloudflared-named") {
       void checkCloudflared();
     }
   }, [provider, checkCloudflared]);
@@ -110,7 +135,19 @@ export function ManagedSharePanel({
   const collapsible = compact && defaultCollapsed && !isRunning && managedShare.error === null;
   const showBody = isRunning || managedShare.error !== null || !compact || !defaultCollapsed || expanded;
 
-  const needsCloudflaredDownload = provider === "cloudflared" && !managedShare.cloudflared.installed;
+  const needsCloudflaredDownload =
+    (provider === "cloudflared" || provider === "cloudflared-named") &&
+    !managedShare.cloudflared.installed;
+  const namedCfg = managedShare.cloudflaredNamedConfig;
+  const namedLogin = managedShare.cloudflaredLogin;
+  const namedDirty =
+    namedHostname.trim().toLowerCase() !== namedCfg.hostname ||
+    overwriteDns !== namedCfg.overwriteDns ||
+    (!namedCfg.credentialStoreAvailable && sessionOnlyNamed !== namedCfg.sessionOnlySecrets);
+  const namedReady =
+    namedCfg.signedIn &&
+    namedHostname.trim().length > 0 &&
+    namedLogin.status === "idle";
   const normalizedSubDraft = routingMode === "subdomain" ? subdomain.trim().toLowerCase() : "";
   const relayDirty =
     relayUrl.trim() !== managedShare.relayConfig.url ||
@@ -147,6 +184,28 @@ export function ManagedSharePanel({
     }
   };
 
+  const handleSaveNamed = async () => {
+    setSavingNamed(true);
+    try {
+      await configureCloudflaredNamed({
+        hostname: namedHostname,
+        overwriteDns,
+        sessionOnlySecrets: !namedCfg.credentialStoreAvailable ? sessionOnlyNamed : undefined,
+      });
+    } finally {
+      setSavingNamed(false);
+    }
+  };
+
+  const handleDisconnectNamed = async (scope: "tunnel" | "account") => {
+    setDisconnectingNamed(true);
+    try {
+      await disconnectCloudflared({ scope });
+    } finally {
+      setDisconnectingNamed(false);
+    }
+  };
+
   const handleConfirmEnable = async () => {
     setStarting(true);
     setShowDisclosure(false);
@@ -163,6 +222,14 @@ export function ManagedSharePanel({
         });
         if (!saved) return;
         setTokenInput("");
+      }
+      if (provider === "cloudflared-named" && namedDirty) {
+        const saved = await configureCloudflaredNamed({
+          hostname: namedHostname,
+          overwriteDns,
+          sessionOnlySecrets: !namedCfg.credentialStoreAvailable ? sessionOnlyNamed : undefined,
+        });
+        if (!saved) return;
       }
       await startManagedShare({
         provider,
@@ -247,10 +314,8 @@ export function ManagedSharePanel({
             <div className="min-w-0">
               <div className="break-all font-mono text-xs text-ink">{managedShare.publicOrigin}</div>
               <div className="mt-0.5 text-xs text-ink-dim">
-                {managedShare.activeProvider === "relay"
-                  ? "Self-hosted relay"
-                  : "Cloudflare Quick Tunnel"}{" "}
-                · {managedShare.connectedGuests} connected{" "}
+                {managedShareProviderLabel(managedShare.activeProvider)} ·{" "}
+                {managedShare.connectedGuests} connected{" "}
                 {managedShare.connectedGuests === 1 ? "guest" : "guests"}
               </div>
             </div>
@@ -358,6 +423,7 @@ export function ManagedSharePanel({
               className="max-w-full flex-wrap"
               options={[
                 { value: "relay", label: "Self-hosted relay" },
+                { value: "cloudflared-named", label: "Cloudflare Named Tunnel" },
                 { value: "cloudflared", label: "Cloudflare Quick Tunnel" },
               ]}
               onChange={setProvider}
@@ -457,6 +523,207 @@ export function ManagedSharePanel({
                 </Button>
               </div>
             </div>
+          ) : provider === "cloudflared-named" ? (
+            <div className="space-y-3">
+              <div className="text-xs leading-relaxed text-ink-mid">
+                {"Binds a stable custom HTTPS hostname on your own Cloudflare domain. Sign in once with Cloudflare to avoid Quick Tunnel DNS waits and rotating links."}
+              </div>
+
+              {((namedCfg.hasOriginCert && !namedCfg.originCertReadable) ||
+                (namedCfg.hasTunnelCredentials && !namedCfg.tunnelCredentialsReadable)) && (
+                <div className="rounded-md border border-copper-dim/50 bg-copper-wash px-3 py-2 text-xs text-ink">
+                  Saved Cloudflare credentials could not be decrypted from the OS keyring. Click
+                  Sign out and sign in with Cloudflare again.
+                </div>
+              )}
+
+              {/* Account status & sign-in row */}
+              <div className="space-y-2 rounded-md border border-line bg-surface p-2.5">
+                {namedLogin.status === "downloading" ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs text-ink">
+                      <span className="flex items-center gap-1.5">
+                        <Loader2 className="size-3.5 animate-spin text-copper" aria-hidden />
+                        Downloading verified cloudflared binary…
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => void cancelCloudflaredLogin()}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                    {progressPct !== null && (
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-line">
+                        <div
+                          className="h-full bg-copper transition-[width]"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : namedLogin.status === "awaiting-browser" ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs text-ink">
+                      <span className="flex items-center gap-1.5">
+                        <Loader2 className="size-3.5 animate-spin text-copper" aria-hidden />
+                        Complete sign-in and pick your domain in Cloudflare…
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => void cancelCloudflaredLogin()}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                    {namedLogin.loginUrl && (
+                      <div className="text-xs text-ink-dim">
+                        <a
+                          href={namedLogin.loginUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="underline hover:text-ink"
+                        >
+                          Open sign-in link
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                ) : namedCfg.signedIn ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-signal">
+                        <span>Signed in to Cloudflare</span>
+                        {namedCfg.zoneHint ? (
+                          <span className="font-mono text-ink-mid">({namedCfg.zoneHint})</span>
+                        ) : namedCfg.zoneId ? (
+                          <span className="font-mono text-ink-dim">
+                            (zone {namedCfg.zoneId.slice(0, 8)}…)
+                          </span>
+                        ) : null}
+                      </div>
+                      {namedCfg.tunnelId && (
+                        <div className="text-xs text-ink-dim">
+                          {namedCfg.routedHostname
+                            ? `Routed: ${namedCfg.routedHostname}`
+                            : "Tunnel ready"}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {namedCfg.tunnelId && (
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={disconnectingNamed}
+                          onClick={() => void handleDisconnectNamed("tunnel")}
+                        >
+                          Reset tunnel
+                        </Button>
+                      )}
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={disconnectingNamed}
+                        onClick={() => void handleDisconnectNamed("account")}
+                      >
+                        Sign out
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-ink-mid">
+                        Sign in to authorize one Cloudflare domain for this computer.
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() =>
+                          void startCloudflaredLogin({
+                            allowBinaryDownload: !managedShare.cloudflared.installed,
+                            sessionOnlySecrets: !namedCfg.credentialStoreAvailable
+                              ? sessionOnlyNamed
+                              : undefined,
+                          })
+                        }
+                      >
+                        {managedShare.cloudflared.installed
+                          ? "Sign in with Cloudflare"
+                          : "Download cloudflared & sign in"}
+                      </Button>
+                    </div>
+                    {!namedCfg.credentialStoreAvailable && (
+                      <label className="flex items-center gap-2 text-xs text-ink-mid">
+                        <input
+                          type="checkbox"
+                          checked={sessionOnlyNamed}
+                          onChange={(e) => setSessionOnlyNamed(e.target.checked)}
+                        />
+                        <span>
+                          OS keyring unavailable — use credentials for this session only (RAM only)
+                        </span>
+                      </label>
+                    )}
+                    {namedLogin.error && (
+                      <div className="text-xs text-rose">{namedLogin.error}</div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-ink-mid">Custom hostname</span>
+                <input
+                  type="text"
+                  value={namedHostname}
+                  onChange={(e) => setNamedHostname(e.target.value)}
+                  placeholder={"share.example.com"}
+                  className={INPUT_CLASS}
+                />
+                <span className="block text-xs text-ink-faint">
+                  Must belong to the Cloudflare domain you authorized during sign-in.
+                </span>
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-ink-mid">
+                <input
+                  type="checkbox"
+                  checked={overwriteDns}
+                  onChange={(e) => setOverwriteDns(e.target.checked)}
+                />
+                <span>Replace existing DNS record if one already exists</span>
+              </label>
+
+              <div className="text-xs text-ink-faint">
+                {managedShare.cloudflared.installed
+                  ? `cloudflared ready (${managedShare.cloudflared.source}${managedShare.cloudflared.version ? `, v${managedShare.cloudflared.version}` : ""})`
+                  : "cloudflared not found on PATH — omp-ui can download a verified binary after confirmation."}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handleSaveNamed()}
+                  disabled={savingNamed || !namedDirty}
+                >
+                  {savingNamed ? "Saving…" : "Save tunnel settings"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="solid"
+                  onClick={() => setShowDisclosure(true)}
+                  disabled={!namedReady || starting}
+                >
+                  <Shield className="size-3.5" aria-hidden />
+                  Enable public HTTPS…
+                </Button>
+              </div>
+            </div>
           ) : (
             <div className="space-y-3">
               <div className="text-xs leading-relaxed text-ink-mid">
@@ -487,7 +754,11 @@ export function ManagedSharePanel({
       {showDisclosure && (
         <ManagedShareDisclosureModal
           provider={provider}
-          relayUrl={relayUrl.trim() || managedShare.relayConfig.url}
+          targetOrigin={
+            provider === "cloudflared-named"
+              ? (buildCloudflaredNamedPublicOrigin(namedHostname) ?? "")
+              : relayUrl.trim() || managedShare.relayConfig.url
+          }
           needsCloudflaredDownload={needsCloudflaredDownload}
           busy={starting}
           onConfirm={() => void handleConfirmEnable()}

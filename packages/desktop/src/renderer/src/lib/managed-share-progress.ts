@@ -2,8 +2,21 @@ import type {
   ManagedShareCloudflaredStartup,
   ManagedShareDnsWait,
   ManagedShareProbeStepStatus,
+  ManagedShareProviderKind,
   ManagedShareState,
 } from "@omp-ui/core/managed-share";
+
+const PROVIDER_LABELS: Record<ManagedShareProviderKind, string> = {
+  relay: "Self-hosted relay",
+  "cloudflared-named": "Cloudflare Named Tunnel",
+  cloudflared: "Cloudflare Quick Tunnel",
+};
+
+export function managedShareProviderLabel(
+  provider: ManagedShareProviderKind | null | undefined,
+): string {
+  return provider ? PROVIDER_LABELS[provider] : PROVIDER_LABELS.cloudflared;
+}
 import { formatCompactDuration, formatDuration } from "./duration";
 
 const SLOW_DNS_NOTE_MS = 25_000;
@@ -54,7 +67,7 @@ function cloudflaredSteps(
 ): ManagedShareStep[] {
   const waiting = pendingDnsWait(ms);
   const { tunnel, edgeLocation, dns } = startup;
-  return [
+  const steps: ManagedShareStep[] = [
     {
       label: edgeLocation ? `Tunnel registered (${edgeLocation})` : "Tunnel registered",
       status: tunnel === "registered" ? "ok" : tunnel === "unconfirmed" ? "warn" : "pending",
@@ -63,14 +76,17 @@ function cloudflaredSteps(
           ? "Cloudflare has not confirmed the connection. omp-ui is continuing anyway."
           : null,
     },
-    {
+  ];
+  if (ms.activeProvider !== "cloudflared-named" || dns !== null) {
+    steps.push({
       label: waiting
         ? `Hostname in Cloudflare DNS · ${formatWait(now - waiting.startedAtMs)}`
         : "Hostname in Cloudflare DNS",
       status: dns !== null && waiting === null ? "ok" : "pending",
       detail: waiting ? dnsDetail(waiting, now) : null,
-    },
-  ];
+    });
+  }
+  return steps;
 }
 
 export function managedShareSteps(ms: ManagedShareState, now: number): ManagedShareStep[] {

@@ -317,10 +317,18 @@ omp-ui provides opt-in **Managed public HTTPS** in the Multiplayer dialog and in
   server (`127.0.0.1:0`) exposing strictly Native Multiplayer guest routes (`/share/*`, guest
   assets, and guest `/ws`). Owner sign-in (`/login`, `/?t=`), discovery (`/healthz?discover=1`),
   webhooks, MCP, Fleet pairing, and Persistent Agent endpoints are never mounted on it.
-- **Two providers:**
+- **Three providers:**
   - **Self-hosted relay (`@omp-ui/relay`):** Outbound WSS tunnel to your own HTTPS relay server
     (`single-host` default needs no wildcard TLS; optional `subdomain` mode supports multi-host
     teams). See [Self-hosted relay](managed-share-relay.md).
+  - **Cloudflare Named Tunnel (`cloudflared-named`):** Stable custom HTTPS hostname on your own
+    Cloudflare-managed domain (available on Cloudflare's Free plan). Click **Sign in with
+    Cloudflare** once to authorize a domain; omp-ui runs `cloudflared tunnel login` in an isolated
+    temporary directory (never touching `~/.cloudflared`), encrypts the origin certificate and
+    tunnel credentials in your OS credential store (with an explicit RAM-only fallback when no
+    keyring is available), provisions the tunnel and DNS route on first start, and runs
+    `cloudflared` with in-memory credentials (`TUNNEL_CRED_CONTENTS`). Subsequent starts reuse the
+    same hostname immediately with no `trycloudflare.com` DNS wait.
   - **Cloudflare Quick Tunnel (`cloudflared`):** Zero-VPS ephemeral `trycloudflare.com` fallback
     with explicit TLS-termination and ephemeral-origin disclosure. Prefers a system `cloudflared`
     binary on `PATH` (or `OMP_UI_CLOUDFLARED_PATH`) and otherwise downloads a pinned,
