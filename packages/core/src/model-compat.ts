@@ -56,7 +56,7 @@ export function resolveModelsYamlFile(agentDir: string): {
     return { file: "models.yml", fullPath: ymlPath, exists: true };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw new Error("Could not inspect models.yml");
+      throw new Error("Could not inspect models.yml", { cause: err });
     }
   }
   const yamlPath = path.join(agentDir, "models.yaml");
@@ -65,7 +65,7 @@ export function resolveModelsYamlFile(agentDir: string): {
     return { file: "models.yaml", fullPath: yamlPath, exists: true };
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw new Error("Could not inspect models.yaml");
+      throw new Error("Could not inspect models.yaml", { cause: err });
     }
   }
   return { file: "models.yml", fullPath: ymlPath, exists: false };

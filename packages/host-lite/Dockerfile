@@ -37,7 +37,7 @@ RUN mkdir -p /opt/omp-ui-lite/node_modules \
  && node -e 'const fs = require("node:fs"); fs.writeFileSync("/opt/omp-ui-lite/package.json", JSON.stringify({ name: "@omp-ui/host-lite", version: process.argv[1], private: true, type: "module" }, null, 2) + "\n");' "${HOST_LITE_VERSION}" \
  && cp packages/host-lite/dist/cli.js /opt/omp-ui-lite/cli.js \
  && cp packages/host-lite/dist/session-bundle.mjs /opt/omp-ui-lite/session-bundle.mjs \
- && cp -R node_modules/node-pty node_modules/ws node_modules/js-yaml node_modules/argparse /opt/omp-ui-lite/node_modules/
+ && cp -R node_modules/node-pty node_modules/ws node_modules/js-yaml node_modules/argparse node_modules/yaml /opt/omp-ui-lite/node_modules/
 
 RUN node --input-type=module <<'EOF'
 import pty from "/opt/omp-ui-lite/node_modules/node-pty/lib/index.js";

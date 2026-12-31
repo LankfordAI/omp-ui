@@ -3396,6 +3396,7 @@ export class MainBackend {
               err instanceof Error && err.message.startsWith("Invalid ")
                 ? err.message
                 : "Could not read Responses compatibility override.",
+              { cause: err },
             );
           }
         },
@@ -3418,12 +3419,12 @@ export class MainBackend {
             saved = await writeModelCompatFile(getOmpAgentDir(), provider, id, value, revision);
           } catch (err) {
             if (err instanceof Error && err.message.includes("changed on disk")) {
-              throw new Error("Models configuration changed on disk; reload and try again.");
+              throw new Error("Models configuration changed on disk; reload and try again.", { cause: err });
             }
             if (err instanceof Error && err.message.startsWith("Invalid ")) {
-              throw new Error(err.message);
+              throw new Error(err.message, { cause: err });
             }
-            throw new Error("Could not save Responses compatibility override.");
+            throw new Error("Could not save Responses compatibility override.", { cause: err });
           }
           void this.agents?.refreshModels();
           return saved;

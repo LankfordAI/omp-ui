@@ -16,7 +16,7 @@ await build({
   platform: "node",
   format: "esm",
   target: "node22",
-  external: ["node-pty", "ws", "js-yaml", "node:*"],
+  external: ["node-pty", "ws", "js-yaml", "yaml", "node:*"],
   define: {
     __OMP_UI_LITE_VERSION__: JSON.stringify(version),
   },
