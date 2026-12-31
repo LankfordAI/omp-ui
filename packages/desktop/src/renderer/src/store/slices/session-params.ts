@@ -4026,6 +4026,7 @@ export function createSessionParamsSlice(
     const action = (async () => {
       try {
         await forwardSlashCommand(tabId, cmd);
+        await get().refreshAvailableModels(tabId);
       } catch {
         const cur = get().rpc[tabId];
         const curSessionKey = cur?.session.sessionId ?? null;

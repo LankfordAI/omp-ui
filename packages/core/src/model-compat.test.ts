@@ -92,4 +92,20 @@ describe("model-compat", () => {
     expect(after).toContain("https://example.com");
     expect(after).toContain("\r\n");
   });
+
+  it("allows --- inside a block scalar and rejects actual multi-document YAML", async () => {
+    const dir = mkDir();
+    const file = path.join(dir, "models.yml");
+    fs.writeFileSync(
+      file,
+      "---\nproviders:\n  note: |\n    line one\n    ---\n    line two\n",
+    );
+    const single = await readModelCompatFile(dir, "proxy", "m1");
+    expect(single.value).toBeNull();
+
+    fs.writeFileSync(file, "---\nproviders: {}\n---\nproviders: {}\n");
+    await expect(readModelCompatFile(dir, "proxy", "m1")).rejects.toThrow(
+      /Multiple YAML documents/,
+    );
+  });
 });

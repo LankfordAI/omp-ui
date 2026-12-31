@@ -1,7 +1,7 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { isMap, isScalar, parseDocument, type Document, type YAMLMap } from "yaml";
+import { isMap, isScalar, parseAllDocuments, type Document, type YAMLMap } from "yaml";
 import type { ModelCompatState } from "./types";
 
 /** Minimum omp version that supports per-model `compat.supportsObfuscationOptOut` (#2006). */
@@ -92,13 +92,14 @@ function readRegularFile(fullPath: string): { bytes: Buffer; mode: number } {
 }
 
 function parseYamlDoc(text: string): Document {
-  if (/\n---\s*(?:\r?\n|$)/.test(`\n${text}`) && text.trimStart().startsWith("---")) {
-    const rest = text.replace(/^\uFEFF?\s*---\s*(?:\r?\n|$)/, "");
-    if (/(?:^|\r?\n)---\s*(?:\r?\n|$)/.test(rest)) {
-      throw new Error("Multiple YAML documents are not supported");
-    }
+  const docs = parseAllDocuments(text, { uniqueKeys: true });
+  if (docs.length > 1) {
+    throw new Error("Multiple YAML documents are not supported");
   }
-  const doc = parseDocument(text, { uniqueKeys: true });
+  const doc = docs[0];
+  if (!doc) {
+    throw new Error("Could not parse models configuration YAML");
+  }
   if (doc.errors.length > 0) {
     throw new Error("Could not parse models configuration YAML");
   }

@@ -109,8 +109,11 @@ export function ResponsesCompatSection() {
     [readModelCompat],
   );
 
+  const selectedProvider = selectedModel?.provider ?? null;
+  const selectedId = selectedModel?.id ?? null;
+
   useEffect(() => {
-    if (!selectedModel) {
+    if (selectedProvider === null || selectedId === null) {
       readGenRef.current += 1;
       setCompatState(null);
       setCompatError(null);
@@ -118,8 +121,8 @@ export function ResponsesCompatSection() {
       setChoice("inherit");
       return;
     }
-    void loadCompat(selectedModel.provider, selectedModel.id);
-  }, [selectedModel, loadCompat]);
+    void loadCompat(selectedProvider, selectedId);
+  }, [selectedProvider, selectedId, loadCompat]);
 
   const handleSave = async () => {
     if (!selectedModel || !compatState || saving) return;
