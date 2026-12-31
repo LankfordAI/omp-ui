@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clipboardImageFiles,
   hasClipboardDocument,
   hasClipboardImage,
   MAX_DOCUMENT_BYTES,
@@ -472,5 +473,49 @@ describe("readClipboardDocuments", () => {
       ],
     } as unknown as DataTransfer);
     expect(documents).toHaveLength(1);
+  });
+});
+
+describe("clipboardImageFiles", () => {
+  const fileObj = (name: string, type: string) =>
+    ({ name, type, size: PNG.byteLength }) as unknown as File;
+
+  it("collects items-only screenshots in order and ignores non-image items", () => {
+    const first = fileObj("shot-1.png", "image/png");
+    const second = fileObj("shot-2.jpg", "image/jpeg");
+    const data = {
+      items: [
+        { kind: "string", type: "text/plain", getAsFile: () => null },
+        { kind: "file", type: "image/png", getAsFile: () => first },
+        { kind: "file", type: "application/pdf", getAsFile: () => fileObj("doc.pdf", "application/pdf") },
+        { kind: "file", type: "image/jpeg", getAsFile: () => second },
+      ],
+      files: [],
+    } as unknown as DataTransfer;
+    expect(clipboardImageFiles(data)).toEqual([first, second]);
+  });
+
+  it("prefers items over files so duplicate representations are not returned twice", () => {
+    const itemFile = fileObj("item.png", "image/png");
+    const dupFile = fileObj("file.png", "image/png");
+    const data = {
+      items: [{ kind: "file", type: "image/png", getAsFile: () => itemFile }],
+      files: [dupFile],
+    } as unknown as DataTransfer;
+    expect(clipboardImageFiles(data)).toEqual([itemFile]);
+  });
+
+  it("falls back to files when items are empty or yield null file handles", () => {
+    const fallback = fileObj("dropped.png", "image/png");
+    const nonImage = fileObj("notes.txt", "text/plain");
+    const data = {
+      items: [{ kind: "file", type: "image/png", getAsFile: () => null }],
+      files: [nonImage, fallback],
+    } as unknown as DataTransfer;
+    expect(clipboardImageFiles(data)).toEqual([fallback]);
+  });
+
+  it("returns empty array for null DataTransfer", () => {
+    expect(clipboardImageFiles(null)).toEqual([]);
   });
 });

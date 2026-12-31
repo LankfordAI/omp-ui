@@ -340,3 +340,168 @@ describe("CanvasPane", () => {
     expect(h.mockBackend.sharedSketchBase).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("CanvasPane image paste", () => {
+  const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+  function makePasteEvent(files: File[], kind: "file" | "string" = "file", type = "image/png"): Event {
+    const event = new Event("paste", { bubbles: true, cancelable: true }) as Event & {
+      clipboardData: DataTransfer;
+    };
+    event.clipboardData = {
+      items: files.map((file) => ({
+        kind,
+        type: file.type || type,
+        getAsFile: () => (kind === "file" ? file : null),
+      })),
+      files: [],
+    } as unknown as DataTransfer;
+    return event;
+  }
+
+  function makeImageFile(name: string, type = "image/png", bytes = PNG_BYTES): File {
+    return {
+      name,
+      type,
+      size: bytes.byteLength,
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+    } as unknown as File;
+  }
+
+  let originalImage: typeof Image;
+
+  beforeEach(() => {
+    originalImage = globalThis.Image;
+    class FakeImage {
+      naturalWidth = 640;
+      naturalHeight = 320;
+      width = 640;
+      height = 320;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private listeners = new Map<string, (() => void)[]>();
+      addEventListener(type: string, cb: () => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      }
+      removeEventListener(type: string, cb: () => void) {
+        const list = this.listeners.get(type);
+        if (!list) return;
+        this.listeners.set(
+          type,
+          list.filter((item) => item !== cb),
+        );
+      }
+      decode() {
+        return Promise.resolve();
+      }
+      set src(_value: string) {
+        queueMicrotask(() => {
+          this.onload?.();
+          for (const cb of this.listeners.get("load") ?? []) cb();
+        });
+      }
+    }
+    globalThis.Image = FakeImage as unknown as typeof Image;
+  });
+
+  afterEach(() => {
+    globalThis.Image = originalImage;
+    h.useStore.setState({ state: null });
+  });
+
+  it("focuses the drawing surface on open, shows untouched blank hint, and pastes an image into it", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const id = openBlankCanvas();
+    mount(host, <CanvasPane tabId={TAB} placement="beside" />);
+
+    expect(host.textContent).toContain("Draw or paste an image");
+    const surface = host.querySelector<HTMLElement>('[aria-label="Canvas"], [tabindex="-1"]');
+    expect(surface).not.toBeNull();
+
+    const pasteTarget = host.querySelector("aside")!;
+    pasteTarget.focus();
+    const event = makePasteEvent([makeImageFile("shot.png")]);
+    await act(async () => {
+      pasteTarget.dispatchEvent(event);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(host.querySelector('[role="alert"]')?.textContent ?? null).toBeNull();
+    const sheets = h.useStore.getState().privateSheetsByTab[TAB]!;
+    expect(sheets).toHaveLength(1);
+    expect(sheets[0]!.id).toBe(id);
+    expect(sheets[0]!.base).not.toBeNull();
+    expect(h.useStore.getState().canvasDraftTargetByTab[TAB]).toBeUndefined();
+    expect(host.textContent).toContain("Only you · This window");
+  });
+
+  it("ignores paste when target is editable or when user is a guest", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    openBlankCanvas();
+    mount(host, <CanvasPane tabId={TAB} placement="beside" />);
+
+    const aside = host.querySelector("aside")!;
+    const input = document.createElement("input");
+    aside.appendChild(input);
+    input.focus();
+
+    const editableEvent = makePasteEvent([makeImageFile("shot.png")]);
+    await act(async () => {
+      input.dispatchEvent(editableEvent);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(editableEvent.defaultPrevented).toBe(false);
+    expect(h.useStore.getState().privateSheetsByTab[TAB]![0]!.base).toBeNull();
+
+    act(() => {
+      h.useStore.setState({ state: { guestSession: { role: "participant" } } as never });
+    });
+    aside.focus();
+    const guestEvent = makePasteEvent([makeImageFile("shot.png")]);
+    await act(async () => {
+      aside.dispatchEvent(guestEvent);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(guestEvent.defaultPrevented).toBe(false);
+    expect(h.useStore.getState().privateSheetsByTab[TAB]![0]!.base).toBeNull();
+  });
+
+  it("shows a dismissible error when image decoding fails without affecting the canvas", async () => {
+    class BrokenImage {
+      naturalWidth = 0;
+      naturalHeight = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onerror?.());
+      }
+    }
+    globalThis.Image = BrokenImage as unknown as typeof Image;
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    openBlankCanvas();
+    mount(host, <CanvasPane tabId={TAB} placement="beside" />);
+
+    const aside = host.querySelector("aside")!;
+    aside.focus();
+    await act(async () => {
+      aside.dispatchEvent(makePasteEvent([makeImageFile("bad.png")]));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Could not open this image. Try a PNG or JPEG.");
+    expect(h.useStore.getState().privateSheetsByTab[TAB]![0]!.base).toBeNull();
+
+    const dismiss = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss paste error"]');
+    expect(dismiss).not.toBeNull();
+    act(() => dismiss!.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+});
