@@ -1638,6 +1638,9 @@ export function createRpcCommandSlice(
   const reconcileGoals = (state: BackendState): void => {
     for (const [tabId, tab] of Object.entries(get().rpc)) {
       const rec = findRecord(state, tabId);
+      if (tab.modelPresets !== null && rec?.live !== "live") {
+        m.patchRpc(tabId, { modelPresets: null });
+      }
       if (rec?.goal !== undefined) {
         if (JSON.stringify(rec.goal) !== JSON.stringify(tab.goal))
           m.patchRpc(tabId, { goal: rec.goal });
@@ -1647,9 +1650,6 @@ export function createRpcCommandSlice(
       // has since died must not keep showing one.
       if (tab.goal !== null && rec?.live !== "live") m.patchRpc(tabId, { goal: null });
       if (tab.loop !== null && rec?.live !== "live") m.patchRpc(tabId, { loop: null });
-      if (tab.modelPresets !== null && rec?.live !== "live") {
-        m.patchRpc(tabId, { modelPresets: null });
-      }
     }
   };
 

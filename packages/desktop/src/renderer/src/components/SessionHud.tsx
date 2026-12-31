@@ -21,6 +21,7 @@ import { startVisibleInterval } from "../lib/visible-interval";
 import { formatDuration } from "../lib/duration";
 import { compactNum, exactNum, formatCost, sessionSpendTrustworthy } from "../lib/format";
 import { useKeybindingLabel } from "../lib/keybindings";
+import { visiblePresets } from "../lib/model-presets";
 import { useCompactShell, useRemoteSurface } from "../lib/responsive";
 import { IS_ELECTRON } from "../lib/platform";
 import { remoteVsCodeRow, useRemoteVsCodeTarget } from "../lib/remote-vscode";
@@ -1917,7 +1918,7 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   const mcpFailureCount = useStore((s) => s.rpc[tabId]?.mcpStatus?.failedServers.length ?? 0);
   const goal = useStore((s) => s.rpc[tabId]?.goal);
   const loop = useStore((s) => s.rpc[tabId]?.loop);
-  const modelPresets = useStore((s) => s.rpc[tabId]?.modelPresets ?? null);
+  const modelPresets = useStore((s) => visiblePresets(s.rpc[tabId]));
   const vibe = useStore((s) => s.rpc[tabId]?.vibe);
   const precise = useStore((s) => s.rpc[tabId]?.precise);
   const preciseCorrections = useStore((s) => s.rpc[tabId]?.preciseCorrections ?? null);

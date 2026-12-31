@@ -111,6 +111,8 @@ export interface CapabilitySnapshot {
   ompVersion: string | null;
   /** `skillsSettings.enableSkillCommands`; null when unreadable. */
   skillCommandsEnabled: boolean | null;
+  /** `media.enabled` from omp's layered settings; null/undefined when unreadable or from an older bridge. */
+  mediaEnabled?: boolean | null;
   skills: CapabilitySection<CapabilitySkill>;
   tools: CapabilitySection<CapabilityTool>;
   /** omp's own keyword table with its settings gate. */
@@ -295,6 +297,9 @@ export function parseCapabilitySnapshot(text: string | undefined): CapabilitySna
   if (record.ompVersion !== null && typeof record.ompVersion !== "string") return null;
   const skillCommandsEnabled = nullableBoolean(record.skillCommandsEnabled);
   if (skillCommandsEnabled === INVALID) return null;
+  const mediaEnabled =
+    record.mediaEnabled === undefined ? undefined : nullableBoolean(record.mediaEnabled);
+  if (mediaEnabled === INVALID) return null;
   const skills = parseSection(record.skills, parseSkill);
   if (skills === INVALID) return null;
   const tools = parseSection(record.tools, parseTool);
@@ -361,6 +366,7 @@ export function parseCapabilitySnapshot(text: string | undefined): CapabilitySna
     updatedAt: record.updatedAt,
     ompVersion: (record.ompVersion as string | null) ?? null,
     skillCommandsEnabled,
+    ...(mediaEnabled !== undefined ? { mediaEnabled } : {}),
     skills,
     tools,
     magicKeywords,

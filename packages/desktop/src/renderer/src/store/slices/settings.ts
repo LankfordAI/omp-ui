@@ -1167,6 +1167,14 @@ export const createSettingsSlice: StateCreator<UiStore, [], [], SettingsSlice> =
       return backendFor(instanceId).readChatModels();
     },
 
+    readModelCompat(provider, id) {
+      return backend.readModelCompat(provider, id);
+    },
+
+    writeModelCompat(provider, id, value, revision) {
+      return backend.writeModelCompat(provider, id, value, revision);
+    },
+
     async ensureCompactionSettings(projectCwd) {
       // Cache hit (a failed read lands null, which is also cached): the value
       // is valid until a compaction.* write clears it or the app relaunches.

@@ -25,6 +25,8 @@ import { SPILL_READ_MIN_OMP } from "./spill";
 import { UNTRUSTED_PROJECT_MIN_OMP } from "./untrusted-project";
 import { MODEL_PRESETS_MIN_OMP } from "./model-presets";
 import { MEDIA_MIN_OMP } from "./eval-media";
+import { ANTHROPIC_FAST_MIN_OMP } from "./session-spend";
+import { RESPONSES_COMPAT_MIN_OMP } from "./model-compat";
 
 // Keep real filesystem behavior while permitting deterministic read failures.
 vi.mock("node:fs", async (importOriginal) => ({ ...(await importOriginal<typeof fs>()) }));
@@ -52,6 +54,8 @@ describe("MIN_SUPPORTED_OMP harness floor", () => {
     ["UNTRUSTED_PROJECT_MIN_OMP", UNTRUSTED_PROJECT_MIN_OMP],
     ["MODEL_PRESETS_MIN_OMP", MODEL_PRESETS_MIN_OMP],
     ["MEDIA_MIN_OMP", MEDIA_MIN_OMP],
+    ["ANTHROPIC_FAST_MIN_OMP", ANTHROPIC_FAST_MIN_OMP],
+    ["RESPONSES_COMPAT_MIN_OMP", RESPONSES_COMPAT_MIN_OMP],
   ] as const)("is at or above %s", (_name, gate) => {
     expect(compareVersions(MIN_SUPPORTED_OMP, gate)).toBeGreaterThanOrEqual(0);
   });

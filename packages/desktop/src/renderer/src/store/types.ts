@@ -85,6 +85,7 @@ import type {
   JudgeModelSnapshot,
   TtsModelSnapshot,
   ModelCatalogSnapshot,
+  ModelCompatState,
   KnowledgeHome,
   ProjectIcon,
   ProjectIconRequest,
@@ -1169,6 +1170,13 @@ export interface SettingsSlice {
   readTtsModels(): Promise<TtsModelSnapshot>;
   /** The installed omp's chat-kind catalog for the model-role browse picker (#797, #1306). */
   readChatModels(instanceId?: string | null): Promise<ModelCatalogSnapshot>;
+  readModelCompat(provider: string, id: string): Promise<ModelCompatState>;
+  writeModelCompat(
+    provider: string,
+    id: string,
+    value: boolean | null,
+    revision: string,
+  ): Promise<ModelCompatState>;
   setProviderKey(
     projectCwd: string | null,
     envName: string,
@@ -1648,6 +1656,20 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   shareConfirmTab: string | null;
   /** The tab whose Schedule dialog is open (issue #987); null = closed. */
   scheduleDialogTab: string | null;
+  mediaRequestSeed: {
+    tabId: string;
+    sessionId: string | null;
+    processKey: string;
+    jobId: string;
+  } | null;
+  setMediaRequestSeed: (
+    seed: {
+      tabId: string;
+      sessionId: string | null;
+      processKey: string;
+      jobId: string;
+    } | null,
+  ) => void;
   openScheduleDialog(tabId: string): void;
   closeScheduleDialog(): void;
   modelPickerTab: string | null;

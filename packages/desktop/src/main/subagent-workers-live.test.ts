@@ -797,8 +797,8 @@ async function runArm(baseUrl: string, mainThreadOnly: boolean, targets: string[
     expect(spendAfter.available, `spend bridge unavailable after cancellation: ${spendAfter.unavailable}`).toBe(true);
     expect(spendAfter.sessionFile).toBe(spend.sessionFile);
     for (const key of Object.keys(addedSpend) as Array<keyof SpendTotals>) {
-      expect(spendAfter.subagents[key] - probeBaseline.subagents[key], `post-cancellation ${key} delta`).toBe(addedSpend[key]);
-      expect(spendAfter.total[key]).toBe(spendAfter.main[key] + spendAfter.subagents[key]);
+      expect((spendAfter.subagents[key] ?? 0) - (probeBaseline.subagents[key] ?? 0), `post-cancellation ${key} delta`).toBe(addedSpend[key]);
+      expect(spendAfter.total[key] ?? 0).toBe((spendAfter.main[key] ?? 0) + (spendAfter.subagents[key] ?? 0));
     }
 
     // Per subagent: its lifecycle in order, and the set of event types it

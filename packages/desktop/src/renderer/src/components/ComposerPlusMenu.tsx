@@ -19,6 +19,7 @@ export function ComposerPlusMenu({
   draftEmpty,
   onAttach,
   onSketch,
+  onMedia,
   onDictate,
   onInsert,
   stash,
@@ -37,6 +38,8 @@ export function ComposerPlusMenu({
   onAttach: () => void;
   /** Opens the sketch editor on a blank sheet. */
   onSketch: () => void;
+  /** Opens the media request card (#1991). */
+  onMedia?: () => void;
   onDictate: () => void;
   onInsert: (trigger: "/" | "@" | "!") => void;
   /** Draft stash (issue #989): "stash" parks the draft, "pick" opens the picker. */
@@ -108,6 +111,17 @@ export function ComposerPlusMenu({
           >
             Open canvas
           </MenuItem>
+          {onMedia && (
+            <MenuItem
+              glyph={<IconPlus />}
+              onSelect={run(() => {
+                triggerRef.current?.focus();
+                onMedia();
+              })}
+            >
+              Media jobs…
+            </MenuItem>
+          )}
           {voiceRow === "dictate" && (
             <MenuItem glyph={<IconMic />} hint={`hold ${holdLabel}`} disabled={dictateDisabled} onSelect={run(onDictate)}>
               Dictate

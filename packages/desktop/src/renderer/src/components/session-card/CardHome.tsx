@@ -8,6 +8,7 @@ import { copyFallback } from "../../lib/clipboard";
 import { contextReadout } from "../../lib/context-readout";
 import { formatCompactDuration } from "../../lib/duration";
 import { guestHostLabel } from "../../lib/guest-host";
+import { visiblePresets } from "../../lib/model-presets";
 import type { SessionCardPage } from "../../lib/panel-layout";
 import { IS_ELECTRON } from "../../lib/platform";
 import { projectKey } from "../../lib/project-key";
@@ -513,7 +514,8 @@ function SessionDetailsRow({ tabId, onClick }: { tabId: string; onClick: () => v
 }
 
 function GuestModelPresetsRow({ tabId }: { tabId: string }) {
-  const presets = useStore((s) => s.rpc[tabId]?.modelPresets ?? null);
+  const tab = useStore((s) => s.rpc[tabId]);
+  const presets = visiblePresets(tab);
   const [expanded, setExpanded] = useState(false);
   if (presets === null) return null;
   const label = presets.active ?? "No active preset";

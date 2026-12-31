@@ -2,11 +2,9 @@
 // Does not depend on a non-empty chat-model catalog or alter ModelPalette.
 
 import { useState } from "react";
-import { supportsModelPresets } from "@omp-ui/core/model-presets";
 import { useStore } from "../store";
 import { cn } from "../lib/cn";
-
-const PRESET_NAME_RE = /^[a-zA-Z][\w-]*$/;
+import { canChangePreset, MODEL_PRESET_NAME_RE as PRESET_NAME_RE, visiblePresets } from "../lib/model-presets";
 
 export function ModelPresetControl({
   tabId,
@@ -15,10 +13,9 @@ export function ModelPresetControl({
   tabId: string;
   disabled?: boolean;
 }) {
-  const presets = useStore((s) => s.rpc[tabId]?.modelPresets ?? null);
-  const ompVersion = useStore((s) => s.rpc[tabId]?.capabilities?.ompVersion ?? null);
+  const tab = useStore((s) => s.rpc[tabId]);
+  const presets = visiblePresets(tab);
   const isGuest = useStore((s) => s.state?.guestSession != null);
-  const commands = useStore((s) => s.rpc[tabId]?.commands);
   const switchModelPreset = useStore((s) => s.switchModelPreset);
   const refreshState = useStore((s) => s.refreshState);
 
@@ -26,15 +23,13 @@ export function ModelPresetControl({
   const [confirming, setConfirming] = useState<{ name: string | null } | null>(null);
   const [switching, setSwitching] = useState(false);
 
-  // Suppress known pre-19.9 state; a valid wire snapshot without version metadata suffices for read-only display.
-  if (ompVersion !== null && !supportsModelPresets(ompVersion)) return null;
   if (presets === null) return null;
 
   const canSwitch =
     !disabled &&
     !isGuest &&
-    supportsModelPresets(ompVersion) &&
-    (commands?.some((c) => c.name === "modelpreset" && c.source === "builtin") ?? false);
+    (canChangePreset(tab, isGuest, null) ||
+      presets.names.some((name) => canChangePreset(tab, isGuest, name)));
 
   const label = presets.active ?? "No active preset";
 

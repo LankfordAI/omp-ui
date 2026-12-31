@@ -60,8 +60,8 @@ EOF
 # ── Stage 2: Fetch and SHA-256-verify pinned runtime CLIs ─────────────────────
 FROM --platform=linux/amd64 debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS tools
 
-ARG OMP_VERSION=19.9.0
-ARG OMP_SHA256=567e8faef49761125e8ac6e0e6c02b299c2ca38d9d696f151d130da4d577d142
+ARG OMP_VERSION=19.9.1
+ARG OMP_SHA256=5a6c34dd6c44b823592db6e1d01814e6faa1350ca3789dbe800abf4ff6ea6e46
 ARG GH_VERSION=2.83.1
 ARG GH_SHA256=1c5252d4ce3db07b51c01ff0b909583da6364ff3fdc06d0c2e75e62dc0380a34
 ARG UV_VERSION=0.13.10

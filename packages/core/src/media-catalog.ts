@@ -31,7 +31,7 @@ export function parseMediaCatalog(json: unknown): MediaCatalogOption[] | null {
     const selector = row["selector"];
     if (typeof selector !== "string" || selector !== `stencil/${id}`) continue;
     const kind = row["kind"];
-    if (typeof kind !== "string" || !ACCEPTED_KINDS[kind]) continue;
+    if (typeof kind !== "string" || !Object.prototype.hasOwnProperty.call(ACCEPTED_KINDS, kind)) continue;
     if (seen.has(selector)) continue;
     seen.add(selector);
     const name = typeof row["name"] === "string" && row["name"] !== "" ? row["name"] : id;

@@ -419,6 +419,10 @@ About reports exactly these runtime facts:
 
 A dash means the value is not available, for example when omp is not installed.
 
+## Responses compatibility
+
+Under **Settings → Models & Providers → Providers**, expand **Responses compatibility** to manage the exact per-model `compat.supportsObfuscationOptOut` override in `models.yml` / `models.yaml` (requires omp 19.9.1+). Changes affect Responses requests only and apply to newly launched sessions.
+
 ## Related guides
 
 - [Documentation home](README.md)

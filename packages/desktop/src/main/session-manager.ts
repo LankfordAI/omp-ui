@@ -5218,9 +5218,22 @@ export class SessionManager {
   async readMediaCatalog(tabId: string): Promise<MediaCatalogSnapshot> {
     const record = this.deps.registry.sessions.find((s) => s.tabId === tabId);
     if (!record) throw new Error(`unknown session tab ${tabId}`);
+    const entry = this.live.get(tabId);
+    if (entry?.kind !== "rpc-ui") {
+      return { models: [], discovered: false, error: "Session is not live" };
+    }
+    const runtimeKey = entry.runtimeKey;
     const ompPath = this.deps.getOmpPath();
-    const env = providerKeyEnv((envName) => this.deps.providerKeys.rolloutValue(envName));
-    return probeMediaCatalog({ ompPath, env });
+    const env = {
+      ...withoutProviderKeys(withoutAppImageRuntime(process.env)),
+      ...providerKeyEnv((envName) => this.deps.providerKeys.rolloutValue(envName)),
+    };
+    const result = await probeMediaCatalog({ ompPath, env });
+    const afterEntry = this.live.get(tabId);
+    if (afterEntry?.kind !== "rpc-ui" || afterEntry.runtimeKey !== runtimeKey) {
+      return { models: [], discovered: false, error: "Session changed while reading hosted media catalog" };
+    }
+    return result;
   }
 
   private async resolveLocalRootForTab(

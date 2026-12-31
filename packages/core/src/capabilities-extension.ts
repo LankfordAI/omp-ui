@@ -185,6 +185,7 @@ interface DraftSnapshot {
   updatedAt: number;
   ompVersion: string | null;
   skillCommandsEnabled: boolean | null;
+  mediaEnabled: boolean | null;
   skills: DraftSection;
   tools: DraftSection;
   magicKeywords: DraftSection;
@@ -401,6 +402,16 @@ export default function (pi: ExtensionApi) {
   function probeSkillCommands(root: SessionLike | null): boolean | null {
     try {
       const value = root?.skillsSettings?.enableSkillCommands;
+      return typeof value === "boolean" ? value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function probeMediaEnabled(root: SessionLike | null): boolean | null {
+    if (root === null || settingLookup === null) return null;
+    try {
+      const value = readOmpSetting(root.settings, "media.enabled");
       return typeof value === "boolean" ? value : null;
     } catch {
       return null;
@@ -1165,6 +1176,7 @@ export default function (pi: ExtensionApi) {
   function digestOf(
     sessionIdValue: string | null,
     skillCommandsEnabled: boolean | null,
+    mediaEnabled: boolean | null,
     skills: SectionSample<SkillRow>,
     tools: SectionSample<ToolRow>,
     keywords: SectionSample<KeywordRow>,
@@ -1191,7 +1203,7 @@ export default function (pi: ExtensionApi) {
     const overrideRow = overrideMutation === null
       ? null
       : [overrideMutation.id, JSON.stringify(overrideMutation.mcpServers), overrideMutation.status];
-    return JSON.stringify([sessionIdValue, skillCommandsEnabled, skillRows, toolRows, keywordRows, mcpResourceRows, toolControl, mutationRow, overrideRow]);
+    return JSON.stringify([sessionIdValue, skillCommandsEnabled, mediaEnabled, skillRows, toolRows, keywordRows, mcpResourceRows, toolControl, mutationRow, overrideRow]);
   }
 
   function publish(force: boolean): void {
@@ -1208,12 +1220,13 @@ export default function (pi: ExtensionApi) {
       overrideMutationSessionId = null;
     }
     const skillCommandsEnabled = probeSkillCommands(root);
+    const mediaEnabled = probeMediaEnabled(root);
     const skills = sampleSkills(root);
     const tools = sampleTools(root);
     const keywords = sampleMagicKeywords(root);
     const mcpResources = sampleMcpResources();
     const toolControl = controlStateOf(root) ? "available" : "unsupported";
-    const digest = digestOf(sessionIdValue, skillCommandsEnabled, skills, tools, keywords, mcpResources, toolControl, toolMutation, overrideMutation);
+    const digest = digestOf(sessionIdValue, skillCommandsEnabled, mediaEnabled, skills, tools, keywords, mcpResources, toolControl, toolMutation, overrideMutation);
     if (!force && digest === lastDigest) return;
     // A publish means the state moved: snap an idled chain back to fast.
     fast = true;
@@ -1226,6 +1239,7 @@ export default function (pi: ExtensionApi) {
       updatedAt: Date.now(),
       ompVersion: probeVersion(),
       skillCommandsEnabled,
+      mediaEnabled,
       skills: skills.reason === null
         ? { status: "available", items: skills.rows }
         : { status: "unavailable", reason: skills.reason },

@@ -267,5 +267,5 @@ function bucketFingerprint(bucket: SpendBucket | null): string {
 export function spawnedSpendFingerprint(summary: SpawnedSpendSummary | null): string {
   if (summary === null) return "";
   const t = summary.totals;
-  return `${summary.count}:${summary.reported}:${summary.missing}:${t.cost}:${t.input}:${t.output}:${t.reasoning}:${t.cacheRead}:${t.cacheWrite}:${t.totalTokens}:${t.premiumRequests}:${t.aiuNano}:${t.aiuUnknownCalls}:${t.requests}|${bucketFingerprint(summary.dispatched)}|${bucketFingerprint(summary.swarm)}`;
+  return `${summary.count}:${summary.reported}:${summary.missing}:${t.cost}:${t.input}:${t.output}:${t.reasoning}:${t.cacheRead}:${t.cacheWrite}:${t.totalTokens}:${t.premiumRequests}:${t.aiuNano}:${t.aiuUnknownCalls}:${t.requests}:${t.anthropicFast2xRequests ?? 0}|${bucketFingerprint(summary.dispatched)}|${bucketFingerprint(summary.swarm)}`;
 }

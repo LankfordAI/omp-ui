@@ -100,6 +100,7 @@ import { ComposerActions } from "./ComposerActions";
 import { ComposerOptions } from "./ComposerOptions";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { ComposerSheet } from "./ComposerSheet";
+import { MediaRequestCard } from "./media/MediaRequestCard";
 import type { BranchChipExternalRequest } from "./BranchChip";
 import { answerPendingQuestion, freeTextTarget, skipPendingQuestion } from "./ExtensionDialogHost";
 import { MentionPalette, type MentionPaletteHandle, type MentionSession } from "./MentionPalette";
@@ -548,6 +549,26 @@ export const Composer = memo(function Composer({
   } = useImageDraft();
   /** The open sketch editor: a draft image to mark up, or `base: null` for a blank sheet. */
   const openCanvas = useStore((s) => s.openCanvas);
+  const [mediaOpen, setMediaOpen] = useState(false);
+  const [mediaInitialOp, setMediaInitialOp] = useState<"models" | "get">("models");
+  const [mediaInitialJobId, setMediaInitialJobId] = useState("");
+  const mediaRequestSeed = useStore((s) => s.mediaRequestSeed);
+  const setMediaRequestSeed = useStore((s) => s.setMediaRequestSeed);
+  const mediaSessionId = useStore((s) => s.rpc[tabId]?.session?.sessionId ?? null);
+  const mediaProcessKey = useStore((s) => s.rpc[tabId]?.capabilities?.processKey ?? null);
+  useEffect(() => {
+    if (!mediaRequestSeed || mediaRequestSeed.tabId !== tabId) return;
+    if (!active) return;
+    const matches =
+      mediaRequestSeed.sessionId === mediaSessionId &&
+      mediaRequestSeed.processKey === mediaProcessKey;
+    setMediaRequestSeed(null);
+    if (matches) {
+      setMediaInitialOp("get");
+      setMediaInitialJobId(mediaRequestSeed.jobId);
+      setMediaOpen(true);
+    }
+  }, [active, mediaProcessKey, mediaRequestSeed, mediaSessionId, setMediaRequestSeed, tabId]);
   const newPrivateCanvas = useStore((s) => s.newPrivateCanvas);
   const canvasFocus = useStore((s) => s.canvasByTab[tabId]?.layout === "focus");
   const reportError = useStore((s) => s.reportError);
@@ -2836,6 +2857,11 @@ export const Composer = memo(function Composer({
               draftEmpty={text === ""}
               onAttach={() => filePicker.current?.click()}
               onSketch={() => openCanvas(tabId)}
+              onMedia={() => {
+                setMediaInitialOp("models");
+                setMediaInitialJobId("");
+                setMediaOpen(true);
+              }}
               onDictate={voice.toggle}
               onInsert={insertTrigger}
               stash={draftEmpty ? "pick" : "stash"}
@@ -3146,6 +3172,13 @@ export const Composer = memo(function Composer({
         )}
         </div>
       </div>
+      <MediaRequestCard
+        open={mediaOpen}
+        onClose={() => setMediaOpen(false)}
+        tabId={tabId}
+        initialOp={mediaInitialOp}
+        initialJobId={mediaInitialJobId}
+      />
       <ComposerSheet
         open={active && compact && compactSurface === "composer-options"}
         onClose={closeCompactSurface}
@@ -3167,6 +3200,12 @@ export const Composer = memo(function Composer({
         onSketch={() => {
           closeCompactSurface();
           openCanvas(tabId);
+        }}
+        onMedia={() => {
+          closeCompactSurface();
+          setMediaInitialOp("models");
+          setMediaInitialJobId("");
+          setMediaOpen(true);
         }}
         stash={draftEmpty ? "pick" : "stash"}
         onStash={() => {

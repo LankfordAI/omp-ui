@@ -28,6 +28,7 @@ export function ComposerSheet({
   canSend,
   onSubmit,
   onSketch,
+  onMedia,
   stash,
   onStash,
   workspace,
@@ -50,6 +51,8 @@ export function ComposerSheet({
   onSubmit: (route: SubmitRoute) => void;
   /** Opens the sketch editor on a blank sheet. */
   onSketch: () => void;
+  /** Opens the media request card (#1991). */
+  onMedia?: () => void;
   /** Draft stash (issue #989): "stash" parks the draft, "pick" opens the picker. */
   stash: "stash" | "pick";
   onStash: () => void;
@@ -140,6 +143,18 @@ export function ComposerSheet({
         <Button disabled={unavailable} onClick={onSketch} className="min-h-11 w-full justify-center">
           Open canvas
         </Button>
+        {onMedia && (
+          <Button
+            disabled={unavailable}
+            onClick={() => {
+              onClose();
+              onMedia();
+            }}
+            className="min-h-11 w-full justify-center"
+          >
+            Media jobs…
+          </Button>
+        )}
         <Button disabled={unavailable} onClick={onStash} className="min-h-11 w-full justify-center">
           {stash === "pick" ? "Stashed drafts" : "Stash draft"}
         </Button>

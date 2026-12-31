@@ -2,6 +2,7 @@
 // (omp 19.9.0, issues #1989/#1991).
 
 import { evalMediaPaths } from "@omp-ui/core/eval-media";
+import { MAX_MEDIA_JSON_LINE_BYTES, MAX_MEDIA_JSON_ROWS } from "./media-request";
 
 export type EvalMediaJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
@@ -14,6 +15,25 @@ export interface EvalMediaJobSummary {
   error?: string;
 }
 
+export interface EvalMediaModelRow {
+  id: string;
+  name?: string;
+  kind?: string;
+  category?: string;
+}
+
+export interface EvalMediaSearchSummary {
+  models: EvalMediaModelRow[];
+  nextCursor?: string;
+}
+
+export interface EvalMediaSchemaSummary {
+  model?: string;
+  required?: string[];
+  requiredAlternatives?: string[];
+  summary?: string;
+}
+
 export interface EvalMedia {
   paths?: string[];
   methods?: string[];
@@ -23,6 +43,8 @@ export interface EvalMedia {
   quality?: string;
   voice?: string;
   jobs?: EvalMediaJobSummary[];
+  search?: EvalMediaSearchSummary;
+  schema?: EvalMediaSchemaSummary;
 }
 
 const MAX_ID_LEN = 256;
@@ -126,6 +148,86 @@ export function parseEvalMedia(
     const line = rawLine.trim();
     if (line.length === 0) continue;
 
+    if (line.startsWith("omp-ui-media:")) {
+      if (line.length > MAX_MEDIA_JSON_LINE_BYTES) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line.slice("omp-ui-media:".length));
+      } catch {
+        continue;
+      }
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const obj = parsed as Record<string, unknown>;
+      if (obj.op === "models" && Array.isArray(obj.models)) {
+        const models: EvalMediaModelRow[] = [];
+        for (const item of obj.models.slice(0, MAX_MEDIA_JSON_ROWS)) {
+          if (item === null || typeof item !== "object" || Array.isArray(item)) continue;
+          const row = item as Record<string, unknown>;
+          if (typeof row.id !== "string" || row.id.trim() === "") continue;
+          const next: EvalMediaModelRow = { id: row.id.slice(0, 4096) };
+          if (typeof row.name === "string" && row.name !== "") next.name = row.name.slice(0, 512);
+          if (typeof row.kind === "string" && row.kind !== "") next.kind = row.kind.slice(0, 64);
+          if (typeof row.category === "string" && row.category !== "") next.category = row.category.slice(0, 128);
+          models.push(next);
+        }
+        result.search = {
+          models,
+          ...(typeof obj.nextCursor === "string" && obj.nextCursor !== ""
+            ? { nextCursor: obj.nextCursor.slice(0, 1024) }
+            : {}),
+        };
+      } else if (obj.op === "schema") {
+        const schema: EvalMediaSchemaSummary = {};
+        if (typeof obj.model === "string" && obj.model !== "") schema.model = obj.model.slice(0, 4096);
+        if (Array.isArray(obj.required)) {
+          schema.required = obj.required
+            .slice(0, MAX_MEDIA_JSON_ROWS)
+            .filter((v): v is string => typeof v === "string");
+        }
+        if (Array.isArray(obj.requiredAlternatives)) {
+          schema.requiredAlternatives = obj.requiredAlternatives
+            .slice(0, MAX_MEDIA_JSON_ROWS)
+            .filter((v): v is string => typeof v === "string");
+        }
+        if (typeof obj.summary === "string" && obj.summary !== "") {
+          schema.summary = obj.summary.slice(0, 4096);
+        }
+        result.schema = schema;
+      } else if (typeof obj.jobId === "string") {
+        const id = capId(obj.jobId);
+        if (id !== undefined) {
+          const existing = jobsById.get(id) ?? { jobId: id };
+          if (typeof obj.model === "string" && obj.model !== "") existing.model = obj.model.slice(0, 4096);
+          if (
+            typeof obj.status === "string" &&
+            Object.prototype.hasOwnProperty.call(KNOWN_JOB_STATUSES, obj.status.toLowerCase())
+          ) {
+            const st = KNOWN_JOB_STATUSES[obj.status.toLowerCase()]!;
+            existing.status = st;
+            if (st === "succeeded" || st === "failed" || st === "cancelled") {
+              delete existing.queuePosition;
+            }
+          }
+          if (
+            typeof obj.queuePosition === "number" &&
+            Number.isInteger(obj.queuePosition) &&
+            obj.queuePosition >= 0
+          ) {
+            existing.queuePosition = obj.queuePosition;
+          }
+          if (typeof obj.adjustments === "string" && obj.adjustments !== "") {
+            existing.adjustments = obj.adjustments.slice(0, 1024);
+          }
+          if (typeof obj.provider === "string" && obj.provider !== "" && result.provider === undefined) {
+            result.provider = obj.provider.slice(0, 128);
+          }
+          jobsById.set(id, existing);
+          currentJob = existing;
+        }
+      }
+      continue;
+    }
+
     let m: RegExpExecArray | null;
     if ((m = /^Provider:\s*(.+)$/.exec(line)) !== null) {
       if (result.provider === undefined) result.provider = m[1]!.trim();
@@ -154,13 +256,19 @@ export function parseEvalMedia(
           jobsById.set(id, currentJob);
         }
       }
-    } else if ((m = /^Status:\s*([a-zA-Z]+)(?:\s+\(position\s+(\d+)\))?$/i.exec(line)) !== null) {
+    } else if ((m = /^Status:\s*([a-zA-Z]+)(?:\s+\((?:queue\s+)?position\s+(\d+)\))?$/i.exec(line)) !== null) {
       if (currentJob !== null) {
-        const st = KNOWN_JOB_STATUSES[m[1]!.toLowerCase()];
-        if (st !== undefined) currentJob.status = st;
+        const key = m[1]!.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(KNOWN_JOB_STATUSES, key)) {
+          const st = KNOWN_JOB_STATUSES[key]!;
+          currentJob.status = st;
+          if (st === "succeeded" || st === "failed" || st === "cancelled") {
+            delete currentJob.queuePosition;
+          }
+        }
         if (m[2] !== undefined) {
           const pos = Number.parseInt(m[2], 10);
-          if (Number.isFinite(pos)) currentJob.queuePosition = pos;
+          if (Number.isInteger(pos) && pos >= 0) currentJob.queuePosition = pos;
         }
       }
     } else if ((m = /^Adjusted:\s*(.+)$/.exec(line)) !== null) {
