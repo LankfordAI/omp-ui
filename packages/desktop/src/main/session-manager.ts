@@ -4877,7 +4877,7 @@ export class SessionManager {
       entry,
       runtimeKey: entry.runtimeKey,
       sessionId: entry.observedSessionId ?? entry.record.sessionId ?? null,
-      level,
+      level: effective,
       generation: nextGen,
       seq: nextSeq,
     });
@@ -4896,6 +4896,17 @@ export class SessionManager {
         if (entry && entry.kind === "rpc-ui" && entry === grant.entry) {
           void this.hostToolController.setSoloCanvas(entry, "off");
         }
+        this.deps.soloCanvas?.onAccessChanged(tabId, this.getSoloCanvasAccess(tabId));
+        continue;
+      }
+      const effective = this.soloCanvasEffectiveLevel(tabId, grant.level);
+      if (effective !== grant.level) {
+        // Plan mode entered: downgrade grant and tool roster immediately; never auto-escalate on exit.
+        this.soloCanvasSeq += 1;
+        grant.level = effective;
+        grant.seq = this.soloCanvasSeq;
+        grant.generation = `${entry.runtimeKey}:${grant.seq}`;
+        void this.hostToolController.setSoloCanvas(entry, effective);
         this.deps.soloCanvas?.onAccessChanged(tabId, this.getSoloCanvasAccess(tabId));
       }
     }

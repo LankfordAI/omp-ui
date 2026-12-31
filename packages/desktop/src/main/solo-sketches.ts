@@ -508,7 +508,8 @@ export class SoloSketches {
           const removeIds: string[] = [];
           for (const expected of edit.op.items) {
             const actual = byId.get(expected.id);
-            if (!actual || !sketchItemsEqual(actual, expected)) {
+            // Ignore host-rebased z so an erase queued behind a rebased owner add still matches.
+            if (!actual || !sketchItemsEqual({ ...actual, z: expected.z }, expected)) {
               throw new SoloSketchError(
                 "conflict",
                 "Target mark changed since you saw it; reload before erasing.",

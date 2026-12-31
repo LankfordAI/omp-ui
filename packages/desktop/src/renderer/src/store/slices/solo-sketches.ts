@@ -220,7 +220,7 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
       }
     } catch (error) {
       const message = displayMessage(error);
-      const isStaleEpoch = /epoch|reload/i.test(message);
+      const isStaleEpoch = /epoch/i.test(message);
       set((s) => {
         const v = s.soloSketchViews[sketchId];
         if (!v) return s;
