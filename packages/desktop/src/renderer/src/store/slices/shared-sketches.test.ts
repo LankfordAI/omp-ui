@@ -14,7 +14,7 @@ const snapshot = (patch: Partial<SharedSketchSnapshot> = {}): SharedSketchSnapsh
   sketchId: ID, tabId: TAB, number: 1, epoch: "e1", revision: 0, hasBase: false, width: 100, height: 100, items: [],
   ...patch,
 });
-const access = (level: "off" | "view" | "edit") => ({ level, effectiveLevel: level, blockedReason: null, generation: "rt:1" });
+const access = (level: "off" | "view" | "edit") => ({ level, blockedReason: null, generation: "rt:1" });
 const store = () => h.useStore.getState();
 const shown = () => store().sharedSketchViews[ID]?.session.doc.items.map((item) => item.id);
 

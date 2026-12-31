@@ -789,10 +789,10 @@ export const Composer = memo(function Composer({
     mentionKey !== null &&
     mentionKey !== mentionDismissedFor;
   const soloMentionSheets = useStore((s) =>
-    !isGuest && (s.soloSketchAccessByTab[tabId]?.effectiveLevel ?? "off") !== "off" ? s.soloSketchesByTab[tabId] : undefined,
+    !isGuest && (s.soloSketchAccessByTab[tabId]?.level ?? "off") !== "off" ? s.soloSketchesByTab[tabId] : undefined,
   );
   const sharedMentionSheets = useStore((s) =>
-    (s.sharedSketchAgentAccessByTab[tabId]?.effectiveLevel ?? "off") !== "off" ? s.sharedSketchesByTab[tabId] : undefined,
+    (s.sharedSketchAgentAccessByTab[tabId]?.level ?? "off") !== "off" ? s.sharedSketchesByTab[tabId] : undefined,
   );
   const mentionCanvases = useMemo(
     (): readonly MentionCanvas[] =>

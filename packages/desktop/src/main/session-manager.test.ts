@@ -299,7 +299,7 @@ type SwarmAnswerHooks = Partial<
 > &
   Partial<Pick<SwarmManager, "onFrame" | "onExit" | "hostToolRoleForRecord">>;
 
-function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; planReviews?: SessionManagerDependencies["planReviews"]; agents?: SessionManagerDependencies["agents"]; agentAuthoring?: SessionManagerDependencies["agentAuthoring"]; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"]; platform?: NodeJS.Platform } = {}): {
+function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: string; canvas?: SessionManagerDependencies["canvas"]; knowledgeHome?: Core.KnowledgeHome | null; appVersion?: string; mainLog?: (line: string) => void; attention?: Attention; swarm?: SwarmAnswerHooks; planReviews?: SessionManagerDependencies["planReviews"]; agents?: SessionManagerDependencies["agents"]; agentAuthoring?: SessionManagerDependencies["agentAuthoring"]; providerEnv?: Record<string, string>; hasOAuthProvider?: () => boolean; hasConfiguredModelsFileProvider?: () => boolean; spawnGate?: SpawnGate; planVerify?: (html: string, themeId: string, signal: AbortSignal) => Promise<Core.PlanRenderResult>; hostNotify?: (tabId: string, title: string | null, message: string) => string; vaultProject?: (displayName: string, projectCwd: string) => Promise<Core.VaultProjectIdentity>; warm?: boolean; hibernateIdleMinutes?: number; resolveModelHold?: SessionManagerDependencies["resolveModelHold"]; readModelSelectorError?: SessionManagerDependencies["readModelSelectorError"]; readModelCatalog?: SessionManagerDependencies["readModelCatalog"]; sessionScheduler?: SessionManagerDependencies["sessionScheduler"]; fleetHosts?: SessionManagerDependencies["fleetHosts"]; localProjectAdd?: SessionManagerDependencies["localProjectAdd"]; hasRemoteInstances?: SessionManagerDependencies["hasRemoteInstances"]; fleetWake?: SessionManagerDependencies["fleetWake"]; themes?: SessionManagerDependencies["themes"]; artifacts?: SessionManagerDependencies["artifacts"]; onTurnEnded?: SessionManagerDependencies["onTurnEnded"]; platform?: NodeJS.Platform } = {}): {
   manager: SessionManager;
   registry: Core.Registry;
   broadcast: Mock;
@@ -407,6 +407,7 @@ function setup(opts: { mode?: "pty" | "rpc-ui"; project?: string; projectName?: 
             }) as never,
         }),
     planReviews: opts.planReviews,
+    canvas: opts.canvas,
     breadcrumb: {
       record: (kind, fields = {}) =>
         crumbs.push({ at: new Date(0).toISOString(), seq: crumbs.length + 1, kind, ...fields }),
@@ -14645,5 +14646,60 @@ describe("session temp isolation and lifecycle cleanup (issue #1710)", () => {
     expect(entry.preReadyCommands).toHaveLength(MAX_PRE_READY_COMMANDS);
     expect((entry.preReadyCommands[0] as Core.RpcFrame).id).toBe("omp-ui-steer-1");
     expect(logs.filter((line) => line.includes("overflow"))).toHaveLength(1);
+  });
+});
+
+describe("Canvas grants in Plan mode", () => {
+  it("allows Edit on solo and shared scopes in Plan mode, survives reconcile, and still blocks planReview", async () => {
+    let audience = false;
+    const { manager, registry } = setup({
+      mode: "rpc-ui",
+      canvas: {
+        hasSessionAudience: () => audience,
+        onAccessChanged: () => {},
+        onRevoked: () => {},
+        onTabDeleted: () => {},
+        run: async () => ({ content: [], details: {} }),
+      },
+    });
+    await manager.spawn({ origin: "resume", resumeTabId: TAB, cols: 80, rows: 24 });
+    registry.updateSession(TAB, { agentMode: "plan" });
+
+    const entry = manager["live"].get(TAB);
+    expect(entry?.kind).toBe("rpc-ui");
+    if (!entry || entry.kind !== "rpc-ui") throw new Error("expected rpc-ui entry");
+    entry.hostToolsReady = true;
+
+    const setCanvasSpy = vi
+      .spyOn(manager["hostToolController"], "setCanvas")
+      .mockResolvedValue(true);
+
+    try {
+      // Solo scope in Plan mode (no audience)
+      const solo = await manager.setCanvasAccess("solo", TAB, "edit", "");
+      expect(solo).toMatchObject({ level: "edit", blockedReason: null, registered: true });
+      manager.reconcileCanvasGrants();
+      expect(manager.getCanvasAccess("solo", TAB)).toMatchObject({ level: "edit", blockedReason: null });
+
+      // Enabling Multiplayer revokes solo and allows shared Edit in Plan mode
+      audience = true;
+      manager.reconcileCanvasGrants();
+      expect(manager.getCanvasAccess("solo", TAB).level).toBe("off");
+
+      const shared = await manager.setCanvasAccess("shared", TAB, "edit", "");
+      expect(shared).toMatchObject({ level: "edit", blockedReason: null, registered: true });
+      manager.reconcileCanvasGrants();
+      expect(manager.getCanvasAccess("shared", TAB)).toMatchObject({ level: "edit", blockedReason: null });
+
+      // Linked planner sub-sessions (planReview) remain blocked
+      registry.updateSession(TAB, {
+        planReview: { parentTabId: "parent-tab", reviewId: "rev-1", planPath: "/tmp/plan.md" } as never,
+      });
+      manager.reconcileCanvasGrants();
+      expect(manager.getCanvasAccess("shared", TAB).level).toBe("off");
+      expect(manager.getCanvasAccess("shared", TAB).blockedReason).toContain("Linked planner sessions");
+    } finally {
+      setCanvasSpy.mockRestore();
+    }
   });
 });

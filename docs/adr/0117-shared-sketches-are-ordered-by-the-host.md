@@ -107,3 +107,14 @@ and text on a sheet as untrusted data.
 
 Rejected: per-sheet agent access, which adds a step without a clear need, and
 live partial agent strokes, because the agent sends finished marks.
+
+## Amendment (2026-12-31): Plan mode allows Edit grants
+
+Supersedes *"Plan mode lowers Edit to View and does not raise it again."*
+Canvas sheets live under omp-ui's app data (`solo-sketches/` and
+`native-shared-sketches/`), never in the repository working tree, and OMP's
+plan-mode write guard only restricts working-tree and shell mutations. Plan
+mode no longer caps or downgrades canvas grants; `CanvasAccessState.level`
+(and `SoloSketchListResult.access`) is the single access level, and explicit
+owner/host **Edit** grants persist across Plan/Build transitions. Linked
+planner sub-sessions (`planReview`) remain blocked.

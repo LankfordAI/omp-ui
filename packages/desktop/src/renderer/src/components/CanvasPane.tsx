@@ -610,7 +610,7 @@ function CanvasPaneBody({
   const agentScope: CanvasScope | null =
     selected?.kind === "solo" && !isGuest ? "solo" : selected?.kind === "shared" && canDraw ? "shared" : null;
   const agentAccess = agentScope === "solo" ? soloAccess : agentScope === "shared" ? sharedAgentAccess : undefined;
-  const agentHasAccess = agentAccess !== undefined && agentAccess.effectiveLevel !== "off";
+  const agentHasAccess = agentAccess !== undefined && agentAccess.level !== "off";
   const canSendToAgent =
     agentScope !== null &&
     agentHasAccess &&
@@ -629,7 +629,7 @@ function CanvasPaneBody({
       const latestDoc = currentDoc();
       const latest = (agentScope === "solo" ? state.soloSketchViews : state.sharedSketchViews)[selected.id];
       const access = (agentScope === "solo" ? state.soloSketchAccessByTab : state.sharedSketchAgentAccessByTab)[tabId];
-      if (!latest || !latestDoc || access === undefined || access.effectiveLevel === "off") {
+      if (!latest || !latestDoc || access === undefined || access.level === "off") {
         setFailure("Agent canvas access is no longer active.");
         return;
       }

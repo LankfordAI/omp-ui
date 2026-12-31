@@ -4716,9 +4716,6 @@ export class SessionManager {
     return new CanvasGrants({
       blockedReason: (tabId) => this.canvasBlockedReason(scope, tabId),
       liveEntry,
-      inPlanMode: (tabId) =>
-        this.planGates.status(tabId)?.enabled ??
-        this.deps.registry.sessions.find((s) => s.tabId === tabId)?.agentMode === "plan",
       turnRunning: (tabId) => this.turns.isRunning(tabId),
       setTools: (entry, level) => this.hostToolController.setCanvas(entry, scope, level),
       onAccessChanged: (tabId, state) => this.deps.canvas?.onAccessChanged(scope, tabId, state),

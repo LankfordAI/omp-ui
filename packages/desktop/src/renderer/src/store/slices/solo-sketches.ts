@@ -279,7 +279,6 @@ export function createSoloSketchesSlice(set: SetState, get: GetState): SoloSketc
             ...s.soloSketchAccessByTab,
             [tabId]: {
               level: res.access,
-              effectiveLevel: res.effectiveAccess,
               blockedReason: res.blockedReason,
               generation: res.generation,
             },
