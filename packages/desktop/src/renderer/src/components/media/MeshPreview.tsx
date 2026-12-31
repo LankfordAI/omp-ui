@@ -42,14 +42,17 @@ export function MeshPreview({
             const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
             const binTris = view.getUint32(80, true);
             if (84 + binTris * 50 === bytes.byteLength) {
-              if (binTris > MAX_TRIANGLES) {
+              if (binTris > MAX_TRIANGLES || binTris * 3 > MAX_VERTICES) {
                 throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
               }
             } else {
               const text = new TextDecoder().decode(bytes);
+              if (!/^\s*solid\b/.test(text) || !/\bfacet\s+normal\b/.test(text) || !/\bendsolid\b/.test(text)) {
+                throw new Error("Invalid STL length");
+              }
               let facets = 0;
               for (let idx = text.indexOf("facet"); idx !== -1; idx = text.indexOf("facet", idx + 5)) {
-                if (++facets > MAX_TRIANGLES) {
+                if (++facets > MAX_TRIANGLES || facets * 3 > MAX_VERTICES) {
                   throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
                 }
               }
@@ -65,14 +68,21 @@ export function MeshPreview({
           const lines = text.split(/\r?\n/);
           let verts = 0;
           let faces = 0;
+          let faceVerts = 0;
           const kept: string[] = [];
           for (const line of lines) {
             if (/^\s*(?:mtllib|usemtl)\b/i.test(line)) continue;
             if (/^\s*v\s+/.test(line) && ++verts > MAX_VERTICES) {
               throw new Error(`Mesh exceeds ${MAX_VERTICES.toLocaleString()} vertex limit`);
             }
-            if (/^\s*f\s+/.test(line) && ++faces > MAX_TRIANGLES) {
-              throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
+            if (/^\s*f\s+/.test(line)) {
+              const parts = line.trim().split(/\s+/).length - 1;
+              const tris = parts >= 3 ? parts - 2 : 1;
+              faces += tris;
+              faceVerts += tris * 3;
+              if (faces > MAX_TRIANGLES || faceVerts > MAX_VERTICES) {
+                throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
+              }
             }
             kept.push(line);
           }
@@ -123,22 +133,28 @@ export function MeshPreview({
               for (const p of m.primitives) {
                 delete p.material;
                 const posIdx = p.attributes?.POSITION;
-                const posCount = typeof posIdx === "number" ? (accessors[posIdx]?.count ?? 0) : 0;
-                if (typeof posCount === "number" && Number.isFinite(posCount)) {
-                  preVerts += posCount;
-                  if (preVerts > MAX_VERTICES) {
-                    throw new Error(`Mesh exceeds ${MAX_VERTICES.toLocaleString()} vertex limit`);
-                  }
+                const posCount = typeof posIdx === "number" ? accessors[posIdx]?.count : 0;
+                if (typeof posCount !== "number" || !Number.isInteger(posCount) || posCount < 0) {
+                  throw new Error("Invalid GLB vertex count");
+                }
+                preVerts += posCount;
+                if (preVerts > MAX_VERTICES) {
+                  throw new Error(`Mesh exceeds ${MAX_VERTICES.toLocaleString()} vertex limit`);
+                }
+                const rawIdxCount = typeof p.indices === "number" ? accessors[p.indices]?.count : undefined;
+                if (
+                  typeof p.indices === "number" &&
+                  (typeof rawIdxCount !== "number" || !Number.isInteger(rawIdxCount) || rawIdxCount < 0)
+                ) {
+                  throw new Error("Invalid GLB index count");
                 }
                 const triCount =
-                  typeof p.indices === "number"
-                    ? Math.floor((accessors[p.indices]?.count ?? 0) / 3)
+                  typeof rawIdxCount === "number"
+                    ? Math.floor(rawIdxCount / 3)
                     : Math.floor(posCount / 3);
-                if (Number.isFinite(triCount)) {
-                  preTris += triCount;
-                  if (preTris > MAX_TRIANGLES) {
-                    throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
-                  }
+                preTris += triCount;
+                if (preTris > MAX_TRIANGLES) {
+                  throw new Error(`Mesh exceeds ${MAX_TRIANGLES.toLocaleString()} triangle limit`);
                 }
               }
             }

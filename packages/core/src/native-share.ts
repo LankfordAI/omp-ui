@@ -1392,6 +1392,40 @@ export function projectGuestRpcFrame(
     return frame;
   }
 
+  if (type === "agent_end" && Array.isArray(rec.messages)) {
+    let changed = false;
+    const messages = rec.messages.map((m) => {
+      const next = redactMessageObject(m);
+      if (next !== m) changed = true;
+      return next;
+    });
+    if (changed) {
+      return { ...rec, messages };
+    }
+    return frame;
+  }
+
+  if (type === "turn_end") {
+    let changed = false;
+    let nextMessage = rec.message;
+    if (rec.message !== undefined) {
+      nextMessage = redactMessageObject(rec.message);
+      if (nextMessage !== rec.message) changed = true;
+    }
+    let nextToolResults = rec.toolResults;
+    if (Array.isArray(rec.toolResults)) {
+      nextToolResults = rec.toolResults.map((m) => {
+        const next = redactMessageObject(m);
+        if (next !== m) changed = true;
+        return next;
+      });
+    }
+    if (changed) {
+      return { ...rec, message: nextMessage, toolResults: nextToolResults };
+    }
+    return frame;
+  }
+
   if (type === "tool_execution_update" && rec.partialResult && typeof rec.partialResult === "object" && !Array.isArray(rec.partialResult)) {
     const partial = rec.partialResult as Record<string, unknown>;
     const nextDetails = stripMediaPathsFromDetails(partial.details);

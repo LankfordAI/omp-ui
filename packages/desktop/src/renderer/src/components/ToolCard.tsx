@@ -943,13 +943,16 @@ export function ToolCard({
   );
   const toolViewerImages = useMemo(
     () =>
-      (item.images ?? []).map((im, n) => ({
-        src: `data:${im.mimeType};base64,${im.data}`,
-        mimeType: im.mimeType,
-        label: `Tool result image ${n + 1}`,
-        ...(item.imageModel !== undefined ? { model: item.imageModel } : {}),
-        ...(im.quality !== undefined ? { quality: im.quality } : {}),
-      })),
+      (item.images ?? []).map((im, n) => {
+        const model = im.model ?? item.imageModel;
+        return {
+          src: `data:${im.mimeType};base64,${im.data}`,
+          mimeType: im.mimeType,
+          label: `Tool result image ${n + 1}`,
+          ...(model !== undefined ? { model } : {}),
+          ...(im.quality !== undefined ? { quality: im.quality } : {}),
+        };
+      }),
     [item.images, item.imageModel],
   );
   const hasDiff = (item.diff?.length ?? 0) > 0;
@@ -1245,7 +1248,7 @@ export function ToolCard({
               className="flex flex-wrap gap-1.5"
             >
               {(item.images ?? []).map((image, i) => {
-                const caption = imageCaption(item.imageModel, image);
+                const caption = imageCaption(image.model ?? item.imageModel, image);
                 return (
                   <div key={i} className="flex flex-col items-start gap-1">
                     {/* Index-keyed deliberately, as in UserBubble: the list is fixed

@@ -56,11 +56,29 @@ export class EvalMediaTracker implements FrameObserver {
       if (data === null || typeof data !== "object") return;
       const d = data as Record<string, unknown>;
 
+      if (
+        (cmd === "branch" || cmd === "fork" || cmd === "new_session" || cmd === "switch_session") &&
+        d.cancelled !== true
+      ) {
+        this.tabs.set(tabId, {
+          runtimeKey: live.runtimeKey,
+          sessionId: null,
+          callNames: new Map(),
+          pathsByCall: new Map(),
+        });
+        return;
+      }
+
       if (cmd === "get_state") {
         const sid = typeof d.sessionId === "string" ? d.sessionId : null;
         if (sid !== null && entry.sessionId !== null && entry.sessionId !== sid) {
-          entry.callNames.clear();
-          entry.pathsByCall.clear();
+          this.tabs.set(tabId, {
+            runtimeKey: live.runtimeKey,
+            sessionId: sid,
+            callNames: new Map(),
+            pathsByCall: new Map(),
+          });
+          return;
         }
         if (sid !== null) entry.sessionId = sid;
         return;
