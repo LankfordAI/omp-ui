@@ -625,7 +625,7 @@ function CanvasPaneBody({
 
   const handlePaste = (event: ReactClipboardEvent<HTMLElement>): void => {
     if (event.defaultPrevented) return;
-    if (!isPainting || suppressed || isGuest || layout === "hidden" || !selected || doc === null) return;
+    if (!isPainting || suppressed || isGuest || !selected || doc === null) return;
     if (switcherOpen || shareConfirm !== null || pendingHandoff !== null) return;
     if (adding || savingImage || sharing) return;
     const root = rootRef.current;
