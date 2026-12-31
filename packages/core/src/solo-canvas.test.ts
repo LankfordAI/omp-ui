@@ -292,6 +292,12 @@ describe("solo-canvas tools & guest redaction", () => {
               { type: "text", text: "Normal prose" },
               { type: "toolCall", id: "tc-2", name: SOLO_CANVAS_DRAW_TOOL, arguments: { id: SA_ID, secret: "x" } },
             ],
+            providerPayload: { items: [{ arguments: { markText: "secret-provider-mark" } }] },
+          },
+          {
+            role: "assistant",
+            content: [{ type: "text", text: "Ordinary response" }],
+            providerPayload: { safeMetadata: "ordinary-provider-metadata" },
           },
           {
             role: "toolResult",
@@ -309,7 +315,10 @@ describe("solo-canvas tools & guest redaction", () => {
     const projected = projectGuestRpcFrame(historyFrame, "g1", () => null, tracker) as typeof historyFrame;
     const json = JSON.stringify(projected);
     expect(json).toContain("Normal prose");
+    expect(json).toContain("Ordinary response");
+    expect(json).toContain("ordinary-provider-metadata");
     expect(json).toContain("You + agent canvas");
+    expect(json).not.toContain("secret-provider-mark");
     expect(json).not.toContain("secret-mark-text");
     expect(json).not.toContain("BASE64_SECRET");
     expect(json).not.toContain(SA_ID);

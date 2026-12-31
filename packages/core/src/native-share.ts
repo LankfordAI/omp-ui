@@ -1304,17 +1304,32 @@ function redactMessageObject(msg: unknown): unknown {
       content: [{ type: "text", text: SOLO_CANVAS_REDACTED_TEXT }],
     };
     delete out.details;
+    delete out.providerPayload;
     return out;
   }
+  const hasSoloCanvasCall =
+    Array.isArray(rec.content) &&
+    rec.content.some((block) => {
+      if (!block || typeof block !== "object") return false;
+      const item = block as Record<string, unknown>;
+      return (
+        (item.type === "tool_use" || item.type === "toolCall") &&
+        typeof item.name === "string" &&
+        isSoloCanvasToolName(item.name)
+      );
+    });
+  const dropProviderPayload = hasSoloCanvasCall && "providerPayload" in rec;
   const nextContent = redactMessageContent(rec.content);
   const nextDetails =
     rec.role === "toolResult" ? stripMediaPathsFromDetails(rec.details) : rec.details;
-  if (nextContent === rec.content && nextDetails === rec.details) return msg;
-  return {
+  if (nextContent === rec.content && nextDetails === rec.details && !dropProviderPayload) return msg;
+  const out: Record<string, unknown> = {
     ...rec,
     ...(nextContent !== rec.content ? { content: nextContent } : {}),
     ...(nextDetails !== rec.details ? { details: nextDetails } : {}),
   };
+  if (dropProviderPayload) delete out.providerPayload;
+  return out;
 }
 
 /**
