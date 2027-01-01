@@ -95,6 +95,8 @@ const BYTE_LIMIT = ${CAPABILITY_STATUS_BYTE_LIMIT};
 const POLL_MS = 2000;
 const POLL_IDLE_MS = 10000;
 const CONTROL_CHARS = /[\\u0000-\\u001f\\u007f-\\u009f]/g;
+const HOST_TOOL_FOLD_PATCHED = Symbol.for("omp-ui.capabilities.hostToolFoldPatched");
+const PENDING_HOST_TOOL_FOLD = Symbol.for("omp-ui.capabilities.pendingHostToolFold");
 
 ${generatedPollTimerSource()}
 
@@ -127,6 +129,14 @@ interface SessionLike {
   isAborting?: unknown;
   queuedMessageCount?: unknown;
   settings?: unknown;
+  refreshRpcHostTools?: (tools: unknown) => unknown;
+  headChangeHeld?: unknown;
+  forceHeadFold?: () => unknown;
+  agent?: {
+    wireTools?: {
+      tools?: unknown;
+    };
+  };
 }
 
 interface SkillRow {
@@ -230,6 +240,7 @@ interface ExtensionApi {
     AgentSession?: { prototype?: Record<string, unknown> };
     VERSION?: unknown;
   };
+  on?: (event: string, handler: () => Promise<void> | void) => void;
   registerCommand: (
     name: string,
     options: {
@@ -241,6 +252,65 @@ interface ExtensionApi {
 
 function isString(value: unknown): value is string {
   return typeof value === "string";
+}
+
+function visibleHostToolNames(tools: unknown): string[] {
+  if (!Array.isArray(tools)) return [];
+  const names: string[] = [];
+  for (const item of tools) {
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    if (record.hidden === true) continue;
+    if (typeof record.name === "string" && record.name.length > 0) {
+      names.push(record.name);
+    }
+  }
+  return names;
+}
+
+function hasUndeclaredActiveHostTool(session: SessionLike, hostNames: string[]): boolean {
+  if (hostNames.length === 0) return false;
+  const active = session.getActiveToolNames?.();
+  if (!Array.isArray(active)) return false;
+  const wireTools = session.agent?.wireTools?.tools;
+  if (!Array.isArray(wireTools)) return false;
+  const activeSet = new Set<string>(active.filter(isString));
+  const declaredSet = new Set<string>();
+  for (const item of wireTools) {
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.name === "string") declaredSet.add(record.name);
+    if (typeof record.customWireName === "string") declaredSet.add(record.customWireName);
+  }
+  for (const name of hostNames) {
+    if (activeSet.has(name) && !declaredSet.has(name)) return true;
+  }
+  return false;
+}
+
+function isSessionBusyForFold(session: SessionLike): boolean {
+  return session.isStreaming === true || session.isAborting === true;
+}
+
+async function reconcileHostToolFold(
+  session: SessionLike,
+  hostNames: string[],
+  pendingMap: WeakMap<SessionLike, string[]>,
+): Promise<void> {
+  if (
+    session.headChangeHeld !== true ||
+    typeof session.forceHeadFold !== "function" ||
+    !hasUndeclaredActiveHostTool(session, hostNames)
+  ) {
+    pendingMap.delete(session);
+    return;
+  }
+  if (isSessionBusyForFold(session)) {
+    pendingMap.set(session, hostNames);
+    return;
+  }
+  pendingMap.delete(session);
+  await Promise.resolve(session.forceHeadFold());
 }
 
 function expiredRequest(request: { expiresAt: number }): boolean {
@@ -1370,8 +1440,34 @@ export default function (pi: ExtensionApi) {
   }
 
 
+  let pendingHostToolFold: WeakMap<SessionLike, string[]> | null = null;
+
   try {
     const prototype = pi.pi?.AgentSession?.prototype;
+    if (prototype) {
+      const protoSymbols = prototype as Record<symbol, unknown>;
+      const existingPending = protoSymbols[PENDING_HOST_TOOL_FOLD];
+      if (existingPending instanceof WeakMap) {
+        pendingHostToolFold = existingPending as WeakMap<SessionLike, string[]>;
+      } else {
+        pendingHostToolFold = new WeakMap<SessionLike, string[]>();
+        protoSymbols[PENDING_HOST_TOOL_FOLD] = pendingHostToolFold;
+      }
+
+      const originalRefresh = prototype.refreshRpcHostTools;
+      if (typeof originalRefresh === "function" && protoSymbols[HOST_TOOL_FOLD_PATCHED] !== true) {
+        protoSymbols[HOST_TOOL_FOLD_PATCHED] = true;
+        const refreshCall = originalRefresh as (this: SessionLike, tools: unknown) => unknown;
+        const pendingMap = pendingHostToolFold;
+        prototype.refreshRpcHostTools = async function (this: SessionLike, tools: unknown): Promise<unknown> {
+          const hostNames = visibleHostToolNames(tools);
+          const result = await Promise.resolve(refreshCall.call(this, tools));
+          await reconcileHostToolFold(this, hostNames, pendingMap);
+          return result;
+        };
+      }
+    }
+
     const originalPrompt = prototype?.prompt;
     if (prototype && typeof originalPrompt === "function") {
       const call = originalPrompt as (this: SessionLike, ...args: unknown[]) => unknown;
@@ -1394,6 +1490,12 @@ export default function (pi: ExtensionApi) {
           const settle = (): void => {
             if (counted) promptInFlight -= 1;
             if (!isRoot) return;
+            if (pendingHostToolFold !== null) {
+              const pending = pendingHostToolFold.get(this);
+              if (pending && !isSessionBusyForFold(this)) {
+                void reconcileHostToolFold(this, pending, pendingHostToolFold).catch(() => {});
+              }
+            }
             try {
               publish(true);
             } catch {
@@ -1418,6 +1520,18 @@ export default function (pi: ExtensionApi) {
   } catch {
     /* missing root binding: every publish degrades to unavailable sections */
   }
+
+  pi.on?.("agent_end", async () => {
+    const root = rootSession;
+    if (root === null || pendingHostToolFold === null) return;
+    const pending = pendingHostToolFold.get(root);
+    if (!pending || isSessionBusyForFold(root)) return;
+    try {
+      await reconcileHostToolFold(root, pending, pendingHostToolFold);
+    } catch {
+      /* a fold failure must never break agent_end */
+    }
+  });
 
   pi.registerCommand(COMMAND, {
     description: "omp-ui session capabilities",
