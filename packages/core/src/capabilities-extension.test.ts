@@ -45,6 +45,14 @@ interface FakeSession {
   setterGate: Promise<void> | null;
   queueRuns: number;
   planMode: { enabled?: boolean } | undefined;
+  headChangeHeld: boolean;
+  isStreaming: boolean;
+  isAborting: boolean;
+  agent: { wireTools?: { tools: Array<{ name: string; customWireName?: string }> } } | undefined;
+  refreshCalls: unknown[];
+  refreshImpl: ((tools: unknown) => unknown) | null;
+  forceHeadFoldCalls: number;
+  forceHeadFoldError: unknown;
   getAllToolInfos(): Record<string, unknown>[];
   getEnabledToolNames(): string[];
   getActiveToolNames(): string[];
@@ -54,6 +62,8 @@ interface FakeSession {
   runToolRegistryMutation(work: () => Promise<unknown>): Promise<unknown>;
   setActiveToolPresentation(enabled: string[], mounted: string[], force?: boolean): Promise<void>;
   getToolByName(name: string): unknown;
+  refreshRpcHostTools(tools: unknown): unknown;
+  forceHeadFold?: () => Promise<void>;
   dispose(): void;
   prompt(...args: unknown[]): unknown;
 }
@@ -64,6 +74,8 @@ interface CapabilitiesHarness {
   invoke: (args: string) => Promise<void>;
   arm: () => Promise<void>;
   latest: () => CapabilitySnapshot;
+  emit: (event: string) => Promise<void>;
+  reinvokeFactory: () => void;
 }
 
 /** The module space the generated bridge's literal imports resolve to (ADR-0036). */
@@ -156,6 +168,16 @@ function executableExtension(
     setterGate: Promise<void> | null = null;
     queueRuns = 0;
     planMode: { enabled?: boolean } | undefined = undefined;
+    headChangeHeld = false;
+    isStreaming = false;
+    isAborting = false;
+    agent: { wireTools?: { tools: Array<{ name: string; customWireName?: string }> } } | undefined = {
+      wireTools: { tools: [] },
+    };
+    refreshCalls: unknown[] = [];
+    refreshImpl: ((tools: unknown) => unknown) | null = null;
+    forceHeadFoldCalls = 0;
+    forceHeadFoldError: unknown = null;
 
     constructor(id: string) {
       this.id = id;
@@ -209,6 +231,21 @@ function executableExtension(
       return this.toolByName.get(name) ?? null;
     }
 
+    refreshRpcHostTools(tools: unknown): unknown {
+      this.refreshCalls.push(tools);
+      if (this.refreshImpl) return this.refreshImpl(tools);
+      return Promise.resolve();
+    }
+
+    forceHeadFold?: () => Promise<void> = async (): Promise<void> => {
+      this.forceHeadFoldCalls += 1;
+      if (this.forceHeadFoldError !== null) throw this.forceHeadFoldError;
+      this.headChangeHeld = false;
+      if (this.agent?.wireTools) {
+        this.agent.wireTools.tools = this.activeNames.map((name) => ({ name }));
+      }
+    };
+
     dispose(): void {
       this.disposeCalls += 1;
     }
@@ -233,14 +270,23 @@ function executableExtension(
   let handler:
     | ((args: string, ctx: { ui: { setStatus: (key: string, text: string | undefined) => void } }) => Promise<void>)
     | undefined;
+  const eventHandlers = new Map<string, Array<() => Promise<void> | void>>();
   const published: CapabilitySnapshot[] = [];
-  factory({
-    pi: { AgentSession: FakeAgentSession, VERSION: "18.4.10" },
-    registerCommand: (name: string, options: { handler: typeof handler }): void => {
-      expect(name).toBe(CAPABILITIES_COMMAND);
-      handler = options.handler;
-    },
-  });
+  const register = (): void => {
+    factory({
+      pi: { AgentSession: FakeAgentSession, VERSION: "18.4.10" },
+      on: (event: string, fn: () => Promise<void> | void): void => {
+        const list = eventHandlers.get(event) ?? [];
+        list.push(fn);
+        eventHandlers.set(event, list);
+      },
+      registerCommand: (name: string, options: { handler: typeof handler }): void => {
+        expect(name).toBe(CAPABILITIES_COMMAND);
+        handler = options.handler;
+      },
+    });
+  };
+  register();
   const invoke = async (args: string): Promise<void> => {
     if (!handler) throw new Error("generated extension did not register its command");
     await handler(args, {
@@ -270,6 +316,12 @@ function executableExtension(
       if (!value) throw new Error("generated extension published no snapshot");
       return value;
     },
+    emit: async (event: string): Promise<void> => {
+      for (const fn of eventHandlers.get(event) ?? []) {
+        await Promise.resolve(fn());
+      }
+    },
+    reinvokeFactory: register,
   };
 }
 
@@ -1191,5 +1243,236 @@ describe("MCP resource sampling in capabilities-extension (#1720)", () => {
     const harness = executableExtension(fullSeam(keywordSettings(), null));
     await armRoot(harness);
     expect(harness.latest().mcpResources).toEqual({ status: "unavailable", reason: "missing-api" });
+  });
+});
+
+describe("host-tool head-fold reconciliation", () => {
+  it("calls forceHeadFold once before resolving when a mid-session add is held off the wire", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_notify"];
+    root.agent = { wireTools: { tools: [{ name: "omp-ui_notify" }] } };
+    root.refreshImpl = () => {
+      root.activeNames = ["omp-ui_notify", "omp-ui_canvas_view"];
+      root.headChangeHeld = true;
+      return { ok: true };
+    };
+
+    const result = await root.refreshRpcHostTools([
+      { name: "omp-ui_notify" },
+      { name: "omp-ui_canvas_view" },
+    ]);
+
+    expect(result).toEqual({ ok: true });
+    expect(root.forceHeadFoldCalls).toBe(1);
+    expect(root.headChangeHeld).toBe(false);
+  });
+
+  it("does not fold on warm session resume when active host tools are already declared on the wire", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_notify", "omp-ui_render_ui"];
+    root.agent = {
+      wireTools: { tools: [{ name: "omp-ui_notify" }, { name: "omp-ui_render_ui" }] },
+    };
+    root.headChangeHeld = true;
+
+    await root.refreshRpcHostTools([{ name: "omp-ui_notify" }, { name: "omp-ui_render_ui" }]);
+
+    expect(root.forceHeadFoldCalls).toBe(0);
+    expect(root.headChangeHeld).toBe(true);
+  });
+
+  it("does not fold on revoke or downgrade when remaining active host tools are already on the wire", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_notify", "omp-ui_canvas_view"];
+    root.agent = {
+      wireTools: { tools: [{ name: "omp-ui_notify" }, { name: "omp-ui_canvas_view" }] },
+    };
+    root.refreshImpl = () => {
+      root.activeNames = ["omp-ui_notify"];
+      root.headChangeHeld = true;
+    };
+
+    await root.refreshRpcHostTools([{ name: "omp-ui_notify" }]);
+
+    expect(root.forceHeadFoldCalls).toBe(0);
+  });
+
+  it("does not fold for hidden, bash-mounted (inactive), or already-carried tools", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_notify", "omp-ui_hidden_tool", "omp-ui_carried"];
+    root.agent = {
+      wireTools: {
+        tools: [
+          { name: "omp-ui_notify" },
+          { name: "internal_alias", customWireName: "omp-ui_carried" },
+        ],
+      },
+    };
+    root.headChangeHeld = true;
+
+    await root.refreshRpcHostTools([
+      { name: "omp-ui_notify" },
+      { name: "omp-ui_hidden_tool", hidden: true },
+      { name: "omp-ui_bash_mounted" }, // absent from activeNames
+      { name: "omp-ui_carried" }, // declared via customWireName
+    ]);
+
+    expect(root.forceHeadFoldCalls).toBe(0);
+  });
+
+  it("defers fold while streaming and flushes at agent_end, or cancels if revoked before idle", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_notify"];
+    root.agent = { wireTools: { tools: [{ name: "omp-ui_notify" }] } };
+    root.isStreaming = true;
+    root.refreshImpl = () => {
+      root.activeNames = ["omp-ui_notify", "omp-ui_canvas_view"];
+      root.headChangeHeld = true;
+    };
+
+    await root.refreshRpcHostTools([
+      { name: "omp-ui_notify" },
+      { name: "omp-ui_canvas_view" },
+    ]);
+    expect(root.forceHeadFoldCalls).toBe(0);
+
+    // Still streaming at agent_end -> remains deferred.
+    await harness.emit("agent_end");
+    expect(root.forceHeadFoldCalls).toBe(0);
+
+    // Idle at agent_end -> flushes once.
+    root.isStreaming = false;
+    await harness.emit("agent_end");
+    expect(root.forceHeadFoldCalls).toBe(1);
+
+    // Deferred fold is cancelled if a revoke removes the tool before idle.
+    root.isStreaming = true;
+    root.agent = { wireTools: { tools: [{ name: "omp-ui_notify" }] } };
+    root.refreshImpl = () => {
+      root.activeNames = ["omp-ui_notify", "omp-ui_canvas_edit"];
+      root.headChangeHeld = true;
+    };
+    await root.refreshRpcHostTools([
+      { name: "omp-ui_notify" },
+      { name: "omp-ui_canvas_edit" },
+    ]);
+    expect(root.forceHeadFoldCalls).toBe(1);
+
+    root.refreshImpl = () => {
+      root.activeNames = ["omp-ui_notify"];
+      root.headChangeHeld = true;
+    };
+    await root.refreshRpcHostTools([{ name: "omp-ui_notify" }]);
+
+    root.isStreaming = false;
+    await harness.emit("agent_end");
+    expect(root.forceHeadFoldCalls).toBe(1);
+  });
+
+  it("flushes a deferred fold before the next root prompt runs if agent_end fired while still busy", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_notify"];
+    root.agent = { wireTools: { tools: [{ name: "omp-ui_notify" }] } };
+    root.isStreaming = true;
+    root.refreshImpl = () => {
+      root.activeNames = ["omp-ui_notify", "omp-ui_canvas_view"];
+      root.headChangeHeld = true;
+    };
+
+    await root.refreshRpcHostTools([
+      { name: "omp-ui_notify" },
+      { name: "omp-ui_canvas_view" },
+    ]);
+    // agent_end fires while isStreaming is still true -> stays deferred.
+    await harness.emit("agent_end");
+    expect(root.forceHeadFoldCalls).toBe(0);
+
+    // Session becomes idle before the next turn starts; verify forceHeadFold runs
+    // BEFORE original prompt executes so the next request sees the new tools.
+    root.isStreaming = false;
+    let foldsAtPromptStart = -1;
+    let wireNamesAtPromptStart: string[] = [];
+    const order: string[] = [];
+    const origFold = root.forceHeadFold!;
+    root.forceHeadFold = async (): Promise<void> => {
+      order.push("fold");
+      await origFold();
+    };
+    // Observe order once at the start of FakeAgentSession.prompt() via promptError.
+    root.promptValue = Promise.resolve("next-turn-ok");
+    Object.defineProperty(root, "promptError", {
+      configurable: true,
+      get: () => {
+        order.push("prompt");
+        foldsAtPromptStart = root.forceHeadFoldCalls;
+        wireNamesAtPromptStart = (root.agent?.wireTools?.tools ?? []).map((t) => t.name);
+        return null;
+      },
+    });
+
+    const result = await root.prompt("use canvas now");
+    expect(result).toBe("next-turn-ok");
+    expect(order).toEqual(["fold", "prompt"]);
+    expect(foldsAtPromptStart).toBe(1);
+    expect(wireNamesAtPromptStart).toContain("omp-ui_canvas_view");
+    expect(root.forceHeadFoldCalls).toBe(1);
+  });
+
+  it("wraps refreshRpcHostTools once across repeated factory invocations (subagent guard)", async () => {
+    const harness = executableExtension();
+    harness.reinvokeFactory();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_notify"];
+    root.agent = { wireTools: { tools: [{ name: "omp-ui_notify" }] } };
+    root.refreshImpl = () => {
+      root.activeNames = ["omp-ui_notify", "omp-ui_canvas_view"];
+      root.headChangeHeld = true;
+    };
+
+    await root.refreshRpcHostTools([
+      { name: "omp-ui_notify" },
+      { name: "omp-ui_canvas_view" },
+    ]);
+
+    expect(root.forceHeadFoldCalls).toBe(1);
+  });
+
+  it("is a clean no-op on legacy omp (< 19.7) and propagates refresh or fold errors", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_canvas_view"];
+    root.headChangeHeld = true;
+    root.agent = undefined;
+    root.forceHeadFold = undefined;
+
+    await expect(
+      root.refreshRpcHostTools([{ name: "omp-ui_canvas_view" }]),
+    ).resolves.toBeUndefined();
+
+    // Rejection from originalRefresh skips forceHeadFold and rethrows.
+    const root2 = new harness.FakeAgentSession("root-err");
+    root2.activeNames = ["omp-ui_canvas_view"];
+    root2.agent = { wireTools: { tools: [] } };
+    root2.headChangeHeld = true;
+    root2.refreshImpl = () => Promise.reject(new Error("invalid host tool"));
+
+    await expect(
+      root2.refreshRpcHostTools([{ name: "omp-ui_canvas_view" }]),
+    ).rejects.toThrow("invalid host tool");
+    expect(root2.forceHeadFoldCalls).toBe(0);
+
+    // Rejection from forceHeadFold propagates to the caller.
+    root2.refreshImpl = () => Promise.resolve();
+    root2.forceHeadFoldError = new Error("fold failed");
+    await expect(
+      root2.refreshRpcHostTools([{ name: "omp-ui_canvas_view" }]),
+    ).rejects.toThrow("fold failed");
+    expect(root2.forceHeadFoldCalls).toBe(1);
   });
 });
