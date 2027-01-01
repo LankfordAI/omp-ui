@@ -1510,11 +1510,25 @@ export default function (pi: ExtensionApi) {
           else settle();
           return result;
         };
+        // Flush any deferred host-tool fold before assembling the next turn's
+        // completion request so a grant that landed while streaming/aborting
+        // is never delayed by an extra turn if agent_end fired while still busy.
+        const invokeWithPendingFold = (): unknown => {
+          if (counted && pendingHostToolFold !== null) {
+            const pending = pendingHostToolFold.get(this);
+            if (pending && !isSessionBusyForFold(this)) {
+              return reconcileHostToolFold(this, pending, pendingHostToolFold)
+                .catch(() => {})
+                .then(invoke);
+            }
+          }
+          return invoke();
+        };
         // An accepted mutation first: ordinary root prompts queue here and
         // then invoke the original prompt unchanged (same value, same error).
         // Capability commands and descendant sessions never queue.
-        if (counted && mutationInFlight !== null) return mutationInFlight.then(invoke);
-        return invoke();
+        if (counted && mutationInFlight !== null) return mutationInFlight.then(invokeWithPendingFold);
+        return invokeWithPendingFold();
       };
     }
   } catch {

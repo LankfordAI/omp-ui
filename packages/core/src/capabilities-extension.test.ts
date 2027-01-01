@@ -1374,6 +1374,56 @@ describe("host-tool head-fold reconciliation", () => {
     expect(root.forceHeadFoldCalls).toBe(1);
   });
 
+  it("flushes a deferred fold before the next root prompt runs if agent_end fired while still busy", async () => {
+    const harness = executableExtension();
+    const root = await armRoot(harness);
+    root.activeNames = ["omp-ui_notify"];
+    root.agent = { wireTools: { tools: [{ name: "omp-ui_notify" }] } };
+    root.isStreaming = true;
+    root.refreshImpl = () => {
+      root.activeNames = ["omp-ui_notify", "omp-ui_canvas_view"];
+      root.headChangeHeld = true;
+    };
+
+    await root.refreshRpcHostTools([
+      { name: "omp-ui_notify" },
+      { name: "omp-ui_canvas_view" },
+    ]);
+    // agent_end fires while isStreaming is still true -> stays deferred.
+    await harness.emit("agent_end");
+    expect(root.forceHeadFoldCalls).toBe(0);
+
+    // Session becomes idle before the next turn starts; verify forceHeadFold runs
+    // BEFORE original prompt executes so the next request sees the new tools.
+    root.isStreaming = false;
+    let foldsAtPromptStart = -1;
+    let wireNamesAtPromptStart: string[] = [];
+    const order: string[] = [];
+    const origFold = root.forceHeadFold!;
+    root.forceHeadFold = async (): Promise<void> => {
+      order.push("fold");
+      await origFold();
+    };
+    // Observe order once at the start of FakeAgentSession.prompt() via promptError.
+    root.promptValue = Promise.resolve("next-turn-ok");
+    Object.defineProperty(root, "promptError", {
+      configurable: true,
+      get: () => {
+        order.push("prompt");
+        foldsAtPromptStart = root.forceHeadFoldCalls;
+        wireNamesAtPromptStart = (root.agent?.wireTools?.tools ?? []).map((t) => t.name);
+        return null;
+      },
+    });
+
+    const result = await root.prompt("use canvas now");
+    expect(result).toBe("next-turn-ok");
+    expect(order).toEqual(["fold", "prompt"]);
+    expect(foldsAtPromptStart).toBe(1);
+    expect(wireNamesAtPromptStart).toContain("omp-ui_canvas_view");
+    expect(root.forceHeadFoldCalls).toBe(1);
+  });
+
   it("wraps refreshRpcHostTools once across repeated factory invocations (subagent guard)", async () => {
     const harness = executableExtension();
     harness.reinvokeFactory();
