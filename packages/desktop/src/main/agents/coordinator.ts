@@ -14,6 +14,38 @@ export interface StopReport { confirmed: number; pending: number }
 /** Only throw before dispatch. Other failures might have made it outside. */
 export class KnownAgentFailure extends Error {}
 
+function sanitizeDetail(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]+/gu, " ").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  const redacted = cleaned
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi, "[redacted]")
+    .replace(/\bsk-[A-Za-z0-9_-]{20,}/g, "[redacted]")
+    .replace(/\bgh[pousr]_[A-Za-z0-9]{36,}/g, "[redacted]")
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{22,}/g, "[redacted]")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[redacted]")
+    .replace(/\bAIza[0-9A-Za-z_-]{35}/g, "[redacted]")
+    .replace(/\bxox[baprs]-[A-Za-z0-9-]{10,}/g, "[redacted]")
+    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "[redacted]")
+    .replace(/\b\d{7,12}:[A-Za-z0-9_-]{32,}/g, "[redacted]")
+    .replace(/\b(?:ompa_(?:mcp|alert)|ompui_(?:shr|gst|mbr|rly))_[A-Za-z0-9_-]+/g, "[redacted]")
+    .replace(/\b(Bearer|Basic)\s+[^\s,;]+/gi, "$1 [redacted]")
+    .replace(/:\/\/[^\s/@:]+:[^\s/@]+@/g, "://[redacted]@")
+    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "[redacted]");
+  return scanSecrets(redacted) ? "[redacted]" : redacted;
+}
+
+/** A bounded, credential-free description of an unexpected run failure. */
+function failureDetail(error: unknown): string {
+  if (!(error instanceof Error)) return "non-error failure";
+  const rawName = typeof error.name === "string" && error.name ? error.name : "Error";
+  const rawMessage = typeof error.message === "string" ? error.message : "";
+  const name = sanitizeDetail(rawName) || "Error";
+  const message = sanitizeDetail(rawMessage);
+  if (!message) return name.slice(0, 200);
+  return `${name}: ${message}`.slice(0, 200);
+}
+
 interface Options {
   store: AgentStore;
   now(): number;
@@ -308,7 +340,10 @@ export class AgentCoordinator {
       }
     } catch (error) {
       if (signal.aborted) return;
-      this.fail(run, dispatch, error instanceof KnownAgentFailure, now());
+      const status = this.fail(run, dispatch, error instanceof KnownAgentFailure, now());
+      if (status === "unknown") {
+        console.error(`[agents] execution ${run.id} failed: ${failureDetail(error)}`);
+      }
       return;
     }
     if (signal.aborted) return;
@@ -379,9 +414,9 @@ export class AgentCoordinator {
     this.options.onExchangeReady?.(run.id);
   }
 
-  private fail(run: Execution, dispatch: string, known: boolean, now: number): void {
+  private fail(run: Execution, dispatch: string, known: boolean, now: number): "blocked" | "unknown" | null {
     const db = this.store.db;
-    this.store.transaction(() => {
+    return this.store.transaction(() => {
       // A prompt may have suspended the turn and released the RPC before
       // run() threw. Its durable decision, not this exception, owns it now.
       const waiting = db.prepare(`SELECT 1 FROM executions e LEFT JOIN items i ON i.id=e.itemId
@@ -390,7 +425,7 @@ export class AgentCoordinator {
       db.prepare("UPDATE effects SET status=?,leaseUntil=NULL WHERE id=? AND status='running'").run(status, dispatch);
       const failed = db.prepare("UPDATE executions SET status=?,leaseUntil=NULL WHERE id=? AND status='running' RETURNING originSessionId")
         .get(status, run.id);
-      if (waiting || !failed) return;
+      if (waiting || !failed) return null;
       const reason = known ? "Agent unavailable. Review settings and retry." : "Outcome unknown. Reconcile before retrying.";
       const scope = loadRestrictedScope(db, run.id);
       if (scope && (scope.kind === "consult" || scope.kind === "participation")) {
@@ -418,6 +453,7 @@ export class AgentCoordinator {
           .run(run.id, run.threadId, reason, now, run.epoch, origin);
       }
       activity(db, run.agentId, now, `execution:${status}`, run.itemId);
+      return status;
     });
   }
 
