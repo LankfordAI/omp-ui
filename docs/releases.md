@@ -4,45 +4,7 @@ This guide explains what users receive from a release and how maintainers publis
 
 ## Unreleased
 
-- Collaborative **Canvas** with the agent: draw together on **You + agent** solo canvases (#2011, #2018) or let the session agent draw on **Shared with session** canvases with **Agent access** (**Off**, **View**, or **Edit**, starting at **Off**, including **Edit** grants in Plan mode, #2017, #2025). **You + agent** canvases stay hidden from guests; if guests already have the session page open when you update, ask them to reload it.
-- Guests' browsers no longer receive the raw provider copy of the agent's messages, which could include details hidden from the page (#2019).
-- `omp-ui-council` is now reserved for actual Council launches (`/council`, `omp-ui_council`, and plan review); direct use of the Council agent is refused with guidance to use `scout`, `reviewer`, or the default `task` agent. Existing sessions pick up the guard on relaunch (#2000).
-- **Android QR code pairing**: pair the Android app by scanning a desktop QR code (CameraX + ZXing) with a multi-NIC address selector on desktop (#2013).
-- **Side questions** now render as a topic list and conversation, with delete and Undo (#1987).
-- **Per-model text tool call allowlist**: configure `tools.textToolCallModels` / `/text-tools` per model (#1899).
-- Paste images directly into Canvas with `Ctrl+V` / `⌘V`: reuses an untouched private blank or opens new private canvases in the switcher without changing the draft until you click **Add to prompt** (#2009).
-- The session card no longer covers the Canvas controls when the Canvas is beside the transcript (#1981).
-- Drag the Canvas's left edge to resize it, from 360px to 1600px. Double-click the edge to reset it. Wide windows now start with a wider Canvas (#1982).
-- View-only guests who open a session with no messages now see that nothing has started yet, and on which host (#1983).
-- A guest's session card now shows the host's name instead of "This computer" (#1984).
-- A guest's session card menu no longer offers **New session here** or **Project settings…** (#1985).
-- The composer now clears sent text and attachments when the first prompt starts a worktree session (#1947).
-- Unified **Canvas** (renamed from Sketches) beside the session with one-click **Focus** and dark dot-grid paper: launch private (**Only you · This window**) or **Shared with session** canvases from the composer's **Open canvas** action, manage them from the open Canvas pane's switcher, mark up composer or conversation images, draw together in real time with verifiable host save status and PNG export, share a one-way copy from private to shared, jump to live collaborator activity, and hand a snapshot to the agent draft without auto-sending (#1946, #1955, #1973, #1975, #1978, #1998).
-- Native **Multiplayer** sessions: host live multiplayer sessions from the session card with role-gated guest composer, human chat, queue ownership, guest uploads, read-only panes, sender attribution headers, multi-link and one-time user-bound invites, public-origin reachability, hibernation, Fleet proxy, and project-scoped invites (#1914, #1915, #1916, #1918, #1919, #1920, #1922, #1937, #1964, #1966, #1972). Pausing Native Multiplayer disconnects guests without deleting saved shared work (permanent deletion moves to **Delete shared work…** while paused), shared audience and invite disclosures match on both host and guest join pages, and compact mobile navigation keeps guest controls accessible.
-- **Multiplayer membership, project access, and shared artifacts**: named membership with passkey enrollment, groups, and effective access (#1931); authorized project collaborators can start and resume native sessions (#1932); synchronized shared Kept artifacts in multiplayer sessions (#1936).
-- **Managed public HTTPS for Multiplayer**: share sessions off-network via Cloudflare Quick Tunnels with startup progress and authoritative DNS readiness (#1935, #1958, #1960, #1961) or persistent **Cloudflare Named Tunnels** (#2015).
-- **Clean mode & reliability fixes**: collapse agent-to-agent IRC messages by default in Clean mode (#1942), prevent native transcript scroll jumps during live work in Clean mode (#1910), align inline approval-mode pills (#1974), defer cold-start renderer IPC requests until the backend is ready (#1995), and auto-fold held host-tool declarations on mid-session grants (#2027).
-- Shared documents in Multiplayer: explicitly shared, session-scoped Markdown documents with live attributed cursors, host-authoritative concurrent editing, per-author undo, and saved revisions; the host and named collaborators can edit them, project guests and named members see changes live, and ending one share no longer affects guests of another session (#1934, #1950, #1951, #1952, #1953, #1954).
-- Multiplayer reviewers can discuss changed lines in Changes, see when code is outdated, and preview selected feedback before explicitly sending it to the agent (#1933).
-- Server-reported context occupancy (#1900): the context breakdown now distinguishes omp 19.8.12+ server-measured occupancy from local estimates, showing "Server-reported at last reply" as a separate report beside the RPC gauge on compact and desktop surfaces.
-- Allowlisted `auth.broker.extensions` and `auth.gateway.extensions` (#1901) and `spotlight.experiment.find` (#1904); added the per-agent Spotlight overrides editor (#1904).
-- Capability-gated `/dose` preset picker (#1905) for models advertising neuron-dose support and presets.
-- **Untrusted sessions** (#1926): start a session in an untrusted project from the New session dialog or project quick-open (**New untrusted session**); omp ignores project config, instructions, and extensions (`--untrusted-project`), and omp-ui skips project overlays, worktree setup, warm starts, and agent session-dispatch tools.
-- Video attachment awareness (#1927): the composer shows a **Model has no video** chip when a video is attached to a model that does not accept video (honoring `compat.supportsVideoRead` and video-capable APIs).
-- Allowlisted `btw.ternActions` (#1928) and `compaction.snapcompactReminder` (#1970) in **Settings → omp**.
-- Fixed steering target setting reads so a failed read is not cached as `steer` (#1929).
-- Purchased provider credits (#1968): display purchased credit balances and funding state in the Session HUD and Session details, and fixed saved rate-limit resets to read `resetCredits.availableCount`.
-- Added StepFun China and Step Plan provider key entries (`stepfun-cn`, `stepfun-plan`, `stepfun-plan-cn`) (#1969).
-- Context breakdown now shows **Archive frames in last reply** from SnapCompact and refreshes on `session_compact` (#1970).
-- Approval cards now offer **Deny with reason…** to send a user-supplied denial reason back to the model, and the approval mode sheet displays the live approval mode reported by omp (#1971).
-- Raised the minimum supported omp harness to 19.9.1 (#1900, #1901, #1904, #1905, #1925, #1967, #1992, #2004).
-- Replaced retired `generate_image` and `tts` (`speechgen.enabled`) tool switches with the unified `media.enabled` setting and `media` approval subject (#1989).
-- Added saved model preset display and switching (with confirmation and guest read-only list) when supported by omp 19.9.0+ (#1990).
-- Added eval media evidence parsing, confined output previews, hosted Stencil model catalog probing, and the `@media` mention prelude (#1989, #1991).
-- Added Anthropic Fast served-tier tracking (`lastAnthropicReply` and `anthropicFast2xRequests` for qualifying direct Anthropic `priority` replies on omp 19.9.1+) (#2005).
-- Added a per-model **Responses compatibility** override editor (`compat.supportsObfuscationOptOut`) under **Settings → Models & Providers → Providers** (#2006).
-
-Nothing since [v0.46.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.46.0). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
+Nothing since [v0.47.0](https://github.com/LankfordAI/omp-ui/releases/tag/v0.47.0). Add one bullet per shipped change here, citing its issue as `#N`; the release tag lifts these into Highlights.
 
 ## Choose a download
 
