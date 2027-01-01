@@ -281,6 +281,55 @@ it("sanitizes and bounds error names too when the message is empty", async () =>
   }
 });
 
+it("redacts Telegram, PEM, internal omp-ui, Basic auth, and URL userinfo credentials in failure logs", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const cases: Array<[string, string]> = [
+      ["telegram 12345678:AAH1234567890abcdefghijklmnopqrstuvwx failed", "12345678:AAH1234567890abcdefghijklmnopqrstuvwx"],
+      ["key -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEF\n-----END PRIVATE KEY----- bad", "MIIEvQIBADANBgkqhkiG9w0BAQEF"],
+      ["bridge ompa_mcp_secret_token_123 and ompui_shr_token_456 failed", "ompa_mcp_secret_token_123"],
+      ["auth Basic dXNlcjpzZWNyZXQ= via https://alice:s3cr3t@proxy.example.com/api", "dXNlcjpzZWNyZXQ="],
+    ];
+    for (const [message, secret] of cases) {
+      log.mockClear();
+      apply({ kind: "send", text: "Check status" });
+      run.mockRejectedValueOnce(new Error(message));
+      await advance();
+      const line = String(log.mock.calls.flat().join(" "));
+      expect(line).toContain("[redacted]");
+      expect(line).not.toContain(secret);
+      expect(line).not.toContain("ompui_shr_token_456");
+      expect(line).not.toContain("s3cr3t");
+    }
+  } finally {
+    log.mockRestore();
+  }
+});
+
+it("skips unknown-failure logging for KnownAgentFailure and suspended waiting decisions", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    apply({ kind: "send", text: "Known fail" });
+    run.mockRejectedValueOnce(new KnownAgentFailure("not dispatched"));
+    await advance();
+    expect(log).not.toHaveBeenCalled();
+
+    const id = assign(null);
+    const commitments = new Commitments(store, Date.now);
+    run.mockImplementationOnce(async e => {
+      commitments.createDecision(e, { intent: { kind: "lookup", grantId: randomUUID() },
+        resourceId: randomUUID(), resourceRevision: 1, evidence: [], deadline: noon + minute });
+      throw new Error("RPC released after suspend");
+    });
+    store.db.prepare("UPDATE items SET dueAt=NULL WHERE id=?").run(id);
+    await advance();
+    expect(item(id).state).toBe("waiting");
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+});
+
 it("distinguishes an unacknowledged abort from a confirmed stop and leaves other agents alone", async () => {
   const first = ref;
   apply({ kind: "send", text: "First" });
