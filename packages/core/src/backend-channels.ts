@@ -2747,6 +2747,18 @@ export const BACKEND_CHANNELS = {
     ]),
   },
   /**
+   * Read the unscaled original image blob for a tool result (#2037).
+   * Returns null when unavailable, unauthorized, or outside the session's blobs.
+   */
+  readOriginalImage: {
+    channel: "session:readOriginalImage",
+    ...request<[tabId: string, toolCallId: string, original: string], { data: string; mimeType: string } | null>([
+      str(),
+      str(),
+      str(),
+    ]),
+  },
+  /**
    * Probe the owning host's hosted Stencil media model catalog on demand (#1991).
    */
   readMediaCatalog: {

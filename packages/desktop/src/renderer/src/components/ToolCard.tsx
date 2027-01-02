@@ -11,7 +11,7 @@ import {
 import { arrField, strArrayField, strField } from "../lib/fields";
 import { editErrorKindLabel } from "../lib/edit-rejections";
 import type { ThemedToken } from "shiki/core";
-import type { AdvisorNote, AskFacts, RecordedTaskFile, TaskModelRow, ToolItem } from "../lib/transcript";
+import type { AdvisorNote, AskFacts, RecordedTaskFile, TaskModelRow, ToolImage, ToolItem } from "../lib/transcript";
 import { cwdText } from "../lib/transcript";
 import { argSummary, pathFromArgs } from "../lib/tool-groups";
 import { isPlanArtifactPath } from "@omp-ui/core/plan";
@@ -24,7 +24,12 @@ import { RawOutputViewer } from "./RawOutputViewer";
 import { AskDraftPreview, streamingAskHeadline } from "./AskDraftPreview";
 import { DiffViewer, OpChip } from "./DiffViewer";
 import { FileIcon } from "./FileIcon";
-import { openImageViewer } from "./ImageViewer";
+import {
+  openImageViewer,
+  readOriginalImageShared,
+  type OriginalImageRef,
+  type ResolvedOriginalImage,
+} from "./ImageViewer";
 import { linkify, Markdown } from "./Markdown";
 import { useMarkdownFileLink } from "./MarkdownFileLinkContext";
 import { parseFileLinkHref } from "../lib/file-links";
@@ -877,6 +882,95 @@ function ToolTruncationFacts({ item }: { item: ToolItem }) {
 /** Stable no-op selector for mounts without a tab (SubagentView): the hook
  *  must stay unconditional. */
 export const readNoStall = (): undefined => undefined;
+const readNoInstance = (): null => null;
+const readNoRuntime = (): string => "";
+
+function ToolResultImage({
+  image,
+  index,
+  total,
+  caption,
+  active,
+  originalRef,
+  onOpen,
+}: {
+  image: ToolImage;
+  index: number;
+  total: number;
+  caption: string | null;
+  active: boolean;
+  originalRef: OriginalImageRef | undefined;
+  onOpen: () => void;
+}) {
+  const [upgraded, setUpgraded] = useState<ResolvedOriginalImage | null>(null);
+  const [reverted, setReverted] = useState(false);
+  const [intersecting, setIntersecting] = useState(false);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!active || originalRef === undefined || reverted) return;
+    const el = buttonRef.current;
+    if (el === null) return;
+    if (typeof IntersectionObserver !== "function") {
+      setIntersecting(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setIntersecting(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [active, originalRef, reverted]);
+
+  useEffect(() => {
+    if (!active || !intersecting || originalRef === undefined || reverted) return;
+    let cancelled = false;
+    void readOriginalImageShared(originalRef).then((res) => {
+      if (cancelled || res === null) return;
+      setUpgraded(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, intersecting, originalRef, reverted]);
+
+  const usingOriginal = upgraded !== null && !reverted;
+  const displaySrc = usingOriginal ? upgraded.src : `data:${image.mimeType};base64,${image.data}`;
+  const displayMimeType = usingOriginal ? upgraded.mimeType : image.mimeType;
+
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {/* Index-keyed deliberately, as in UserBubble: the list is fixed
+          once rendered and the base64 payload is far too long a key. */}
+      <button
+        ref={buttonRef}
+        type="button"
+        className="block cursor-zoom-in rounded border-0 p-0"
+        title={`${displayMimeType} — image ${index + 1} of ${total}`}
+        aria-label={`Enlarge image ${index + 1}`}
+        onClick={onOpen}
+      >
+        <img
+          src={displaySrc}
+          alt={`Tool result image ${index + 1}`}
+          onError={() => {
+            if (usingOriginal) {
+              setReverted(true);
+              setUpgraded(null);
+            }
+          }}
+          className="max-h-40 rounded border border-line-strong bg-sunken object-contain"
+        />
+      </button>
+      {caption && (
+        <span className="font-mono text-xs text-ink-faint">{caption}</span>
+      )}
+    </div>
+  );
+}
 
 /** The running chip, or the quiet-stream readout while the model stream is silent (issue #228). */
 export function RunningChip({ streamStallMs }: { streamStallMs: number | undefined }) {
@@ -970,6 +1064,14 @@ export function ToolCard({
   const canReadSpill = useStore(
     tabId === undefined ? readNoStall : (s) => supportsSpillRead(s.rpc[tabId]?.capabilities?.ompVersion ?? null),
   );
+  const ownerInstanceId = useStore(
+    tabId === undefined ? readNoInstance : (s) => s.tabs.find((t) => t.tabId === tabId)?.instanceId ?? null,
+  );
+  const runtimeKey = useStore(
+    tabId === undefined
+      ? readNoRuntime
+      : (s) => `${s.rpc[tabId]?.capabilities?.processKey ?? tabId}:${s.rpc[tabId]?.session?.sessionId ?? ""}`,
+  );
   const [rawOutputOpen, setRawOutputOpen] = useState(false);
   const resultLines = useMemo(
     () => (item.resultText ? item.resultText.split("\n").length : 0),
@@ -983,15 +1085,26 @@ export function ToolCard({
     () =>
       (item.images ?? []).map((im, n) => {
         const model = im.model ?? item.imageModel;
+        const originalRef =
+          tabId !== undefined && im.original !== undefined
+            ? {
+                ownerInstanceId,
+                tabId,
+                runtimeKey,
+                toolCallId: item.toolCallId,
+                original: im.original,
+              }
+            : undefined;
         return {
           src: `data:${im.mimeType};base64,${im.data}`,
           mimeType: im.mimeType,
           label: `Tool result image ${n + 1}`,
           ...(model !== undefined ? { model } : {}),
           ...(im.quality !== undefined ? { quality: im.quality } : {}),
+          ...(originalRef !== undefined ? { originalRef } : {}),
         };
       }),
-    [item.images, item.imageModel],
+    [item.images, item.imageModel, item.toolCallId, ownerInstanceId, runtimeKey, tabId],
   );
   const hasDiff = (item.diff?.length ?? 0) > 0;
   const longOutput = resultLines > LONG_OUTPUT_LINES;
@@ -1285,31 +1398,18 @@ export function ToolCard({
               aria-label="Result images"
               className="flex flex-wrap gap-1.5"
             >
-              {(item.images ?? []).map((image, i) => {
-                const caption = imageCaption(image.model ?? item.imageModel, image);
-                return (
-                  <div key={i} className="flex flex-col items-start gap-1">
-                    {/* Index-keyed deliberately, as in UserBubble: the list is fixed
-                        once rendered and the base64 payload is far too long a key. */}
-                    <button
-                      type="button"
-                      className="block cursor-zoom-in rounded border-0 p-0"
-                      title={`${image.mimeType} — image ${i + 1} of ${item.images!.length}`}
-                      aria-label={`Enlarge image ${i + 1}`}
-                      onClick={() => openImageViewer(toolViewerImages, i)}
-                    >
-                      <img
-                        src={`data:${image.mimeType};base64,${image.data}`}
-                        alt={`Tool result image ${i + 1}`}
-                        className="max-h-40 rounded border border-line-strong bg-sunken object-contain"
-                      />
-                    </button>
-                    {caption && (
-                      <span className="font-mono text-xs text-ink-faint">{caption}</span>
-                    )}
-                  </div>
-                );
-              })}
+              {(item.images ?? []).map((image, i) => (
+                <ToolResultImage
+                  key={i}
+                  image={image}
+                  index={i}
+                  total={item.images!.length}
+                  caption={imageCaption(image.model ?? item.imageModel, image)}
+                  active={open}
+                  originalRef={toolViewerImages[i]?.originalRef}
+                  onOpen={() => openImageViewer(toolViewerImages, i)}
+                />
+              ))}
             </div>
           )}
 

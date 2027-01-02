@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   SIDE_COMMANDS_STATUS_BYTE_LIMIT,
+  SIDE_THINKING_ARM_ARG,
+  SIDE_THINKING_STATUS_KEY,
   parseFileSlashInvocation,
   parseSideCommandsSnapshot,
+  parseSideThinkingSnapshot,
   sideCommandRenderMessage,
   sideCommandsArmMessage,
   sideCommandTitle,
+  sideThinkingArmMessage,
 } from "./side-commands";
 
 const snapshot = {
@@ -42,6 +46,7 @@ describe("sideCommandTitle", () => {
 describe("bridge messages", () => {
   it("arms and renders through the hidden command", () => {
     expect(sideCommandsArmMessage()).toBe("/omp-ui-side-commands");
+    expect(sideThinkingArmMessage()).toBe(`/omp-ui-side-commands ${SIDE_THINKING_ARM_ARG}`);
     const request = { requestId: "r1", name: "sitrep", args: "a b" };
     expect(sideCommandRenderMessage(request)).toBe(
       `/omp-ui-side-commands render ${JSON.stringify(request)}`,
@@ -72,8 +77,56 @@ describe("parseSideCommandsSnapshot", () => {
     expect(parseSideCommandsSnapshot("not json")).toBeNull();
   });
 
+  it("accepts optional supportsSideThinking boolean and rejects non-booleans", () => {
+    expect(parse({ ...snapshot, supportsSideThinking: true })?.supportsSideThinking).toBe(true);
+    expect(parse({ ...snapshot, supportsSideThinking: false })?.supportsSideThinking).toBe(false);
+    expect(parse({ ...snapshot, supportsSideThinking: "yes" })).toBeNull();
+  });
+
   it("rejects input over the byte limit", () => {
     const big = { ...snapshot, pad: "x".repeat(SIDE_COMMANDS_STATUS_BYTE_LIMIT) };
     expect(parse(big)).toBeNull();
+  });
+});
+
+describe("parseSideThinkingSnapshot", () => {
+  const thinking = {
+    sessionId: "sess-1",
+    recordId: "rec-1",
+    turnSerial: 1,
+    seq: 2,
+    text: "Checking the diff",
+    expanded: false,
+    truncated: false,
+  };
+  const parseThinking = (value: unknown) => parseSideThinkingSnapshot(JSON.stringify(value));
+
+  it("uses the dedicated side-thinking status key", () => {
+    expect(SIDE_THINKING_STATUS_KEY).toBe("omp-ui:side-thinking");
+  });
+
+  it("parses valid replacement snapshots", () => {
+    expect(parseThinking(thinking)).toEqual(thinking);
+    expect(parseThinking({ ...thinking, text: "", expanded: true, truncated: true })).toEqual({
+      ...thinking,
+      text: "",
+      expanded: true,
+      truncated: true,
+    });
+  });
+
+  it("rejects malformed snapshots and oversized payloads", () => {
+    expect(parseSideThinkingSnapshot(undefined)).toBeNull();
+    expect(parseSideThinkingSnapshot("not json")).toBeNull();
+    expect(parseThinking({ ...thinking, sessionId: "" })).toBeNull();
+    expect(parseThinking({ ...thinking, recordId: "" })).toBeNull();
+    expect(parseThinking({ ...thinking, turnSerial: 0 })).toBeNull();
+    expect(parseThinking({ ...thinking, seq: 0 })).toBeNull();
+    expect(parseThinking({ ...thinking, seq: 1.5 })).toBeNull();
+    expect(parseThinking({ ...thinking, text: 42 })).toBeNull();
+    expect(parseThinking({ ...thinking, expanded: "yes" })).toBeNull();
+    expect(parseThinking({ ...thinking, truncated: null })).toBeNull();
+    const big = { ...thinking, text: "x".repeat(SIDE_COMMANDS_STATUS_BYTE_LIMIT) };
+    expect(parseThinking(big)).toBeNull();
   });
 });

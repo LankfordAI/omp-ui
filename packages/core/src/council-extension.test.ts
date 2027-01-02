@@ -63,8 +63,36 @@ interface Harness {
   commands: Map<string, (args: string, ctx: Record<string, unknown>) => Promise<void>>;
   tool: ToolDefinition;
   sends: Array<{ message: Record<string, unknown>; options: Record<string, unknown> }>;
-  emitFinal: (event: { toolName: string; toolCallId: string; parentToolCallId?: string; input: unknown; masked?: boolean }, ctx?: HookCtx) => Veto | undefined;
-  emitResult: (event: { toolName: string; toolCallId: string; isError?: boolean }, ctx?: HookCtx) => void;
+  emitApprovalRequested: (
+    event: {
+      approvalId?: string;
+      sessionId?: string;
+      toolName?: string;
+      toolCallId?: string;
+      input?: unknown;
+      masked?: boolean;
+      answerable?: boolean;
+    },
+    ctx?: HookCtx,
+  ) => void;
+  emitApprovalResolved: (
+    event: {
+      approvalId?: string;
+      sessionId?: string;
+      toolName?: string;
+      toolCallId?: string;
+      approved?: boolean;
+    },
+    ctx?: HookCtx,
+  ) => void;
+  emitFinal: (
+    event: { toolName: string; toolCallId: string; parentToolCallId?: string; input: unknown; masked?: boolean; approvalId?: string },
+    ctx?: HookCtx,
+  ) => Veto | undefined;
+  emitResult: (
+    event: { toolName: string; toolCallId: string; parentToolCallId?: string; input?: unknown; isError?: boolean },
+    ctx?: HookCtx,
+  ) => void;
   emitSpawn: (event: { agent?: string; invocationKind?: string; parentToolCallId?: string; itemIndex?: number }, ctx?: HookCtx) => Veto | undefined;
   emitLifecycle: (event: "session_switch" | "session_branch" | "session_tree" | "session_shutdown") => void;
 }
@@ -135,6 +163,12 @@ function harness(
     commands,
     tool,
     sends,
+    emitApprovalRequested: (event, ctx = { agent: { kind: "main" } }) => {
+      for (const fn of handlers.get("tool_approval_requested") ?? []) fn(event, ctx);
+    },
+    emitApprovalResolved: (event, ctx = { agent: { kind: "main" } }) => {
+      for (const fn of handlers.get("tool_approval_resolved") ?? []) fn(event, ctx);
+    },
     emitFinal: (event, ctx = { agent: { kind: "main" } }) => runFirst("tool_call_final", event, ctx),
     emitResult: (event, ctx = { agent: { kind: "main" } }) => {
       for (const fn of handlers.get("tool_result") ?? []) fn(event, ctx);
@@ -1033,7 +1067,7 @@ describe("generated council extension", () => {
 
       // Trial still refused until voting result arrives
       expect(h.emitFinal({ toolName: "task", toolCallId: "trial-early", input: trial })).toEqual(veto);
-      h.emitResult({ toolName: "task", toolCallId: "vote-1", isError: false });
+      h.emitResult({ toolName: "task", toolCallId: "vote-1", input: voting, isError: false });
       expect(h.emitFinal({ toolName: "task", toolCallId: "trial-1", input: { ...trial, i: "Running trial" } })).toBeUndefined();
       expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "trial-1", itemIndex: 0 })).toBeUndefined();
       // Replay of trial refused
@@ -1054,7 +1088,7 @@ describe("generated council extension", () => {
       await runTool(h, { request: "first" }, h.dir);
       const [voting, trial] = batchJsons(h);
       expect(h.emitFinal({ toolName: "task", toolCallId: "v1", input: voting })).toBeUndefined();
-      h.emitResult({ toolName: "task", toolCallId: "v1", isError: true });
+      h.emitResult({ toolName: "task", toolCallId: "v1", input: voting, isError: true });
       // Unspent voting child revoked and trial discarded
       expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "v1", itemIndex: 0 })).toEqual(veto);
       expect(h.emitFinal({ toolName: "task", toolCallId: "t1", input: trial })).toEqual(veto);
@@ -1075,6 +1109,102 @@ describe("generated council extension", () => {
           h.emitLifecycle(ev);
           expect(h.emitFinal({ toolName: "task", toolCallId: `after-${ev}`, input: next })).toEqual(veto);
         }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("correlates approvals across reverse resolutions, denials, crossed IDs, replays, unknown IDs, and no-ID grants", async () => {
+      const h = harness({}, DEFAULT_COUNCIL);
+      await runTool(h, { request: "launch one" }, h.dir);
+      const batch1 = batchJsons({ ...h, sends: [h.sends.at(-1)!] })[0]!;
+      await runTool(h, { request: "launch two" }, h.dir);
+      const batch2 = batchJsons({ ...h, sends: [h.sends.at(-1)!] })[0]!;
+
+      // Two launches sharing one provider toolCallId, resolved in reverse order (without requiring answerable/parent)
+      h.emitApprovalRequested({ approvalId: "appr-1", sessionId: "s1", toolName: "task", toolCallId: "shared-id", input: batch1 });
+      h.emitApprovalRequested({ approvalId: "appr-2", sessionId: "s1", toolName: "task", toolCallId: "shared-id", input: batch2, answerable: false });
+      h.emitApprovalResolved({ approvalId: "appr-2", sessionId: "s1", toolName: "task", toolCallId: "shared-id", approved: true });
+      h.emitApprovalResolved({ approvalId: "appr-1", sessionId: "s1", toolName: "task", toolCallId: "shared-id", approved: true });
+
+      // Crossed approved IDs veto without spending either launch
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", approvalId: "appr-1", input: batch2 })).toEqual(veto);
+      // appr-1 was consumed on the crossed attempt, so replay of appr-1 also vetoes without spending batch1
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", approvalId: "appr-1", input: batch1 })).toEqual(veto);
+      // Unknown and malformed IDs veto without spending batch1
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", approvalId: "unknown-id", input: batch1 })).toEqual(veto);
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", approvalId: "", input: batch1 })).toEqual(veto);
+
+      // Re-requesting and denying batch1 removes the record and vetoes without spending batch1
+      h.emitApprovalRequested({ approvalId: "appr-1-deny", sessionId: "s1", toolName: "task", toolCallId: "shared-id", input: batch1 });
+      h.emitApprovalResolved({ approvalId: "appr-1-deny", sessionId: "s1", toolName: "task", toolCallId: "shared-id", approved: false });
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", approvalId: "appr-1-deny", input: batch1 })).toEqual(veto);
+
+      // batch2 still succeeds with its matching approved ID
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", approvalId: "appr-2", input: batch2 })).toBeUndefined();
+      // Active collision: while batch2 is active on shared-id, batch1 cannot also admit on shared-id
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", input: batch1 })).toEqual(veto);
+      // Complete batch2 (spawn + matching result) to clear shared-id
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "shared-id", itemIndex: 0 })).toBeUndefined();
+      h.emitResult({ toolName: "task", toolCallId: "shared-id", input: batch2, isError: false });
+
+      // No-ID grant (prior grant / older OMP) still admits batch1
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", input: batch1 })).toBeUndefined();
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "shared-id", itemIndex: 0 })).toBeUndefined();
+      // Replay of appr-2 after admission is refused
+      expect(h.emitFinal({ toolName: "task", toolCallId: "shared-id", approvalId: "appr-2", input: batch2 })).toEqual(veto);
+    });
+
+    it("gates tool_result on main/root and matching input, supporting result before or after spawn and trial gating", async () => {
+      const h = harness({}, TWO_AND_TRIAL);
+      await runTool(h, { request: "result-before-spawn" }, h.dir);
+      const [voting1, trial1] = batchJsons({ ...h, sends: [h.sends.at(-1)!] });
+
+      expect(h.emitFinal({ toolName: "task", toolCallId: "call-1", input: voting1 })).toBeUndefined();
+
+      // Unrelated results (subagent, nested parentToolCallId, missing or mismatched input) are ignored
+      h.emitResult({ toolName: "task", toolCallId: "call-1", input: voting1, isError: false }, { agent: { kind: "sub" } });
+      h.emitResult({ toolName: "task", toolCallId: "call-1", parentToolCallId: "p1", input: voting1, isError: false });
+      h.emitResult({ toolName: "task", toolCallId: "call-1", isError: false });
+      h.emitResult({ toolName: "task", toolCallId: "call-1", input: trial1, isError: false });
+      // Trial is still gated
+      expect(h.emitFinal({ toolName: "task", toolCallId: "trial-1", input: trial1 })).toEqual(veto);
+
+      // Legitimate result BEFORE spawn enables trial while keeping child slots open until spawned
+      h.emitResult({ toolName: "task", toolCallId: "call-1", input: voting1, isError: false });
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "call-1", itemIndex: 0 })).toBeUndefined();
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "call-1", itemIndex: 1 })).toBeUndefined();
+      // Trial now requires its own matching approval when approvalId is supplied
+      h.emitApprovalRequested({ approvalId: "trial-appr", sessionId: "s1", toolName: "task", toolCallId: "trial-1", input: trial1 });
+      // Unapproved trial approval vetoes without spending trial
+      expect(h.emitFinal({ toolName: "task", toolCallId: "trial-1", approvalId: "trial-appr", input: trial1 })).toEqual(veto);
+      h.emitApprovalRequested({ approvalId: "trial-appr-2", sessionId: "s1", toolName: "task", toolCallId: "trial-1", input: trial1 });
+      h.emitApprovalResolved({ approvalId: "trial-appr-2", sessionId: "s1", toolName: "task", toolCallId: "trial-1", approved: true });
+      expect(h.emitFinal({ toolName: "task", toolCallId: "trial-1", approvalId: "trial-appr-2", input: trial1 })).toBeUndefined();
+      // Legitimate result AFTER spawn clears dispatch
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "trial-1", itemIndex: 0 })).toBeUndefined();
+      h.emitResult({ toolName: "task", toolCallId: "trial-1", input: trial1, isError: false });
+      expect(h.emitSpawn({ agent: COUNCIL_AGENT, invocationKind: "task", parentToolCallId: "trial-1", itemIndex: 0 })).toEqual(veto);
+    });
+
+    it("expires abandoned approvals and ignores late resolutions after session reset", async () => {
+      vi.useFakeTimers();
+      try {
+        const h = harness({}, DEFAULT_COUNCIL);
+        await runTool(h, { request: "expire-approval" }, h.dir);
+        const batch1 = batchJsons({ ...h, sends: [h.sends.at(-1)!] })[0]!;
+        h.emitApprovalRequested({ approvalId: "exp-1", sessionId: "s1", toolName: "task", toolCallId: "c1", input: batch1 });
+        h.emitApprovalResolved({ approvalId: "exp-1", sessionId: "s1", toolName: "task", toolCallId: "c1", approved: true });
+        vi.advanceTimersByTime(15 * 60 * 1000 + 1);
+        expect(h.emitFinal({ toolName: "task", toolCallId: "c1", approvalId: "exp-1", input: batch1 })).toEqual(veto);
+
+        // Late resolution after reset cannot create a record
+        await runTool(h, { request: "reset-approval" }, h.dir);
+        const batch2 = batchJsons({ ...h, sends: [h.sends.at(-1)!] })[0]!;
+        h.emitApprovalRequested({ approvalId: "rst-1", sessionId: "s1", toolName: "task", toolCallId: "c2", input: batch2 });
+        h.emitLifecycle("session_switch");
+        h.emitApprovalResolved({ approvalId: "rst-1", sessionId: "s1", toolName: "task", toolCallId: "c2", approved: true });
+        expect(h.emitFinal({ toolName: "task", toolCallId: "c2", approvalId: "rst-1", input: batch2 })).toEqual(veto);
       } finally {
         vi.useRealTimers();
       }

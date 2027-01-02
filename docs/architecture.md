@@ -1271,8 +1271,17 @@ inert-fenced. The bridge authorizes only the exact member batch (and its
 optional separate trial batch, after the voting call succeeds) at both
 `tool_call_final` and `before_subagent_spawn`; direct use of `omp-ui-council`
 outside a Council launch is refused with guidance to use `scout`, `reviewer`,
-or the default `task` agent. Existing sessions pick up the updated bridge on
-relaunch. The tool result forbids the model from launching members itself;
+or the default `task` agent. On OMP 19.9.2+, the bridge also observes
+`tool_approval_requested` and `tool_approval_resolved` in a 15-minute ledger
+keyed by broker `approvalId` and correlates a supplied `tool_call_final.approvalId`
+once against an approved matching `(toolCallId, launchId, phase)` tuple (omitted
+`approvalId` keeps the prior-grant / older-OMP path). Because
+`before_subagent_spawn` does not carry an `approvalId`, active dispatches and
+one-use child slots remain keyed by provider `toolCallId`, two overlapping
+same-ID dispatches still hit the collision veto, and `tool_result` requires
+main/root context plus a matching real `tool_result.input` before releasing
+slots or enabling the trial batch (#2036). Existing sessions pick up the updated
+bridge on relaunch. The tool result forbids the model from launching members itself;
 the launch message opens with an already-running guard so a wave already
 underway is awaited rather than re-launched; and the bridge suppresses a
 same-intent second launch for 60 s, collapsing duplicate device calls into one

@@ -401,7 +401,7 @@ interface ToolResult {
 
 interface PlanUi {
   setStatus: (key: string, text: string | undefined) => void;
-  select: (title: string, options: string[]) => Promise<string | undefined>;
+  select: (title: string, options: string[], opts?: { signal?: AbortSignal }) => Promise<string | undefined>;
   notify: (message: string, level?: "info" | "warning" | "error") => void;
 }
 
@@ -453,7 +453,20 @@ export default function (pi: PlanExtensionApi) {
   // True while a command-opened review (the \`review\` verb, ADR-0033) blocks on
   // its select. An agent proposal must not stack a second gate behind it.
   let reviewOpen = false;
+  let reviewController: AbortController | null = null;
   let adoptionReservation: object | null = null;
+
+  class ReviewCancelledError extends Error {
+    constructor() { super("Plan review cancelled."); }
+  }
+
+  function cancelCommandReview(): void {
+    const controller = reviewController;
+    reviewController = null;
+    if (controller && !controller.signal.aborted) {
+      controller.abort();
+    }
+  }
   let transcriptSessionId: string | null = null;
   let transcriptResult: TranscriptResult | null = null;
   // The unwrapped prototype method. Every read the extension itself does goes
@@ -489,7 +502,11 @@ export default function (pi: PlanExtensionApi) {
         const isRoot = captureRoot(this);
         // A new ROOT prompt span gets a fresh preflight repair budget;
         // descendant prompts share the root's budget and never reset it.
-        if (isRoot) resetPreflightBudget();
+        if (isRoot) {
+          resetPreflightBudget();
+          const text = typeof args[0] === "string" ? args[0].trim() : "";
+          if (text.indexOf("/" + COMMAND) !== 0) cancelCommandReview();
+        }
         return call.apply(this, args);
       };
     }
@@ -668,6 +685,7 @@ export default function (pi: PlanExtensionApi) {
       processKey,
       revision: statusRevision,
       supportsLinkedExecute: true,
+      supportsLatestReview: true,
     };
     ui.setStatus(STATUS_KEY, JSON.stringify(status));
     publishTranscript();
@@ -1072,6 +1090,7 @@ export default function (pi: PlanExtensionApi) {
     active: PlanSession,
     options?: { announce?: boolean },
   ): Promise<void> {
+    cancelCommandReview();
     if (tempWriteAdded) {
       await routeQueue(active, async () => {
         if (!tempWriteAdded) return;
@@ -1255,6 +1274,7 @@ export default function (pi: PlanExtensionApi) {
     named?: {
       planFilePath: string;
       title: string;
+      signal?: AbortSignal;
       onPreflightFailure?: (failure: PreflightFailure | null) => void;
       onVerdict?: (answer: string | undefined) => void;
       assertCurrent?: () => void;
@@ -1350,7 +1370,10 @@ export default function (pi: PlanExtensionApi) {
     let answer: string | undefined;
     if (represent) reviewOpen = true;
     try {
-      answer = await dialog.select(REVIEW_SENTINEL + JSON.stringify(request), [EXECUTE, EXECUTE_LINKED, REFINE, DISMISS]);
+      answer = named?.signal
+        ? await dialog.select(REVIEW_SENTINEL + JSON.stringify(request), [EXECUTE, EXECUTE_LINKED, REFINE, DISMISS], { signal: named.signal })
+        : await dialog.select(REVIEW_SENTINEL + JSON.stringify(request), [EXECUTE, EXECUTE_LINKED, REFINE, DISMISS]);
+      if (named?.signal?.aborted) answer = undefined;
     } catch {
       // A dropped dialog is a refusal, never a silent approval.
       answer = undefined;
@@ -1781,9 +1804,86 @@ export default function (pi: PlanExtensionApi) {
     },
   });
 
+  function titleFromPlanFilename(filename: string): string {
+    if (/^PLAN\\.md$/i.test(filename)) return "Plan";
+    const stem = filename.replace(/-plan\\.(?:html|md)$/i, "");
+    const words = stem.replace(/[-_]+/g, " ").trim();
+    return words.length > 0 ? words : filename;
+  }
+
+  function selectLatestLocalPlan(localDir: string): { ok: true; planFilePath: string; title: string } | { ok: false; message: string } {
+    try {
+      inspectDirectory(localDir);
+    } catch (error) {
+      if (record(error) && error.code === "ENOENT") {
+        return { ok: false, message: "No plan file found." };
+      }
+      return { ok: false, message: boundedTranscriptMessage(error) };
+    }
+    let entries: Array<{ name: string }>;
+    try {
+      entries = nodeFs.readdirSync(localDir, { withFileTypes: true });
+    } catch {
+      return { ok: false, message: "Could not read local plan directory." };
+    }
+    const candidates: Array<{ name: string; mtimeMs: number; isSymlink: boolean; unreadable?: boolean }> = [];
+    for (const entry of entries) {
+      if (!/^(?:.+-plan\\.(?:html|md)|PLAN\\.md)$/i.test(entry.name)) continue;
+      const absPath = nodePath.join(localDir, entry.name);
+      try {
+        const stat = nodeFs.lstatSync(absPath);
+        if (stat.isDirectory()) continue;
+        if (stat.isSymbolicLink() || stat.isFile()) {
+          candidates.push({ name: entry.name, mtimeMs: stat.mtimeMs, isSymlink: stat.isSymbolicLink() });
+        }
+      } catch {
+        candidates.push({ name: entry.name, mtimeMs: Number.POSITIVE_INFINITY, isSymlink: false, unreadable: true });
+      }
+    }
+    if (candidates.length === 0) {
+      return { ok: false, message: "No plan file found." };
+    }
+    candidates.sort((a, b) => (b.mtimeMs - a.mtimeMs) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const newest = candidates[0]!;
+    if (newest.unreadable) {
+      return { ok: false, message: "Newest plan file could not be read: " + newest.name };
+    }
+    if (newest.isSymlink) {
+      return { ok: false, message: "Newest plan file is a symlink and cannot be reviewed: " + newest.name };
+    }
+    const absPath = nodePath.join(localDir, newest.name);
+    let content: string;
+    try {
+      const stat = nodeFs.lstatSync(absPath);
+      const realLocalDir = nodeFs.realpathSync(localDir);
+      const realAbsPath = nodeFs.realpathSync(absPath);
+      if (
+        stat.isSymbolicLink() ||
+        !stat.isFile() ||
+        realAbsPath !== nodePath.join(realLocalDir, newest.name)
+      ) {
+        return { ok: false, message: "Newest plan file is not a regular confined file: " + newest.name };
+      }
+      content = nodeFs.readFileSync(absPath, "utf8");
+    } catch {
+      return { ok: false, message: "Newest plan file could not be read: " + newest.name };
+    }
+    if (content.trim().length === 0) {
+      return { ok: false, message: "Newest plan file is blank: " + newest.name };
+    }
+    return {
+      ok: true,
+      planFilePath: "local://" + newest.name,
+      title: titleFromPlanFilename(newest.name),
+    };
+  }
+
   pi.registerCommand(COMMAND, {
     description: "omp-ui plan mode control",
     handler: (args: string, ctx: { ui: PlanUi }) => {
+      if (/^\\s*off(?:\\s|$)/i.test(args)) {
+        cancelCommandReview();
+      }
       if (/^\\s*review(?:\\s|$)/i.test(args) && (reviewOpen || adoptionReservation !== null)) {
         ctx.ui.notify(REVIEW_ALREADY_OPEN, "warning");
         return Promise.resolve();
@@ -1797,19 +1897,85 @@ export default function (pi: PlanExtensionApi) {
           ctx.ui.notify("Plan mode unavailable: " + (reason ?? "no active omp session"), "error");
           return;
         }
-        // \`on|off [html|md]\` toggles; \`review <path> [title]\` re-presents an
-        // interrupted plan (ADR-0033). Only the verb is case-folded — the
-        // plan path is matched verbatim.
+        // \`on|off [html|md]\` toggles; \`review [path] [title]\` re-presents an
+        // interrupted plan (ADR-0033) or the newest local plan. Only the verb
+        // is case-folded — an explicit plan path is matched verbatim.
         const rawTokens = args.trim().split(/\\s+/).filter(t => t !== "");
         if (rawTokens[0]?.toLowerCase() === "review") {
-          const planFilePath = rawTokens[1] ?? "";
-          const reviewTitle = rawTokens.slice(2).join(" ");
           const armed = realGetPlanModeState?.call(active)?.enabled === true || readOnly;
           if (!armed) {
             publish();
             ctx.ui.notify(REVIEW_NEEDS_PLAN_MODE, "warning");
             return;
           }
+          if (rawTokens.length === 1) {
+            let owner: TranscriptOwner;
+            try {
+              owner = transcriptOwner();
+            } catch (error) {
+              publish();
+              ctx.ui.notify(boundedTranscriptMessage(error), "error");
+              return;
+            }
+            if (owner.active.isStreaming === true || owner.active.isCompacting === true) {
+              publish();
+              ctx.ui.notify("Wait for the current turn or compaction to finish before reviewing a plan.", "warning");
+              return;
+            }
+            const localDir = nodePath.join(owner.artifactsDir, "local");
+            const latest = selectLatestLocalPlan(localDir);
+            if (!latest.ok) {
+              publish();
+              ctx.ui.notify(latest.message, "error");
+              return;
+            }
+            if (reviewOpen || adoptionReservation !== null) {
+              ctx.ui.notify(REVIEW_ALREADY_OPEN, "warning");
+              return;
+            }
+            const controller = new AbortController();
+            const assertCurrent = (): void => {
+              if (controller.signal.aborted) throw new ReviewCancelledError();
+              const now = transcriptOwner();
+              if (
+                now.active !== owner.active ||
+                now.sessionId !== owner.sessionId ||
+                now.artifactsDir !== owner.artifactsDir
+              ) {
+                throw new ReviewCancelledError();
+              }
+              if (now.active.isStreaming === true || now.active.isCompacting === true) {
+                throw new ReviewCancelledError();
+              }
+              const stillArmed = realGetPlanModeState?.call(now.active)?.enabled === true || readOnly;
+              if (!stillArmed) throw new ReviewCancelledError();
+              inspectDirectory(localDir);
+            };
+            reviewController = controller;
+            try {
+              assertCurrent();
+              if (reviewOpen || adoptionReservation !== null) {
+                ctx.ui.notify(REVIEW_ALREADY_OPEN, "warning");
+                return;
+              }
+              await onProposal(owner.active, ctx.ui, latest.title, {
+                planFilePath: latest.planFilePath,
+                title: latest.title,
+                signal: controller.signal,
+                assertCurrent,
+              });
+            } catch (error) {
+              if (!(error instanceof ReviewCancelledError) && !(error instanceof TranscriptError)) {
+                throw error;
+              }
+            } finally {
+              if (reviewController === controller) reviewController = null;
+            }
+            publish();
+            return;
+          }
+          const planFilePath = rawTokens[1] ?? "";
+          const reviewTitle = rawTokens.slice(2).join(" ");
           const absPath = absolutePlanPath(planFilePath);
           if (planFilePath === "" || absPath === null || !nodeFs.existsSync(absPath)) {
             publish();
@@ -1820,7 +1986,22 @@ export default function (pi: PlanExtensionApi) {
             ctx.ui.notify(REVIEW_ALREADY_OPEN, "warning");
             return;
           }
-          await onProposal(active, ctx.ui, reviewTitle, { planFilePath, title: reviewTitle });
+          const controller = new AbortController();
+          reviewController = controller;
+          try {
+            await onProposal(active, ctx.ui, reviewTitle, {
+              planFilePath,
+              title: reviewTitle,
+              signal: controller.signal,
+              assertCurrent: () => {
+                if (controller.signal.aborted) throw new ReviewCancelledError();
+              },
+            });
+          } catch (error) {
+            if (!(error instanceof ReviewCancelledError)) throw error;
+          } finally {
+            if (reviewController === controller) reviewController = null;
+          }
           publish();
           return;
         }
@@ -1867,8 +2048,14 @@ export default function (pi: PlanExtensionApi) {
   // queued re-send can never land after an exit's retraction (chain order
   // keeps entry → re-send → exit-retract).
   if (typeof pi.on === "function") {
+    for (const eventName of ["turn_start", "agent_start", "abort", "session_shutdown"]) {
+      pi.on(eventName, () => {
+        cancelCommandReview();
+      });
+    }
     for (const eventName of ["session_compact", "session_branch", "session_switch"]) {
       pi.on(eventName, () => {
+        if (eventName === "session_switch") cancelCommandReview();
         const active = rootSession;
         publishTranscript();
         if (!readOnly || !active) return;

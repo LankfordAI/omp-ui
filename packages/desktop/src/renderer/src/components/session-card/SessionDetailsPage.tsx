@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
+import { supportsRpc1992 } from "@omp-ui/core/session-command";
 import { liveOutputSpeaking, type LiveAudioEntry } from "@omp-ui/core/live-voice";
 import type { CacheWarmingMethod, SpendTotals } from "@omp-ui/core/session-spend";
 import { cn } from "../../lib/cn";
@@ -17,7 +18,7 @@ import {
   type SessionPaneBlock,
 } from "../../lib/session-details-order";
 import { queueChipView } from "../../lib/queue-chip";
-import type { SessionStats, TokenTotals } from "../../lib/rpc-types";
+import type { SessionStats, SleepPreventionMode, TokenTotals } from "../../lib/rpc-types";
 import {
   headlineSpend,
   spawnedSpendFingerprint,
@@ -590,6 +591,20 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
   const compacting = useStore((s) => s.rpc[tabId]?.compacting !== undefined);
   const compactSession = useStore((s) => s.compactSession);
   const setAutoCompaction = useStore((s) => s.setAutoCompaction);
+  const isGuest = useStore((s) => s.state?.guestSession != null);
+  const ompVersion = useStore((s) => s.rpc[tabId]?.capabilities?.ompVersion ?? null);
+  const canRpc1992 = !isGuest && supportsRpc1992(ompVersion);
+  const paused = session?.paused === true;
+  const pausePending = useStore((s) => s.rpc[tabId]?.pausePending === true);
+  const pauseError = useStore((s) => s.rpc[tabId]?.pauseError ?? null);
+  const setAgentsPaused = useStore((s) => s.setAgentsPaused);
+  const sleepPrevention = session?.sleepPrevention ?? null;
+  const sleepPreventionPending = useStore((s) => s.rpc[tabId]?.sleepPreventionPending === true);
+  const sleepPreventionError = useStore((s) => s.rpc[tabId]?.sleepPreventionError ?? null);
+  const setSessionSleepPrevention = useStore((s) => s.setSessionSleepPrevention);
+  const reviewingAdvisors = (session?.advisors ?? [])
+    .filter((a) => a.reviewing === true)
+    .map((a) => a.name);
   const ensureCompactionSettings = useStore((s) => s.ensureCompactionSettings);
   const isUntrusted = useStore((s) => findRecord(s.state, tabId)?.untrusted === true);
   const compactionCwd = useStore((s) => {
@@ -938,6 +953,58 @@ export function SessionDetailsPage({ tabId, onJump }: { tabId: string; onJump?: 
               {sharedLaunch?.maxCostUsd != null && (
                 <Row label="Spend cap">
                   <Num>{formatCost(sharedLaunch.maxCostUsd)}</Num>
+                </Row>
+              )}
+              {(paused || pauseError) && (
+                <Row label="Agents" title="Current calls finish; main agent, in-process subagents and advisors stop before their next model call or tool.">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {paused && <Chip tone="copper">Paused</Chip>}
+                    {paused && canRpc1992 && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        disabled={pausePending}
+                        onClick={() => void setAgentsPaused(tabId, false)}
+                      >
+                        Resume all agents
+                      </Button>
+                    )}
+                    {pauseError && <span className="text-xs text-rose">{pauseError}</span>}
+                  </div>
+                </Row>
+              )}
+              {reviewingAdvisors.length > 0 && (
+                <Row label="Reviewing">
+                  <span className="text-sm text-ink-mid">{reviewingAdvisors.join(", ")}</span>
+                </Row>
+              )}
+              {canRpc1992 && sleepPrevention !== null && (
+                <Row
+                  label="Sleep prevention"
+                  title="Applies during turns, including after switching sessions in this process."
+                >
+                  <div className="flex flex-col gap-1">
+                    <select
+                      aria-label="Sleep prevention · until OMP exits"
+                      className="rounded border border-line bg-surface px-2 py-0.5 text-xs text-ink"
+                      value={sleepPrevention}
+                      disabled={sleepPreventionPending}
+                      onChange={(e) =>
+                        void setSessionSleepPrevention(tabId, e.target.value as SleepPreventionMode)
+                      }
+                    >
+                      <option value="off">Off</option>
+                      <option value="idle">Idle</option>
+                      <option value="display">Display</option>
+                      <option value="system">System</option>
+                    </select>
+                    <span className="text-[11px] text-ink-faint">
+                      Sleep prevention · until OMP exits. Applies during turns, including after switching sessions in this process.
+                    </span>
+                    {sleepPreventionError && (
+                      <span className="text-xs text-rose">{sleepPreventionError}</span>
+                    )}
+                  </div>
                 </Row>
               )}
               <Row label="id">

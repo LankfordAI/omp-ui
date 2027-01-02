@@ -120,7 +120,11 @@ export interface RuntimeAdvisorInfo {
   status: AdvisorMemberStatus;
   /** Resolved runtime model ("provider/id" when formatted); null when no runtime is attached. */
   model: { provider: string; id: string } | null;
+  /** Whether this advisor currently has a review in flight or queued (omp >= 19.9.2). */
+  reviewing?: boolean;
 }
+
+export type SleepPreventionMode = "off" | "idle" | "display" | "system";
 
 export function formatRuntimeAdvisorModel(
   model: RuntimeAdvisorInfo["model"],
@@ -225,6 +229,10 @@ export interface SessionRuntime {
   extendedContextEnabled: boolean;
   /** Computer use loaded in this session via settings or /computer (omp >= 19.8.3). */
   computerActive: boolean;
+  /** User-initiated process pause (`agentPauseGate.userPaused`, omp >= 19.9.2). */
+  paused: boolean;
+  /** Process-scoped sleep prevention mode (omp >= 19.9.2); null when absent/unknown. */
+  sleepPrevention: SleepPreventionMode | null;
   /** The account-stage readout; null outside both stages and on older omp. */
   usageLimit: UsageLimit | null;
   sessionId: string | null;
@@ -328,6 +336,8 @@ export function emptySessionRuntime(): SessionRuntime {
     advisors: null,
     extendedContextEnabled: false,
     computerActive: false,
+    paused: false,
+    sleepPrevention: null,
     planModeEnabled: false,
     usageLimit: null,
     sessionId: null,
@@ -365,6 +375,18 @@ const USAGE_LIMIT_STAGES: Record<string, UsageLimitStage> = {
   low_priority: "low_priority",
 };
 
+const SLEEP_PREVENTION_MODES: Record<string, SleepPreventionMode> = {
+  off: "off",
+  idle: "idle",
+  display: "display",
+  system: "system",
+};
+
+export function parseSleepPreventionMode(value: unknown): SleepPreventionMode | null {
+  if (typeof value !== "string" || !Object.hasOwn(SLEEP_PREVENTION_MODES, value)) return null;
+  return SLEEP_PREVENTION_MODES[value];
+}
+
 const RUNTIME_ADVISOR_STATUSES: Record<string, AdvisorMemberStatus> = {
   running: "running",
   paused: "paused",
@@ -392,7 +414,8 @@ export function parseRuntimeAdvisors(value: unknown): RuntimeAdvisorInfo[] | nul
       const id = strField(modelRaw, "id");
       if (provider && id) model = { provider, id };
     }
-    rows.push({ name, status, model });
+    const reviewing = boolField(item, "reviewing");
+    rows.push({ name, status, model, ...(reviewing !== undefined ? { reviewing } : {}) });
   }
   return rows;
 }
@@ -577,6 +600,9 @@ export function parseSessionRuntime(value: unknown, previous: SessionRuntime): S
     extendedContextEnabled:
       boolField(value, "extendedContextEnabled") ?? previous.extendedContextEnabled,
     computerActive: boolField(value, "computerActive") ?? previous.computerActive,
+    paused: boolField(value, "paused") ?? previous.paused,
+    sleepPrevention:
+      parseSleepPreventionMode(field(value, "sleepPrevention")) ?? previous.sleepPrevention,
     usageLimit: parseUsageLimit(field(value, "usageLimit")) ?? previous.usageLimit,
     sessionId: strField(value, "sessionId") ?? previous.sessionId,
     sessionFile: strField(value, "sessionFile") ?? previous.sessionFile,

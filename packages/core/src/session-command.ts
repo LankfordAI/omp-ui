@@ -1,3 +1,14 @@
+import { compareVersions, parseSemver } from "./semver";
+
+/** Fixed admission floor for OMP 19.9.2 RPC commands and paging protocols. */
+export const RPC_1992_MIN_OMP = "19.9.2";
+
+export function supportsRpc1992(version: string | null | undefined): boolean {
+  if (typeof version !== "string" || version.trim() === "") return false;
+  if (parseSemver(version) === null) return false;
+  return compareVersions(version, RPC_1992_MIN_OMP) >= 0;
+}
+
 export interface SessionCommandDescriptor {
   lateAck: boolean;
   /**
@@ -43,7 +54,13 @@ export const SESSION_COMMANDS = {
   predict_word_feedback: { lateAck: false },
   get_state: { lateAck: false },
   get_messages: { lateAck: false },
+  get_messages_page: { lateAck: false },
   get_entries: { lateAck: false },
+  get_local_files: { lateAck: false },
+  resolve_local_file: { lateAck: false },
+  get_forge_items: { lateAck: true, offChain: true },
+  set_paused: { lateAck: false, offChain: true },
+  set_sleep_prevention: { lateAck: false },
   get_tree: { lateAck: false },
   get_available_commands: { lateAck: false },
   get_session_stats: { lateAck: false },

@@ -172,6 +172,7 @@ export const TAB_ROUTED_REQUESTS: ReadonlySet<string> = new Set<string>([
   "session:readLocalFile",
   "session:checkLocalFiles",
   "session:readEvalMedia",
+  "session:readOriginalImage",
   "session:mediaCatalog",
   "pty:pasteDocument",
   "shell:spawn",

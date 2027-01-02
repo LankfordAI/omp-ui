@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import { formatAdvisorCatchupLabel } from "@omp-ui/core/advisor-catchup";
+import { supportsRpc1992 } from "@omp-ui/core/session-command";
 import { compactionThresholdTokens } from "@omp-ui/core/compaction-threshold";
 import type { VibeSnapshot } from "@omp-ui/core/vibe";
 import { vibeWorkLive } from "@omp-ui/core/vibe";
@@ -2113,6 +2114,15 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
   // advisor shows even if the record lags; an off session stays hidden.
   const runtimeAdvisorEnabled = session?.advisorEnabled ?? null;
   const runtimeAdvisors = session?.advisors ?? null;
+  const hudIsGuest = useStore((s) => s.state?.guestSession != null);
+  const hudOmpVersion = useStore((s) => s.rpc[tabId]?.capabilities?.ompVersion ?? null);
+  const hudCanRpc1992 = !hudIsGuest && supportsRpc1992(hudOmpVersion);
+  const hudPaused = session?.paused === true;
+  const hudPausePending = useStore((s) => s.rpc[tabId]?.pausePending === true);
+  const setAgentsPaused = useStore((s) => s.setAgentsPaused);
+  const hudReviewingAdvisors = (runtimeAdvisors ?? [])
+    .filter((a) => a.reviewing === true)
+    .map((a) => a.name);
   const advisorStatsReady = advisorStats?.available === true;
   const showAdvisor =
     runtimeAdvisorEnabled !== null
@@ -2465,6 +2475,30 @@ export function SessionHud({ tabId, active = true }: { tabId: string; active?: b
                 {quotaEvent != null && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{quotaChip}</div>}
                 {usageLimitChip && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{usageLimitChip}</div>}
                 {limitsCluster && <div className="flex items-center justify-between gap-3"><Label>quota</Label>{limitsCluster}</div>}
+                {hudPaused && (
+                  <div className="flex items-center justify-between gap-3">
+                    <Label>Agents</Label>
+                    <span className="flex items-center gap-1.5">
+                      <Chip tone="copper">Paused</Chip>
+                      {hudCanRpc1992 && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={hudPausePending}
+                          onClick={() => void setAgentsPaused(tabId, false)}
+                        >
+                          Resume all agents
+                        </Button>
+                      )}
+                    </span>
+                  </div>
+                )}
+                {hudReviewingAdvisors.length > 0 && (
+                  <div className="flex items-center justify-between gap-3">
+                    <Label>Reviewing</Label>
+                    <span className="text-xs text-ink-mid">{hudReviewingAdvisors.join(", ")}</span>
+                  </div>
+                )}
                 {showAdvisor && ((runtimeAdvisors?.length ?? 0) > 0 || (advisorStats?.advisors.length ?? 0) > 0 || (advisorStats?.configWarnings.length ?? 0) > 0) && <AdvisorRosterView tabId={tabId} instanceId={instanceId} cwd={cwd} onEdit={projectCwd && !chat ? () => openProjectSettingsForRoster(projectCwd, instanceId, "advisors") : undefined} />}
                 {showAdvisor && advisorStats?.available === true && <div className="flex items-center justify-between gap-3"><Label>advisor total</Label><span className="font-mono text-xs tabular-nums text-ink-mid" title={`Session-tree advisor usage: ${exactNum(advisorStats.totalTokens)} tokens · ${formatCost(advisorStats.cost)}`}>{`${compactNum(advisorStats.totalTokens)} tok · ${advisorStats.subscription && advisorStats.cost === 0 ? "sub" : formatCost(advisorStats.cost)}`}</span></div>}
                 {notices.length > 0 && <div className="flex flex-wrap gap-1.5">{notices.map(([key, text]) => <Chip key={key} mono truncate title={`${key}: ${text}`}>{text}</Chip>)}</div>}

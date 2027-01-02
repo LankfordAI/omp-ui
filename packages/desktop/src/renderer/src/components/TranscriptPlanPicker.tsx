@@ -45,13 +45,14 @@ export function TranscriptPlanPicker({ tabId, onClose }: { tabId: string; onClos
     setSubmitting(false);
     setRequestId(null);
     inFlight.current = false;
+    const controller = new AbortController();
     const refresh = refreshStatus(tabId);
     const wantedRuntime = peekTabRuntime(tabId);
     let wantedGeneration = transcriptPlanSourceGeneration(tabId);
     const current = () => {
       const state = useStore.getState();
       const now = findOwner(state.state, tabId);
-      return generation.current === sequence && peekTabRuntime(tabId) === wantedRuntime &&
+      return !controller.signal.aborted && generation.current === sequence && peekTabRuntime(tabId) === wantedRuntime &&
         state.exited[tabId] === undefined && state.rpc[tabId]?.session.sessionId === sessionId &&
         now !== undefined && now.instanceId === instanceId && now.record.sessionId === sessionId &&
         now.record.launchedAt === launchedAt && now.record.lineageDir === lineageDir &&
@@ -63,7 +64,7 @@ export function TranscriptPlanPicker({ tabId, onClose }: { tabId: string; onClos
       try {
         await refresh;
         if (!current()) return;
-        const pending = loadSources(tabId);
+        const pending = loadSources(tabId, controller.signal);
         wantedGeneration = transcriptPlanSourceGeneration(tabId);
         const result = await pending;
         if (!current()) return;
@@ -80,6 +81,7 @@ export function TranscriptPlanPicker({ tabId, onClose }: { tabId: string; onClos
       }
     })();
     return () => {
+      controller.abort();
       ++generation.current;
       currentSource.current = null;
     };

@@ -1,10 +1,13 @@
-import { Fragment, useImperativeHandle, useMemo, type KeyboardEvent, type Ref } from "react";
+import { Fragment, useEffect, useImperativeHandle, useMemo, useRef, type KeyboardEvent, type Ref } from "react";
 import { MAX_PROJECT_FILES } from "@omp-ui/core/project-files-limit";
 import { cn } from "../lib/cn";
 import { fuzzyMatch, highlightRuns } from "../lib/fuzzy";
 import {
   deriveDirs,
+  forgeItemKey,
+  forgeMentionUri,
   parseIntegrationQuery,
+  type ForgeMentionItem,
   type IntegrationMention,
 } from "../lib/mentions";
 import { Chip, Label } from "./ui";
@@ -53,10 +56,13 @@ const NO_ARTIFACTS: readonly ArtifactRecord[] = [];
 const NO_CANVASES: readonly MentionCanvas[] = [];
 const NO_INTEGRATIONS: readonly IntegrationMention[] = [];
 const NO_PEOPLE: readonly MentionablePerson[] = [];
+const NO_FORGE_ITEMS: readonly ForgeMentionItem[] = [];
 /** Session rows shown at most above the files. */
 const MAX_SESSION_ROWS = 8;
 /** Integration rows shown at most in locked `@int:` mode. */
 const MAX_INTEGRATION_ROWS = 25;
+/** Forge rows shown at most after ranked local sources. */
+const MAX_FORGE_ROWS = 6;
 
 type Row =
   | {
@@ -113,7 +119,31 @@ type Row =
       isDir: false;
       hits: number[];
       score: number;
+    }
+  | {
+      kind: "forge";
+      item: ForgeMentionItem;
+      path: string;
+      isDir: false;
+      hits: number[];
+      score?: number;
     };
+
+function rowKey(row: Row): string {
+  if (row.kind === "person") return `person:${row.person.id}`;
+  if (row.kind === "agent") return `agent:${row.address.ref.hostId}:${row.address.ref.agentId}`;
+  if (row.kind === "file") return `file:${row.path}`;
+  if (row.kind === "integration") return `integration:${row.integration.id}`;
+  if (row.kind === "namespace") return `namespace:${row.prefix}`;
+  if (row.kind === "forge") return `forge:${forgeItemKey(row.item)}`;
+  return `${row.kind}:${row.tabId}`;
+}
+
+function forgeKindLabel(kind: ForgeMentionItem["kind"]): string {
+  if (kind === "pr") return "PR";
+  if (kind === "mr") return "MR";
+  return "Issue";
+}
 
 /** Word-start match inside `text` for lowercase `needle`, returning start index or -1. */
 function wordStartIndex(text: string, needleLower: string): number {
@@ -205,12 +235,16 @@ export function MentionPalette({
   artifacts = NO_ARTIFACTS,
   canvases = NO_CANVASES,
   integrations = NO_INTEGRATIONS,
+  forgeItems = NO_FORGE_ITEMS,
+  forgeError = null,
+  onRetryForge,
   onPickArtifact,
   onPickCanvas,
   onPick,
   onPickSession,
   onPickIntegration,
   onPickNamespace,
+  onPickForge,
   onClose,
   ref,
 }: {
@@ -232,6 +266,11 @@ export function MentionPalette({
   canvases?: readonly MentionCanvas[];
   /** Integration mentions (eval preludes + live MCP resources, issue #1720). */
   integrations?: readonly IntegrationMention[];
+  /** Forge candidates (issues, PRs, MRs) from omp's `get_forge_items` RPC (#2034). */
+  forgeItems?: readonly ForgeMentionItem[];
+  /** Non-fatal forge fetch error for compact source-level retry. */
+  forgeError?: string | null;
+  onRetryForge?(): void;
   onPickArtifact?(artifactId: string): void;
   onPickCanvas?(canvasId: string): void;
   onPick(relPath: string): void;
@@ -241,6 +280,8 @@ export function MentionPalette({
   onPickIntegration?(url: string): void;
   /** The `@int:` namespace shortcut was picked: transitions to locked Integrations mode. */
   onPickNamespace?(prefix: string): void;
+  /** A forge row was picked: inserts `issue://<n>`, `pr://<n>`, or `mr://<n>` + space. */
+  onPickForge?(item: ForgeMentionItem): void;
   onClose(): void;
   ref?: Ref<MentionPaletteHandle>;
 }) {
@@ -393,8 +434,28 @@ export function MentionPalette({
       ...canvasRows.slice(0, MAX_SESSION_ROWS),
       ...sessionRows.slice(0, MAX_SESSION_ROWS),
     ];
+    const forgeRows: Row[] = [];
+    if (forgeItems.length > 0) {
+      const seenForge = new Set<string>();
+      const trimmedQuery = query.trim();
+      for (const item of forgeItems) {
+        const key = forgeItemKey(item);
+        if (seenForge.has(key)) continue;
+        seenForge.add(key);
+        const hits = trimmedQuery === "" ? [] : (fuzzyMatch(item.title, trimmedQuery)?.hits ?? []);
+        forgeRows.push({
+          kind: "forge",
+          item,
+          path: item.title,
+          isDir: false,
+          hits,
+        });
+        if (forgeRows.length >= MAX_FORGE_ROWS) break;
+      }
+    }
+
     // An empty query lists in listed order — ranking zeroes would only shuffle.
-    if (query === "") return [...leading, ...agentRows.slice(0, MAX_SESSION_ROWS), ...all.slice(0, MAX_ROWS)];
+    if (query === "") return [...leading, ...agentRows.slice(0, MAX_SESSION_ROWS), ...all.slice(0, MAX_ROWS), ...forgeRows];
     const scored: { row: Row; score: number }[] = [];
     for (const row of all) {
       const full = fuzzyMatch(row.path, query);
@@ -407,8 +468,8 @@ export function MentionPalette({
     }
     scored.sort((a, b) => b.score - a.score || a.row.path.localeCompare(b.row.path));
     // Don't steal Enter or Tab from an existing file match, even for namesakes.
-    return [...leading, ...scored.slice(0, MAX_ROWS).map((s) => s.row), ...agentRows];
-  }, [files, sessions, agents, people, artifacts, canvases, integrations, integrationsLocked, integrationNeedle, query]);
+    return [...leading, ...scored.slice(0, MAX_ROWS).map((s) => s.row), ...agentRows, ...forgeRows];
+  }, [files, sessions, agents, people, artifacts, canvases, integrations, forgeItems, integrationsLocked, integrationNeedle, query]);
 
   const pickRow = (row: Row): void => {
     if (row.kind === "person") onPickPerson?.(row.person);
@@ -418,6 +479,7 @@ export function MentionPalette({
     else if (row.kind === "agent") onPickAgent?.(row.address.ref);
     else if (row.kind === "artifact") onPickArtifact?.(row.tabId);
     else if (row.kind === "canvas") onPickCanvas?.(row.tabId);
+    else if (row.kind === "forge") onPickForge?.(row.item);
     else onPick(pickPath(row));
   };
 
@@ -428,6 +490,29 @@ export function MentionPalette({
     onPick: pickRow,
     onClose,
   });
+
+  // Preserve the highlighted row by identity when asynchronous results arrive
+  // while the query itself has not changed.
+  const prevQueryRef = useRef(query);
+  const prevActiveRef = useRef(active);
+  const prevForgeRef = useRef(forgeItems);
+  const selectedKeyRef = useRef<string | null>(rows[active] ? rowKey(rows[active]!) : null);
+  useEffect(() => {
+    const forgeChanged = prevForgeRef.current !== forgeItems;
+    const userMoved = prevActiveRef.current !== active;
+    prevForgeRef.current = forgeItems;
+    prevActiveRef.current = active;
+    if (forgeChanged && !userMoved && prevQueryRef.current === query && selectedKeyRef.current !== null) {
+      const preserved = rows.findIndex((r) => rowKey(r) === selectedKeyRef.current);
+      if (preserved !== -1 && preserved !== active) {
+        prevActiveRef.current = preserved;
+        setActive(preserved);
+        return;
+      }
+    }
+    prevQueryRef.current = query;
+    selectedKeyRef.current = rows[active] ? rowKey(rows[active]!) : null;
+  }, [rows, active, query, forgeItems, setActive]);
 
   useImperativeHandle(ref, () => ({ handleKey }), [handleKey]);
 
@@ -445,12 +530,27 @@ export function MentionPalette({
               : "no file matches "}
           <span className="font-mono text-ink-mid">@{query}</span>
         </p>
+        {!integrationsLocked && forgeError && (
+          <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-line pt-1.5 text-xs text-ink-dim">
+            <span className="min-w-0 truncate">Forge: {forgeError}</span>
+            {onRetryForge && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onRetryForge}
+                className="shrink-0 font-medium text-signal hover:underline"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
   const selected = rows[active];
-  const sectionOf = (row: Row): "person" | "integration" | "artifact" | "canvas" | "session" | "agent" | "file" =>
+  const sectionOf = (row: Row): "person" | "integration" | "artifact" | "canvas" | "session" | "agent" | "file" | "forge" =>
     row.kind === "namespace" ? "integration" : row.kind;
   const firstFile = rows.findIndex((row) => row.kind === "file");
   const resolvedFirstFile = firstFile === -1 ? rows.length : firstFile;
@@ -464,18 +564,7 @@ export function MentionPalette({
       {rows.map((row, i) => {
         const section = sectionOf(row);
         const prevSection = i === 0 ? null : sectionOf(rows[i - 1]!);
-        const key =
-          row.kind === "person"
-            ? `person:${row.person.id}`
-            : row.kind === "agent"
-              ? `agent:${row.address.ref.hostId}:${row.address.ref.agentId}`
-              : row.kind === "file"
-                ? `file:${row.path}`
-                : row.kind === "integration"
-                  ? `integration:${row.integration.id}`
-                  : row.kind === "namespace"
-                    ? `namespace:${row.prefix}`
-                    : `${row.kind}:${row.tabId}`;
+        const key = rowKey(row);
         return (
           <Fragment key={key}>
             {section !== "file" && section !== prevSection && (
@@ -489,9 +578,11 @@ export function MentionPalette({
                         ? "Artifacts"
                         : section === "canvas"
                           ? "Canvases"
-                        : section === "agent"
-                          ? "Agents"
-                          : "sessions"}
+                          : section === "agent"
+                            ? "Agents"
+                            : section === "forge"
+                              ? "Forge"
+                              : "sessions"}
                 </Label>
               </div>
             )}
@@ -505,6 +596,7 @@ export function MentionPalette({
               data-mention-agent={row.kind === "agent" ? `${row.address.ref.hostId}:${row.address.ref.agentId}` : undefined}
               aria-label={row.kind === "agent" ? `Message ${row.path}, ${row.address.detail}` : undefined}
               data-mention-artifact={row.kind === "artifact" ? row.tabId : undefined}
+              data-mention-forge={row.kind === "forge" ? forgeMentionUri(row.item) : undefined}
               ref={i === active ? activeRef : null}
               // Keep the caret in the editor when picking a row.
               onMouseDown={(e) => e.preventDefault()}
@@ -525,11 +617,16 @@ export function MentionPalette({
                   hostId={row.address.ref.hostId}
                 />
               )}
+              {row.kind === "forge" && (
+                <span className="shrink-0 font-mono text-xs text-ink-dim">
+                  {forgeKindLabel(row.item.kind)} #{row.item.number}
+                </span>
+              )}
               <span
                 className={cn(
                   "min-w-0 truncate text-xs text-ink",
                   row.kind === "file" && "flex-1 font-mono",
-                  (row.kind === "person" || row.kind === "session" || row.kind === "artifact" || row.kind === "canvas" || row.kind === "agent") && "flex-1",
+                  (row.kind === "person" || row.kind === "session" || row.kind === "artifact" || row.kind === "canvas" || row.kind === "agent" || row.kind === "forge") && "flex-1",
                   (row.kind === "integration" || row.kind === "namespace") && "shrink-0",
                 )}
               >
@@ -549,6 +646,16 @@ export function MentionPalette({
                   <bdi>{row.address.detail}</bdi>
                 </span>
               )}
+              {row.kind === "forge" && (
+                <span className="max-w-[30%] shrink-0 truncate font-mono text-[11px] text-ink-dim">
+                  {row.item.repo}
+                </span>
+              )}
+              {row.kind === "forge" && (
+                <Chip tone={!row.item.draft && row.item.state === "open" ? "signal" : undefined}>
+                  {row.item.draft ? "draft" : row.item.state}
+                </Chip>
+              )}
               {row.kind === "integration" && row.integration.active === true && (
                 <Chip tone="signal" title="Computer use is loaded in this session">
                   Loaded
@@ -564,6 +671,21 @@ export function MentionPalette({
           </Fragment>
         );
       })}
+      {!integrationsLocked && forgeError && (
+        <div className="flex items-center justify-between gap-2 border-t border-line px-3 py-1.5 text-xs text-ink-dim">
+          <span className="min-w-0 truncate">Forge: {forgeError}</span>
+          {onRetryForge && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onRetryForge}
+              className="shrink-0 font-medium text-signal hover:underline"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       {!integrationsLocked && truncated && (
         <div className="border-t border-line px-3 pb-1 pt-1.5">
           <Label>{`listing capped at ${CAP_LABEL} files — keep typing to narrow`}</Label>

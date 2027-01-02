@@ -7,9 +7,13 @@
 // renderFileSlashCommand, so omp-ui never re-implements template expansion.
 
 export const SIDE_COMMANDS_STATUS_KEY = "omp-ui:side-commands";
+export const SIDE_THINKING_STATUS_KEY = "omp-ui:side-thinking";
 export const SIDE_COMMANDS_COMMAND = "omp-ui-side-commands";
 export const SIDE_COMMANDS_RENDER_ARG_PREFIX = "render ";
+export const SIDE_THINKING_ARM_ARG = "side-thinking";
 export const SIDE_COMMANDS_STATUS_BYTE_LIMIT = 256 * 1024;
+export const SIDE_THINKING_BYTE_LIMIT = 64 * 1024;
+export const SIDE_THINKING_COALESCE_MS = 50;
 
 export const SIDE_COMMAND_FAILURES = ["not-side", "render-failed", "empty", "too-long"] as const;
 export type SideCommandFailure = (typeof SIDE_COMMAND_FAILURES)[number];
@@ -36,11 +40,28 @@ export interface SideCommandsSnapshot {
   commands: string[];
   /** The latest render result, correlated by the client's requestId. */
   result: SideCommandResult | null;
+  /** True when the bridge supports live side-thinking streaming (#2037). */
+  supportsSideThinking?: boolean;
+}
+
+export interface SideThinkingSnapshot {
+  sessionId: string;
+  recordId: string;
+  turnSerial: number;
+  seq: number;
+  text: string;
+  expanded: boolean;
+  truncated: boolean;
 }
 
 /** The hidden prompt that makes the bridge publish the side set. */
 export function sideCommandsArmMessage(): string {
   return `/${SIDE_COMMANDS_COMMAND}`;
+}
+
+/** The hidden prompt that enables live side-thinking streaming on a supporting bridge. */
+export function sideThinkingArmMessage(): string {
+  return `/${SIDE_COMMANDS_COMMAND} ${SIDE_THINKING_ARM_ARG}`;
 }
 
 /** The hidden prompt that asks the bridge to render one side command. */
@@ -111,7 +132,9 @@ export function parseSideCommandsSnapshot(text: string | undefined): SideCommand
   if (!Array.isArray(commands) || !commands.every(isNonEmptyString)) return null;
   const result = parseResult(raw.result);
   if (result === undefined) return null;
-  return {
+  const { supportsSideThinking } = raw;
+  if (supportsSideThinking !== undefined && typeof supportsSideThinking !== "boolean") return null;
+  const snapshot: SideCommandsSnapshot = {
     version: 1,
     processKey,
     revision,
@@ -120,4 +143,27 @@ export function parseSideCommandsSnapshot(text: string | undefined): SideCommand
     commands: [...commands],
     result,
   };
+  if (supportsSideThinking !== undefined) snapshot.supportsSideThinking = supportsSideThinking;
+  return snapshot;
+}
+
+/** Total parser for live side-thinking replacement snapshots; null if malformed or over limit. */
+export function parseSideThinkingSnapshot(raw: string | undefined): SideThinkingSnapshot | null {
+  if (raw === undefined) return null;
+  if (new TextEncoder().encode(raw).length > SIDE_COMMANDS_STATUS_BYTE_LIMIT) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const obj = asObject(parsed);
+  if (obj === null) return null;
+  const { sessionId, recordId, turnSerial, seq, text, expanded, truncated } = obj;
+  if (!isNonEmptyString(sessionId) || !isNonEmptyString(recordId)) return null;
+  if (typeof turnSerial !== "number" || !Number.isSafeInteger(turnSerial) || turnSerial < 1) return null;
+  if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) return null;
+  if (typeof text !== "string") return null;
+  if (typeof expanded !== "boolean" || typeof truncated !== "boolean") return null;
+  return { sessionId, recordId, turnSerial, seq, text, expanded, truncated };
 }

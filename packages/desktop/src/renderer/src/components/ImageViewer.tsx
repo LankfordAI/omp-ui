@@ -4,6 +4,72 @@ import { cn } from "../lib/cn";
 import { attachmentFromDataUri } from "../lib/sketch-image";
 import { Button, Chevron, IconClose, IconButton, Modal } from "./ui";
 
+export interface OriginalImageRef {
+  ownerInstanceId: string | null;
+  tabId: string;
+  runtimeKey: string;
+  toolCallId: string;
+  original: string;
+}
+
+export interface ResolvedOriginalImage {
+  src: string;
+  mimeType: string;
+}
+
+const inFlightOriginalReads = new Map<string, Promise<ResolvedOriginalImage | null>>();
+
+/**
+ * Shares in-flight original-image reads across mounted consumers by
+ * `(ownerInstanceId, runtime/session, toolCallId, original)` and drops
+ * pending entries on settlement so bytes live only in mounted components.
+ */
+export function readOriginalImageShared(
+  ref: OriginalImageRef,
+): Promise<ResolvedOriginalImage | null> {
+  const key = JSON.stringify([
+    ref.ownerInstanceId ?? "",
+    ref.runtimeKey,
+    ref.toolCallId,
+    ref.original,
+  ]);
+  const existing = inFlightOriginalReads.get(key);
+  if (existing !== undefined) return existing;
+
+  const promise = import("../backend")
+    .then(({ backendFor }) => {
+      const host = backendFor(ref.ownerInstanceId);
+      const readFn = (host as Partial<typeof host> | null | undefined)?.readOriginalImage;
+      if (typeof readFn !== "function") return null;
+      return readFn.call(host, ref.tabId, ref.toolCallId, ref.original);
+    })
+    .then((res): ResolvedOriginalImage | null => {
+      if (
+        res !== null &&
+        res !== undefined &&
+        typeof res.data === "string" &&
+        res.data.length > 0 &&
+        typeof res.mimeType === "string" &&
+        res.mimeType.length > 0
+      ) {
+        return {
+          src: `data:${res.mimeType};base64,${res.data}`,
+          mimeType: res.mimeType,
+        };
+      }
+      return null;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (inFlightOriginalReads.get(key) === promise) {
+        inFlightOriginalReads.delete(key);
+      }
+    });
+
+  inFlightOriginalReads.set(key, promise);
+  return promise;
+}
+
 /** The event every thumbnail dispatches; mirrors PALETTE_EVENT in CommandPalette.tsx. */
 const VIEWER_EVENT = "omp-ui:image-viewer";
 
@@ -22,6 +88,8 @@ export interface ViewerImage {
   label: string;
   model?: string;
   quality?: string;
+  /** Optional original-image read authority captured at click time (#2037). */
+  originalRef?: OriginalImageRef;
 }
 
 interface ViewerOpenDetail {
@@ -123,13 +191,31 @@ export function ImageViewer({
     null,
   );
   const [failed, setFailed] = useState(false);
+  const [upgraded, setUpgraded] = useState<{ index: number; src: string; mimeType: string } | null>(null);
+  const [revertedOriginal, setRevertedOriginal] = useState<number | null>(null);
   const image = images[index]!;
+  const usingOriginal = upgraded !== null && upgraded.index === index && revertedOriginal !== index;
+  const displaySrc = usingOriginal ? upgraded.src : image.src;
+  const displayMimeType = usingOriginal ? upgraded.mimeType : image.mimeType;
+
+  useEffect(() => {
+    if (image.originalRef === undefined || revertedOriginal === index) return;
+    let cancelled = false;
+    void readOriginalImageShared(image.originalRef).then((res) => {
+      if (cancelled || res === null) return;
+      setUpgraded({ index, src: res.src, mimeType: res.mimeType });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [index, image.originalRef, revertedOriginal]);
+
   const many = images.length > 1;
   const canMarkUp = (onMarkUp ?? onShare) !== undefined && size !== null && !failed;
   // The data URI can be 20 MB, so it is split once per image, not per render.
   const markable = useMemo(
-    () => (canMarkUp ? attachmentFromDataUri(image.src) : null),
-    [canMarkUp, image],
+    () => (canMarkUp ? attachmentFromDataUri(displaySrc) : null),
+    [canMarkUp, displaySrc],
   );
 
   const step = (delta: number): void => {
@@ -138,6 +224,8 @@ export function ImageViewer({
     setIndex(next);
     setSize(null);
     setFailed(false);
+    setUpgraded(null);
+    setRevertedOriginal(null);
   };
 
   return (
@@ -159,8 +247,8 @@ export function ImageViewer({
             failed
               ? "This image could not be decoded"
               : size === null
-                ? image.mimeType
-                : `${image.mimeType} · ${size.width} × ${size.height} px`,
+                ? displayMimeType
+                : `${displayMimeType} · ${size.width} × ${size.height} px`,
             !failed && image.model,
             !failed && image.quality,
           ]
@@ -241,7 +329,7 @@ export function ImageViewer({
               share a src, which would otherwise never fire load again. */}
           <img
             key={index}
-            src={image.src}
+            src={displaySrc}
             alt={image.label}
             onLoad={(e) =>
               setSize({
@@ -249,7 +337,15 @@ export function ImageViewer({
                 height: e.currentTarget.naturalHeight,
               })
             }
-            onError={() => setFailed(true)}
+            onError={() => {
+              if (usingOriginal) {
+                setRevertedOriginal(index);
+                setUpgraded(null);
+                setSize(null);
+              } else {
+                setFailed(true);
+              }
+            }}
             onClick={() => setActual((v) => !v)}
             className={cn(
               "rounded border border-line-strong",

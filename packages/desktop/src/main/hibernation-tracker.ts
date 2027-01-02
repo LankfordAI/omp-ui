@@ -67,11 +67,13 @@ export interface HibernationTrackerDeps {
   /** Suppresses desktop turnEnded notifications for active swarm workers (ADR-0103). */
   suppressTurnEnded?: (tabId: string) => boolean;
   /**
-   * True while omp reports an enabled, active goal (issue #381, ADR-0046) or a
-   * live vibe worker. omp's continuation runs in the child, so hibernating here
-   * would silently end autonomous work no renderer is watching.
+   * True while omp reports an enabled, active goal (issue #381, ADR-0046), a
+   * live vibe worker, or a user-paused session (#2029). Hibernating here would
+   * silently end autonomous or paused work no renderer is watching.
    */
   preventsHibernation: (tabId: string) => boolean;
+  /** Optional external user-pause check (#2029). */
+  isUserPaused?: (tabId: string) => boolean;
   /** The manager's SIGTERM → grace → SIGKILL reap primitive. */
   hibernate: (tabId: string, entry: LiveEntry, intent?: HibernateIntent) => Promise<boolean>;
   /** Runs the attempt behind the tab's op chain (issue #297). */
@@ -88,8 +90,23 @@ export class HibernationTracker implements FrameObserver {
   /** Snooze-park retry timers, keyed by tabId (issue #1323). */
   private readonly snoozeTimers = new Map<string, NodeJS.Timeout>();
   private readonly records = new Map<string, HibernateRecord>();
+  private readonly userPausedTabs = new Set<string>();
 
   constructor(private readonly deps: HibernationTrackerDeps) {}
+
+  /** Mark or unmark a tab as user-paused so auto-hibernation skips it (#2029). */
+  setUserPaused(tabId: string, paused: boolean): void {
+    if (paused) {
+      this.userPausedTabs.add(tabId);
+    } else {
+      this.userPausedTabs.delete(tabId);
+    }
+  }
+
+  /** Whether this tab is currently held by user pause (#2029). */
+  isUserPaused(tabId: string): boolean {
+    return this.userPausedTabs.has(tabId) || this.deps.isUserPaused?.(tabId) === true;
+  }
 
   /**
    * Snooze park (issue #1323): any live rpc-ui session with `record.snoozed`
@@ -274,6 +291,7 @@ export class HibernationTracker implements FrameObserver {
     // promise settles, and the tab's op chain already makes a delete or
     // resume arriving in that gap wait it out (issue #246, #296).
     this.records.delete(tabId);
+    this.userPausedTabs.delete(tabId);
   }
 
   private stopTimer(tabId: string): void {
@@ -298,6 +316,7 @@ export class HibernationTracker implements FrameObserver {
     this.snoozeTimers.clear();
     for (const rec of this.records.values()) clearTimeout(rec.probeTimer);
     this.records.clear();
+    this.userPausedTabs.clear();
   }
 
   private recordFor(tabId: string): HibernateRecord {
@@ -362,10 +381,9 @@ export class HibernationTracker implements FrameObserver {
     if (!rec.armed) return false; // still booting
     if (this.deps.turns.isRunning(tabId)) return false; // mid-turn
     if (this.deps.awaitingHumanAnswer(tabId)) return false; // plan/dialog awaiting an answer
-    // An active goal or live vibe worker runs omp's continuation in the child;
-    // idling out here would silently end autonomous work no renderer watches
-    // (issue #381, #683).
-    if (this.deps.preventsHibernation(tabId)) return false;
+    // An active goal, live vibe worker, or user-paused session must not be
+    // auto-hibernated (issue #381, #683, #2029).
+    if (this.isUserPaused(tabId) || this.deps.preventsHibernation(tabId)) return false;
     if (!opts.ignoreViewed && this.deps.isViewed(tabId)) return false; // the tab is being looked at (issue #266)
     return true;
   }

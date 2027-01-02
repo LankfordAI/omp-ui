@@ -126,8 +126,18 @@ type Launch = {
   phase: "voting" | "awaitingResult" | "trial";
   expiresAt: number;
 };
+type ApprovalPhase = "voting" | "trial";
+type ApprovalRecord = {
+  sessionId: string | undefined;
+  toolCallId: string;
+  launchId: string;
+  phase: ApprovalPhase;
+  approved: boolean;
+  expiresAt: number;
+};
 type Dispatch = {
   launchId: string;
+  batch: Batch;
   pending: Set<number>;
   resultSeen: boolean;
   expiresAt: number;
@@ -144,11 +154,32 @@ interface ToolCallFinalEvent {
   parentToolCallId?: string;
   input: unknown;
   masked?: boolean;
+  approvalId?: string;
+}
+
+interface ToolApprovalRequestedEvent {
+  approvalId?: string;
+  sessionId?: string;
+  toolName?: string;
+  toolCallId?: string;
+  input?: unknown;
+  masked?: boolean;
+  answerable?: boolean;
+}
+
+interface ToolApprovalResolvedEvent {
+  approvalId?: string;
+  sessionId?: string;
+  toolName?: string;
+  toolCallId?: string;
+  approved?: boolean;
 }
 
 interface ToolResultEvent {
   toolName: string;
   toolCallId: string;
+  parentToolCallId?: string;
+  input?: unknown;
   isError?: boolean;
 }
 
@@ -166,6 +197,8 @@ interface ExtensionApi {
   zod?: Record<string, (...args: unknown[]) => ZodFn>;
   sendMessage?: (message: Record<string, unknown>, options?: Record<string, unknown>) => Promise<unknown>;
   on?: {
+    (event: "tool_approval_requested", handler: (event: ToolApprovalRequestedEvent, ctx: HookContext | undefined) => void): void;
+    (event: "tool_approval_resolved", handler: (event: ToolApprovalResolvedEvent, ctx: HookContext | undefined) => void): void;
     (event: "tool_call_final", handler: (event: ToolCallFinalEvent, ctx: HookContext | undefined) => Veto | undefined): void;
     (event: "tool_result", handler: (event: ToolResultEvent, ctx: HookContext | undefined) => void): void;
     (event: "before_subagent_spawn", handler: (event: BeforeSubagentSpawnEvent, ctx: HookContext | undefined) => Veto | undefined): void;
@@ -200,6 +233,7 @@ const SPAWN_TOOL_NAMES = new Set(["task", "agent", "agents"]);
 const EXTRA_BATCH_KEYS = new Set(["context", "tasks", "i", "wake"]);
 const EXTRA_TASK_KEYS = new Set(["agent", "name", "model", "task", "solutionSpace", "wake"]);
 const pendingLaunches = new Map<string, Launch>();
+const pendingApprovals = new Map<string, ApprovalRecord>();
 const admittedDispatches = new Map<string, Dispatch>();
 const votingCallToLaunch = new Map<string, string>();
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -269,11 +303,22 @@ function clearTimer(): void {
   }
 }
 
+function prunePhaseApprovals(launchId: string, phase?: ApprovalPhase): void {
+  for (const [approvalId, record] of pendingApprovals.entries()) {
+    if (record.launchId === launchId && (phase === undefined || record.phase === phase)) {
+      pendingApprovals.delete(approvalId);
+    }
+  }
+}
+
 function scheduleExpiry(): void {
   clearTimer();
   let earliest = Infinity;
   for (const launch of pendingLaunches.values()) {
     if (launch.expiresAt < earliest) earliest = launch.expiresAt;
+  }
+  for (const approval of pendingApprovals.values()) {
+    if (approval.expiresAt < earliest) earliest = approval.expiresAt;
   }
   for (const dispatch of admittedDispatches.values()) {
     if (dispatch.expiresAt < earliest) earliest = dispatch.expiresAt;
@@ -292,6 +337,12 @@ function pruneExpired(now: number): void {
   for (const [id, launch] of pendingLaunches.entries()) {
     if (launch.expiresAt <= now) {
       pendingLaunches.delete(id);
+      prunePhaseApprovals(id);
+    }
+  }
+  for (const [approvalId, record] of pendingApprovals.entries()) {
+    if (record.expiresAt <= now) {
+      pendingApprovals.delete(approvalId);
     }
   }
   for (const [callId, dispatch] of admittedDispatches.entries()) {
@@ -304,6 +355,7 @@ function pruneExpired(now: number): void {
 
 function revokeLaunch(launchId: string): void {
   pendingLaunches.delete(launchId);
+  prunePhaseApprovals(launchId);
   for (const [callId, dispatch] of admittedDispatches.entries()) {
     if (dispatch.launchId === launchId) {
       admittedDispatches.delete(callId);
@@ -318,12 +370,79 @@ function revokeLaunch(launchId: string): void {
 
 function clearAuthState(): void {
   pendingLaunches.clear();
+  pendingApprovals.clear();
   admittedDispatches.clear();
   votingCallToLaunch.clear();
   clearTimer();
 }
 
 if (typeof pi.on === "function") {
+  pi.on("tool_approval_requested", (event): void => {
+    if (
+      event.toolName !== "task" ||
+      event.masked === true ||
+      typeof event.approvalId !== "string" ||
+      event.approvalId === "" ||
+      typeof event.toolCallId !== "string" ||
+      event.toolCallId === ""
+    ) {
+      return;
+    }
+    const input = asRecord(event.input);
+    if (input === null || input.agent !== undefined || !hasReservedAgent(input)) return;
+    if (typeof input.context !== "string") return;
+    const launchId = extractLaunchId(input.context);
+    if (launchId === null) return;
+    const now = Date.now();
+    pruneExpired(now);
+    const launch = pendingLaunches.get(launchId);
+    if (launch === undefined || (launch.phase !== "voting" && launch.phase !== "trial")) {
+      scheduleExpiry();
+      return;
+    }
+    const expected = launch.phase === "voting" ? launch.voting : launch.trial;
+    if (expected === null || !matchesBatch(input, expected)) {
+      scheduleExpiry();
+      return;
+    }
+    const sessionId = typeof event.sessionId === "string" && event.sessionId !== "" ? event.sessionId : undefined;
+    pendingApprovals.set(event.approvalId, {
+      sessionId,
+      toolCallId: event.toolCallId,
+      launchId,
+      phase: launch.phase,
+      approved: false,
+      expiresAt: now + PHASE_TTL_MS,
+    });
+    scheduleExpiry();
+  });
+
+  pi.on("tool_approval_resolved", (event): void => {
+    if (typeof event.approvalId !== "string" || event.approvalId === "") return;
+    const now = Date.now();
+    pruneExpired(now);
+    const record = pendingApprovals.get(event.approvalId);
+    if (record === undefined) {
+      scheduleExpiry();
+      return;
+    }
+    const sessionId = typeof event.sessionId === "string" && event.sessionId !== "" ? event.sessionId : undefined;
+    if (
+      (event.toolName !== undefined && event.toolName !== "task") ||
+      (event.toolCallId !== undefined && event.toolCallId !== record.toolCallId) ||
+      (record.sessionId !== undefined && sessionId !== undefined && sessionId !== record.sessionId)
+    ) {
+      scheduleExpiry();
+      return;
+    }
+    if (event.approved === true) {
+      record.approved = true;
+    } else {
+      pendingApprovals.delete(event.approvalId);
+    }
+    scheduleExpiry();
+  });
+
   pi.on("tool_call_final", (event, ctx): Veto | undefined => {
     if (!SPAWN_TOOL_NAMES.has(event.toolName)) return undefined;
     const input = asRecord(event.input);
@@ -365,15 +484,36 @@ if (typeof pi.on === "function") {
       scheduleExpiry();
       return veto;
     }
+    if (event.approvalId !== undefined) {
+      if (typeof event.approvalId !== "string" || event.approvalId === "") {
+        scheduleExpiry();
+        return veto;
+      }
+      const approval = pendingApprovals.get(event.approvalId);
+      if (approval !== undefined) pendingApprovals.delete(event.approvalId);
+      if (
+        approval === undefined ||
+        !approval.approved ||
+        approval.toolCallId !== event.toolCallId ||
+        approval.launchId !== launchId ||
+        approval.phase !== launch.phase
+      ) {
+        scheduleExpiry();
+        return veto;
+      }
+    }
+    const phase = launch.phase;
     const pending = new Set<number>();
     for (let i = 0; i < expected.tasks.length; i++) pending.add(i);
     admittedDispatches.set(event.toolCallId, {
       launchId,
+      batch: expected,
       pending,
       resultSeen: false,
       expiresAt: now + PHASE_TTL_MS,
     });
-    if (launch.phase === "voting" && launch.trial !== null) {
+    prunePhaseApprovals(launchId, phase);
+    if (phase === "voting" && launch.trial !== null) {
       launch.phase = "awaitingResult";
       launch.expiresAt = now + PHASE_TTL_MS;
       votingCallToLaunch.set(event.toolCallId, launchId);
@@ -384,12 +524,20 @@ if (typeof pi.on === "function") {
     return undefined;
   });
 
-  pi.on("tool_result", (event): void => {
-    if (event.toolName !== "task") return;
+  pi.on("tool_result", (event, ctx): void => {
+    if (
+      event.toolName !== "task" ||
+      !isMainContext(ctx) ||
+      (event.parentToolCallId !== undefined && event.parentToolCallId !== "")
+    ) {
+      return;
+    }
+    const input = asRecord(event.input);
+    if (input === null) return;
     const now = Date.now();
     pruneExpired(now);
     const dispatch = admittedDispatches.get(event.toolCallId);
-    if (dispatch === undefined || dispatch.resultSeen) {
+    if (dispatch === undefined || dispatch.resultSeen || !matchesBatch(input, dispatch.batch)) {
       scheduleExpiry();
       return;
     }
@@ -400,6 +548,7 @@ if (typeof pi.on === "function") {
       if (launchId !== undefined) {
         votingCallToLaunch.delete(event.toolCallId);
         pendingLaunches.delete(launchId);
+        prunePhaseApprovals(launchId);
       }
     } else if (launchId !== undefined) {
       votingCallToLaunch.delete(event.toolCallId);
