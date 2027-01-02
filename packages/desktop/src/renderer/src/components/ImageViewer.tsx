@@ -1,6 +1,5 @@
 import type { ImageAttachment } from "@omp-ui/core/types";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { backendFor } from "../backend";
 import { cn } from "../lib/cn";
 import { attachmentFromDataUri } from "../lib/sketch-image";
 import { Button, Chevron, IconClose, IconButton, Modal } from "./ui";
@@ -37,14 +36,13 @@ export function readOriginalImageShared(
   const existing = inFlightOriginalReads.get(key);
   if (existing !== undefined) return existing;
 
-  const host = backendFor(ref.ownerInstanceId);
-  const readFn = (host as Partial<typeof host> | null | undefined)?.readOriginalImage;
-  if (typeof readFn !== "function") {
-    return Promise.resolve(null);
-  }
-
-  const promise = Promise.resolve()
-    .then(() => readFn.call(host, ref.tabId, ref.toolCallId, ref.original))
+  const promise = import("../backend")
+    .then(({ backendFor }) => {
+      const host = backendFor(ref.ownerInstanceId);
+      const readFn = (host as Partial<typeof host> | null | undefined)?.readOriginalImage;
+      if (typeof readFn !== "function") return null;
+      return readFn.call(host, ref.tabId, ref.toolCallId, ref.original);
+    })
     .then((res): ResolvedOriginalImage | null => {
       if (
         res !== null &&

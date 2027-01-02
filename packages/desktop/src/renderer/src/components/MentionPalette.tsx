@@ -494,18 +494,25 @@ export function MentionPalette({
   // Preserve the highlighted row by identity when asynchronous results arrive
   // while the query itself has not changed.
   const prevQueryRef = useRef(query);
+  const prevActiveRef = useRef(active);
+  const prevForgeRef = useRef(forgeItems);
   const selectedKeyRef = useRef<string | null>(rows[active] ? rowKey(rows[active]!) : null);
   useEffect(() => {
-    if (prevQueryRef.current === query && selectedKeyRef.current !== null) {
+    const forgeChanged = prevForgeRef.current !== forgeItems;
+    const userMoved = prevActiveRef.current !== active;
+    prevForgeRef.current = forgeItems;
+    prevActiveRef.current = active;
+    if (forgeChanged && !userMoved && prevQueryRef.current === query && selectedKeyRef.current !== null) {
       const preserved = rows.findIndex((r) => rowKey(r) === selectedKeyRef.current);
       if (preserved !== -1 && preserved !== active) {
+        prevActiveRef.current = preserved;
         setActive(preserved);
         return;
       }
     }
     prevQueryRef.current = query;
     selectedKeyRef.current = rows[active] ? rowKey(rows[active]!) : null;
-  }, [rows, active, query, setActive]);
+  }, [rows, active, query, forgeItems, setActive]);
 
   useImperativeHandle(ref, () => ({ handleKey }), [handleKey]);
 
