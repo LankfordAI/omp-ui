@@ -1855,7 +1855,13 @@ export default function (pi: PlanExtensionApi) {
     let content: string;
     try {
       const stat = nodeFs.lstatSync(absPath);
-      if (stat.isSymbolicLink() || !stat.isFile() || nodeFs.realpathSync(absPath) !== absPath) {
+      const realLocalDir = nodeFs.realpathSync(localDir);
+      const realAbsPath = nodeFs.realpathSync(absPath);
+      if (
+        stat.isSymbolicLink() ||
+        !stat.isFile() ||
+        realAbsPath !== nodePath.join(realLocalDir, newest.name)
+      ) {
         return { ok: false, message: "Newest plan file is not a regular confined file: " + newest.name };
       }
       content = nodeFs.readFileSync(absPath, "utf8");
