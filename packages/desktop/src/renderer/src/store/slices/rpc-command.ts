@@ -918,6 +918,7 @@ export function createRpcCommandSlice(
     m.patchRpc(tabId, {
       items: historyToItems(messages),
       subagentMarkers: new Map(),
+      sideThinking: {},
     });
     // A resumed transcript's advisories are history, not a live review: the
     // baseline moves past them so nothing here is ever answered.

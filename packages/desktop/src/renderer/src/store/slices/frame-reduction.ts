@@ -336,19 +336,25 @@ export function createFrameReductionSlice(
       ) {
         return;
       }
-      m.patchRpc(tabId, {
-        sideThinking: {
-          ...prevMap,
-          [snapshot.recordId]: {
-            sessionId: snapshot.sessionId,
-            turnSerial: snapshot.turnSerial,
-            seq: snapshot.seq,
-            text: snapshot.text,
-            expanded: snapshot.expanded,
-            truncated: snapshot.truncated,
-          },
+      const nextMap: NonNullable<typeof tab.sideThinking> = {
+        ...prevMap,
+        [snapshot.recordId]: {
+          sessionId: snapshot.sessionId,
+          turnSerial: snapshot.turnSerial,
+          seq: snapshot.seq,
+          text: snapshot.text,
+          expanded: snapshot.expanded,
+          truncated: snapshot.truncated,
         },
-      });
+      };
+      const keys = Object.keys(nextMap);
+      const MAX_SIDE_THINKING_ENTRIES = 16;
+      if (keys.length > MAX_SIDE_THINKING_ENTRIES) {
+        for (const oldKey of keys.slice(0, keys.length - MAX_SIDE_THINKING_ENTRIES)) {
+          if (oldKey !== snapshot.recordId) delete nextMap[oldKey];
+        }
+      }
+      m.patchRpc(tabId, { sideThinking: nextMap });
     },
     [CAPABILITIES_STATUS_KEY]: (tabId, text) => {
       const snapshot = parseCapabilitySnapshot(text);
@@ -928,7 +934,7 @@ export function createFrameReductionSlice(
           if (tab.session.sessionId !== null && tab.session.sessionId !== session.sessionId) {
             // The warming method described the predecessor's warmer (#1238);
             // the next refresh re-observes it for this session.
-            m.patchRpc(tabId, { activeTurnKeywords: [], cacheWarming: null, modelPresets: null });
+            m.patchRpc(tabId, { activeTurnKeywords: [], cacheWarming: null, modelPresets: null, sideThinking: {} });
             m.patchRuntime(tabId, {
               pendingTurnKeywords: [],
               keywordInputBatchStarted: false,
@@ -948,7 +954,7 @@ export function createFrameReductionSlice(
           m.patchRpc(tabId, { model, session });
           if (tab.session.sessionId !== null && tab.session.sessionId !== session.sessionId) {
             // Same predecessor-warmer rule as session_info_update (#1238).
-            m.patchRpc(tabId, { activeTurnKeywords: [], cacheWarming: null, modelPresets: null });
+            m.patchRpc(tabId, { activeTurnKeywords: [], cacheWarming: null, modelPresets: null, sideThinking: {} });
             m.patchRuntime(tabId, {
               pendingTurnKeywords: [],
               keywordInputBatchStarted: false,
@@ -1408,9 +1414,19 @@ export function createFrameReductionSlice(
                 });
               }
             }
+            let nextSideThinking = tab.sideThinking;
+            if (
+              nextSideThinking !== undefined &&
+              Object.hasOwn(nextSideThinking, record.id) &&
+              (latestTurn?.status === "interrupted" || latestTurn?.status === "error")
+            ) {
+              const { [record.id]: _dropped, ...rest } = nextSideThinking;
+              nextSideThinking = rest;
+            }
             m.patchRpc(tabId, {
               sideQuestions: nextSide,
               ...(nextCards !== currentCards ? { asideCards: nextCards } : {}),
+              ...(nextSideThinking !== tab.sideThinking ? { sideThinking: nextSideThinking } : {}),
             });
             if (autoInject !== null) {
               const { cardId, turnKey, text } = autoInject;
