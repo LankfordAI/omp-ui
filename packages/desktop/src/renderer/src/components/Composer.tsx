@@ -23,6 +23,7 @@ import { APPROVAL_BRIDGE_COMMAND } from "@omp-ui/core/approval-bridge";
 import { GUIDED_ROUTINE_COMMAND } from "@omp-ui/core/routine";
 import { isOutsideSenderKind } from "@omp-ui/core/fleet";
 import { parseSwarmSteerInput } from "@omp-ui/core/swarm";
+import { supportsRpc1992 } from "@omp-ui/core/session-command";
 import { supportsNativeBtwInject } from "../lib/btw-inject";
 import { backend, backendFor, displayMessage } from "../backend";
 import type { ArtifactRecord } from "@omp-ui/core/artifacts";
@@ -37,13 +38,18 @@ import { firingKeywords } from "../lib/magic-keyword-gate";
 import {
   deriveDirs,
   detectAtQuery,
+  forgeMentionUri,
   insertIntegrationNamespace,
   insertMention,
   insertRawMention,
   MENTIONABLE_PRELUDES,
+  parseForgeItemsResponse,
+  parseIntegrationQuery,
   supportsIntegrationMentions,
+  type ForgeMentionItem,
   type IntegrationMention,
 } from "../lib/mentions";
+import { RpcCommandError } from "../store/slices/shared";
 import { composerPaintRuns } from "../lib/composer-paint";
 import { composerCodeAt, composerFenceAt, type ComposerCode } from "../lib/composer-code";
 import { DOCUMENT_ACCEPT } from "../lib/clipboard-image";
@@ -455,6 +461,12 @@ export const Composer = memo(function Composer({
   const worktreeSetupState = useStore((s) => s.worktreeSetupState[tabId] ?? null);
   const dismissWorktreeSetupState = useStore((s) => s.dismissWorktreeSetupState);
   const abortAgent = useStore((s) => s.abortAgent);
+  const setAgentsPaused = useStore((s) => s.setAgentsPaused);
+  const agentsPaused = useStore((s) => s.rpc[tabId]?.session.paused === true);
+  const pausePending = useStore((s) => s.rpc[tabId]?.pausePending === true);
+  const pauseError = useStore((s) => s.rpc[tabId]?.pauseError ?? null);
+  const ompVersion = useStore((s) => s.rpc[tabId]?.capabilities?.ompVersion ?? null);
+  const canPauseAgents = !isGuest && supportsRpc1992(ompVersion);
   const abortAndPrompt = useStore((s) => s.abortAndPrompt);
   const runSlashCommand = useStore((s) => s.runSlashCommand);
   const runShellCommand = useStore((s) => s.runShellCommand);
@@ -1033,6 +1045,117 @@ export const Composer = memo(function Composer({
     }, () => { if (!cancelled) setMentionArtifacts([]); });
     return () => { cancelled = true; };
   }, [mentionOpen, artifactLibraryEnabled, instanceId, atQuery?.query]);
+
+  // Forge candidates (#2034): quiet `get_forge_items` RPC for ordinary mention
+  // palettes on omp >= 19.9.2. Kept only for this palette lifetime; no disk
+  // cache or host-side CLI invocation.
+  const [forgeItems, setForgeItems] = useState<readonly ForgeMentionItem[]>([]);
+  const [forgeError, setForgeError] = useState<string | null>(null);
+  const [forgeRetryTick, setForgeRetryTick] = useState(0);
+  const forgeRequestSeqRef = useRef(0);
+  const forgeUnavailableRef = useRef(false);
+  const forgeOpenListRef = useRef<readonly ForgeMentionItem[] | null>(null);
+
+  useEffect(() => {
+    if (mentionOpen) return;
+    forgeRequestSeqRef.current += 1;
+    forgeUnavailableRef.current = false;
+    forgeOpenListRef.current = null;
+    setForgeItems([]);
+    setForgeError(null);
+  }, [mentionOpen]);
+
+  useEffect(() => {
+    forgeRequestSeqRef.current += 1;
+    forgeUnavailableRef.current = false;
+    forgeOpenListRef.current = null;
+    setForgeItems([]);
+    setForgeError(null);
+  }, [tabId, recordSessionId]);
+
+  const forgeLocked = atQuery !== null && parseIntegrationQuery(atQuery.query).locked;
+  const forgeEligible =
+    mentionOpen &&
+    atQuery !== null &&
+    !isShellDraft &&
+    !isGuest &&
+    supportsRpc1992(ompVersion) &&
+    !forgeLocked;
+  const forgeQuery = atQuery === null ? "" : atQuery.query.trim();
+
+  useEffect(() => {
+    if (!forgeEligible) {
+      forgeRequestSeqRef.current += 1;
+      setForgeError(null);
+      if (!mentionOpen || isShellDraft || forgeLocked) setForgeItems([]);
+      return;
+    }
+    if (forgeUnavailableRef.current) return;
+
+    const seq = ++forgeRequestSeqRef.current;
+    setForgeError(null);
+
+    if (forgeQuery === "" && forgeOpenListRef.current !== null) {
+      setForgeItems(forgeOpenListRef.current);
+      return;
+    }
+
+    const runFetch = () => {
+      if (forgeRequestSeqRef.current !== seq) return;
+      const cmd =
+        forgeQuery === ""
+          ? ({ type: "get_forge_items", state: "open", limit: 50 } as const)
+          : ({ type: "get_forge_items", query: forgeQuery, state: "all", limit: 50 } as const);
+      void useStore
+        .getState()
+        .rpcCommand(tabId, cmd, { quiet: true })
+        .then(
+          (data) => {
+            if (forgeRequestSeqRef.current !== seq) return;
+            const parsed = parseForgeItemsResponse(data);
+            if (parsed === null) {
+              setForgeItems([]);
+              setForgeError("Invalid forge response");
+              return;
+            }
+            if (forgeQuery === "") forgeOpenListRef.current = parsed.items;
+            setForgeItems(parsed.items);
+            setForgeError(null);
+          },
+          (err: unknown) => {
+            if (forgeRequestSeqRef.current !== seq) return;
+            if (
+              err instanceof RpcCommandError &&
+              (err.code === "no_repository" || err.code === "cli_missing" || err.code === "signed_out")
+            ) {
+              forgeUnavailableRef.current = true;
+              setForgeItems([]);
+              setForgeError(null);
+              return;
+            }
+            setForgeError(err instanceof Error && err.message ? err.message : "Could not load forge items");
+          },
+        );
+    };
+
+    if (forgeQuery === "") {
+      runFetch();
+      return () => {
+        forgeRequestSeqRef.current += 1;
+      };
+    }
+
+    const timer = window.setTimeout(runFetch, 250);
+    return () => {
+      window.clearTimeout(timer);
+      forgeRequestSeqRef.current += 1;
+    };
+  }, [forgeEligible, forgeQuery, forgeRetryTick, mentionOpen, isShellDraft, forgeLocked, tabId, recordSessionId]);
+
+  const retryForge = useCallback(() => {
+    if (forgeQuery === "") forgeOpenListRef.current = null;
+    setForgeRetryTick((n) => n + 1);
+  }, [forgeQuery]);
 
   const attachArtifactVersion = useCallback(async (artifact: { artifactId: string; codeRevisionId: string; dataSnapshotId: string }) => {
     if (!artifactLibraryEnabled) return;
@@ -1895,6 +2018,18 @@ export const Composer = memo(function Composer({
     [text, caret, atQuery],
   );
 
+  /** Applies a forge pick: swap `@…` for `issue://<n>`, `pr://<n>`, or `mr://<n>` + space (#2034). */
+  const pickForgeMention = useCallback(
+    (item: ForgeMentionItem) => {
+      if (atQuery === null) return;
+      const next = insertRawMention(text, atQuery.start, caret, forgeMentionUri(item));
+      editor.current?.edit({ from: atQuery.start, to: caret, insert: next.text.slice(atQuery.start, next.caret), caret: next.caret }, { noteEdit: false });
+      setMentionDismissedFor(null);
+      editor.current?.focus({ preventScroll: true });
+    },
+    [text, caret, atQuery],
+  );
+
   /** Applies the `@int:` namespace shortcut without closing the palette (#1720). */
   const pickMentionNamespace = useCallback(
     (prefix: string) => {
@@ -2461,6 +2596,9 @@ export const Composer = memo(function Composer({
             }}
             artifacts={mentionArtifacts}
             integrations={mentionIntegrations}
+            forgeItems={forgeItems}
+            forgeError={forgeError}
+            onRetryForge={retryForge}
             onPickArtifact={(artifactId) => {
               const artifact = mentionArtifacts.find(entry => entry.artifactId === artifactId);
               if (artifact === undefined || atQuery === null) return;
@@ -2474,6 +2612,7 @@ export const Composer = memo(function Composer({
             canvases={mentionCanvases}
             onPickCanvas={(sketchId) => pickIntegrationMention(`[Canvas ${sketchId}]`)}
             onPickNamespace={pickMentionNamespace}
+            onPickForge={pickForgeMention}
             onClose={() => setMentionDismissedFor(mentionKey)}
           />
         )}
@@ -3004,6 +3143,26 @@ export const Composer = memo(function Composer({
               </span>
             )}
 
+            {canPauseAgents && (running || agentsPaused) && (
+              <div className="flex items-center gap-1">
+                <Button
+                  size="xs"
+                  variant={agentsPaused ? "solid" : "ghost"}
+                  tone={agentsPaused ? "copper" : undefined}
+                  disabled={pausePending}
+                  aria-label={agentsPaused ? "Resume all agents" : "Pause all agents"}
+                  title="Current calls finish; main agent, in-process subagents and advisors stop before their next model call or tool."
+                  onClick={() => void setAgentsPaused(tabId, !agentsPaused)}
+                >
+                  {agentsPaused ? "Resume all agents" : "Pause all agents"}
+                </Button>
+                {pauseError && (
+                  <span className="max-w-[14rem] truncate text-[11px] text-rose" title={pauseError}>
+                    {pauseError}
+                  </span>
+                )}
+              </div>
+            )}
             <ComposerActions
               layout="desktop"
               atReset={atReset}

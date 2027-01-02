@@ -276,8 +276,9 @@ export interface ToolItem {
   toolIntentLabel?: string;
   resultText?: string;
   /** Image blocks from tool_result content, same shape as UserItem.images (issue #520).
-   *  size/quality: generate_image details.images provenance, omp >= 18.4.0 (issue #672). */
-  images?: { data: string; mimeType: string; size?: string; quality?: string; model?: string }[];
+   *  size/quality: generate_image details.images provenance, omp >= 18.4.0 (issue #672).
+   *  original: tool-result-only `blob:sha256:<64-hex>` reference to unscaled bytes (#2037). */
+  images?: ToolImage[];
   /** details.model — the image model the tool actually ran (generate_image, issue #672).
    *  Pre-18.4.0 transcripts carry the catalog model here, which is what omp itself
    *  displayed at the time; field presence is the gate, no version check. */
@@ -896,6 +897,17 @@ export function textFromContent(content: unknown): string {
     .join("\n");
 }
 
+const ORIGINAL_BLOB_REF_RE = /^blob:sha256:([a-f0-9]{64})$/;
+
+export interface ToolImage {
+  data: string;
+  mimeType: string;
+  size?: string;
+  quality?: string;
+  model?: string;
+  original?: string;
+}
+
 /** Image blocks of a content payload: `data` required, `mimeType` defaults to image/png. */
 function imagesFromContent(content: unknown): { data: string; mimeType: string }[] {
   const images: { data: string; mimeType: string }[] = [];
@@ -904,6 +916,24 @@ function imagesFromContent(content: unknown): { data: string; mimeType: string }
     const data = str(block.data);
     if (data === undefined) continue;
     images.push({ data, mimeType: str(block.mimeType) ?? "image/png" });
+  }
+  return images;
+}
+
+/** Tool-result image blocks: retains validated `original` blob refs (#2037). */
+function toolImagesFromContent(content: unknown): ToolImage[] {
+  const images: ToolImage[] = [];
+  for (const block of contentBlocks(content)) {
+    if (block.type !== "image") continue;
+    const data = str(block.data);
+    if (data === undefined) continue;
+    const rawOriginal = str(block.original);
+    const original = rawOriginal !== undefined && ORIGINAL_BLOB_REF_RE.test(rawOriginal) ? rawOriginal : undefined;
+    images.push({
+      data,
+      mimeType: str(block.mimeType) ?? "image/png",
+      ...(original !== undefined ? { original } : {}),
+    });
   }
   return images;
 }
@@ -936,7 +966,7 @@ function imagesField(
   text = "",
   toolName?: string,
 ): Pick<ToolItem, "images" | "imageModel"> {
-  let images: NonNullable<ToolItem["images"]> = imagesFromContent(content);
+  let images: ToolImage[] = toolImagesFromContent(content);
   const detailImages = imagesFromDetails(details);
   const usedDetails = images.length === 0 && detailImages.length > 0;
   let imageModel: string | undefined;

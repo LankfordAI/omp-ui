@@ -542,3 +542,40 @@ describe("HibernationTracker lazy deadline timer", () => {
     }
   });
 });
+
+describe("HibernationTracker user pause veto (#2029)", () => {
+  it("vetoes auto-hibernation while user-paused and allows it once unpaused", async () => {
+    vi.useFakeTimers();
+    try {
+      const { tracker, rpcSend } = harness();
+      tracker.onFrame(TAB, { type: "turn_end" } as RpcFrame);
+      tracker.setUserPaused(TAB, true);
+      expect(tracker.isUserPaused(TAB)).toBe(true);
+
+      // Even after multiple idle windows, no probe is sent while user-paused.
+      await vi.advanceTimersByTimeAsync(WINDOW * 2);
+      expect(rpcSend).not.toHaveBeenCalled();
+
+      // Once unpaused, the next re-armed window proceeds to probe.
+      tracker.setUserPaused(TAB, false);
+      expect(tracker.isUserPaused(TAB)).toBe(false);
+      await vi.advanceTimersByTimeAsync(WINDOW);
+      expect(rpcSend).toHaveBeenCalledTimes(1);
+      expect(lastProbeId(rpcSend)).toBeTypeOf("string");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears user-pause state on dispose and onExit", () => {
+    const { tracker } = harness();
+    tracker.setUserPaused(TAB, true);
+    expect(tracker.isUserPaused(TAB)).toBe(true);
+    tracker.dispose(TAB);
+    expect(tracker.isUserPaused(TAB)).toBe(false);
+
+    tracker.setUserPaused(TAB, true);
+    tracker.onExit(TAB);
+    expect(tracker.isUserPaused(TAB)).toBe(false);
+  });
+});

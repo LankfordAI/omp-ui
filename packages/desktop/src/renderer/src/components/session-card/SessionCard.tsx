@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { supportsRpc1992 } from "@omp-ui/core/session-command";
 import { cn } from "../../lib/cn";
 import {
   SESSION_CARD_DEFAULT_WIDTH,
@@ -21,6 +22,7 @@ import { AgentsPage } from "./AgentsPage";
 import { CardHome } from "./CardHome";
 import { CardMenu } from "./CardRow";
 import { CardIcon } from "./icons";
+import { LocalFilesPage } from "./LocalFilesPage";
 import { PlansPage } from "./PlansPage";
 import { SESSION_CARD_BUTTON } from "./SessionCardButton";
 import { SessionDetailsPage } from "./SessionDetailsPage";
@@ -30,6 +32,7 @@ const PAGE_TITLE: Record<SessionCardPage, string> = {
   agents: "Agents",
   jobs: "Jobs",
   plans: "Plans",
+  localFiles: "Local files",
   swarm: "Swarm",
   btw: "Side questions",
   multiplayer: "Multiplayer",
@@ -81,12 +84,15 @@ export function SessionCard({
       : s.state?.remoteInstances.find((i) => i.id === owner.instanceId)?.swarmEnabled === true;
   });
   const isGuest = useStore((s) => s.state?.guestSession != null);
+  const ompVersion = useStore((s) => s.rpc[tabId]?.capabilities?.ompVersion ?? null);
+  const canLocalFiles = !isGuest && supportsRpc1992(ompVersion);
   const canMultiplayer = IS_ELECTRON && !isGuest && !chat && nativeSharingEnabled && !isPrivate;
   const pages = isGuest
     ? PAGES.filter((page) => page === "todos" || page === "agents")
     : PAGES.filter(
         (page) =>
           (page !== "plans" || !chat) &&
+          (page !== "localFiles" || canLocalFiles) &&
           (page !== "swarm" || hasSwarm) &&
           (page !== "multiplayer" || canMultiplayer),
       );
@@ -197,6 +203,7 @@ export function SessionCard({
     agents: () => <AgentsPage tabId={tabId} />,
     jobs: () => <JobsPane tabId={tabId} />,
     plans: () => <PlansPage tabId={tabId} />,
+    localFiles: () => <LocalFilesPage tabId={tabId} onOpened={closeOverlay} />,
     btw: () => <SideQuestionsPane tabId={tabId} />,
     multiplayer: () => <NativeSharePanel target={{ kind: "tab", tabId }} surface="card" onJump={closeOverlay} />,
     session: () => <SessionDetailsPage tabId={tabId} onJump={closeOverlay} />,

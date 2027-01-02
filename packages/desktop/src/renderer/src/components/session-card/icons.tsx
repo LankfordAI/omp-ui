@@ -53,6 +53,13 @@ export function CardIcon({ name, className }: { name: CardIconName; className?: 
           <path d="M6.3 9.1l1.3 1.3 2.1-2.6" {...ICON_STROKE} />
         </>
       )}
+      {name === "localFiles" && (
+        <path
+          d="M2.5 4.2a1.2 1.2 0 0 1 1.2-1.2h3.1l1.4 1.5h4.1a1.2 1.2 0 0 1 1.2 1.2v6.1a1.2 1.2 0 0 1-1.2 1.2H3.7a1.2 1.2 0 0 1-1.2-1.2z"
+          {...ICON_STROKE}
+        />
+      )}
+
       {name === "changes" && (
         <>
           <path d="M2.8 4.4h8.6v6.6a1.2 1.2 0 0 1-1.2 1.2H4A1.2 1.2 0 0 1 2.8 11z" {...ICON_STROKE} />

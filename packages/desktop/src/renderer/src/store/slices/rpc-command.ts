@@ -1,4 +1,5 @@
-import { sessionCommandIsOffChain, type SessionCommand } from "@omp-ui/core/session-command";
+import { sessionCommandIsOffChain, supportsRpc1992, type SessionCommand } from "@omp-ui/core/session-command";
+import { readMessageHistory, RpcHistoryCancelledError } from "@omp-ui/core/rpc-history";
 // RPC command domain (decomposed for #295): boot, command correlation and
 // timeout, history backfill, and the auto-titling dispatch that delegates to
 // omp's own `/rename` with a bounded retry (issue #791).
@@ -29,6 +30,7 @@ import { historyToItems, noticeItem } from "../../lib/transcript";
 import {
   RPC_COMMAND_TIMEOUT_MS,
   RpcCommandAbandonedError,
+  RpcCommandError,
   RpcCommandTimeoutError,
   dropExited,
   dropHibernated,
@@ -593,7 +595,12 @@ export const rpcCommandMachinery = {
     if (!response.success) {
       const message =
         typeof response.error === "string" ? response.error : "command failed";
-      pending.reject(new Error(message));
+      const frameRec =
+        response.frame && typeof response.frame === "object"
+          ? (response.frame as Record<string, unknown>)
+          : null;
+      const code = typeof frameRec?.code === "string" ? frameRec.code : undefined;
+      pending.reject(new RpcCommandError(message, code));
     } else {
       pending.resolve(response.frame);
     }
@@ -851,13 +858,65 @@ export function createRpcCommandSlice(
   } = deps;
 
   const loadHistory = async (tabId: string): Promise<void> => {
-    const resp = await get().rpcCommand(tabId, { type: "get_messages" });
+    const rt = m.runtime(tabId);
+    const tab = get().rpc[tabId];
+    const isGuest = isGuestSession(get().state);
+    const usePaged = !isGuest && supportsRpc1992(tab?.capabilities?.ompVersion);
+    const sessionId = tab?.session.sessionId ?? null;
+    const isCurrent = (): boolean => {
+      const cur = get().rpc[tabId];
+      return m.runtime(tabId) === rt && cur !== undefined && cur.session.sessionId === sessionId;
+    };
+
+    let messages: unknown[];
+    if (usePaged) {
+      let retriedStale = false;
+      for (;;) {
+        try {
+          messages = await readMessageHistory(
+            async (cmd) => {
+              const resp = await get().rpcCommand(tabId, cmd, { quiet: true });
+              const d = respData(resp);
+              if (d === null || typeof d !== "object") {
+                throw new Error("Invalid get_messages_page response");
+              }
+              return d as Record<string, unknown>;
+            },
+            isCurrent,
+            () => {
+              // Refresh the starting watchdog on validated page progress only.
+              m.patchRuntime(tabId, { lastFrameAt: Date.now() });
+            },
+          );
+          break;
+        } catch (err) {
+          if (err instanceof RpcHistoryCancelledError || err instanceof RpcCommandAbandonedError) {
+            return;
+          }
+          if (err instanceof RpcCommandError && err.code === "session_busy") {
+            // Attach to live events immediately during a busy turn; retain existing rows.
+            return;
+          }
+          if (err instanceof RpcCommandError && err.code === "stale_cursor" && !retriedStale && isCurrent()) {
+            retriedStale = true;
+            continue;
+          }
+          throw err;
+        }
+      }
+    } else {
+      const resp = await get().rpcCommand(tabId, { type: "get_messages" });
+      if (!isCurrent()) return;
+      messages = arrField(respData(resp), "messages");
+    }
+
+    if (!isCurrent()) return;
     // History replaces the transcript wholesale — a batch reduced from the
     // pre-history items would clobber it on the next flush. Per-agent marker
     // memory must not outlive the render items it was deduping against.
     m.cancelTranscriptBatch(tabId);
     m.patchRpc(tabId, {
-      items: historyToItems(arrField(respData(resp), "messages")),
+      items: historyToItems(messages),
       subagentMarkers: new Map(),
     });
     // A resumed transcript's advisories are history, not a live review: the
@@ -980,6 +1039,11 @@ export function createRpcCommandSlice(
       }
       if (rec?.thinkingLevel === "auto")
         m.patchSession(tabId, { thinkingConfigured: "auto" });
+      // Start capability discovery alongside get_state for non-guests so
+      // loadHistory knows whether the owning process supports 19.9.2 paging.
+      const capPromise = isGuest
+        ? Promise.resolve()
+        : get().refreshCapabilities(tabId).catch(() => {});
       // get_state is the canary: if it fails, the tab is dead, not "ready".
       const stateFailure = await get()
         .rpcCommand(tabId, { type: "get_state" })
@@ -997,6 +1061,7 @@ export function createRpcCommandSlice(
           (err: unknown) =>
             err instanceof Error ? err : new Error(String(err)),
         );
+      await capPromise;
       // allSettled, not all: a missing subagent bus or a slow stats read must
       // never leave the tab stuck in "starting".
       const boots: Promise<unknown>[] = [
@@ -1060,10 +1125,6 @@ export function createRpcCommandSlice(
         // Arm the side-commands bridge (issue #955): publishes the live
         // session's side: true file commands.
         void get().refreshSideCommands(tabId);
-        // The roster is a backend read, not a command: boot takes one whether
-        // or not the session ever publishes, so an open viewer is never stuck
-        // on "idle" for want of a turn (issue #374).
-        void get().refreshCapabilities(tabId);
       }
       if (stateFailure) {
         m.patchRpc(tabId, {

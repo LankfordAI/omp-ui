@@ -1390,6 +1390,8 @@ export function createSessionBundle(input: LiteSessionBundleDependencies): LiteS
     [CH.checkLocalFiles]: (tabId: string, values: string[]) => manager.checkLocalFiles(tabId, values),
     [CH.readEvalMedia]: (tabId: string, toolCallId: string, reportedPath: string) =>
       manager.readEvalMedia(tabId, toolCallId, reportedPath, editorForbiddenRoots()),
+    [CH.readOriginalImage]: (tabId: string, toolCallId: string, original: string) =>
+      manager.readOriginalImage(tabId, toolCallId, original),
     [CH.readMediaCatalog]: (tabId: string) => manager.readMediaCatalog(tabId),
     [CH.ptyPasteImage]: (tabId: string, image: ImageAttachment) => manager.ptyPasteImage(tabId, image),
     [CH.ptyPasteDocument]: (tabId: string, document: DocumentAttachment) =>

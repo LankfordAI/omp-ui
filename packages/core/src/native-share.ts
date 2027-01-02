@@ -1276,8 +1276,16 @@ function redactMessageContent(content: unknown): unknown {
           ...(rec.arguments !== undefined ? { arguments: nextArgs } : {}),
         };
       }
+    } else if (rec.type === "image") {
+      if ("original" in rec) {
+        changed = true;
+        const { original: _omitted, ...rest } = rec;
+        return rest;
+      }
     } else if (rec.type === "tool_result") {
-      const nextSub = redactGuestStringsDeep(rec.content);
+      const nextSub = Array.isArray(rec.content)
+        ? redactMessageContent(rec.content)
+        : redactGuestStringsDeep(rec.content);
       if (nextSub !== rec.content) {
         changed = true;
         return { ...rec, content: nextSub };
@@ -1465,9 +1473,31 @@ export function projectGuestRpcFrame(
     return frame;
   }
 
+  if (type === "extension_ui_request" && rec.method === "setStatus" && rec.statusKey === "omp-ui:side-thinking") {
+    return null;
+  }
+
+  if (type === "subagent_event" && rec.event !== undefined) {
+    const nextEvent = projectGuestRpcFrame(rec.event, recipientGuestId, rpcRequestOwner, tracker);
+    if (nextEvent === null) return null;
+    if (nextEvent !== rec.event) {
+      return { ...rec, event: nextEvent };
+    }
+    return frame;
+  }
+
   if (type === "response") {
     const command = rec.command;
-    if (command === "abort_and_restore_queue") {
+    if (
+      command === "abort_and_restore_queue" ||
+      command === "get_entries" ||
+      command === "get_messages_page" ||
+      command === "get_local_files" ||
+      command === "resolve_local_file" ||
+      command === "get_forge_items" ||
+      command === "set_paused" ||
+      command === "set_sleep_prevention"
+    ) {
       return null;
     }
     if (command === "remove_queued_message") {
@@ -1582,8 +1612,16 @@ export function projectGuestRpcFrame(
   if (type === "tool_execution_update" && rec.partialResult && typeof rec.partialResult === "object" && !Array.isArray(rec.partialResult)) {
     const partial = rec.partialResult as Record<string, unknown>;
     const nextDetails = stripMediaPathsFromDetails(partial.details);
-    if (nextDetails !== partial.details) {
-      return { ...rec, partialResult: { ...partial, details: nextDetails } };
+    const nextContent = redactMessageContent(partial.content);
+    if (nextDetails !== partial.details || nextContent !== partial.content) {
+      return {
+        ...rec,
+        partialResult: {
+          ...partial,
+          ...(nextDetails !== partial.details ? { details: nextDetails } : {}),
+          ...(nextContent !== partial.content ? { content: nextContent } : {}),
+        },
+      };
     }
     return frame;
   }
@@ -1591,8 +1629,16 @@ export function projectGuestRpcFrame(
   if (type === "tool_execution_end" && rec.result && typeof rec.result === "object" && !Array.isArray(rec.result)) {
     const result = rec.result as Record<string, unknown>;
     const nextDetails = stripMediaPathsFromDetails(result.details);
-    if (nextDetails !== result.details) {
-      return { ...rec, result: { ...result, details: nextDetails } };
+    const nextContent = redactMessageContent(result.content);
+    if (nextDetails !== result.details || nextContent !== result.content) {
+      return {
+        ...rec,
+        result: {
+          ...result,
+          ...(nextDetails !== result.details ? { details: nextDetails } : {}),
+          ...(nextContent !== result.content ? { content: nextContent } : {}),
+        },
+      };
     }
     return frame;
   }

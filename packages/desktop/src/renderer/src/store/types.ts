@@ -462,6 +462,26 @@ export interface RpcTabState {
   extensionQueue: unknown[];
   /** True while any rpc command is in flight. */
   busy: boolean;
+  /** True while a `set_paused` toggle is in flight (#2029). */
+  pausePending?: boolean;
+  /** Short inline error from the last failed `set_paused` toggle (#2029). */
+  pauseError?: string | null;
+  /** True while a `set_sleep_prevention` write is in flight (#2031). */
+  sleepPreventionPending?: boolean;
+  /** Short inline error from the last failed `set_sleep_prevention` write (#2031). */
+  sleepPreventionError?: string | null;
+  /** Volatile per-record Side question thinking display (#2037); never persisted. */
+  sideThinking?: Record<
+    string,
+    {
+      sessionId: string;
+      turnSerial: number;
+      seq: number;
+      text: string;
+      expanded: boolean;
+      truncated: boolean;
+    }
+  >;
   /**
    * A manual compaction this tab started whose completion omp has not yet
    * confirmed. Its ack is the completion event, and a compaction larger than
@@ -2346,6 +2366,8 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   setInterruptMode(tabId: string, mode: string): Promise<void>;
   setAutoCompaction(tabId: string, enabled: boolean): Promise<void>;
   setFastMode(tabId: string, enabled: boolean): Promise<void>;
+  setAgentsPaused(tabId: string, paused: boolean): Promise<void>;
+  setSessionSleepPrevention(tabId: string, mode: "off" | "idle" | "display" | "system"): Promise<void>;
   /** Starts omp's live voice session (issue #778); truth arrives as the
    *  `live_*` frames, the ack only settles start/stop/mute dispatch.
    *  `instructions` override the built recap+pending text (manual probes,
@@ -2553,7 +2575,10 @@ export interface UiStore extends SettingsSlice, UpdatesSlice, LabSlice, StatsSli
   /** Re-raises the review for an interrupted plan (ADR-0033). */
   representPlan(tabId: string, planFilePath: string, title: string): Promise<void>;
   refreshTranscriptPlanStatus(tabId: string): Promise<void>;
-  loadTranscriptPlanSources(tabId: string): Promise<{
+  loadTranscriptPlanSources(
+    tabId: string,
+    signal?: AbortSignal,
+  ): Promise<{
     sessionId: string;
     candidates: TranscriptPlanCandidate[];
   } | null>;

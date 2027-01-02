@@ -9,10 +9,11 @@
  *
  * CI proves only the pinned current harness (.github/workflows/check.yml);
  * bump this floor in the same change that adopts a newer omp's features.
- * 19.9.1 is adopted with the omp v19.9.0/19.9.1 feature ports (#1989, #1990,
- * #1991, #1992, #2004, #2005, #2006): unified `media.enabled` / `media`
- * approval subject, saved model presets, eval media results, hosted model
- * discovery/job collection, Anthropic Fast served-tier reporting and per-model
- * Responses compatibility overrides.
+ * 19.9.2 is adopted with the omp v19.9.2 feature ports (#2029–#2037, #2038):
+ * live RPC runtime controls (`set_paused`, `set_sleep_prevention`, advisor
+ * reviewing state), paged entry and message history (`get_entries`,
+ * `get_messages_page`), session local file browsing, forge mentions, `/tan`
+ * and `/plan-review`, Council broker approval correlation, Side question
+ * thinking streaming, and full-resolution tool image originals.
  */
-export const MIN_SUPPORTED_OMP = "19.9.1";
+export const MIN_SUPPORTED_OMP = "19.9.2";

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ReviewBinding } from "@omp-ui/core/native-share-review";
 import { reviewRoot } from "./native-review-source";
 import * as fs from "node:fs";
@@ -4535,9 +4535,36 @@ export class SessionManager {
     const before = this.pendingAnswer(tabId);
     const gateBefore = this.planGates.pending(tabId);
     const dialogBefore = this.dialogGates.hasOpen(tabId);
+    // Observe process-level user pause (#2029) for stall watchdog and hibernation veto.
+    if (frame.type === "paused_changed" && typeof frame.paused === "boolean") {
+      this.stallWatchdog.setUserPaused(tabId, frame.paused);
+      this.hibernation.setUserPaused(tabId, frame.paused);
+    } else if (
+      frame.type === "response" &&
+      frame.success === true &&
+      (frame.command === "get_state" || frame.command === "set_paused") &&
+      frame.data !== null &&
+      typeof frame.data === "object"
+    ) {
+      const paused = (frame.data as Record<string, unknown>).paused;
+      if (typeof paused === "boolean") {
+        this.stallWatchdog.setUserPaused(tabId, paused);
+        this.hibernation.setUserPaused(tabId, paused);
+      }
+    }
     for (const obs of this.frameObservers) obs.onFrame(tabId, frame, entry);
     this.publishAnswerEdge(tabId, before, gateBefore, dialogBefore);
-    const outFrame = this.outboundRpcTransform ? this.outboundRpcTransform(tabId, frame) : frame;
+    // #2033: strip the resolved absolute filesystem path from resolve_local_file
+    // responses at the owning Main boundary before forwarding to the renderer.
+    let safeFrame: Record<string, unknown> = frame;
+    if (
+      frame.type === "response" &&
+      frame.success === true &&
+      frame.command === "resolve_local_file"
+    ) {
+      safeFrame = { ...frame, data: { resolved: true } };
+    }
+    const outFrame = this.outboundRpcTransform ? this.outboundRpcTransform(tabId, safeFrame) : safeFrame;
     this.deps.send(CH.onRpcFrame, tabId, outFrame);
   }
 
@@ -5319,6 +5346,110 @@ export class SessionManager {
       return { ok: false, reason: "unavailable" };
     }
     return result;
+  }
+
+  /**
+   * Read a full-resolution tool-result image original from the host's blob store (#2037).
+   * Strictly requires the current owned live entry, observed session, and exact tracked
+   * `(toolCallId, original)` tuple, rechecked before and after I/O.
+   */
+  async readOriginalImage(
+    tabId: string,
+    toolCallId: string,
+    original: string,
+  ): Promise<{ data: string; mimeType: string } | null> {
+    const match = /^blob:sha256:([a-f0-9]{64})$/.exec(original);
+    if (!match) return null;
+    const hash = match[1]!;
+    const entry = this.live.get(tabId);
+    if (entry?.kind !== "rpc-ui") return null;
+    const runtimeKey = entry.runtimeKey;
+    const sessionId = this.evalMedia.observedSessionId(tabId, runtimeKey);
+    if (!this.evalMedia.hasOriginalImage(tabId, runtimeKey, toolCallId, original)) {
+      return null;
+    }
+
+    const sessionsRoot = this.deps.getSessionsRoot();
+    const blobsDir = path.join(path.dirname(sessionsRoot), "blobs");
+    const filePath = path.join(blobsDir, hash);
+    const MAX_ORIGINAL_BYTES = 16 * 1024 * 1024;
+    let fh: fs.promises.FileHandle | null = null;
+    try {
+      const dirStat = await fs.promises.lstat(blobsDir);
+      if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return null;
+      const flags =
+        fs.constants.O_RDONLY |
+        (fs.constants.O_NOFOLLOW ?? 0) |
+        (fs.constants.O_NONBLOCK ?? 0);
+      fh = await fs.promises.open(filePath, flags);
+      const st = await fh.stat();
+      if (!st.isFile() || st.size <= 0 || st.size > MAX_ORIGINAL_BYTES) return null;
+      const buf = Buffer.allocUnsafe(st.size);
+      let offset = 0;
+      while (offset < st.size) {
+        const { bytesRead } = await fh.read(buf, offset, st.size - offset, offset);
+        if (bytesRead <= 0) return null;
+        offset += bytesRead;
+      }
+      const afterStat = await fh.stat();
+      if (afterStat.size !== st.size || afterStat.mtimeMs !== st.mtimeMs) return null;
+      const digest = createHash("sha256").update(buf).digest("hex");
+      if (digest !== hash) return null;
+      let mimeType: string | null = null;
+      if (
+        buf.length >= 8 &&
+        buf[0] === 0x89 &&
+        buf[1] === 0x50 &&
+        buf[2] === 0x4e &&
+        buf[3] === 0x47 &&
+        buf[4] === 0x0d &&
+        buf[5] === 0x0a &&
+        buf[6] === 0x1a &&
+        buf[7] === 0x0a
+      ) {
+        mimeType = "image/png";
+      } else if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+        mimeType = "image/jpeg";
+      } else if (
+        buf.length >= 6 &&
+        buf[0] === 0x47 &&
+        buf[1] === 0x49 &&
+        buf[2] === 0x46 &&
+        buf[3] === 0x38 &&
+        (buf[4] === 0x37 || buf[4] === 0x39) &&
+        buf[5] === 0x61
+      ) {
+        mimeType = "image/gif";
+      } else if (
+        buf.length >= 12 &&
+        buf[0] === 0x52 &&
+        buf[1] === 0x49 &&
+        buf[2] === 0x46 &&
+        buf[3] === 0x46 &&
+        buf[8] === 0x57 &&
+        buf[9] === 0x45 &&
+        buf[10] === 0x42 &&
+        buf[11] === 0x50
+      ) {
+        mimeType = "image/webp";
+      }
+      if (mimeType === null) return null;
+
+      const afterEntry = this.live.get(tabId);
+      if (
+        afterEntry?.kind !== "rpc-ui" ||
+        afterEntry.runtimeKey !== runtimeKey ||
+        this.evalMedia.observedSessionId(tabId, runtimeKey) !== sessionId ||
+        !this.evalMedia.hasOriginalImage(tabId, runtimeKey, toolCallId, original)
+      ) {
+        return null;
+      }
+      return { data: buf.toString("base64"), mimeType };
+    } catch {
+      return null;
+    } finally {
+      if (fh !== null) await fh.close().catch(() => {});
+    }
   }
 
   /** Probe the hosted Stencil media model catalog on demand for the owning tab (#1991). */

@@ -108,7 +108,20 @@ export class PlanPreflightController implements FrameObserver {
    */
   claimFrame(tabId: string, frame: RpcFrame, entry: RpcLiveEntry): boolean {
     const control = normalizeControlFrame(frame);
-    if (control === null || control.kind !== "ext_request" || control.method !== "select") {
+    if (control === null || control.kind !== "ext_request") {
+      return false;
+    }
+    if (control.method === "cancel") {
+      const targetId = typeof control.frame.targetId === "string" ? control.frame.targetId : null;
+      const existing = this.held.get(tabId);
+      if (targetId !== null && existing !== undefined && existing.entry === entry && existing.frameId === targetId) {
+        this.abortHeld(existing);
+        this.deps.onHoldReleased(tabId);
+        return true;
+      }
+      return false;
+    }
+    if (control.method !== "select") {
       return false;
     }
     const title = typeof control.frame.title === "string" ? control.frame.title : undefined;

@@ -162,7 +162,8 @@
     "./atomic-write": "./src/atomic-write.ts",
     "./registry": "./src/registry.ts",
     "./settled-retention-constants": "./src/settled-retention-constants.ts",
-    "./session-temp": "./src/session-temp.ts"
+    "./session-temp": "./src/session-temp.ts",
+    "./rpc-history": "./src/rpc-history.ts"
   },
   "scripts": {
     "test": "vitest run --passWithNoTests",

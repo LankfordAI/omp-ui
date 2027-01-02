@@ -60,6 +60,9 @@ import { exportViewerNeedsNetwork } from "../../lib/export-html";
 import { supportsRestoreQueue } from "../../lib/queue-chip";
 import { parseRestoreResult, projectImages, splitQueuedWireText } from "../../lib/queue-restore";
 import { arrField, boolField, field, numField, strField } from "../../lib/fields";
+import { supportsRpc1992 } from "@omp-ui/core/session-command";
+import { readEntryHistory } from "@omp-ui/core/rpc-history";
+import { parseSleepPreventionMode } from "../../lib/rpc-types";
 import {
   parseModelInfo,
   parseSessionStats,
@@ -109,6 +112,7 @@ import {
   COMPACT_SETTLE_DEADLINE_MS,
   RPC_COMMAND_TIMEOUT_MS,
   RpcCommandAbandonedError,
+  isGuestSession,
   dropPlanHandoff,
   peekTabRuntime,
   respData,
@@ -215,6 +219,8 @@ export type SessionParamsSlice = Pick<
   | "setInterruptMode"
   | "setAutoCompaction"
   | "setFastMode"
+  | "setAgentsPaused"
+  | "setSessionSleepPrevention"
   | "startLiveVoice"
   | "parkLiveVoice"
   | "stopLiveVoice"
@@ -1511,6 +1517,85 @@ export function createSessionParamsSlice(
     await clear;
   };
 
+  const setAgentsPaused = async (tabId: string, paused: boolean): Promise<void> => {
+    if (isGuestSession(get().state)) return;
+    if (!m.acceptsCommands(tabId)) return;
+    const tab = get().rpc[tabId];
+    if (!tab || !supportsRpc1992(tab.capabilities?.ompVersion)) return;
+    const rt = m.runtime(tabId);
+    const seq = (rt.pauseWriteSeq = (rt.pauseWriteSeq ?? 0) + 1);
+    const revBefore = rt.pausedEventRev ?? 0;
+    m.patchRpc(tabId, { pausePending: true, pauseError: null });
+    try {
+      const resp = await get().rpcCommand(tabId, { type: "set_paused", paused }, { quiet: true });
+      if (m.runtime(tabId) !== rt || rt.pauseWriteSeq !== seq) return;
+      const data = respData(resp);
+      const confirmed = boolField(data, "paused");
+      if (confirmed !== undefined && (rt.pausedEventRev ?? 0) === revBefore) {
+        rt.pausedEventRev = (rt.pausedEventRev ?? 0) + 1;
+        m.patchSession(tabId, { paused: confirmed });
+      }
+      m.patchRpc(tabId, { pausePending: false, pauseError: null });
+    } catch (err) {
+      if (m.runtime(tabId) !== rt || rt.pauseWriteSeq !== seq) return;
+      if (err instanceof RpcCommandAbandonedError) return;
+      const message = err instanceof Error ? err.message : "Failed to update pause state";
+      m.patchRpc(tabId, { pausePending: false, pauseError: message });
+      // Reconcile via quiet get_state on ambiguous completion (e.g. timeout).
+      const revs = {
+        pausedEventRev: rt.pausedEventRev ?? 0,
+        sleepPreventionEventRev: rt.sleepPreventionEventRev ?? 0,
+        advisorReviewingEventRev: rt.advisorReviewingEventRev ?? 0,
+      };
+      void get()
+        .rpcCommand(tabId, { type: "get_state" }, { quiet: true })
+        .then((resp) => m.applyRpcState(tabId, resp, revs))
+        .catch(() => {});
+    }
+  };
+
+  const setSessionSleepPrevention = async (
+    tabId: string,
+    mode: "off" | "idle" | "display" | "system",
+  ): Promise<void> => {
+    if (isGuestSession(get().state)) return;
+    if (!m.acceptsCommands(tabId)) return;
+    const tab = get().rpc[tabId];
+    if (!tab || !supportsRpc1992(tab.capabilities?.ompVersion)) return;
+    const rt = m.runtime(tabId);
+    const prevChain = rt.sleepPreventionChain ?? Promise.resolve();
+    const run = async (): Promise<void> => {
+      if (m.runtime(tabId) !== rt) return;
+      if (isGuestSession(get().state) || !m.acceptsCommands(tabId)) return;
+      const curTab = get().rpc[tabId];
+      if (!curTab || !supportsRpc1992(curTab.capabilities?.ompVersion)) return;
+      const seq = (rt.sleepPreventionWriteSeq = (rt.sleepPreventionWriteSeq ?? 0) + 1);
+      m.patchRpc(tabId, { sleepPreventionPending: true, sleepPreventionError: null });
+      try {
+        const resp = await get().rpcCommand(
+          tabId,
+          { type: "set_sleep_prevention", mode },
+          { quiet: true },
+        );
+        if (m.runtime(tabId) !== rt || rt.sleepPreventionWriteSeq !== seq) return;
+        const confirmed = parseSleepPreventionMode(field(respData(resp), "mode"));
+        if (confirmed !== null) {
+          rt.sleepPreventionEventRev = (rt.sleepPreventionEventRev ?? 0) + 1;
+          m.patchSession(tabId, { sleepPrevention: confirmed });
+        }
+        m.patchRpc(tabId, { sleepPreventionPending: false, sleepPreventionError: null });
+      } catch (err) {
+        if (m.runtime(tabId) !== rt || rt.sleepPreventionWriteSeq !== seq) return;
+        if (err instanceof RpcCommandAbandonedError) return;
+        const message = err instanceof Error ? err.message : "Failed to update sleep prevention";
+        m.patchRpc(tabId, { sleepPreventionPending: false, sleepPreventionError: message });
+      }
+    };
+    const nextChain = prevChain.then(run, run);
+    rt.sleepPreventionChain = nextChain;
+    await nextChain;
+  };
+
   /**
    * omp's live voice (issue #778). omp runs the realtime session and records
    * audio itself; these verbs only dispatch — the truth arrives as the
@@ -2771,17 +2856,41 @@ export function createSessionParamsSlice(
     // Direct rpcCommand, never runCommand: an older omp without
     // `get_entries` degrades quietly (the `openSubagent` pattern) — the
     // correlation failure owns the story, not the failure panel.
-    const resp = await get()
-      .rpcCommand(tabId, { type: "get_entries" }, { quiet: true })
-      .catch(() => null);
-    if (resp === null) {
+    const rt = m.runtime(tabId);
+    const sessionId = tab.session.sessionId;
+    const paged = !isGuestSession(get().state) && supportsRpc1992(tab.capabilities?.ompVersion);
+    try {
+      const result = await readEntryHistory(
+        async (cmd) => {
+          const resp = await get().rpcCommand(tabId, cmd, { quiet: true });
+          const d = respData(resp);
+          if (d === null || typeof d !== "object") {
+            throw new Error("Invalid get_entries response");
+          }
+          return d as Record<string, unknown>;
+        },
+        paged,
+        () => {
+          const cur = get().rpc[tabId];
+          return (
+            m.runtime(tabId) === rt &&
+            cur !== undefined &&
+            cur.session.sessionId === sessionId &&
+            !cur.session.isStreaming &&
+            cur.status !== "running"
+          );
+        },
+        (entry) => entry,
+      );
+      return {
+        entries: result.entries,
+        leafId: result.leafId,
+        truncatedIds: result.truncatedIds,
+      };
+    } catch {
       get().reportError("Could not match this prompt to a session entry, so nothing was rewound. Refresh the session and try again.");
       return null;
     }
-    const data = respData(resp);
-    return data !== null && typeof data === "object"
-      ? (data as Record<string, unknown>)
-      : null;
   };
   /**
    * The "rewind here" / "edit and resend" affordance (issue #680). Neither
@@ -3170,6 +3279,77 @@ export function createSessionParamsSlice(
     const message = line.startsWith("/") ? line : `/${line}`;
     const trimmed = message.trim();
     if (trimmed === "/") return;
+    const slashMatch = /^\/([A-Za-z0-9_-]+)(?:(?:\s+|:)([\s\S]*))?$/.exec(trimmed);
+    const cmdName = slashMatch?.[1] ?? null;
+    const cmdArgs = (slashMatch?.[2] ?? "").trim();
+
+    if (cmdName === "plan-review" || cmdName === "tan") {
+      if (isGuestSession(get().state)) {
+        get().appendNotice(tabId, `/${cmdName} is only available to the session owner.`, "warn");
+        return;
+      }
+      const tab = get().rpc[tabId];
+      const rec = findRecord(get().state, tabId);
+      const isBuiltin = tab?.commands.some((c) => c.name === cmdName && c.source === "builtin") === true;
+      if (!tab || !rec || rec.mode !== "rpc-ui" || !isBuiltin) {
+        get().appendNotice(tabId, `/${cmdName} is not available in this session.`, "warn");
+        return;
+      }
+      if (cmdName === "plan-review") {
+        if (cmdArgs.length > 0) {
+          get().appendNotice(tabId, "/plan-review takes no arguments.", "warn");
+          return;
+        }
+        if (tab.planDeferred && tab.planReview !== null) {
+          get().showPlanReview(tabId);
+          return;
+        }
+        if (tab.planReview !== null) {
+          get().appendNotice(tabId, "A plan review is already open.", "warn");
+          return;
+        }
+        if (rec.chat === true) {
+          get().appendNotice(tabId, "/plan-review is not available in Chat mode.", "warn");
+          return;
+        }
+        if (tab.status === "running" || tab.session.isStreaming || tab.session.isCompacting || tab.compacting) {
+          get().appendNotice(tabId, "Wait for the current turn or compaction to finish before running /plan-review.", "warn");
+          return;
+        }
+        const nativePlan = rec.bridgeAvailability?.nativePlan === true;
+        const planEnabled = nativePlan ? tab.session.planModeEnabled : tab.plan?.enabled === true;
+        if (!planEnabled) {
+          get().appendNotice(tabId, "Switch to Plan mode before running /plan-review.", "warn");
+          return;
+        }
+        if (nativePlan) {
+          await forwardSlashCommand(tabId, "/plan-review");
+          return;
+        }
+        if (tab.plan?.supportsLatestReview === true) {
+          await forwardSlashCommand(tabId, "/omp-ui-plan review");
+          return;
+        }
+        get().appendNotice(tabId, "Plan review bridge does not support reopening the latest plan in this session.", "warn");
+        return;
+      }
+      // /tan <work>
+      if (cmdArgs.length === 0) {
+        get().appendNotice(tabId, "Usage: /tan <work>", "warn");
+        return;
+      }
+      const planActive =
+        rec.bridgeAvailability?.nativePlan === true
+          ? tab.session.planModeEnabled
+          : tab.plan?.enabled === true;
+      if (planActive) {
+        get().appendNotice(tabId, "/tan is not available in Plan mode.", "warn");
+        return;
+      }
+      await forwardSlashCommand(tabId, message);
+      return;
+    }
+
     const localCommand = localCommands.find(({ match }) => match.test(trimmed));
     if (localCommand !== undefined) {
       const result = localCommand.run(tabId, get, trimmed, message);
@@ -4173,6 +4353,8 @@ export function createSessionParamsSlice(
     setInterruptMode,
     setAutoCompaction,
     setFastMode,
+    setAgentsPaused,
+    setSessionSleepPrevention,
     startLiveVoice,
     parkLiveVoice,
     stopLiveVoice,

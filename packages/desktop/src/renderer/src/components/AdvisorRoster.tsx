@@ -63,6 +63,7 @@ interface MergedAdvisorRow {
   name: string;
   status: AdvisorMemberStatus;
   model: string | null;
+  reviewing: boolean;
   accounting: {
     contextWindow: number;
     contextTokens: number;
@@ -96,6 +97,7 @@ export function AdvisorRosterView({
         name: ext.name,
         status: ext.status,
         model: ext.model,
+        reviewing: false,
         accounting: {
           contextWindow: ext.contextWindow,
           contextTokens: ext.contextTokens,
@@ -115,6 +117,7 @@ export function AdvisorRosterView({
         name: rt.name,
         status: rt.status,
         model: formatRuntimeAdvisorModel(rt.model) ?? ext?.model ?? null,
+        reviewing: rt.reviewing === true,
         accounting:
           ext !== undefined
             ? {
@@ -135,6 +138,7 @@ export function AdvisorRosterView({
         name: ext.name,
         status: ext.status,
         model: ext.model,
+        reviewing: false,
         accounting: {
           contextWindow: ext.contextWindow,
           contextTokens: ext.contextTokens,
@@ -205,6 +209,7 @@ export function AdvisorRosterView({
                     <div className="font-mono text-ink">{row.name}</div>
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       <Chip tone={st.tone}>{st.label}</Chip>
+                      {row.reviewing && <Chip tone="copper">Reviewing</Chip>}
                       {mutates && <Chip tone="rose">Can change files</Chip>}
                     </div>
                     <div className="mt-0.5 break-words font-mono text-xs text-ink-faint">

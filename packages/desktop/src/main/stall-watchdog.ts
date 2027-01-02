@@ -60,6 +60,7 @@ export class StallWatchdog implements FrameObserver {
    * or exit.
    */
   private readonly stalledTabs = new Set<string>();
+  private readonly userPausedTabs = new Set<string>();
   private readonly records = new Map<string, StallRecord>();
   /** One sweeping interval for all live tabs; arms lazily, unref'd. */
   private interval: NodeJS.Timeout | undefined;
@@ -69,6 +70,32 @@ export class StallWatchdog implements FrameObserver {
   /** Whether the stall watchdog has aborted a turn on this live process. */
   isStreamStalled(tabId: string): boolean {
     return this.stalledTabs.has(tabId);
+  }
+
+  /** Whether the user has paused this tab's agent (#2029). */
+  isUserPaused(tabId: string): boolean {
+    return this.userPausedTabs.has(tabId);
+  }
+
+  /**
+   * Hold or release the stall watchdog for a user-paused tab (#2029).
+   * Separate from loop-pause (`rec.paused`) so `agent_start` never clears it
+   * and tools, human answers, and terminal events keep accounting while held.
+   * On release, rebase the silence clock only for a still-eligible open turn.
+   */
+  setUserPaused(tabId: string, paused: boolean): void {
+    if (paused) {
+      this.userPausedTabs.add(tabId);
+      return;
+    }
+    if (!this.userPausedTabs.delete(tabId)) return;
+    const entry = this.deps.getLive(tabId);
+    if (entry?.kind !== "rpc-ui") return;
+    if (!this.deps.turns.isRunning(tabId)) return;
+    if (this.deps.awaitingHumanAnswer(tabId)) return;
+    const rec = this.records.get(tabId);
+    if (rec === undefined || rec.openToolCount > 0 || rec.paused || rec.silenceSince === null) return;
+    rec.silenceSince = Date.now();
   }
 
   onFrame(tabId: string, frame: RpcFrame): void {
@@ -94,6 +121,7 @@ export class StallWatchdog implements FrameObserver {
   private clear(tabId: string): void {
     this.records.delete(tabId);
     this.stalledTabs.delete(tabId);
+    this.userPausedTabs.delete(tabId);
   }
 
   /** For killAll: clear the sweep interval and every badge. */
@@ -104,6 +132,7 @@ export class StallWatchdog implements FrameObserver {
     }
     this.records.clear();
     this.stalledTabs.clear();
+    this.userPausedTabs.clear();
   }
 
   private ensureWatch(): void {
@@ -119,6 +148,7 @@ export class StallWatchdog implements FrameObserver {
       if (entry.kind !== "rpc-ui") continue;
       if (!this.deps.turns.isRunning(tabId)) continue;
       if (this.deps.awaitingHumanAnswer(tabId)) continue;
+      if (this.userPausedTabs.has(tabId)) continue;
       // A running local tool is legitimately quiet on the provider stream —
       // a build, a test suite, a hub wait. While one is open the model owes
       // nothing, however long it runs (issue #253). A loop pause of an open

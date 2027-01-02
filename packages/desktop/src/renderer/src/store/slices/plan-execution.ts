@@ -21,8 +21,10 @@ import {
 } from "@omp-ui/core/plan";
 import { goalOwnsSession as coreGoalOwnsSession } from "@omp-ui/core/goal";
 import { councilPlanReviewPrompt } from "@omp-ui/core/council";
+import { readEntryHistory, RpcHistoryCancelledError, type EntryHistoryResult } from "@omp-ui/core/rpc-history";
+import { supportsRpc1992 } from "@omp-ui/core/session-command";
 import { backend } from "../../backend";
-import { arrField, field, strField } from "../../lib/fields";
+import { strField } from "../../lib/fields";
 import { effectiveAdvisorEnabled } from "../../lib/rpc-types";
 import { AdvisorReplyWatcher } from "../../lib/advisor-reply";
 import {
@@ -55,7 +57,10 @@ import { preloadHtmlPlanReviewText } from "./session-params";
 import type { PlanReadiness, PlanRevisionNotes, RpcTabState, UiStore } from "../types";
 export interface PlanExecutionSlice {
   refreshTranscriptPlanStatus(tabId: string): Promise<void>;
-  loadTranscriptPlanSources(tabId: string): Promise<{ sessionId: string; candidates: TranscriptPlanCandidate[] } | null>;
+  loadTranscriptPlanSources(
+    tabId: string,
+    signal?: AbortSignal,
+  ): Promise<{ sessionId: string; candidates: TranscriptPlanCandidate[] } | null>;
   adoptTranscriptPlan(tabId: string, selection: TranscriptPlanSelection): Promise<void>;
   acceptPlanReview(
     tabId: string,
@@ -215,28 +220,51 @@ export function createPlanExecutionSlice(
     if (!identity.current() || reads.refresh !== sequence) return;
   };
 
-  const loadTranscriptPlanSources = async (tabId: string) => {
+  const loadTranscriptPlanSources = async (tabId: string, signal?: AbortSignal) => {
     const reason = transcriptPlanUnavailable(get(), tabId);
     if (reason !== null || !m.acceptsCommands(tabId)) throw new Error(reason ?? "Wait until the session is idle and its current review or dialog is closed.");
+    if (signal?.aborted) return null;
     const identity = transcriptIdentity(tabId);
     if (!identity?.current() || !identity.sessionId) return null;
     const reads = transcriptRuntime(identity.runtime);
     const sequence = ++reads.load;
-    const current = () => identity.current() && reads.load === sequence;
-    let response: unknown;
+    const stillOwned = () => !signal?.aborted && identity.current() && reads.load === sequence;
+    const current = () => stillOwned() && transcriptPlanUnavailable(get(), tabId) === null;
+    const paged = supportsRpc1992(get().rpc[tabId]?.capabilities?.ompVersion);
+    let result: EntryHistoryResult<Record<string, unknown>>;
     try {
-      response = await get().rpcCommand(tabId, { type: "get_entries" }, { quiet: true });
-    } catch {
-      if (!current()) return null;
-      throw new Error("The host could not read original transcript entries. Update the owning host and relaunch the session.");
+      result = await readEntryHistory(
+        async (cmd) => {
+          const resp = await get().rpcCommand(tabId, cmd, { quiet: true });
+          const data = respData(resp);
+          if (data === null || typeof data !== "object") {
+            throw new Error("Invalid get_entries response");
+          }
+          return data as Record<string, unknown>;
+        },
+        paged,
+        current,
+        (entry) => entry,
+      );
+    } catch (error) {
+      if (!stillOwned()) return null;
+      const unavailable = transcriptPlanUnavailable(get(), tabId);
+      if (unavailable !== null) throw new Error(unavailable, { cause: error });
+      if (error instanceof RpcHistoryCancelledError) return null;
+      throw new Error(
+        "The host could not read original transcript entries. Update the owning host and relaunch the session.",
+        { cause: error },
+      );
     }
-    if (!current()) return null;
+    if (!stillOwned()) return null;
     const unavailable = transcriptPlanUnavailable(get(), tabId);
     if (unavailable !== null) throw new Error(unavailable);
-    const data = respData(response);
-    if (!Array.isArray(field(data, "entries"))) throw new Error("The host could not read original transcript entries. Update the owning host and relaunch the session.");
-    const candidates = transcriptPlanCandidates(arrField(data, "entries"), field(data, "leafId"));
-    if (candidates === null) throw new Error("The host returned an invalid transcript branch. No source was selected.");
+    const rawCandidates = transcriptPlanCandidates(result.entries, result.leafId);
+    if (rawCandidates === null) throw new Error("The host returned an invalid transcript branch. No source was selected.");
+    const candidates =
+      result.truncatedIds.size > 0
+        ? rawCandidates.filter((candidate) => !result.truncatedIds.has(candidate.entryId))
+        : rawCandidates;
     return { sessionId: identity.sessionId, candidates };
   };
 
@@ -725,7 +753,11 @@ export function createPlanExecutionSlice(
       // first, then the acknowledged verdict — no dispatch, no advisor hold.
       if (context !== "existing") return;
       void (async () => {
-        await m.applyStagedParams(tabId, options ?? {});
+        if (!(await m.applyStagedParams(tabId, options ?? {}))) return;
+        const currentReview = get().rpc[tabId]?.planReview;
+        if (currentReview === null || currentReview === undefined || planReviewGateKey(currentReview) !== gateKey) {
+          return;
+        }
         if (await acknowledgePlanReview(tabId, PLAN_EXECUTE)) {
           if (planKey) settlePlanReview(tabId, planKey, "executed", gateKey);
           void m.refreshUsage(tabId);

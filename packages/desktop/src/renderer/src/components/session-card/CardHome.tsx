@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { isUsableShareLink } from "@omp-ui/core/native-share";
+import { supportsRpc1992 } from "@omp-ui/core/session-command";
 import type { BranchDiffStat, ProjectOpenAvailability, ProjectOpenTarget } from "@omp-ui/core/types";
 import { backend } from "../../backend";
 import { cn } from "../../lib/cn";
@@ -84,6 +85,7 @@ export function CardHome({
     (s) => cwd !== undefined && !chat && s.branches[projectKey(instanceId, cwd)]?.repoRoot != null,
   );
   const isGuest = useStore((s) => s.state?.guestSession != null);
+  const ompVersion = useStore((s) => s.rpc[tabId]?.capabilities?.ompVersion ?? null);
   const guestHost = useStore((s) => guestHostLabel(s.state, tabId));
   const nativeShareTab = useStore((s) => s.nativeShares.find((row) => row.tabId === tabId) ?? null);
   const nativeShareGuests = useStore((s) => s.nativeSharePresence[tabId]);
@@ -265,6 +267,10 @@ export function CardHome({
         {pages.includes("plans") &&
           counts.plansPending === 0 &&
           pageRow("plans", "Plans", planCount > 0 ? planCount : undefined)}
+        {pages.includes("localFiles") &&
+          !isGuest &&
+          supportsRpc1992(ompVersion) &&
+          pageRow("localFiles", "Local files")}
         {pages.includes("swarm") &&
           pageRow("swarm", "Swarm", counts.swarmWaiting > 0 ? `${counts.swarmWaiting} waiting` : undefined, "copper")}
         {pages.includes("btw") &&

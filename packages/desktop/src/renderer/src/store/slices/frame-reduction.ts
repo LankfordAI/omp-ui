@@ -41,7 +41,12 @@ import {
   parseBtwRecord,
   resolveBtwTurnInject,
 } from "@omp-ui/core/side-questions";
-import { SIDE_COMMANDS_STATUS_KEY, parseSideCommandsSnapshot } from "@omp-ui/core/side-commands";
+import {
+  SIDE_COMMANDS_STATUS_KEY,
+  SIDE_THINKING_STATUS_KEY,
+  parseSideCommandsSnapshot,
+  parseSideThinkingSnapshot,
+} from "@omp-ui/core/side-commands";
 import { COUNCIL_AGENT } from "@omp-ui/core/council";
 import { FLEET_WAKE_STATUS_KEY } from "@omp-ui/core/fleet-wake";
 import {
@@ -308,6 +313,42 @@ export function createFrameReductionSlice(
     [SIDE_COMMANDS_STATUS_KEY]: (tabId, text) => {
       const snapshot = parseSideCommandsSnapshot(text);
       if (snapshot !== null) acceptSideCommandsSnapshot(tabId, snapshot, get, m);
+    },
+    [SIDE_THINKING_STATUS_KEY]: (tabId, text) => {
+      // Claim this key even when malformed so raw status JSON never leaks to HUD/logs (#2037).
+      const snapshot = parseSideThinkingSnapshot(text);
+      if (snapshot === null) return;
+      const tab = get().rpc[tabId];
+      if (!tab) return;
+      if (tab.session.sessionId !== null && snapshot.sessionId !== tab.session.sessionId) return;
+      const active = tab.sideQuestions?.active;
+      const isRunningMatch =
+        active !== null &&
+        active !== undefined &&
+        active.topicId === snapshot.recordId;
+      const prevMap = tab.sideThinking ?? {};
+      const prev = prevMap[snapshot.recordId];
+      if (!isRunningMatch && prev === undefined) return;
+      if (
+        prev !== undefined &&
+        (snapshot.turnSerial < prev.turnSerial ||
+          (snapshot.turnSerial === prev.turnSerial && snapshot.seq < prev.seq))
+      ) {
+        return;
+      }
+      m.patchRpc(tabId, {
+        sideThinking: {
+          ...prevMap,
+          [snapshot.recordId]: {
+            sessionId: snapshot.sessionId,
+            turnSerial: snapshot.turnSerial,
+            seq: snapshot.seq,
+            text: snapshot.text,
+            expanded: snapshot.expanded,
+            truncated: snapshot.truncated,
+          },
+        },
+      });
     },
     [CAPABILITIES_STATUS_KEY]: (tabId, text) => {
       const snapshot = parseCapabilitySnapshot(text);
@@ -831,6 +872,43 @@ export function createFrameReductionSlice(
           return;
         case "rpc_chunk":
           return; // reassembled in main — never expected here
+        case "paused_changed": {
+          const paused = boolField(frame, "paused");
+          if (paused === undefined) return;
+          const rt = m.runtime(tabId);
+          rt.pausedEventRev = (rt.pausedEventRev ?? 0) + 1;
+          m.patchSession(tabId, { paused });
+          return;
+        }
+        case "advisor_reviewing_changed": {
+          const name = strField(frame, "name");
+          const reviewing = boolField(frame, "reviewing");
+          if (!name || reviewing === undefined) return;
+          const rt = m.runtime(tabId);
+          rt.advisorReviewingEventRev = (rt.advisorReviewingEventRev ?? 0) + 1;
+          const currentAdvisors = tab.session.advisors;
+          if (currentAdvisors !== null) {
+            let changed = false;
+            const next = currentAdvisors.map((row) => {
+              if (row.name !== name) return row;
+              if (row.reviewing === reviewing) return row;
+              changed = true;
+              return { ...row, reviewing };
+            });
+            if (changed) m.patchSession(tabId, { advisors: next });
+          } else {
+            rt.pendingAdvisorReviewing ??= {};
+            rt.pendingAdvisorReviewing[name] = reviewing;
+            if (!rt.pendingAdvisorReviewingRefresh) {
+              rt.pendingAdvisorReviewingRefresh = true;
+              void m.refreshUsage(tabId).finally(() => {
+                const cur = m.runtime(tabId);
+                cur.pendingAdvisorReviewingRefresh = false;
+              });
+            }
+          }
+          return;
+        }
         case "queue_update": {
           // omp's own queue snapshot (issue #714): render the chip list from
           // it, never from local bookkeeping. The count stays get_state's —

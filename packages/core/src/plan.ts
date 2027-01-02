@@ -92,6 +92,8 @@ export interface PlanStatus {
   revision?: number;
   /** True when this spawned omp-ui-plan.ts understands `execute-linked` (stays read-only in Plan mode). */
   supportsLinkedExecute?: true;
+  /** True when this spawned omp-ui-plan.ts understands bare `review` (newest local plan). */
+  supportsLatestReview?: boolean;
 }
 
 /** Payload encoded after {@link PLAN_REVIEW_SENTINEL} on the approval select. */
@@ -143,6 +145,7 @@ export function parsePlanStatus(text: string | undefined): PlanStatus | null {
       ? { processKey: record.processKey as string, revision: record.revision as number }
       : {}),
     ...(record.supportsLinkedExecute === true ? { supportsLinkedExecute: true as const } : {}),
+    ...(record.supportsLatestReview === true ? { supportsLatestReview: true } : {}),
   };
 }
 

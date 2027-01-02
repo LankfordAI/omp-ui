@@ -27,6 +27,7 @@ import {
   parseModelInfo,
   parseSessionRuntime,
   parseSessionStats,
+  parseSleepPreventionMode,
   type ModelInfo,
   parseTodoPhases,
   type SessionRuntime,
@@ -193,6 +194,17 @@ export interface TabRuntime {
   supportsBashExcludeFromContext?: boolean;
   /** Loaded review generations and voice accounting belong to this process. */
   planReadSequence: number;
+  /** Per-field event revisions for wire-order reconciliation against `get_state` (#2029–#2031). */
+  pausedEventRev?: number;
+  sleepPreventionEventRev?: number;
+  advisorReviewingEventRev?: number;
+  /** Pending advisor reviewing flags received before an authoritative roster exists (#2030). */
+  pendingAdvisorReviewing?: Record<string, boolean>;
+  pendingAdvisorReviewingRefresh?: boolean;
+  /** Per-tab operation sequences for serialized pause and sleep-prevention writes. */
+  pauseWriteSeq?: number;
+  sleepPreventionWriteSeq?: number;
+  sleepPreventionChain?: Promise<void>;
   liveReviewTextCache?: { sourceKey: string; text: string };
   liveReviewAppliedSourceKey?: string | null;
   liveReviewAutoRequestedGateKey?: string;
@@ -357,7 +369,11 @@ export interface StoreMachinery {
   ): Promise<void>;
   pollUntilSettled(tabId: string): Promise<void>;
   syncSubagentSubscription(tabId: string): void;
-  applyRpcState(tabId: string, resp: unknown): void;
+  applyRpcState(
+    tabId: string,
+    resp: unknown,
+    dispatchedRevs?: { pausedEventRev: number; sleepPreventionEventRev: number; advisorReviewingEventRev: number },
+  ): void;
   refreshUsage(tabId: string, afterState?: () => void): Promise<void>;
   stopStreamStallTimer(tabId: string): void;
   ensureStreamStallTimer(tabId: string): void;
@@ -456,6 +472,22 @@ export class RpcCommandAbandonedError extends Error {
     super(`RPC command "${command}" was dropped: ${reason}`);
     this.name = "RpcCommandAbandonedError";
     this.command = command;
+  }
+}
+
+/**
+ * The RPC host replied with `success: false`. Retains the wire message and any
+ * structured string `code` from the response frame so callers can branch on
+ * protocol codes (`session_busy`, `stale_cursor`, `no_repository`, etc.).
+ */
+export class RpcCommandError extends Error {
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = "RpcCommandError";
+    if (typeof code === "string" && code.length > 0) {
+      this.code = code;
+    }
   }
 }
 
@@ -795,6 +827,13 @@ function freshTabRuntime(): TabRuntime {
     preciseRequests: new Map(),
     sideCommandRequests: new Map(),
     planReadSequence: 0,
+    pausedEventRev: 0,
+    sleepPreventionEventRev: 0,
+    advisorReviewingEventRev: 0,
+    pendingAdvisorReviewing: {},
+    pendingAdvisorReviewingRefresh: false,
+    pauseWriteSeq: 0,
+    sleepPreventionWriteSeq: 0,
     liveRecap: [],
     livePendingFeedback: [],
   };
@@ -1592,24 +1631,66 @@ export function createMachinery(
     void refreshUsage(tabId);
   };
 
-  const applyRpcState = (tabId: string, resp: unknown): void => {
+  const applyRpcState = (
+    tabId: string,
+    resp: unknown,
+    dispatchedRevs?: { pausedEventRev: number; sleepPreventionEventRev: number; advisorReviewingEventRev: number },
+  ): void => {
     const tab = get().rpc[tabId];
     const payload = respData(resp);
     if (!tab || payload === null || typeof payload !== "object") return;
+    const rt = runtime(tabId);
     const model = parseModelInfo(field(payload, "model")) ?? tab.model;
     // get_state is a full snapshot: an absent `usageLimit` means the account
     // left both stages, so the merged keep-previous value must be cleared —
     // unlike the partial frames (session_info_update, config_update) that
     // parseSessionRuntime also serves, where key absence carries no meaning.
     const parsed = parseSessionRuntime(payload, tab.session);
+    const pausedNewer = dispatchedRevs !== undefined && (rt.pausedEventRev ?? 0) > dispatchedRevs.pausedEventRev;
+    const sleepNewer = dispatchedRevs !== undefined && (rt.sleepPreventionEventRev ?? 0) > dispatchedRevs.sleepPreventionEventRev;
+    const advisorNewer = dispatchedRevs !== undefined && (rt.advisorReviewingEventRev ?? 0) > dispatchedRevs.advisorReviewingEventRev;
+    let nextAdvisors = "advisors" in payload ? parsed.advisors : null;
+    if (nextAdvisors !== null) {
+      const pending = rt.pendingAdvisorReviewing ?? {};
+      const hasPending = Object.keys(pending).length > 0;
+      if (hasPending || advisorNewer) {
+        const prevByName = new Map(
+          (tab.session.advisors ?? []).map((a) => [a.name, a.reviewing]),
+        );
+        nextAdvisors = nextAdvisors.map((row) => {
+          if (Object.hasOwn(pending, row.name)) {
+            return { ...row, reviewing: pending[row.name] };
+          }
+          if (advisorNewer && prevByName.has(row.name)) {
+            const prevRev = prevByName.get(row.name);
+            return prevRev !== undefined ? { ...row, reviewing: prevRev } : row;
+          }
+          return row;
+        });
+      }
+      if (hasPending) {
+        rt.pendingAdvisorReviewing = {};
+      }
+      rt.pendingAdvisorReviewingRefresh = false;
+    } else if (!("advisors" in payload)) {
+      rt.pendingAdvisorReviewing = {};
+      rt.pendingAdvisorReviewingRefresh = false;
+    }
+    const nextSleepPrevention = sleepNewer
+      ? tab.session.sleepPrevention
+      : "sleepPrevention" in payload
+        ? parseSleepPreventionMode(field(payload, "sleepPrevention"))
+        : null;
     // `in` alone: a present key — even one valued undefined — counts as
     // reported, and parseSessionRuntime already fell back to previous.
     const session: SessionRuntime = {
       ...parsed,
+      paused: pausedNewer ? tab.session.paused : "paused" in payload ? parsed.paused : false,
+      sleepPrevention: nextSleepPrevention,
+      advisors: nextAdvisors,
       ...("usageLimit" in payload ? {} : { usageLimit: null }),
       ...("fastModeSupported" in payload ? {} : { fastModeSupported: null }),
       ...("advisorEnabled" in payload ? {} : { advisorEnabled: null }),
-      ...("advisors" in payload ? {} : { advisors: null }),
       ...("extendedContextEnabled" in payload ? {} : { extendedContextEnabled: false }),
       ...("computerActive" in payload ? {} : { computerActive: false }),
     };
@@ -1647,10 +1728,16 @@ export function createMachinery(
     tabId: string,
     afterState?: () => void,
   ): Promise<void> => {
+    const rt = runtime(tabId);
+    const revs = {
+      pausedEventRev: rt.pausedEventRev ?? 0,
+      sleepPreventionEventRev: rt.sleepPreventionEventRev ?? 0,
+      advisorReviewingEventRev: rt.advisorReviewingEventRev ?? 0,
+    };
     await Promise.all([
       get()
         .rpcCommand(tabId, { type: "get_state" }, { quiet: true })
-        .then((resp) => applyRpcState(tabId, resp))
+        .then((resp) => applyRpcState(tabId, resp, revs))
         .catch(() => {})
         .finally(afterState),
       get()

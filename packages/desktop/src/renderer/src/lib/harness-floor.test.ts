@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compareVersions } from "@omp-ui/core/semver";
 import { MIN_SUPPORTED_OMP } from "@omp-ui/core/harness-floor";
+import { RPC_1992_MIN_OMP } from "@omp-ui/core/session-command";
 import { ANONYMIZE_MIN_OMP } from "./anonymize";
 import { ASK_AND_REMEMBER_MIN_OMP } from "./ask-and-remember";
 import { BTW_INJECT_MIN_OMP } from "./btw-inject";
@@ -32,6 +33,7 @@ describe("MIN_SUPPORTED_OMP harness floor", () => {
     ["NETWORK_EXPORT_VIEWER_MIN_OMP", NETWORK_EXPORT_VIEWER_MIN_OMP],
     ["SESSION_MIGRATE_MIN_OMP", SESSION_MIGRATE_MIN_OMP],
     ["INTEGRATION_MENTION_MIN_OMP", INTEGRATION_MENTION_MIN_OMP],
+    ["RPC_1992_MIN_OMP", RPC_1992_MIN_OMP],
   ] as const)("is at or above %s", (_name, gate) => {
     expect(compareVersions(MIN_SUPPORTED_OMP, gate)).toBeGreaterThanOrEqual(0);
   });

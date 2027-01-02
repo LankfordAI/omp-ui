@@ -60,6 +60,89 @@ export const MENTIONABLE_PRELUDES: readonly IntegrationMention[] = [
   },
 ];
 
+export type ForgeKind = "github" | "gitlab";
+export type ForgeItemKind = "issue" | "pr" | "mr";
+export type ForgeItemState = "open" | "closed" | "merged";
+
+/** One issue, pull request, or merge request returned by omp's `get_forge_items` RPC. */
+export interface ForgeMentionItem {
+  forge: ForgeKind;
+  repo: string;
+  kind: ForgeItemKind;
+  number: number;
+  title: string;
+  state: ForgeItemState;
+  draft: boolean;
+  author?: string;
+}
+
+export interface ParsedForgeItemsResponse {
+  forge: ForgeKind;
+  repo: string;
+  items: ForgeMentionItem[];
+}
+
+function isForgeItemState(value: unknown): value is ForgeItemState {
+  return value === "open" || value === "closed" || value === "merged";
+}
+
+function isForgeItemKindFor(forge: ForgeKind, value: unknown): value is ForgeItemKind {
+  if (value === "issue") return true;
+  return forge === "github" ? value === "pr" : value === "mr";
+}
+
+/** Validates omp's `get_forge_items` response envelope and item records. */
+export function parseForgeItemsResponse(data: unknown): ParsedForgeItemsResponse | null {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+  const record = data as Record<string, unknown>;
+  const forge = record.forge;
+  if (forge !== "github" && forge !== "gitlab") return null;
+  if (typeof record.repo !== "string") return null;
+  const repo = record.repo.trim();
+  if (repo === "") return null;
+  if (!Array.isArray(record.items)) return null;
+
+  const items: ForgeMentionItem[] = [];
+  for (const raw of record.items) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
+    const entry = raw as Record<string, unknown>;
+    if (!isForgeItemKindFor(forge, entry.kind)) continue;
+    if (typeof entry.number !== "number" || !Number.isSafeInteger(entry.number) || entry.number <= 0) continue;
+    if (typeof entry.title !== "string") continue;
+    const title = entry.title.trim();
+    if (title === "") continue;
+    if (!isForgeItemState(entry.state)) continue;
+    const draft = typeof entry.draft === "boolean" ? entry.draft : false;
+    const item: ForgeMentionItem = {
+      forge,
+      repo,
+      kind: entry.kind,
+      number: entry.number,
+      title,
+      state: entry.state,
+      draft,
+    };
+    if (typeof entry.author === "string" && entry.author.trim() !== "") {
+      item.author = entry.author.trim();
+    }
+    items.push(item);
+  }
+
+  return { forge, repo, items };
+}
+
+/** Stable deduplication and selection identity for a forge candidate. */
+export function forgeItemKey(
+  item: Pick<ForgeMentionItem, "forge" | "repo" | "kind" | "number">,
+): string {
+  return `${item.forge}/${item.repo}/${item.kind}/${item.number}`;
+}
+
+/** Returns the omp forge URI (`issue://<n>`, `pr://<n>`, or `mr://<n>`) for a candidate. */
+export function forgeMentionUri(item: Pick<ForgeMentionItem, "kind" | "number">): string {
+  return `${item.kind}://${item.number}`;
+}
+
 /** Oldest omp version that authorizes help://eval/* and mcp://* integration mentions (#1720). */
 export const INTEGRATION_MENTION_MIN_OMP = "19.5.0";
 

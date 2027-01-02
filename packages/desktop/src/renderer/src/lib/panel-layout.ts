@@ -37,6 +37,7 @@ export type SessionCardPage =
   | "agents"
   | "jobs"
   | "plans"
+  | "localFiles"
   | "btw"
   | "multiplayer"
   | "session"
