@@ -46,7 +46,7 @@ import {
 import { noticeItem, type AdvisorNote } from "../../lib/transcript";
 import { effectivePlanEnabled, findInstance, findOwner, findRecord } from "./view";
 import { transcriptPlanCandidates, type TranscriptPlanCandidate } from "../../lib/transcript-plan-source";
-import { peekTabRuntime, respData, type GetState, type SetState, type StoreMachinery, type Watchers } from "./shared";
+import { isGuestSession, peekTabRuntime, respData, type GetState, type SetState, type StoreMachinery, type Watchers } from "./shared";
 import {
   bumpLiveVoiceGeneration,
   cancelLiveSwitch,
@@ -140,6 +140,7 @@ export function transcriptPlanReviewMatches(state: UiStore, tabId: string, reque
 
 /** Shared admission text for the picker and its always-visible Plans action. */
 export function transcriptPlanUnavailable(state: UiStore, tabId: string): string | null {
+  if (isGuestSession(state.state)) return "Transcript plan import is only available to the session owner.";
   const owner = findOwner(state.state, tabId);
   const tab = state.rpc[tabId];
   if (!owner || owner.record.chat || owner.record.mode !== "rpc-ui" || owner.record.live !== "live" ||

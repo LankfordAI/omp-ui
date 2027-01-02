@@ -49,7 +49,7 @@ import {
   type ForgeMentionItem,
   type IntegrationMention,
 } from "../lib/mentions";
-import { RpcCommandError } from "../store/slices/shared";
+import { RpcCommandError, respData } from "../store/slices/shared";
 import { composerPaintRuns } from "../lib/composer-paint";
 import { composerCodeAt, composerFenceAt, type ComposerCode } from "../lib/composer-code";
 import { DOCUMENT_ACCEPT } from "../lib/clipboard-image";
@@ -1110,9 +1110,9 @@ export const Composer = memo(function Composer({
         .getState()
         .rpcCommand(tabId, cmd, { quiet: true })
         .then(
-          (data) => {
+          (resp) => {
             if (forgeRequestSeqRef.current !== seq) return;
-            const parsed = parseForgeItemsResponse(data);
+            const parsed = parseForgeItemsResponse(respData(resp));
             if (parsed === null) {
               setForgeItems([]);
               setForgeError("Invalid forge response");
